@@ -149,7 +149,8 @@ export class GraphQLTable{
 	columnsChange = output<void>();
 	filterValues = input<Record<string,readonly unknown[]>>( {} );//the rows' values by column, for a header's `Filter by…`
 
-	displayedColumnNames = computed( ()=>(this.selections().isMultipleSelection() ? ["select"] : []).concat( this.displayedFields().filter((x)=>x.displayed).map((x)=>x.name) ) );
+	//a field of a type with no cell (columnKind) is left out:  named in a row with no matColumnDef, mat-table throws and draws no row at all
+	displayedColumnNames = computed( ()=>(this.selections().isMultipleSelection() ? ["select"] : []).concat( this.displayedFields().filter((x)=>x.displayed && this.columns().get(x.name)?.kind).map((x)=>x.name) ) );
 	//each field's cell, classified once per change of fields rather than once per change-detection pass and per cell
 	columns = computed( ()=>{
 		const width = !this.views();
@@ -157,7 +158,7 @@ export class GraphQLTable{
 	} );
 	//the matColumnDef lists, one per kind:  a field is in one at most, or its column is declared twice and mat-table throws
 	columnNames = computed( ()=>{
-		const y:Record<ColumnKind,string[]> = { chip: [], liveToggle: [], string: [], object: [], list: [], date: [], bool: [], uint: [] };
+		const y:Record<ColumnKind,string[]> = { chip: [], liveToggle: [], string: [], object: [], list: [], date: [], bool: [], number: [] };
 		for( const {field, kind} of this.columns().values() ){
 			if( kind )
 				y[kind].push( field.name );
@@ -165,7 +166,7 @@ export class GraphQLTable{
 		return y;
 	} );
 }
-type ColumnKind = "chip"|"liveToggle"|"string"|"object"|"list"|"date"|"bool"|"uint";
+type ColumnKind = "chip"|"liveToggle"|"string"|"object"|"list"|"date"|"bool"|"number";
 //A chip or a switch column is whatever type it always was - it just renders as a chip or a switch (`deleted` is a DateTime).
 function columnKind( x:ViewField ):ColumnKind|undefined{
 	const type = x.type;
@@ -177,14 +178,14 @@ function columnKind( x:ViewField ):ColumnKind|undefined{
 		return "list";
 	if( type.underlyingKind==FieldKind.OBJECT )
 		return "object";
-	if( type.underlyingKind==FieldKind.ENUM || (type.underlyingKind==FieldKind.SCALAR && type.underlyingName=="String") )
+	if( type.underlyingKind==FieldKind.ENUM || (type.underlyingKind==FieldKind.SCALAR && ["String", "Char"].includes(type.underlyingName)) )
 		return "string";
 	if( type.underlyingName=="DateTime" )
 		return "date";
 	if( type.underlyingName=="Boolean" )
 		return "bool";
-	if( ["UInt", "ID"].includes(type.underlyingName) )
-		return "uint";
+	if( ["UInt", "ID", "Int", "Float"].includes(type.underlyingName) )//each number ColumnQL::QLType names:  a reason's code is an Int
+		return "number";
 	return undefined;
 }
 //`align` is expanded rather than passed through: it is not a CSS property, and a mat-cell is a flex container - text-align on
