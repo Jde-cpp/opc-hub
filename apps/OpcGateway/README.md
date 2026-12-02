@@ -26,44 +26,62 @@ installed.
   `Jde.Opc.Server` as the default connection, which the installers apply with the OPC UA Server component.
   `config/access-opcGateway.mutation`, the `OpcGateway` group and role, is applied by nothing yet.
 
-  A row's `kind` says what it connects to: `ua`, the default, or `open-protocol`, a tightening controller at
-  `open-protocol://host[:port]` with a time zone and revision ceilings in `driver`
-  ([`spec.md`](../../docs/open-protocol/spec.md), *The row*).  The gateway's clients dial such a row's own UA server on loopback, at `/gateway/drivers/portBase` plus the
-  row's id, in place of its url.
+  A row's `kind` says what it connects to: `ua`, the default, `open-protocol` or `flow`.
+
+  An `open-protocol` row is a tightening controller at `open-protocol://host[:port]`, with a time zone and revision
+  ceilings in `driver` ([`spec.md`](../../docs/open-protocol/spec.md), *The row*).  The gateway's clients dial its own
+  UA server on loopback, at `/gateway/drivers/portBase` plus the row's id, in place of its url.
+
+  The `flow` row is the gateway's own flow server, the one row the gateway makes itself.
 - **Driver servers** (`src/drivers/`): a row of a kind with a driver gets a UA server of the gateway's own
-  (`DriverHost`), started with the gateway and with the row, restarted when its url, kind or `driver` is edited and
-  stopped when it is deleted.  It presents the process's `/http/ssl` certificate, takes Sign & Encrypt alone, and admits
-  the gateway's own clients and no other: a web session by its issued token, a group's collector as the gateway's own
-  user.  Every node is readable by any session and none is writable.  A method is called under Execute on the enforced
-  access row of a group that holds a variable of the row, the group's own or `histGroups`'; a refused call is
-  `Bad_UserAccessDenied` and a line in the log with why.  A call a method answers later is held by the host
-  (`DriverCalls`) until the driver answers or open62541 cancels it, and each is logged at Information with the hub
-  user, the method, its arguments and the answer.  Behind the server sits the kind's `IDriver`.  The Open
-  Protocol one (`src/drivers/openProtocol/`) keeps a session with the controller under the
-  `/gateway/drivers/openProtocol` settings and serves six objects.  `Result` has a variable per field of the
-  controller's last tightening result, MID 0061 at revisions 1 to 7: each result's fields carry one source timestamp,
-  the controller's time read in the row's zone and kept distinct and increasing, and a field the controller's revision
-  lacks reads `Bad_NotSupported`.  `Counters` are `Total`, `Ok` and `Nok`, the tightenings since the driver started.
+  (`DriverHost`).  It is started with the gateway and with the row, restarted when its url, kind or `driver` is
+  edited, and stopped when the row is deleted.
+
+  It presents the process's `/http/ssl` certificate and takes Sign & Encrypt alone.  It admits the gateway's own
+  clients and no other: a web session by its issued token, a group's collector as the gateway's own user.
+
+  Every node is readable by any session and none is writable.  A method is called under Execute on the enforced
+  access row of a group that holds a variable of the row, the group's own or `histGroups`'.  A refused call is
+  `Bad_UserAccessDenied` and a line in the log with why.
+
+  A call a method answers later is held by the host (`DriverCalls`) until the driver answers or open62541 cancels it.
+  Each is logged at Information with the hub user, the method, its arguments and the answer.
+
+  Behind the server sits the kind's `IDriver`.  The Open Protocol one (`src/drivers/openProtocol/`) keeps a session
+  with the controller under the `/gateway/drivers/openProtocol` settings and serves six objects.
+
+  `Result` has a variable per field of the controller's last tightening result, MID 0061 at revisions 1 to 7: each
+  result's fields carry one source timestamp, the controller's time read in the row's zone and kept distinct and
+  increasing, and a field the controller's revision lacks reads `Bad_NotSupported`.
+
+  `Counters` are `Total`, `Ok` and `Nok`, the tightenings since the driver started.
+
   `_Op` is the link's diagnostics: `Connected`, `Since`, `Url`, `LastError`, `Reconnects`, `Identity`, `Revisions`,
-  `LinkLevel`, `Results`, `LostResults` and `Skew`, the controller's clock against the gateway's.  A group's member
-  over a `Result` variable records every result when it has no `MinTimeInterval`, and the last of each interval when
-  it has one.  A link that returns is filled: the results the controller made while it was down are fetched by MID
-  0064, `maxBackfill` requests at most, and written in order ahead of the ones pushed since, each with what MID 0065
-  carries of it, so its limits read `Bad_NotSupported` until the next pushed result; a walk that ends short of the
-  last result written adds one to `LostResults` and warns.  Nothing is fetched before a row's first result of a run.
+  `LinkLevel`, `Results`, `LostResults` and `Skew`, the controller's clock against the gateway's.
+
+  A group's member over a `Result` variable records every result when it has no `MinTimeInterval`, and the last of each
+  interval when it has one.
+
+  A link that returns is filled: the results the controller made while it was down are fetched by MID 0064,
+  `maxBackfill` requests at most, and written in order ahead of the ones pushed since, each with what MID 0065 carries
+  of it, so its limits read `Bad_NotSupported` until the next pushed result; a walk that ends short of the last result
+  written adds one to `LostResults` and warns.  Nothing is fetched before a row's first result of a run.
+
   `Selected` is what the controller has selected, `Pset`, `Job` and `Vin` with its identifier parts, and `Alarm` its
   alarm, `Code`, `Active` and `Time`, each from the subscription the driver opens for it at every connect.  They read
   `Bad_WaitingForInitialData` until the controller's first report, `Bad_NotSupported` where it gives none, and
   `Bad_NoCommunication` over their last values from a loss of the link until each one's next report.
+
   `Commands` holds the methods a user commands the controller by: `SelectPset( pset )`, `SelectJob( job )`,
   `DisableTool()`, `EnableTool()` and `DownloadVin( vin )`, MIDs 0018, 0038, 0042, 0043 and 0050.  A call is held for
   the controller's answer, `callTimeout` at most: Good on MID 0005, `Bad_InvalidState` on MID 0004 with its code in
-  `_Op.LastError`, `Bad_Timeout` where the controller is silent for `replyTimeout`, `Bad_NoCommunication` while the
-  link is down, and `Bad_OutOfRange`, with nothing sent, for a value its field does not hold.
-  Each result is an event too, a `TighteningResultEventType` from `Result`, which an event item there or at the
-  Server object hears: its Time the result's source timestamp, its Severity 100 for OK and 500 otherwise, its Message
-  `OK` or `NOK`, or `No status` where the result sent none, with the parameter set where it names one, and a field per
-  `Result` variable the result has a value for, selected as `2:Torque`.
+  `_Op.LastError`, `Bad_Timeout` where the controller is silent for `replyTimeout`, `Bad_NoCommunication` while the link
+  is down, and `Bad_OutOfRange`, with nothing sent, for a value its field does not hold.
+
+  Each result is an event too, a `TighteningResultEventType` from `Result`, which an event item there or at the Server
+  object hears: its Time the result's source timestamp, its Severity 100 for OK and 500 otherwise, its Message `OK` or
+  `NOK`, or `No status` where the result sent none, with the parameter set where it names one, and a field per `Result`
+  variable the result has a value for, selected as `2:Torque`.
 - **OPC sessions** (`src/UAClient.*`, `src/auth/`): one client per connection and credential.  Each is pinged every
   `/gateway/pingInterval` and dropped after `/gateway/ttl` idle.  A web session reaches a server in one of three ways:
   - As an issued token.  The token is the hub session id, which a Jde OpcServer resolves to the web user.
@@ -93,6 +111,14 @@ installed.
 
   `endpoint{ url policies trustedCertDirs rejectedCertDir served sessions }` describes it for the web's Endpoint tab
   and a group's page ([`src/ql/OpcSessionsQLAwait.h`](src/ql/OpcSessionsQLAwait.h)), null without one.
+- **OEE** (`src/oee/`, `/gateway/oee`, [`docs/oee/spec.md`](../../docs/oee/spec.md)): machines defined over historian
+  groups, each an engine that turns its group's records into stops and interval rows.  No `oee` block, no OEE.  It
+  needs `hist`.
+- **Flows** (`src/flows/`, `/gateway/flows`, [`docs/flows/spec.md`](../../docs/flows/spec.md)): graphs of nodes the
+  gateway runs, each deployed under its deployer's rights.  No `flows` block, no flows.
+
+  The flows' derived variables are served by a UA server on loopback at `/gateway/flows/server/port` (4860), which the
+  `flow` row dials.
 - **GraphQL** (`src/ql/`):
   - `serverConnections`, `opcSessions`, and `node` and `nodes` for browse and read.
   - `updateVariable` for a write, and `testConnection` to try a connection's settings before they are saved.
@@ -106,11 +132,20 @@ installed.
   - `history`, a server's own or a group's with `group`, and the `createHistory`/`updateHistory`/`upsertHistory`/
     `purgeHistory` edits.
   - `historyGroups` and `resolveHistory` for the historian.
+  - `discover` for FindServers and GetEndpoints, and `trustServer` to move a rejected server certificate into
+    `/gateway/serversDir`.
+  - `recomputeOee`, `codeOee` and `uncodeOee` for OEE.
+  - `deployFlow`, `injectFlow`, `setFlowContext`, `replayFlow` and `cancelFlowRun` for flows, with the `flowTrace`,
+    `flowMessage` and `flowCounts` reads.
 
   `config/introspection/*.jsonnet` extends the schema the site sees.
-- **The OPC websocket** (`src/GatewaySocketSession.*`, protobuf, `src/types/proto`): subscribe and unsubscribe by node,
-  the data changes pushed back, and GraphQL over the socket too.  The REST side is `POST /login`, `POST /logout` and
-  `GET /ErrorCodes?scs=…`, which names UA status codes.
+- **The OPC websocket** (`src/GatewaySocketSession.*`, protobuf, `src/types/proto`) carries:
+  - subscribe and unsubscribe by node, with the data changes pushed back;
+  - `SubscribeEvents`, an event item on a node;
+  - `HistSubscribe`, `OeeSubscribe` and `FlowSubscribe`, the historian's, OEE's and a flow's live feeds;
+  - GraphQL over the socket.
+
+  The REST side is `POST /login`, `POST /logout` and `GET /ErrorCodes?scs=…`, which names UA status codes.
 
 ## Config
 
@@ -203,15 +238,19 @@ Under ctest it runs on in-memory sqlite: `ctest -R Jde.Opc.Tests`.  ctest stops 
   controller, or the library's stand-in for one - each station's step-down, link level, identity and clock, a result
   in its station's row alone, an alarm raised and acknowledged, and an outage filled by the walk across both stations'
   results.  A case asks on the console for the hand at the controller.
+- `AlarmTests`, `CallTests`, `StructureTests`: conditions, method calls and structured values.
+- `FlowTests`, `FlowServerTests`, `FlowReplayTests`, `FlowSubscribeTests`, `FlowTransTests`: flows.
+- `OeeTests`, `OeeFloorTests`, `OeeLinesTests`, `OeeSubscribeTests`, `OeeStatusTransTests`: OEE.
 - `CalendarClientTests`: the cache of the AppServer's shift calendars
   ([spec](../../docs/calendar/spec.md) *The client*) - a calendar created, a shift updated and a delete each followed,
   a refused read leaving nothing held, and a reconnect of the app socket bringing the edit made while it was down.
 - [`auth/`](tests/auth): credentials, certificates and server trust.  `TokenTests`, `PasswordTests`,
   `PlaintextPasswordTests`, `NoSecurityTests`, `SecurityPolicyTests`, `CertTests`, `CertFileTests`, `TrustReloadTests`,
-  `ApplicationUriTests`, `ServerTrustTests`, `ServerTrustLiveTests`, `RefusedCertificateTests`,
-  `RefusedCertificateDetailTests`, `ExternalServerTests`.
+  `ApplicationUriTests`, `ServerTrustTests`, `ServerTrustLiveTests`, `TrustServerTests`, `TrustWarningTests`,
+  `RefusedCertificateTests`, `RefusedCertificateDetailTests`, `ExternalServerTests`.
 - `ServerCnnctnDBTests`, `HostNameTests`, `LogTests`, `UAClientExceptionTests`, `BrowseResponseTests`,
-  `FromServerTests`: the rest.
+  `FromServerTests`, `EventClauseTests`, `EventsCursorTests`, `HistNodeTests`, `DiagnosticsTests`,
+  `ProcessingLoopTests`, `BlockingPoolTests`, `ConnectionManagerTests`: the rest.
 
 ## Soak
 

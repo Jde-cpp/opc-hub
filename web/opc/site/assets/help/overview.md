@@ -32,6 +32,8 @@ It lets you:
      It is fixed once saved.
    - **Name** - what the pages call the connection.
    - **Description** - optional, your own note of what the server is.
+   - **Kind** - leave it at **OPC UA**, the default. **Open Protocol** is for a tightening controller, as
+     [Instances](/help/gateways#instances) describes.
    - **URL** - the server's endpoint, `opc.tcp://plant-server:4840` say.
    - **Certificate URI** - empty for an unsecured session, or set as [Security](/help/gateways#security) describes.
    - **Default Namespace** - the namespace index a node address uses when it names none.
@@ -40,7 +42,7 @@ It lets you:
      A wrong value is not refused here. It shows up later as node addresses that will not resolve.
 
    With a URL entered, **Discover** lists what the server offers.
-   Choosing an endpoint fills in the URL and Certificate URI.
+   Choosing an endpoint fills in the URL, Certificate URI, Security Mode and Security Policy.
    **Test Connection** checks the form before you save.
    The fields below Default Namespace can stay empty.
    They are under [Connection settings](/help/gateways#connection-settings).

@@ -1,14 +1,19 @@
 # Jde OpcHub - the public demo's box
 
-The runbook for the public demo ([`demo/spec.md`](../../../../docs/demo/spec.md), plan *Phases 8* to *10*): one VM,
-`opchub.trypoply.com`, with the hub on loopback behind nginx, five emulated PLCs, the plant they make, and a visitor
-who is a guest.
+The runbook for the public demo. Its design is [`demo/spec.md`](../../../../docs/demo/spec.md), built in
+[`demo/plan.md`](../../../../docs/demo/plan.md) *Phases 8* to *10*.
+
+The box is one VM, `opchub.trypoply.com`:
+
+- the hub on loopback behind nginx;
+- five emulated PLCs and the plant they make;
+- a visitor who is a guest.
 
 It takes two artefacts of one release, built by the Linux Release workflow:
 
 - `jde-opchub_<version>_amd64.deb`, the package every install has ([`../linux/README.md`](../linux/README.md)).
-- `jde-opc-demo-<version>.tar.gz`, the demo's own: the PLC emulator, the demo's settings, units, nginx sites and scripts.
-  The package carries none of it, so no customer install has the demo.
+- `jde-opc-demo-<version>.tar.gz`, the demo's own: the PLC emulator, the demo's settings, units, nginx sites and
+  scripts. The package carries none of it, so no customer install has the demo.
 
 ## Building the tarball
 
@@ -20,9 +25,12 @@ apps/OpcHub/setup/demo/build-demo.sh     # jde-opc-demo-<version>.tar.gz beside 
 The release tree needs `Jde.Opc.PlcEmulator` beside the package's targets. `build-demo.sh` takes the emulator with the
 libraries it loads, as the package's tarball has its products, and the files listed in its header.
 
-It also makes the smoke's Python modules, `proto/`, from the gateway socket's proto files. That takes apt's `protoc`,
-3.21, `sudo apt install protobuf-compiler libprotobuf-dev`, or `--protoc`: the box and the watch read the modules with
-apt's `python3-protobuf`, which takes no later `protoc`'s code, so the build tree's own is refused.
+It also makes the smoke's Python modules, `proto/`, from the gateway socket's proto files.
+
+- It takes apt's `protoc`, 3.20 or 3.21: `sudo apt install protobuf-compiler libprotobuf-dev`.
+- `--protoc <path>` names another one of those versions, and `--proto-include <dir>` its `google/protobuf/*.proto`.
+- The box and the watch read the modules with apt's `python3-protobuf`, which cannot read a later `protoc`'s code.
+  So the build tree's own `protoc` is refused.
 
 ## Before the install
 
@@ -44,22 +52,24 @@ sudo /opt/jde-cpp/demo/smoke.sh --hub http://127.0.0.1:1967
 `install-demo.sh` refuses a tarball of another version than the installed package. It runs in this order, so the 443
 site never fronts a hub whose resources are not enforced, where every caller holds every right:
 
-1. The files: the emulator and the scripts to `/opt/jde-cpp/demo`, the settings and units under `/etc`.
-2. The port-80 site, which answers certbot's challenge and redirects the rest. `certbot certonly --webroot` issues the
+1. The 443 site out, on an upgrade, before anything changes.
+2. The files: the emulator and the scripts to `/opt/jde-cpp/demo`, the settings and units under `/etc`.
+3. The port-80 site, which answers certbot's challenge and redirects the rest. `certbot certonly --webroot` issues the
    first certificate over it. A certificate already at certbot's path is used as found.
-3. The hub restarted on the demo's config: loopback, the guest, nginx as the trusted front.
-4. `seed.sh certs`: each PLC's two certificates, made as its unit would, and the seed's own pair.
-5. The five PLC units enabled and started. Each logs in to the hub, which enrolls it as `plc<N>`.
-6. `seed.sh plant`, below, which runs `seed.sh access` first.
-7. The retention's timer, `jde-demo-retention.timer`.
-8. The 443 site.
+4. The hub restarted on the demo's config: loopback, the guest, nginx as the trusted front.
+5. `seed.sh certs`: each PLC's two certificates, made as its unit would, and the seed's own pair.
+6. The five PLC units enabled and started. Each logs in to the hub, which enrolls it as `plc<N>`.
+7. `seed.sh plant`, below, which runs `seed.sh access` first.
+8. The retention's timer, `jde-demo-retention.timer`.
+9. The 443 site.
 
 It ends by checking that nginx's own logrotate file keeps the access log 14 days, and says so where it does not.
 
 `seed.sh access` logs in as `demo-seed`, a certificate user of its own whose key only root reads, and:
 
 - grants itself `owner`, the shipped role that holds every right on every resource;
-- purges the package's bundled `OpcServer` connection, which the demo never serves, and `flow-server`, which the package's first start made for the flow server the demo's config runs none of;
+- purges the package's bundled `OpcServer` connection, which the demo never serves, and `flow-server`, which the
+  package's first start made for the flow server the demo's config runs none of;
 - creates the `guest` user and the `visitor` role with the pages' reads, and puts the guest in it;
 - creates `demo-plc`, Read on `users`, and puts the PLCs in it;
 - enforces every resource, last.
@@ -108,7 +118,7 @@ sudo systemctl stop nginx
 sudo apt install ./jde-opchub_<version>_amd64.deb
 tar xzf jde-opc-demo-<version>.tar.gz && cd jde-opc-demo-<version>
 sudo ./install-demo.sh
-sudo /opt/jde-cpp/demo/reset.sh --yes     # until the first release, where the release changed the tables or the history's files
+sudo /opt/jde-cpp/demo/reset.sh --yes     # until the first release, where it changed the tables or the history's files
 sudo /opt/jde-cpp/demo/smoke.sh --hub http://127.0.0.1:1967
 ```
 
@@ -170,6 +180,7 @@ Each check is a line, `ok` or `FAILED`, and the exit is 0 when none failed. It n
 - **The owner**, with `--hub`: the hub answering the page with no `config.json`, `users` read, the five connections
   Connected, and the floor offering Edit.
 - `--quick` is the certificate, the page and the socket alone.
+- `--url <site>` checks another site than `https://opchub.trypoply.com`, as the watch's `DEMO_URL` does.
 - `--resolve <address>` dials the name at an address, before the DNS records exist. `--insecure` takes any
   certificate, and says the certificate was not checked.
 
@@ -200,7 +211,7 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
 
 | what | where |
 |---|---|
-| the site's `config.json` | `/etc/jde-cpp/demo/config.json`: the port, the banner, `login` false, and `closed`, the sections the public page does not offer, Access and Applications. An edit shows at the next page load |
+| the site's `config.json` | `/etc/jde-cpp/demo/config.json`: the port, the banner, `login` false, `home`, the page a visit lands on, and `closed`, the sections the public page does not offer, Access and Applications. An edit shows at the next page load |
 | the nginx sites | `/etc/jde-cpp/demo/nginx-demo-80.conf` and `nginx-demo.conf`, linked from `/etc/nginx/sites-enabled`. After an edit: `sudo nginx -t && sudo systemctl reload nginx` |
 | a PLC's figures | `/etc/jde-cpp/apps/OpcServer/emulator/config/demo/plc<N>.jsonnet`, then `sudo systemctl restart jde-plc@<N>` |
 | the hub's config | `/etc/jde-cpp/apps/OpcHub/config/Opc.Hub.Demo.jsonnet` and `args/demo/args.libsonnet`, run by the drop-in `/etc/systemd/system/jde-opchub.service.d/demo.conf` |
@@ -259,9 +270,9 @@ Two checks from outside the box, every five minutes.
     - GitHub's schedule is five minutes at best and late under load, which is why the monitor keeps the five
       minutes. It also stops a schedule after 60 days with no commit to the repository.
 
-On the box, `journalctl -u jde-opchub --since yesterday` is what went wrong, the hub writing Warning and above there. A start writes some sixty
-lines there: the security policies the hub's certificate cannot carry, the PLC certificates that name no address, and
-each PLC refusing the collector until its own login is back.
+On the box, `journalctl -u jde-opchub --since yesterday` is what went wrong, the hub writing Warning and above there.
+A start writes some sixty lines there: the security policies the hub's certificate cannot carry, the PLC certificates
+that name no address, and each PLC refusing the collector until its own login is back.
 
 ## The soak
 

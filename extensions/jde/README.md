@@ -1,22 +1,37 @@
-# Utilities
+# Build directory commands
 
-  - jde.repoBuildDir Appends the repository directory name to the build directory path ($JDE_BUILD_DIR/$JDE_COMPILER/&lt;repo&gt;)
-  - jde.repoBuildRelDir Same, rooted at $JDE_RBUILD_DIR when it is set, otherwise $JDE_BUILD_DIR
+- `jde.repoBuildDir` returns `$JDE_BUILD_DIR/$JDE_COMPILER/<repo>`, where `<repo>` is the checkout's directory name.
+- `jde.repoBuildRelDir` returns the same path rooted at `$JDE_RBUILD_DIR` when it is set, otherwise at `$JDE_BUILD_DIR`.
 
-A workspace can override the root with a `buildDir` setting - e.g. `repos.code-workspace`'s
-`"buildDir": "${env:JDE_DEPENDS_BUILD_DIR}"` - which both commands read, so debug and release land under the one root.
-The setting wins over the env vars and is the build root **verbatim**: neither $JDE_COMPILER nor the repo name is
-appended, since the dependency tree is a flat `&lt;root&gt;/&lt;debug|release&gt;`.  `${env:VAR}` and `${workspaceFolder}` are
-expanded (VS Code only does that for tasks.json/launch.json, not for settings read through the API) and a relative
-value resolves against the checkout; an unset `${env:VAR}` is an error rather than a silently truncated path.
+Both commands return a path and change nothing. Workspace files use them as `${command:jde.repoBuildDir}`, e.g.
+`"cmake.buildDirectory": "${command:jde.repoBuildDir}"` in [`ql.code-workspace`](../../libs/ql/ql.code-workspace).
+
+A workspace can set a `buildDir` setting to override the root. Both commands read it, so debug and release land under
+one root. For example, `repos.code-workspace` sets `"buildDir": "${env:JDE_DEPENDS_BUILD_DIR}"`.
+
+The setting wins over the env vars. It is used verbatim: neither `$JDE_COMPILER` nor the repo name is appended. The
+dependency tree is a flat `<root>/<debug|release>`.
+
+`${env:VAR}` and `${workspaceFolder}` in the setting are expanded. VS Code expands them only in `tasks.json` and
+`launch.json`, not in settings read through the API.
+
+A relative value resolves against the checkout. An unset `${env:VAR}` is an error, not a silently truncated path.
 
 # C++ grammar
 
-Replaces VS Code's built-in `source.cpp` grammar with a copy that fixes lambda trailing return types: the built-in matches
-the type as `\S+`, so a lambda's `)->UA_Duration{` swallows the `{` and every line after is colored as a type until a
-`{` preceded by whitespace.  `npm run grammar` (run by `vscode:prepublish`) writes the copy to `syntaxes/` from the
-installed VS Code's grammar - pass its path to use another - so repackage after a VS Code update to pick up upstream changes.
+The extension replaces VS Code's built-in `source.cpp` grammar with a copy that fixes lambda trailing return types.
+
+The built-in matches the type as `\S+`, so a lambda's `)->UA_Duration{` swallows the `{`. Every line after is colored as
+a type until a `{` preceded by whitespace.
+
+`npm run grammar` writes the copy to `syntaxes/`. It runs `out/scripts/grammar.js`, so run `npm run compile` first;
+`vscode:prepublish` runs both. It reads the grammar of the VS Code whose `code` command is on `PATH`. To use
+another, pass its path: `npm run grammar -- <path to cpp.tmLanguage.json>`.
+
+Repackage after a VS Code update to pick up upstream changes.
 
 # Formatter
 
-This Formatter adds a space [after first]|[before last] bracket.  No spaces inbetween.
+A C++ document formatter (**Format Document**). On each line it pads each top-level `(...)` or `{...}` pair with one
+space inside each bracket, and removes the spaces just inside any nested pair: `f(g( x ))` becomes `f( g(x) )`.
+Empty pairs, other spacing, `[]`, strings and comments are left alone.
