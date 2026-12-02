@@ -67,8 +67,9 @@ values moving.  Without it every value in the shipped address space is static.
     enforced resource.
   - The aggregates served are the ones the `AggregateFunctions` folder lists.  `Median` (`ns=1;s=_Median`) is ours; the
     rest are Part 13's.
-  - The pumps nodeset marks six variables.  They cover all four deviation formats, plus one variable with no HA
-    Configuration and one with no format.
+  - The pumps nodeset marks 21 variables.  The five `motorRpm`s cover all four deviation formats, one of them with no
+    format.  `pump1.status` and each pump's `totalCount`, `rejectCount` and `reasonCode` have no HA Configuration, so
+    every change is stored.
   - At shutdown the log says how long the history callbacks held open62541's service lock.  A read that holds it
     100 ms or more is warned of as it happens.
 - **Part 14 PubSub** (`src/pubsub/PubSubReader.*`): a UADP `DataSetReader` for the contract in
@@ -81,7 +82,7 @@ values moving.  Without it every value in the shipped address space is static.
 | file | use |
 |---|---|
 | [`config/Opc.Server.jsonnet`](config/Opc.Server.jsonnet) | the base: against a split `Jde.App.Server` on 1967 (its cert as the login TLS anchor) |
-| [`config/Opc.Server.Hub.jsonnet`](config/Opc.Server.Hub.jsonnet) | against a `Jde.Opc.Hub` instead: the hub's cert as the anchor, nothing else changes |
+| [`config/Opc.Server.Hub.jsonnet`](config/Opc.Server.Hub.jsonnet) | against a `Jde.Opc.Hub` instead: the hub's cert as the anchor, and no server-side history, since the gateway's groups keep it |
 | [`config/Opc.Server.Install.jsonnet`](config/Opc.Server.Install.jsonnet) | what the installed service loads: nodesets from the product dir, one sqlite file, the hub's cert |
 | [`config/Opc.Server.Emulator.jsonnet`](config/Opc.Server.Emulator.jsonnet), [`config/Opc.Server.Emulator.Hub.jsonnet`](config/Opc.Server.Emulator.Hub.jsonnet) | the base and the hub overlay, each plus the PubSub reader, for the emulator's default `-transport=pubsub` |
 
@@ -90,7 +91,8 @@ values moving.  Without it every value in the shipped address space is static.
 
 - `sqlite`, `mysql` and `sqlServer` are the dev dialects.
 - `install` is what the service loads.
-- `install-user` is the Windows current-user install, which binds loopback only.
+- `install-user` is the no-root install: the Windows current-user install and the Linux tarball's `systemctl --user`
+  units.  It binds loopback only.
 
 `config/nodesets/kitchen.xml` is a test fixture.
 

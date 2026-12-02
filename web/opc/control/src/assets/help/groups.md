@@ -23,8 +23,8 @@ Adding a member resolves it in every group made from the template at once. Remov
 Press **Add** on the Groups tab. A group's **Properties** tab holds, under its name:
 
 - **Source** - the connection, the template, or none for a node list of the group's own, and the root the template's paths start from: a NodeId typed, or browsed for with the folder button; blank is the Objects folder. A saved group shows its root by its browse path, with its NodeId under it.
-- **Endpoint** - where the gateway's own OPC UA endpoint serves the group's members, with the group's history behind them: the endpoint's URL and the folder the members share under `Objects/<connection slug>`, each member at its path on the source. Or that it is not, and why: the gateway has no endpoint, the group is deleted, or the endpoint doesn't hold it because the historian isn't running.
-- **Thresholds** - the group's defaults, for members that set none; blank leaves the historian's own default. Hover a field for what it does.
+- **Endpoint** - where the gateway's own OPC UA endpoint serves the group's members, with the group's history behind them: the endpoint's URL and the folder the members share under `Objects/<connection slug>`, each member at its path on the source. Or that it is not, and why: the gateway has no endpoint, the group is deleted, or the endpoint doesn't hold it because the historian isn't running or hasn't loaded it yet.
+- **Thresholds** - the group's defaults, for members whose own row and template member set none; blank leaves the historian's own default. Hover a field for what it does.
 - **Guid** - the group's fixed id, which names its history files and its own resource; the button beside it copies it.
 
 The source is fixed once the group is saved. To change it, purge the group and make it again.
@@ -66,7 +66,11 @@ Press **Save** to apply the ticks.
 
 While the table's resource governs the group, a role's **Inherited** box is ticked where it holds a grant on the table's resource. Its tooltip says which rights. That is what the role holds on the group until the group's own resource takes over.
 
-Administer is what changing these grants takes once the group's own resource governs it, and no other page grants it there. A group with no resource of its own gets one from the first grant saved, enforced from that moment. So once the table's resource is enforced, only the roles granted here get through, and only those with Administer change the grants - grant a role you hold Read and Administer in that first save, or the grants can't be changed again until **Stop enforcing**.
+Once the group's own resource governs it, changing these grants takes Administer there. No other page grants it on that resource.
+
+A group with no resource of its own gets one from the first grant saved, enforced from that moment. So once the table's resource is enforced, only the roles granted here get through, and only those with Administer change the grants.
+
+In that first save, grant a role you hold Read and Administer. Otherwise the grants can't be changed again until **Stop enforcing**.
 
 **Make own resource** makes the row without enforcing it, so grants can go on before it takes over. **Enforce** and **Stop enforcing** switch it, as the [Resources](/access/resources) page switches a table's; both ask first. Grants on the table's row, which apply to every group, are made on each role's page.
 

@@ -5,11 +5,11 @@ The bar across the top of every page carries:
 - the home link
 - the favorites
 - the search box
-- the account, theme, help and breadcrumb buttons
+- the account, theme, favorite (star), help and breadcrumb buttons
 
 ## Search
 
-Type into the search box, or press `/` from anywhere on a page to jump to it. Matches drop down as you type; `Enter` opens the highlighted one, or the first match when nothing is highlighted.
+Type into the search box, or press `/` to jump to it. The key types a `/` as usual while you are in a text field. Matches drop down as you type; `Enter` opens the highlighted one, or the first match when nothing is highlighted.
 
 The search covers the site's pages and the records the site knows about. A prefix narrows it to one kind of record:
 
@@ -21,7 +21,11 @@ The search covers the site's pages and the records the site knows about. A prefi
 | `resource:` | resources |
 | `node:` | nodes on gateway connections |
 
-Nodes on a gateway connection appear once that connection has been browsed in this session. On a connection's own pages, only that connection is searched, and a node id typed there - `ns=2;i=1001`, or `ns=2;s=Tank1` with the identifier's own case - opens the page that shows the node: an object's own, or for a variable or method the page of the object it sits on.
+Nodes on a gateway connection appear once that connection has been browsed in this session.
+
+On a connection's own pages, only that connection is searched.
+
+A node id typed there opens the page that shows the node. Examples are `ns=2;i=1001`, or `ns=2;s=Tank1` with the identifier's own case. An object opens its own page. A variable or method opens the page of the object it sits on. Typed on any other page, a node id shows a notice to open a connection first.
 
 ## Favorites
 
@@ -49,7 +53,7 @@ The paint-bucket button picks one of the site's color themes. The choice is reme
 
 The account button at the right of the bar shows who is signed in.
 
-Signed out, it opens the [login page](/login).
+Signed out, it opens the [login page](/login). A site that offers no sign-in shows no account button.
 
 On a site with a guest user, a visitor who has not signed in shows as *Guest*, and sees what that user's roles read. The sign-in button stays beside it, unless the site offers no sign-in.
 
@@ -57,4 +61,6 @@ Signed in, clicking it signs you out at once and returns you to the login page.
 
 ## Help
 
-The `?` button opens the help topic for the page you are on, or the [help index](/help) when there is none.
+The `?` button opens the help topic for the page you are on. A page with no topic of its own opens this one.
+
+Inside the help section, it opens the [help index](/help).

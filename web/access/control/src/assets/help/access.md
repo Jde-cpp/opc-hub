@@ -21,7 +21,7 @@ Two lists have no **Add**:
 - [Users](/access/users) come into being by signing in. A Google or OPC server account is added the first time it signs in, and a certificate identity when the app server enrolls it.
 - [Resources](/access/resources) are registered by the services themselves.
 
-The resources list is the one with no **Deleted** view, as [Lists](/help/lists#lists) says. A resource row opens a read-only page of who holds rights on it. See [Resources](#resources).
+The resources list is the one with no **Deleted** view, as [Lists and records](/help/lists#columns) says. A resource row opens a read-only page of who holds rights on it. See [Resources](#resources).
 
 Users, groups and roles are deleted and restored as any record is. A deleted group or role also offers **Purge**, which removes it for good.
 
@@ -29,9 +29,21 @@ Users, groups and roles are deleted and restored as any record is. A deleted gro
 
 A user's page has four tabs: **Properties**, the **Groups** the user belongs to, the **Roles** granted to the user directly, and **Effective rights**.
 
-**Properties** describes the account. A user that signs in with a certificate gets the key instead - subject, issuer, fingerprint and modulus, each with a copy button. The provider and the login name are fixed once the user exists.
+**Properties** describes the account. A user that signs in with a certificate also gets two sections: **Public key**, with the key and its modulus, and **Certificate**, with the subject, issuer, fingerprint, subject alternative names and expiry. The modulus, subject, issuer and fingerprint each have a copy button.
 
-**Effective rights** is what the user can actually do on each resource through every group and role, the same answer the server enforces. A tick is an allowed right and a red mark a denied one; hover either to read the grants behind it - a role, a role via a group, or a direct grant, which these pages do not create but the server may still hold. The **Enforced** column says whether the resource is checked at all. A deleted user is refused everything, so the tab shows nothing until the user is restored.
+The provider and the login name are fixed once the user exists.
+
+**Effective rights** is what the user can actually do on each resource through every group and role. It is the same answer the server enforces.
+
+A tick is an allowed right and a red mark a denied one. Hover either to read the grants behind it:
+
+- a role;
+- a role via a group;
+- a direct grant, which these pages do not create but the server may still hold.
+
+The **Enforced** column says whether the resource is checked at all.
+
+A deleted user is refused everything. The tab says so and lists no rights until the user is restored.
 
 A resource that is enforced and that the user holds no grant on is a lockout: every right it offers is marked, and the mark says so. That is the row to look for after turning **Enforced** on.
 
@@ -51,7 +63,15 @@ Reading another user's **Effective rights** needs **Read** on `acl`; your own ne
 
 A group's page has **Properties**, its **Users**, the child **Groups** nested in it, the **Roles** granted to it, and **Effective rights**. A user in a group holds everything that group's roles carry, and everything carried by the groups it is nested in.
 
-**Effective rights** is what a member gets through the group: its own grants and those of the groups it is nested in, not its child groups'. It reads as a user's does - hover a mark to read the grants behind it: a role, a role via a parent group, or a direct grant. Only resources the group gives something on are listed; one it gives nothing on is not a lockout, since a member may hold it elsewhere. A deleted group passes nothing on, and neither does a grant that reaches it through a deleted parent group or a deleted role. Reading the tab needs what reading another user's does, under [Users](#users).
+**Effective rights** is what a member gets through the group. That is its own grants and those of the groups it is nested in, not its child groups'.
+
+It reads as a user's does. Hover a mark to read the grants behind it: a role, a role via a parent group, or a direct grant.
+
+Only resources the group gives something on are listed. One it gives nothing on is not a lockout, since a member may hold it elsewhere.
+
+A deleted group passes nothing on. Neither does a grant that reaches it through a deleted parent group or a deleted role.
+
+Reading the tab needs what reading another user's does, under [Users](#users).
 
 ## Roles
 
@@ -95,7 +115,9 @@ A resource is what a permission names. When a service starts it registers one fo
 
 Granting a role on an OPC node mints a resource scoped to that node.
 
-The [Resources](/access/resources) list is the registered ones, a row each, with an **Enforced** toggle. Node-scoped resources and a historian group's are not listed here - they are granted from the node's own page and the group's **Access** tab, see [Gateways](/help/gateways) and [Historian groups](/help/gateways/groups#access), and appear under a user's **Effective rights**.
+The [Resources](/access/resources) list is the registered ones, a row each, with an **Enforced** toggle.
+
+Node-scoped resources and a historian group's are not listed here. They are granted from the node's own page and from the group's **Access** tab. See [Gateways](/help/gateways) and [Historian groups](/help/gateways/groups#access). They appear under a user's **Effective rights**.
 
 A new installation enforces nothing. While a resource is unenforced the hub checks nothing on it, and everyone, signed in or not, has full access to it. The OPC server still applies its own limits on what the signed-in user may read and write.
 
@@ -142,7 +164,11 @@ Signing out needs no grant. A user may end their own session, and a stand-alone 
 
 The registered services have one resource, `app/instances`. Every user may read which services are registered, by program and instance name, which the pages find a service by. **Read** on `app/instances` shows the rest: each service's host, process id, start and memory, as the [Applications](/apps) page lists them, and when its earlier runs ended.
 
-`gateway/sessions` is another resource. It gates the gateway's OPC sessions. `gateway/endpoint` gates the gateway's own OPC UA endpoint, its **Endpoint** tab and where a group's page says its members are served.
+The gateway also has three resources with no table behind them:
+
+- `gateway/sessions` gates the gateway's OPC sessions.
+- `gateway/search` gates the navbar's node search.
+- `gateway/endpoint` gates the gateway's own OPC UA endpoint, its **Endpoint** tab and where a group's page says its members are served.
 
 The hub also gates the nodes of the **bundled** Jde OPC server, which enforces them itself. Delegation only lets that server answer who may grant rights on its nodes.
 

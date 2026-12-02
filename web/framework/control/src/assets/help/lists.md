@@ -3,7 +3,8 @@
 Most of the site is a **list** of records that opens onto a page for one **record**. The lists are:
 
 - the users, groups, roles and resources under [Access](/access)
-- a gateway's server connections and its historian templates and groups, on the **Connections**, **Templates** and **Groups** tabs of the gateway's page under [Applications](/apps)
+- a gateway's server connections, historian templates and groups, flows, and OEE machines, lines and reasons, on the **Connections**, **Templates**, **Groups**, **Flows**, **Machines**, **Lines** and **Reasons** tabs of the gateway's page under [Applications](/apps)
+- the shift calendars, on the **Calendars** tab of an application server's or a hub's page
 
 They all work the same way, which is described here.
 
@@ -15,7 +16,7 @@ A node's **Children**, a gateway's **Watch list** and an application server's **
 
 Above a list are its views, a row of tabs, and under them the bar with **Add**, the [filter box](#filtering), the refresh button and, when the list fits on one page, the row count. **Discard** and **Save** join the bar, after the filter box, while the view has unsaved changes.
 
-**Add** starts a new record. A list whose rows are not created by hand has no **Add**.
+**Add** starts a new record. A list whose rows are not created by hand has no **Add**, and nor does **Flows**, whose tab has **Create** and **Import** instead.
 
 The refresh button re-reads the list; the rows stay on screen while it runs.
 
@@ -37,11 +38,11 @@ The header's [menu](#columns) has **Sort ascending** and **Sort descending**, wh
 - Click a column under them to add it, ascending, after the others.
 - **No sorting** clears the sort.
 
-The menu stays open for the next click.
+The menu stays open for the next click, except after **No sorting**.
 
 The header of the first column in the sort shows its arrow. A later one shows its arrow and its place in the sort, 2 or 3.
 
-A column the list cannot be sorted by has no sort in its menu and is not in **Sort by**. **Logs** is always sorted by time, after any other column, so **No sorting** there leaves the time sorted the way it was.
+A column the list cannot be sorted by has no sort in its menu and is not in **Sort by**. **Logs** is always sorted by time as well. Where time is not in the sort it goes last, so **No sorting** there leaves the time sorted the way it was.
 
 A change to the sort is an [unsaved change](#unsaved-changes) to the view.
 
@@ -70,14 +71,14 @@ The pager under the table steps through the pages. Its inner pair of buttons ste
 
 Switching or changing the view returns to the first page, except a change to its columns, which keeps the page you are on. So does the refresh button. So does opening a record and coming back, for as long as the browser tab stays open.
 
-Deleted records are left out of every view that does not filter on **Deleted**. The **Deleted** view, after a list's other built-in views, lists only them, and so does `has:deleted` typed in any view's filter box. That is how to reach one and restore it.
+Deleted records are left out of every view that does not filter on **Deleted**. The **Deleted** view, after a list's other built-in views, lists only them, and so does `has:deleted` typed in the filter box of a list's own page. That is how to reach one and restore it.
 
 **Resources** under [Access](/access) is the exception. Its **Enforced** switch in each row takes the place of delete, so every row is listed and there is no **Deleted** view. Flipping the switch asks first.
 
 A list with no rows says why:
 
 - An empty list says so.
-- A view whose filter matches nothing says *No … match this view*. The rows may only be hidden, so clear the filter box or switch back to the default view to see them.
+- A view whose filter or slice matches nothing says *No … match this view*. The rows may only be hidden, so clear the filter box, click **All** in the slice, or switch back to the default view to see them.
 - A list you hold no right to read says **No access**. Ask an administrator for a role that can read it.
 - A list that could not be loaded gives the reason and a **Retry** button.
 
@@ -158,7 +159,7 @@ A list's table is one stop for the Tab key: Tab reaches the cell you were last o
 | Arrow keys | move to the next cell that way |
 | Home, End | the first and the last cell of the row |
 | Ctrl+Home, Ctrl+End | the first cell of the header row, and the last cell of the last row; Cmd on a Mac |
-| PageDown, PageUp | the next and the previous page, the cell staying where it is, and one page however long the key is held; on a list that is not read a page at a time, ten rows down or up |
+| PageDown, PageUp | the next and the previous page, the cell staying where it is, and one page however long the key is held; where there is no pager, ten rows down or up |
 | Enter | on a row, opens its record, as a click does; on a cell with a button, a link or a checkbox, presses that instead, or nothing where it is greyed out; on a column header, opens its menu; on a group's header, collapses or expands the group |
 | F2 | goes inside a cell that holds controls or an icon with a tip, a header's sort and menu button among them. Tab then moves between them, and Escape or F2 returns to the cell |
 | Space | ticks or unticks the row, where the list has a column of boxes to pick rows by, as a node's **Children** has; on the header row, every row |
@@ -176,7 +177,7 @@ The tabs of a list's [views](#views) are one stop too: the arrow keys move betwe
 
 A **view** is the [filter](#filtering) on the rows, which columns are shown and in what order, how the rows are sorted, the column they are [grouped](#grouping) by with the sums in its headers, and the column the list is [sliced](#slicing) by.
 
-The tabs above the bar are a list's views; click one to switch. Every list comes with a *Default* view and some with more. They are a starting set: the first change you make to them - a save, a rename, a new view, a move or a deletion - keeps the whole set as your own. From then the tabs are your views alone, to change, add to and delete as you like. Two views may share a name.
+The tabs above the bar are a list's views; click one to switch. Every list comes with a *Default* view and some with more. They are a starting set: the first change you make to them - a save, a rename, a new view, a duplicate, a move or a deletion - keeps the whole set as your own. From then the tabs are your views alone, to change, add to and delete as you like. Two views may share a name.
 
 The view you were last on is remembered in this browser.
 
@@ -189,7 +190,7 @@ The active tab carries a chevron, which opens the view's menu:
 - **Sort by** sets the columns the list is [sorted](#sorting) by, and their order.
 - **Slice by** picks the column the list is [sliced](#slicing) by.
 - **Field sum** ticks the number columns a group's header adds up.
-- **Page size** is how many rows a page holds: 10, 25, 50, 100, 250 or 500. A list starts at 25 and **Logs** at 21. A node's **Children** are not read a page at a time, so their menu has none.
+- **Page size** is how many rows a page holds: 10, 25, 50, 100, 250 or 500. A list starts at 25 and **Logs** at 21. A node's **Children** and the **Watch list** are not read a page at a time, so their menu has none.
 - **Rename** turns the tab's name into a box. Enter keeps the new name, Escape or a blank box leaves the old one.
 - **Duplicate** adds a copy of the view, as it was last saved, after it under the same name.
 - **Move left** and **Move right** change the order of the tabs. Dragging a tab does the same.
@@ -217,6 +218,6 @@ A record's page opens on its properties; a required field is marked with an aste
 
 **Save** writes the changes and returns to the list. It stays disabled until something has changed, and a failure leaves you on the page with the reason. **Cancel** discards the changes and returns to the list.
 
-**Delete** does not remove the record: it marks it deleted, and it leaves the list. Open it from the list's **Deleted** view and the button reads **Restore**. A new record has nothing to delete until it has been saved.
+**Delete** does not remove the record: it marks it deleted, and it leaves the list. A calendar, a flow, an OEE line or an OEE reason asks first, saying what the delete stops. Open it from the list's **Deleted** view and the button reads **Restore**. A new record has nothing to delete until it has been saved.
 
 Some records also offer **Purge** once they are deleted. It asks first, because it removes the record for good - a purged record has no **Restore**.

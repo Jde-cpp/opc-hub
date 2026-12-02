@@ -28,17 +28,17 @@ The process values are generated (`Signals`).  The modes are:
 Which tag does what is `/emulator/devices` in the config.
 
 A device's `status` is its bool tag of that name: the run command where it is a `command`, its own value where it is
-a `toggle` or `on`.  A device's `stops` list holds a generated `status` off through each stop and writes the stop's `code` to
-`reasonCode` meanwhile, 0 otherwise.  A stop with no `code` is one with no reason: `reasonCode` reads 0 through it.
-Where stops overlap, any holds `status` off and the first coded one in the list gives `reasonCode`, so an uncoded stop
-never hides a coded one's reason.
+a `toggle` or `on`.  A device's `stops` list holds a generated `status` off through each stop and writes the stop's
+`code` to `reasonCode` meanwhile, 0 otherwise.  A stop with no `code` is one with no reason: `reasonCode` reads 0
+through it.  Where stops overlap, any holds `status` off and the first coded one in the list gives `reasonCode`, so an
+uncoded stop never hides a coded one's reason.
 
 A stop is a window on the device's clock, which starts with the emulator, in one of four shapes - the slow periods' and
 the tags' `quality` windows' too:
 
 - `{start, for}`: once, from `start` (0) for `for`.
-- `{start, every, for}`: from `start` and again every `every`, for `for`, the shorter.  `start` left out, the first is at
-  `every`, not at 0.  `for` is a Jsonnet keyword, so a config spells the key `"for"`.
+- `{start, every, for}`: from `start` and again every `every`, for `for`, the shorter.  `start` left out, the first is
+  at `every`, not at 0.  `for` is a Jsonnet keyword, so a config spells the key `"for"`.
 - `{mean, min, max}`: a random stop.  It starts after a gap from the last one's end, drawn about `mean`, exponential,
   and lasts a length drawn from `min` to `max`.
 - `{at, for}`: from a time of day, `06:00` or `06:00:00`, in the emulator's `zone`, for `for`, under 23 hours.  One
@@ -75,9 +75,19 @@ of that kind.  See *Tightening station* below.
 | | value |
 |---|---|
 | exe / tests | `Jde.Opc.PlcEmulator` / `Jde.Opc.PlcEmulator.Tests` (`tests/`, 105 units, no database or server) |
-| settings / log | [`Opc.PlcEmulator.jsonnet`](config/Opc.PlcEmulator.jsonnet) ([`Opc.PlcEmulator.Hub.jsonnet`](config/Opc.PlcEmulator.Hub.jsonnet) against a hub; `Opc.PlcEmulator.Quality[.Hub].jsonnet` adds scheduled status codes; [`Opc.PlcEmulator.Install.jsonnet`](config/Opc.PlcEmulator.Install.jsonnet) installed, the demo PLCs' base, alone the pumps on a dev box with `-include=args/dev`; `config/demo/` the demo's five PLCs, *Demo* below) / `Opc.PlcEmulator.log` |
+| settings / log | [`Opc.PlcEmulator.jsonnet`](config/Opc.PlcEmulator.jsonnet) and its overlays, below / `Opc.PlcEmulator.log` |
 | ports | none listening for HTTP; the PLC's UA endpoint on loopback 4842 (`plc.address` `""` for every interface); UADP to the contract's url; the tightening station's Open Protocol on loopback 4545 (`tightening.address`) |
 | identity | AppServer user = the login cert's CN (`PlcEmulator.debug.webServer`); OPC `applicationUri` `urn:jde:plc-emulator`, the client's and the PLC server's alike |
+
+The settings files, under `config/`:
+
+- [`Opc.PlcEmulator.jsonnet`](config/Opc.PlcEmulator.jsonnet): the dev config.
+- [`Opc.PlcEmulator.Hub.jsonnet`](config/Opc.PlcEmulator.Hub.jsonnet): the same against a hub.
+- [`Opc.PlcEmulator.Quality.jsonnet`](config/Opc.PlcEmulator.Quality.jsonnet) and `Opc.PlcEmulator.Quality.Hub.jsonnet`:
+  add scheduled status codes.
+- [`Opc.PlcEmulator.Install.jsonnet`](config/Opc.PlcEmulator.Install.jsonnet): the installed config and the demo PLCs'
+  base.  Alone, with `-include=args/dev`, it serves the pumps on a dev box.
+- `config/demo/`: the demo's five PLCs (*Demo* below).
 
 ## Run
 
@@ -106,10 +116,11 @@ $E -c -tests -settings=$C -transport=server     # the PLC server alone on 4842, 
 ```
 
 `-c` is console mode (without it the process detaches); `-tests` binds the jsonnet ext vars (`buildTarget`, `logsDir`) -
-it is not a test mode.  Expect in the log: `PLC server on 127.0.0.1:4842 with 'pumps.NodeSet2.xml';  publishing dataSet 'pumps' …`,
+it is not a test mode.  Expect in the log:
+`PLC server on 127.0.0.1:4842 with 'pumps.NodeSet2.xml';  publishing dataSet 'pumps' …`,
 `Connected to 'opc.tcp://127.0.0.1:4840': 3 command tag(s) subscribed`, then every `statusPeriod` a
-`cycles=… published=… writes=… writeFailures=… externalChanges=… reconnects=… - pump1[motorRpm=… status=…] …` line.
-In the OpcServer's log, `PubSub reader on '…' is UNAUTHENTICATED` says the overlay is in force.
+`cycles=… published=… writes=… writeFailures=… externalChanges=… reconnects=… - pump1[motorRpm=… status=…] …` line.  In
+the OpcServer's log, `PubSub reader on '…' is UNAUTHENTICATED` says the overlay is in force.
 
 Reading a value back from outside: `$D login` (a web session on this device's login cert), then
 `$D ql gateway 'node(opc:"local", id:{ns:5, i:6022}){ value }'` - pump2's motorRpm through the gateway.
@@ -120,9 +131,10 @@ The PLC server is the device.  Expect `PLC server on 127.0.0.1:4842 with 'pumps.
 lines with `writes=` counting the local writes and `externalChanges=` the commands clients wrote.  To collect from it:
 
 1. Trust, both ways.  The gateway (hub or standalone) must trust the PLC's certificate - the dev
-   [`Opc.Gateway.jsonnet`](../../../apps/OpcGateway/config/Opc.Gateway.jsonnet) lists `Jde-Cpp/PlcEmulator/ssl/certs` in `gateway.trustedCertDirs`; an installed one needs
-   the dir added, or the `.pem` copied into its `ssl/servers`.  The PLC trusts the gateway's per-connection
-   certificates through `plc.trustedCertDirs`, which names the gateway's and the hub's product dirs.
+   [`Opc.Gateway.jsonnet`](../../../apps/OpcGateway/config/Opc.Gateway.jsonnet) lists `Jde-Cpp/PlcEmulator/ssl/certs` in
+   `gateway.trustedCertDirs`; an installed one needs the dir added, or the `.pem` copied into its `ssl/servers`.  The
+   PLC trusts the gateway's per-connection certificates through `plc.trustedCertDirs`, which names the gateway's and the
+   hub's product dirs.
 2. A `server_connections` row: url `opc.tcp://127.0.0.1:4842`, `certificateUri` `urn:jde:plc-emulator` (the secured
    channel; without it the channel is None and only the token is encrypted).  A gateway on another box needs
    `plc.address` set: `""` for every interface, or the interface it dials.  The collector presents its hub session
@@ -130,16 +142,16 @@ lines with `writes=` counting the local writes and `externalChanges=` the comman
    into.
 3. A template over the pump variables and a group from it, as for any server.  The group's collector logs in with the
    gateway's own certificate by default, which has to be a hub user's key: a split gateway's is, since it logged in with
-   it; a hub's own certificate is not, so give that collector a username - `gateway.hist.credentials.<slug>` in the hub's
-   config and the same name in `plc.users` (both are hidden keys with their defaults; an overlay un-hides one with
+   it; a hub's own certificate is not, so give that collector a username - `gateway.hist.credentials.<slug>` in the
+   hub's config and the same name in `plc.users` (both are hidden keys with their defaults; an overlay un-hides one with
    `:::`, a plain `:` over a `::` key stays hidden).  A `status` written on the gateway's served node goes through to
    the PLC (write-through) and the emulator logs `[pump1]status <- false (external, user N)`.
 
 Every node's value is open to every session - the login is the gate (`plc.tokenTypes`): anonymous is off by default, a
 `username` login needs a `plc.users` entry, and a certificate token must be a hub user's key.  No session can add
-references or write other attributes.  The emulator writes each generated tag as its node's DataType: Boolean, an integer
-(rounded and held to its range), an enumeration, Float or Double, and Double for an abstract one; a tag on a node of
-any other type is refused at startup.  A command node's value at startup is where its command starts.
+references or write other attributes.  The emulator writes each generated tag as its node's DataType: Boolean, an
+integer (rounded and held to its range), an enumeration, Float or Double, and Double for an abstract one; a tag on a
+node of any other type is refused at startup.  A command node's value at startup is where its command starts.
 
 ### First run
 
@@ -164,37 +176,40 @@ again.
 | `server` | written to the PLC server's own nodes, status included; no writer | clients' writes to the PLC's own nodes (a value callback) | none - a gateway connection to the PLC instead |
 
 A tag named in the contract (`<device>.<tag>`) is published; `command` tags are subscribed; everything else is written -
-so under `pubsub`, pump2's `status` toggle is still a session write.  Under `server` there is no contract and no session:
-every tag is a node of the PLC's own server, resolved once at startup.
+so under `pubsub`, pump2's `status` toggle is still a session write.  Under `server` there is no contract and no
+session: every tag is a node of the PLC's own server, resolved once at startup.
 
 ## Demo
 
 The demo plant's five PLCs ([its spec](../../../docs/demo/spec.md#design), *The PLCs*) are five of these processes on
-`-transport=server`, each with an overlay under `config/demo/`, [`plc1.jsonnet`](config/demo/plc1.jsonnet) to `plc5.jsonnet`, over
-[`demo.libsonnet`](config/demo/demo.libsonnet) and the installed config,
-[`Opc.PlcEmulator.Install.jsonnet`](config/Opc.PlcEmulator.Install.jsonnet), which reads no ext var and takes its paths from an
-args dir: [`args/install`](config/args/install/args.libsonnet) on the demo's box ([its runbook](../../OpcHub/setup/demo/README.md)), [`args/dev`](config/args/dev/args.libsonnet)
-on a dev box, where the nodeset is read from the source tree.  The `-include` is relative to the settings file's dir, so the
-overlays take `-include=../args/<which>`.
+`-transport=server`, each with an overlay under `config/demo/`, [`plc1.jsonnet`](config/demo/plc1.jsonnet) to
+`plc5.jsonnet`, over [`demo.libsonnet`](config/demo/demo.libsonnet) and the installed config,
+[`Opc.PlcEmulator.Install.jsonnet`](config/Opc.PlcEmulator.Install.jsonnet), which reads no ext var and takes its paths
+from an args dir: [`args/install`](config/args/install/args.libsonnet) on the demo's box
+([its runbook](../../OpcHub/setup/demo/README.md)), [`args/dev`](config/args/dev/args.libsonnet) on a dev box, where the
+nodeset is read from the source tree.  The `-include` is relative to the settings file's dir, so the overlays take
+`-include=../args/<which>`.
 
 Each PLC serves [`demo.NodeSet2.xml`](../config/nodesets/demo.NodeSet2.xml): one `Machine` of a `MachineType` whose five
-variables, `status`, `totalCount`, `rejectCount`, `reasonCode` and `speed` with an `EURange`, are `AccessLevel` 1 - the emulator
-writes them from inside the server, and no session can, a visitor's through the node browser included.  One hub template over
-`Machine` resolves on every PLC by browse name, and the ids are the file's on each, `i=5001` the `Machine` and `i=6001` to
-`i=6005` its five.  An overlay's one device is its machine: `status` in the `on`
-mode, held off by the spec table's stops and slow periods in the plant's zone, `America/New_York`; the count at the table's
-cycle and reject share; `speed` following the count's pace in units a minute.  The figures are the overlay's own, so the soak
-tunes a machine without a build.
+variables, `status`, `totalCount`, `rejectCount`, `reasonCode` and `speed` with an `EURange`, are `AccessLevel` 1 - the
+emulator writes them from inside the server, and no session can, a visitor's through the node browser included.  One hub
+template over `Machine` resolves on every PLC by browse name, and the ids are the file's on each, `i=5001` the `Machine`
+and `i=6001` to `i=6005` its five.  An overlay's one device is its machine: `status` in the `on` mode, held off by the
+spec table's stops and slow periods in the plant's zone, `America/New_York`; the count at the table's cycle and reject
+share; `speed` following the count's pace in units a minute.  The figures are the overlay's own, so the soak tunes a
+machine without a build.
 
-A PLC is `plc<N>`: port 4841+N on loopback, `applicationUri` `urn:jde:demo:plc<N>`, and two certificates in two product dirs,
-since `productName` chooses the dir and the CN the file - the login's under `Jde-Cpp/PlcEmulator.plc<N>` (CN `plc<N>`, the hub
-user it enrolls as) and the channel's under `Jde-Cpp/PlcEmulator.plc<N>.opc` (CN `plc<N>.opc`, SAN the uri; the PLC server's
-pair too).  The hub's `access.trustedCertDirs` lists the five login dirs and its gateway's `trustedCertDirs` the five channel
-dirs, no dir in both; each PLC trusts the hub's own dir, where the collector's per-connection certificates land.  Its log is
-`Opc.PlcEmulator.log` beside its login certificates.  `maxSessions` and `maxSecureChannels` are above open62541's 100: every
-visitor on a PLC's node browser holds a session of its own beside the collector's.
+A PLC is `plc<N>`: port 4841+N on loopback, `applicationUri` `urn:jde:demo:plc<N>`, and two certificates in two product
+dirs, since `productName` chooses the dir and the CN the file - the login's under `Jde-Cpp/PlcEmulator.plc<N>` (CN
+`plc<N>`, the hub user it enrolls as) and the channel's under `Jde-Cpp/PlcEmulator.plc<N>.opc` (CN `plc<N>.opc`, SAN the
+uri; the PLC server's pair too).  The hub's `access.trustedCertDirs` lists the five login dirs and its gateway's
+`trustedCertDirs` the five channel dirs, no dir in both; each PLC trusts the hub's own dir, where the collector's
+per-connection certificates land.  Its log is `Opc.PlcEmulator.log` beside its login certificates.  `maxSessions` and
+`maxSecureChannels` are above open62541's 100: every visitor on a PLC's node browser holds a session of its own beside
+the collector's.
 
-On a dev box, against a hub whose config lists the ten dirs (`$E` from *Run*; no `-tests`, the install chain binds no ext var):
+On a dev box, against a hub whose config lists the ten dirs (`$E` from *Run*; no `-tests`, the install chain binds no
+ext var):
 
 ```bash
 D=$JDE_DIR/apps/OpcServer/emulator/config/demo
@@ -204,8 +219,8 @@ for n in 1 2 3 4 5; do $E -settings=$D/plc$n.jsonnet -include=../args/dev; done 
 ```
 
 Expect `PLC server on 127.0.0.1:484N with 'demo.NodeSet2.xml'` in each PLC's log and its login as `plcN`.  Then five
-`server_connections` rows, `opc.tcp://127.0.0.1:484N` with `certificateUri` `urn:jde:demo:plcN`, a template over `Machine`'s
-five variables and a group per connection - what the demo's seed does on the box (demo plan *Phase 9*).
+`server_connections` rows, `opc.tcp://127.0.0.1:484N` with `certificateUri` `urn:jde:demo:plcN`, a template over
+`Machine`'s five variables and a group per connection - what the demo's seed does on the box (demo plan *Phase 9*).
 
 ## Tightening station
 
@@ -232,9 +247,10 @@ speaks the driver's own codec: it shows the product at work and says nothing of 
   limits, the job, VIN and alarm subscriptions accepted with nothing to push, MID 0080's clock in this process's zone,
   the keep-alive, and a client silent for 15 s dropped.
 
-Expect at startup `Tightening station on 127.0.0.1:4545:  a rundown every PT2S, 5% NOK, 2 parameter set(s), 1 selected.`,
-in each status line `tightening[results=34 nok=2 pset=1 tool=true]`, and a command as `[tightening]parameter set <- 2 (external)`
-or `[tightening]tool <- disabled (external)`, at the period after it.  A row against it, on a hub:
+Expect at startup
+`Tightening station on 127.0.0.1:4545:  a rundown every PT2S, 5% NOK, 2 parameter set(s), 1 selected.`, in each status
+line `tightening[results=34 nok=2 pset=1 tool=true]`, and a command as `[tightening]parameter set <- 2 (external)` or
+`[tightening]tool <- disabled (external)`, at the period after it.  A row against it, on a hub:
 
 ```bash
 $D login
@@ -242,9 +258,10 @@ $D ql hub 'mutation createServerConnection( slug:"tightening", name:"Tightening 
 $D ql hub 'nodes(opc:"tightening", id:[{ns:2,s:"_Op.Connected"},{ns:2,s:"_Op.Results"},{ns:2,s:"Result.Torque"},{ns:2,s:"Result.Status"},{ns:2,s:"Counters.Nok"}]){ id value }'
 ```
 
-The hub's log then has `(tightening) connected to 'open-protocol://127.0.0.1:4545':  MID 0002 at revision 6, acknowledged at link level.`
-`tightening.log` with the `openProtocol` tag at Trace puts every frame in the emulator's log.  A gateway on another
-box needs `tightening.address` set, `""` or the interface it dials.
+The hub's log then has
+`(tightening) connected to 'open-protocol://127.0.0.1:4545':  MID 0002 at revision 6, acknowledged at link level.`
+`tightening.log` with the `openProtocol` tag at Trace puts every frame in the emulator's log.  A gateway on another box
+needs `tightening.address` set, `""` or the interface it dials.
 
 ## Config
 
@@ -355,17 +372,20 @@ Per tag, beside `mode` (not on a `command` tag - the emulator never writes one):
 | key | meaning |
 |---|---|
 | `sensorMin` / `sensorMax` | the transmitter's range.  A generated value outside it is published pinned at the range as `UncertainEngineeringUnitsExceeded` with LimitBits Low/High.  Not on a bool. |
-| `quality[]` | scheduled faults, each a window in the stops' shapes (*Devices* above) on the device's clock: `{start, for}` once, `{start, every, for}`, `{mean, min, max}` - drawn from an engine of the tag's own, seeded from the device's `seed` and the tag's place in `tags[]`, so the stops stay where they were - or `{at, for}` in the emulator's `zone`.  The **first active** window wins, outside them the sensor range decides, else Good.  A fault that stays is a one-shot with a long `for`.  A reading is published once a period, so a window, or the run between two, that isn't longer than the period is warned of at startup, as a stop is. |
+| `quality[]` | scheduled faults, each a window in one of the four stop shapes at the top of this README, on the device's clock: `{start, for}` once, `{start, every, for}`, `{mean, min, max}` - drawn from an engine of the tag's own, seeded from the device's `seed` and the tag's place in `tags[]`, so the stops stay where they were - or `{at, for}` in the emulator's `zone`.  The **first active** window wins, outside them the sensor range decides, else Good.  A fault that stays is a one-shot with a long `for`.  A reading is published once a period, so a window, or the run between two, that isn't longer than the period is warned of at startup, as a stop is. |
 | `quality[].status` | a name below, or any code by number (`"0x80340000"`, or the JSON number) - the rest of Table 178 |
 | `quality[].hold` | publish the last reading from before the window - a blind sensor.  Default `true` for Bad and the two `…LastUsableValue` codes, else `false`.  The generator advances either way, so the reading jumps when the window closes. |
 | `quality[].limit` | `none` \| `low` \| `high` \| `constant`; absent = the sensor range's limit, if pinned |
 | `quality[].overflow` / `structureChanged` / `semanticsChanged` | the flag bits |
 
-Names, spelled as the stack spells them: `Good` `GoodLocalOverride` `GoodClamped` · `Uncertain`
-`UncertainNoCommunicationLastUsableValue` `UncertainLastUsableValue` `UncertainSubstituteValue` `UncertainInitialValue`
-`UncertainSensorNotAccurate` `UncertainEngineeringUnitsExceeded` `UncertainSubNormal` · `Bad` `BadConfigurationError`
-`BadNotConnected` `BadDeviceFailure` `BadSensorFailure` `BadOutOfService` `BadNoCommunication` `BadCommunicationError`
-`BadWaitingForInitialData` `BadOutOfRange`.
+Names, spelled as the stack spells them:
+
+- Good: `Good`, `GoodLocalOverride`, `GoodClamped`.
+- Uncertain: `Uncertain`, `UncertainNoCommunicationLastUsableValue`, `UncertainLastUsableValue`,
+  `UncertainSubstituteValue`, `UncertainInitialValue`, `UncertainSensorNotAccurate`,
+  `UncertainEngineeringUnitsExceeded`, `UncertainSubNormal`.
+- Bad: `Bad`, `BadConfigurationError`, `BadNotConnected`, `BadDeviceFailure`, `BadSensorFailure`, `BadOutOfService`,
+  `BadNoCommunication`, `BadCommunicationError`, `BadWaitingForInitialData`, `BadOutOfRange`.
 
 Downstream, the gateway renders an Uncertain (or flagged Good) reading as `{"v":…,"sc":…}` and a Bad one as `{"sc":…}` -
 the code in place of the value (`Value::ToJson`); subscriptions carry `sc` beside the value.  The status line marks a
@@ -423,33 +443,35 @@ each side; the test configs use it.
 
 ## Tests
 
-`Jde.Opc.PlcEmulator.Tests` (`tests/`): `Signals` (parsing, every refusal, each generator's shape, `production`'s
-advance, jitter bounds and reject share, a rate under 1, a key of the wrong kind), `Quality` (the status names, the
-§7.38 bit layout, a one-shot window and a repeating one and their edges, a random one's seed, every shape's refusals,
-hold and the sensor range), `ParseDevices` (two tags of one name, a command beside a generated `status`, a `follows`
-tag's pace, the stops' and slow periods' refusals, the zone looked up for an `at` alone, a tag's included, each shape's
-run between two), `Device::Sample` on the device clock alone (a scheduled stop's timing and code, a one-shot stop and a
-`start`, a thousand random stops' gaps and lengths over a `seed`, a seed's stops repeating and another's differing, and
-staying put beside a tag's random windows, an `at` stop on the days New York's clocks change, an `at` quality window on
-the wall clock, a slow period's count and a `follows` tag's lag towards it and back, an uncoded stop after a coded one
-and one never hiding a coded one's reason, an `at` stop keeping to the wall clock through a pause, a counter stepping
-once a period whatever its cuts, a period cut at its edges, nothing counted while `status` is off or before the first
-command, a held fault reaching the rejects), and `PlcServer` on
-loopback 4851 with the writer aimed at a port nothing reads: the `/emulator/plc` block and its defaults, a secured
-session with a `plc.users` login reading and writing its nodes, anonymous, an issued token (there is no hub in the
-suite) and a stranger's certificate refused, a command write reaching the emulator's queue, and the demo's nodeset on a
-second server, every variable `AccessLevel` 1 and a session's `UserAccessLevel` 1, its write refused while the
-emulator's lands, the five at the file's ids); `DemoConfig` (the five demo overlays evaluated over both args dirs with no ext
-var, in a copy of the tree without the pubsub contract: apart in every port, uri, product name, CN, log, rejected and
-certificate dir, and each one's machine parsed; the Install config alone serving the pumps in the contract's namespace); and the tightening
-station (`TighteningSpec`'s defaults and refusals, then a station on a loopback port the system picks under the Open
-Protocol library's `Session`, its clock the case's own: one result in a cycle with its torque inside the set's limits,
-none with the tool disabled, a `SelectPset` changing the set the next result names and starting its batch over, the
-three refusals, a reject's torque outside the limits, the batch counting to its size, and the results kept for MID
-0064). `ctest -R Jde.Opc.PlcEmulator.Tests`. The OpcServer suite's `PubSubTests` covers the reader end with an
-in-process publisher of the same shape - values, and `PublishedStatusLandsInTargetVariable` for a status crossing the
-wire.  The end to end of `-transport=server`, a hub group collecting from the PLC, is checked by hand (*Server
-transport*) until a gateway test starts the emulator in-process.
+`Jde.Opc.PlcEmulator.Tests` (`tests/`) runs these suites:
+
+- `Signals`: parsing, every refusal, each generator's shape, `production`'s advance, jitter bounds and reject share, a
+  rate under 1, a key of the wrong kind.
+- `Quality`: the status names, the §7.38 bit layout, a one-shot window and a repeating one and their edges, a random
+  one's seed, every shape's refusals, hold and the sensor range.
+- `ParseDevices`: two tags of one name, a command beside a generated `status`, a `follows` tag's pace, the stops' and
+  slow periods' refusals, the zone looked up for an `at` alone, a tag's included, each shape's run between two.
+- `Device::Sample`, on the device clock alone: a scheduled stop's timing and code, a one-shot stop and a `start`, a
+  thousand random stops over a `seed`, an `at` stop on the days New York's clocks change and through a pause, an `at`
+  quality window on the wall clock, a slow period and a `follows` tag's lag, an uncoded stop beside a coded one, a
+  counter stepping once a period, a period cut at its edges, nothing counted while `status` is off or before the first
+  command, a held fault reaching the rejects.
+- `PlcServer`, on loopback 4851 with the writer aimed at a port nothing reads: the `/emulator/plc` block and its
+  defaults, a secured session with a `plc.users` login, anonymous, an issued token and a stranger's certificate refused,
+  a command write reaching the emulator's queue, and the demo's nodeset on a second server, read-only to a session.
+- `DemoConfig`: the five demo overlays over both args dirs with no ext var, apart in every port, uri, product name, CN,
+  log, rejected and certificate dir, each machine parsed; the Install config alone serving the pumps.
+- The tightening station: `TighteningSpec`'s defaults and refusals, then a station under the Open Protocol library's
+  `Session`, on its own clock: results inside the limits, none with the tool disabled, `SelectPset`, the three
+  refusals, a reject's torque, the batch, and the results kept for MID 0064.
+
+Run it with `ctest -R Jde.Opc.PlcEmulator.Tests`.
+
+The OpcServer suite's `PubSubTests` covers the reader end with an in-process publisher of the same shape.
+`PublishedStatusLandsInTargetVariable` checks a status crossing the wire.
+
+The end to end of `-transport=server`, a hub group collecting from the PLC, is checked by hand (*Server transport*).
+That stays so until a gateway test starts the emulator in-process.
 
 ## Known limits
 
@@ -458,8 +480,8 @@ transport*) until a gateway test starts the emulator in-process.
   contract's type, a node as its DataType, read at startup on the PLC's own server and at each connect over the
   session.  A DataType the client has no encoding for, an abstract one or a nodeset's own, goes as the mode's type: a
   `production` count `UInt32`, the stop code `Int32`, a `toggle` or `on` `Boolean`, any other number `Double`.
-- A scheduled stop needs a generated `status`, a `toggle` or `on`: pump1's, the web's run command, stops only when the UI
-  stops it.
+- A scheduled stop needs a generated `status`, a `toggle` or `on`: pump1's, the web's run command, stops only when the
+  UI stops it.
 - Status codes reach the OpcServer over pubsub only - a session-written tag's non-Good status is refused (no
   `StatusWrite`) and its value is written alone.  A Bad reading always carries its last value: the OpcServer's reader
   skips a field without one.  The source timestamp is not held with a held reading, and the historian bits are not
