@@ -198,6 +198,24 @@ describe( 'GraphQLTable columns', ()=>{
 		await stable( fixture, 1 );
 		expect( cells() ).toEqual( ["6:00", "0:00"] );
 	} );
+
+	//a reason's code is an Int, which had no cell:  named in the row with no matColumnDef, mat-table threw and the Reasons tab drew no row
+	it( 'draws an Int, a Float and a Char', async ()=>{
+		const reasons = schemaOf( "OeeReason", required("name"), scalar("code", "Int"), scalar("rate", "Float"), scalar("grade", "Char") );
+		const fixture = build( ["name", "code", "rate", "grade"], [{id: 1, name: "Jam", code: -1, rate: 2.5, grade: "A"}], reasons );
+		await stable( fixture, 1 );
+		const cells = [...fixture.nativeElement.querySelectorAll( 'mat-cell' )].map( (c:Element)=>c.textContent!.trim() );
+		expect( cells ).toEqual( ["Jam", "-1", "2.5", "A"] );
+	} );
+
+	it( 'leaves out a column of a type it has no cell for, not the table', async ()=>{
+		const owned = schemaOf( "Thing", required("name"), {name: "owner", type: {kind: "UNION", name: "Owner"}} );
+		const fixture = build( ["name", "owner"], [{id: 1, name: "a", owner: {id: 2}}], owned );
+		await stable( fixture, 1 );
+		expect( fixture.componentInstance.displayedColumnNames() ).toEqual( ["name"] );
+		const cells = [...fixture.nativeElement.querySelectorAll( 'mat-cell' )].map( (c:Element)=>c.textContent!.trim() );
+		expect( cells ).toEqual( ["a"] );
+	} );
 } );
 
 //#592:  a header has its menu and its resize handle beside the sort, which is a span around the label, and each is a change to the

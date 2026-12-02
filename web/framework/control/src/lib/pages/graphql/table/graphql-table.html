@@ -75,7 +75,7 @@
 			<mat-cell *matCellDef="let element" viewColumn [style]="columnStyle(column)" class="boolColumn"> {{element[column] ? '&#10003;' : '&#10005;'}} </mat-cell>
 		</ng-container>
 	}
-	@for( column of columnNames().uint; track column ){
+	@for( column of columnNames().number; track column ){
 		<ng-container [matColumnDef]="column">
 			<mat-header-cell *matHeaderCellDef viewColumn [sortable]="sortable(column)" [style]="columnStyle(column)">{{columnName(column)}}</mat-header-cell>
 			<mat-cell *matCellDef="let element" viewColumn [style]="columnStyle(column)"> {{stringValue(column,element)}} </mat-cell>
