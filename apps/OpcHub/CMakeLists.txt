@@ -66,9 +66,8 @@ if( TARGET Jde.App.Server )
 endif()
 
 #No meta of its own: Opc.Hub.jsonnet mounts the AppServer's and the gateway's meta files, each of which imports the
-#common-meta.libsonnet symlinked beside it.  The AppServer's link here so a standalone configure of the hub resolves it
-#too;  apps/OpcGateway/src makes the gateway's.
-linkConfigFile( "${jdeRoot}/libs/db/config/common-meta.libsonnet" "${jdeRoot}/apps/AppServer/config/common-meta.libsonnet" )
+#common-meta.libsonnet symlinked beside it.  apps/AppServer/src and apps/OpcGateway/src make the links.
+
 if( WIN32 )
 	set( appOutDir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${targetName}" )
 	set_target_properties( ${targetName} PROPERTIES
