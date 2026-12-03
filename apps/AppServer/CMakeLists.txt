@@ -44,7 +44,6 @@ endif()
 target_link_libraries( ${targetName} Jde.App.ServerLib )
 linkAppRuntime( ${targetName} )
 
-linkConfigFile( "${jdeRoot}/libs/db/config/common-meta.libsonnet" "${jdeRoot}/apps/AppServer/config/common-meta.libsonnet" )
 if( WIN32 )
 	set( appOutDir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${targetName}" )
 	set_target_properties( ${targetName} PROPERTIES
