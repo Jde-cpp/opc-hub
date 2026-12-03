@@ -692,10 +692,19 @@ namespace Jde::Web{
 		EXPECT_EQ( Ƒ("https://{}:9999", Host), sameHost[http::field::access_control_allow_origin] );
 		EXPECT_EQ( "Origin", sameHost[http::field::vary] ) << "reflected without Vary, so a cache can hand this to another origin";
 
-		//a different host must get no header at all - the browser blocks on its absence.
-		let foreign = BlockAwait<ClientHttpAwait,ClientHttpRes>( ClientHttpAwait{Host, "/echo?cors", Port, {.Origin="https://evil.example.com"}} );
-		EXPECT_EQ( "", foreign[http::field::access_control_allow_origin] );
-		EXPECT_EQ( "Origin", foreign[http::field::vary] ) << "the refusal is origin-specific too, so it still varies";
+		//a different host's page is refused, not just left without the header:  the browser blocks only the answer, and a
+		//text/plain post asks no preflight, so the request itself had run.
+		let sessions = Server::Sessions::Get().size();
+		try{
+			BlockAwait<ClientHttpAwait,ClientHttpRes>( ClientHttpAwait{Host, "/echo?cors", "{}", Port, {.Origin="https://evil.example.com", .ContentType="text/plain"}} );
+			FAIL() << "expected forbidden";
+		}
+		catch( const ClientHttpResException& e ){
+			EXPECT_EQ( http::status::forbidden, e.Status() );
+			EXPECT_EQ( "", e.Res()[http::field::access_control_allow_origin] );
+			EXPECT_EQ( "Origin", e.Res()[http::field::vary] ) << "the refusal is origin-specific too, so it still varies";
+		}
+		EXPECT_EQ( sessions, Server::Sessions::Get().size() ) << "refused before a session is minted or a route runs";
 
 		//no Origin at all is not a cross-origin request; nothing to reflect, and it must not fall back to "*".
 		let none = BlockAwait<ClientHttpAwait,ClientHttpRes>( ClientHttpAwait{Host, "/echo?cors", Port} );

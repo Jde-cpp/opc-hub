@@ -13,6 +13,21 @@ namespace Jde::Web{
 		return y;
 	}
 
+	//host portion of an Origin ("https://h:1968") or a Host ("h:1968"): scheme and port stripped, ipv6 literal kept whole.
+	Ω hostOf( sv value )ι->sv{ return Str::ParseUrl( value ).Host; }
+	Ω sameHost( sv origin, sv host )ι->bool{
+		let originHost = hostOf( origin );
+		return originHost.size() && absl::EqualsIgnoreCase( originHost, hostOf(host) );
+	}
+	//Allow-Origin only keeps another site's page from reading an answer:  its request has run by then - a text/plain POST asks
+	//no preflight - and a socket upgrade answers to no CORS at all.  So the Origin is checked before anything runs.  None is no
+	//browser;  the request's own host is always its site's page, whatever origin is pinned for another.
+	α Server::OriginAllowed( const TRequestType& request )ι->bool{
+		const sv origin{ request[http::field::origin] };
+		let& configured = AccessControlAllowOrigin();
+		return origin.empty() || configured=="*" || absl::EqualsIgnoreCase( origin, configured ) || sameHost( origin, sv{request[http::field::host]} );
+	}
+
 	string _plainVersion{ Ƒ("({})Jde.Web.Server - {}", Process::ProductVersion, BOOST_BEAST_VERSION) };
 	string _sslVersion{ Ƒ("({})Jde.Web.Server SSL - {}", Process::ProductVersion, BOOST_BEAST_VERSION) };
 	α Server::ServerVersion( bool isSsl )ι->str{ return isSsl ? _sslVersion : _plainVersion; }
@@ -31,9 +46,6 @@ namespace Jde::Web::Server{
 		ParseUri();
 	}
 
-	//host portion of an Origin ("https://h:1968") or a Host ("h:1968"): scheme and port stripped, ipv6 literal kept whole.
-	Ω hostOf( sv value )ι->sv{ return Str::ParseUrl( value ).Host; }
-
 	//Access-Control-Allow-Origin carries one value - "*", "null", or a single origin - so "same host, any port" cannot be written
 	//as a header pattern; it has to be evaluated per request and the Origin reflected back.  that is the shape of this deployment:
 	//AppServer, OpcGateway and the spa each on their own port of one host.
@@ -47,7 +59,7 @@ namespace Jde::Web::Server{
 			return { configured, false };//literal "*" or a pinned origin: same answer for every caller, so nothing to vary on.
 		let origin = Header( "origin" );
 		let host = Header( "host" );
-		let allowed = origin.size() && absl::EqualsIgnoreCase( hostOf(origin), hostOf(host) );
+		let allowed = sameHost( origin, host );
 		if( origin.size() && !allowed )//the browser only shows an opaque 'Failed to fetch' - this side knows why the header was withheld.
 			DBGT( ELogTags::Server | ELogTags::Http, "CORS: rejecting Origin '{}' for Host '{}' - allowOrigin='sameHost' requires matching hosts; pin /http/accessControl/allowOrigin or serve the page from '{}'.", origin, host, hostOf(host) );
 		return { allowed ? origin : string{}, true };

@@ -364,6 +364,24 @@ namespace Jde::Web{
 		EXPECT_TRUE( serverClosed() ) << "a failed accept must still reach OnClose - otherwise the session, its listener cycle and its fd leak";
 	}
 
+	//A browser lets any site's page open a socket here and CORS covers no upgrade:  the Origin is all that tells it from this site's.
+	TEST_F( SocketTests, ForeignOriginUpgradeIsRefused ){
+		auto upgrade = []( string origin )->http::status{
+			net::io_context ioc;
+			websocket::stream<tcp::socket> ws{ ioc };
+			net::connect( ws.next_layer(), tcp::resolver{ioc}.resolve(Host, Ƒ("{}", Port)) );
+			ws.set_option( websocket::stream_base::decorator([&origin](websocket::request_type& req){ req.set(http::field::origin, origin); }) );
+			websocket::response_type res;
+			beast::error_code ec;
+			ws.handshake( res, Ƒ("{}:{}", Host, Port), "/", ec );
+			if( !ec )
+				ws.close( websocket::close_code::normal, ec );
+			return res.result();
+		};
+		EXPECT_EQ( upgrade("https://evil.example.com"), http::status::forbidden );
+		EXPECT_EQ( upgrade(Ƒ("https://{}:9999", Host)), http::status::switching_protocols ) << "this host's page, on any port";
+	}
+
 	//web-review3 #11: a listener that cannot bind left Server::Start parked in BlockTillStarted forever - the process neither
 	//exited nor threw, despite Start being declared ε.  That is the "suites hang if anything holds the port" symptom; here the
 	//fixture's own server is already on Mock::Port, so a second handler on it cannot bind.

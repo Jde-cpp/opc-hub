@@ -8,6 +8,8 @@ namespace Jde::Web::Server{
 	α AccessControlAllowOrigin()ι->str;
 	//the allowOrigin setting value that selects same-host-any-port reflection instead of a literal header.
 	constexpr sv SameHostOrigin{ "sameHost" };
+	//whether a request's Origin is its own host or the allowOrigin setting's;  one with no Origin is no page's, and allowed.
+	α OriginAllowed( const TRequestType& request )ι->bool;
 	α ServerVersion( bool isSsl )ι->str;
 
 	struct RestException;
