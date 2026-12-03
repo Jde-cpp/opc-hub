@@ -83,9 +83,6 @@ export class AppService extends ProtoService<FromClient.Transmission,FromServer.
 		await super.loginJwt( user.authorization! );//the sessionId arrives in the response Authorization header — postRaw already appended it to authStore; the /login body is metadata ({expiration}), NOT the sessionId
 		this.authStore.append( user );//persist the jwt/identity fields; user.sessionId stays undefined so append() keeps the header-derived sessionId instead of clobbering it with the body
 	}
-	loginPassword( username:string, password:string, authenticator:string ):Promise<void>{
-		throw new Error( "noImpl" );
-	}
 	async logout():Promise<void>{
 		if( this.log.restRequests )	console.log( `logout()` );
 		const isGoogle = this.user()?.provider==EProvider.Google;

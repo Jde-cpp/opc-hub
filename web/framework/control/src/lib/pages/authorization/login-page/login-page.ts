@@ -18,7 +18,7 @@ export class LoginPage implements OnDestroy{
 	#envService = inject( IENVIRONMENT );
 	constructor(){
 		effect( async ()=>{
-			if( this.providers?.value()?.includes(EProvider.Google) && !this.showedGoogleLogin ){
+			if( this.providers.hasValue() && this.providers.value().includes(EProvider.Google) && !this.showedGoogleLogin ){
 				this.showedGoogleLogin = true;
 				this.showGoogleLogin( await this.getGoogleAuthClientId() );
 			}
@@ -96,6 +96,16 @@ export class LoginPage implements OnDestroy{
 	//out and this page is where the user lands afterwards.  What the form lacked was not a condition but an explanation,
 	//which is now the Username hint in the template.
 	providers = resource<EProvider[], {}>( {loader: async () =>await this.#authService.providers()} );
+	//A site whose IAuth signs nobody in by password (TWS Hub's, the AppService alone) shows no form, which leaves Google as
+	//the page's one way in:  only there is its absence said.
+	readonly password = !!this.#authService.loginPassword;
+	notice = computed<string|undefined>( ()=>{
+		if( this.password || this.providers.isLoading() )
+			return undefined;
+		if( this.providers.error() )
+			return "The server didn't answer. Check that it is running, then reload.";
+		return this.providers.value()?.includes( EProvider.Google ) ? undefined : "This server has no Google sign-in set up.";
+	} );
 
 	fb = inject(FormBuilder);
 	googleAuth = inject(GoogleAuthService);

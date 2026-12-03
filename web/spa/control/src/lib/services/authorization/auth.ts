@@ -72,7 +72,7 @@ export class User extends UserJson {
 }
 export interface IAuth{
 	login( user:User ):Promise<void>;
-	loginPassword( username:string, password:string, authenticator:string|undefined ):Promise<void>;
+	loginPassword?( username:string, password:string, authenticator:string|undefined ):Promise<void>;//absent:  the site signs nobody in by password, and the login page shows no form for one.
 	logout():Promise<void>;
 	providers():Promise<EProvider[]>;
 	validateSessionId():void;
