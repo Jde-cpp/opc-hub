@@ -20,6 +20,7 @@ file( GLOB headers CONFIGURE_DEPENDS *.h */*.h )
 target_sources( ${targetName} PRIVATE ${sources} ${headers} )
 
 if( NOT jde_Superbuild )
+	add_subdirectory( ../../AppServer/config/sql/sqlite ../../../apps/AppServer/config/sql/sqlite ) #the AppServer lib's sqlite procs, which it and this suite depend on.
 	add_subdirectory( ../../AppServer/src ../../../apps/AppServer/lib )
 endif()
 

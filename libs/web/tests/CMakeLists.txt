@@ -22,11 +22,8 @@ file( GLOB protos CONFIGURE_DEPENDS */*.proto )
 target_sources( ${targetName} PRIVATE ${sources} ${headers} ${protos} )
 
 if( NOT jde_Superbuild )
-	add_subdirectory( ../../fwk/src ../../fwk/lib )
-	add_subdirectory( ../../access/src ../../access/lib )
-	add_subdirectory( ../../app/shared ../../app/shared )
-	add_subdirectory( ../../db/src ../../db/lib )
-	add_subdirectory( ../../ql ../../ql )
+	set( jdeLibBuildDir ../.. )
+	include( ${jdeRoot}/build/jdeCore.cmake )
 endif()
 
 set( CMAKE_INCLUDE_CURRENT_DIR ON )

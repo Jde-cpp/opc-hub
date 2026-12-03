@@ -17,10 +17,6 @@ target_sources( ${targetName} PRIVATE ${sources} ${headers} )
 
 dbDriverDependencies( ${targetName} Jde.DB.Sqlite.AppServer ) #the ctest run below dlopens these via config/args/sqlite
 
-if( NOT jde_Superbuild ) #superbuild already added apps/AppServer/src at the root.
-	add_subdirectory( ../src ../../../apps/AppServer/lib )
-endif()
-
 target_link_libraries( ${targetName} GTest::gtest )
 target_link_libraries( ${targetName} Jde.App.ServerLib )
 linkAppRuntime( ${targetName} )

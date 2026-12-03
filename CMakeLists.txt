@@ -29,28 +29,8 @@ if( jde_APPS )
 		add_compile_options( -fmacro-prefix-map=${CMAKE_SOURCE_DIR}/= )
 		add_compile_definitions( JDE_SOURCE_ROOT="${CMAKE_SOURCE_DIR}/" )#SpdLog.cpp rebuilds an absolute uri for the terminal's osc-8 link.
 	endif()
-	#Asio picks its strand's layout by _WIN32_WINNT (BOOST_ASIO_HAS_STD_ATOMIC_WAIT from 0x0602), and a file that reaches its config
-	#before a Windows header gets asio's own 0x0601:  Jde.Web.Client's and Jde.App.Client's did while Jde.dll's had the SDK's 0x0A00,
-	#so the release emulator's ConnectAwait locked a strand of the one layout as the other and hung.  One value for every file.
-	#Not in the presets, which the Win2025 deps cache key hashes:  the third-party tree compiles no asio.
-	if( WIN32 )
-		add_compile_definitions( _WIN32_WINNT=0x0A00 )
-	endif()
 	set( libDir ${CMAKE_CURRENT_SOURCE_DIR}/libs )
-	add_subdirectory( ${libDir}/fwk/src libs/fwk/lib )
-	add_subdirectory( ${libDir}/db/src libs/db/lib )
-	add_subdirectory( ${libDir}/db/drivers/mysql/src libs/db/drivers/mysql/lib )
-	if( WIN32 ) #odbc is windows-only; mysql builds everywhere.
-		add_subdirectory( ${libDir}/db/drivers/odbc/src libs/db/drivers/odbc/lib )
-	endif()
-	add_subdirectory( ${libDir}/db/drivers/sqlite/src libs/db/drivers/sqlite/lib )
-	add_subdirectory( ${libDir}/ql/src libs/ql/lib )
-	add_subdirectory( ${libDir}/access/src libs/access/lib )
-	add_subdirectory( ${libDir}/web/client libs/web/client )
-	add_subdirectory( ${libDir}/web/server libs/web/server )
-	add_subdirectory( ${libDir}/app/shared libs/app/shared )
-	add_subdirectory( ${libDir}/app/client libs/app/client )
-	add_subdirectory( ${libDir}/calendar/src libs/calendar/lib ) #links Jde.App.Shared, so after it.
+	include( build/jdeCore.cmake )
 	add_subdirectory( ${libDir}/opc/shared/src libs/opc/shared/lib )
 	add_subdirectory( ${libDir}/opc/openProtocol/src libs/opc/openProtocol/lib ) #links Jde alone.
 	add_subdirectory( ${libDir}/historian/src libs/historian/lib )
