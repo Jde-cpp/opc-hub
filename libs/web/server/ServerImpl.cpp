@@ -80,6 +80,14 @@ namespace Server{
 		return caller ? tcp::endpoint{ *caller, 0 } : peer;
 	}
 
+	//A request or an upgrade from another site's page (OriginAllowed):  403 and the connection closed, nothing run and no session minted.
+	Ω forbidOrigin( HttpRequest&& req )ι->http::message_generator{
+		auto origin = req.Header( "origin" );
+		auto res = RestException{ EHttpStatus::Forbidden, SRCE_CUR, move(req), "Origin '{}' is not allowed.", move(origin) }.Response();
+		res.keep_alive( false );
+		return res;
+	}
+
 	Τ Ω runSession( T& stream, beast::flat_buffer& buffer, tcp::endpoint peer, bool isSsl, uint32 connectionIndex, IRequestHandler* reqHandler )ι->net::awaitable<void, executor_type>{
 		optional<http::request_parser<http::string_body>> parser;// a new parser must be used for every message so we use an optional to reconstruct it every time.
 		parser.emplace();
@@ -94,7 +102,8 @@ namespace Server{
 
 		// this can be while ((co_await net::this_coro::cancellation_state).cancelled() == net::cancellation_type::none) on most compilers
 		for( auto cs = co_await net::this_coro::cancellation_state; cs.cancelled() == net::cancellation_type::none; cs = co_await net::this_coro::cancellation_state ){
-			if( websocket::is_upgrade(parser->get()) ){
+			let allowed = OriginAllowed( parser->get() );
+			if( allowed && websocket::is_upgrade(parser->get()) ){
 				beast::get_lowest_layer(stream).expires_never();// Disable the timeout. The websocket::stream uses its own timeout settings.
 				auto user = userEndpoint( peer, parser->get() );
 				Internal::RunSocketSession( reqHandler->WebsocketSession(ms<RestStream<T>>(move(stream)), move(buffer), parser->release(), move(user), connectionIndex), reqHandler );
@@ -103,7 +112,9 @@ namespace Server{
 			auto user = userEndpoint( peer, parser->get() );
 			HttpRequest req{ parser->release(), move(user), isSsl, connectionIndex };
 			optional<http::message_generator> res;
-			if( req.Method() == http::verb::options )
+			if( !allowed )
+				res = forbidOrigin( move(req) );
+			else if( req.Method() == http::verb::options )
 				res = SendOptions( move(req) );
 			else if( req.IsPost("/ping") ){
 				auto pingRes{ req.Response<http::empty_body>() };

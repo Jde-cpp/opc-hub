@@ -134,6 +134,13 @@ namespace Jde::App::Server::Tests{
 		EXPECT_EQ( Json::AsString(setting, "value"), "app-server-tests-google-client-id" );
 	}
 
+	//Another site's page can post what it cannot read - text/plain asks no preflight - so its request is refused, not just left unanswered.
+	TEST_F( HttpRoutingTests, GraphQLRefusesAnotherSitesPage ){
+		let body = serialize( jobject{{"query", "setting(target:\"googleAuthClientId\"){target value}"}} );
+		EXPECT_EQ( FailureStatus([&]{ Post(Port(), "/graphql", body, {}, "text/plain", "https://evil.example.com"); }), http::status::forbidden );
+		EXPECT_NO_THROW( Post(Port(), "/graphql", body, {}, "text/plain", Ƒ("https://{}:9999", Host)) ) << "this host's page, on any port";
+	}
+
 	TEST_F( HttpRoutingTests, GraphQLGet ){
 		let res = Get( Port(), "/graphql?query=setting(target:%22googleAuthClientId%22)%7Btarget%20value%7D" );
 		let data = Json::AsObject( res.Json(), "data" );
