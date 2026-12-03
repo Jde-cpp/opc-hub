@@ -5,20 +5,9 @@ project( Jde.App.Server VERSION ${JDE_VERSION} LANGUAGES CXX )
 enable_testing()
 
 if( NOT jde_Superbuild )
+	set( jdeLibBuildDir ../../libs )
+	include( ${jdeRoot}/build/jdeCore.cmake )
 	add_subdirectory( config/sql/sqlite )
-	add_subdirectory( ${jdeRoot}/libs/fwk/src ../../libs/fwk/lib )
-	add_subdirectory( ${jdeRoot}/libs/db/src ../../libs/db/lib )
-	add_subdirectory( ${jdeRoot}/libs/db/drivers/sqlite/src ../../libs/db/drivers/sqlite/lib ) #the config/sql/sqlite MODULE above is only reachable through this driver
-	add_subdirectory( ${jdeRoot}/libs/db/drivers/mysql/src ../../libs/db/drivers/mysql/lib )
-	if( WIN32 ) #odbc is windows-only; mysql builds everywhere.
-		add_subdirectory( ${jdeRoot}/libs/db/drivers/odbc/src ../../libs/db/drivers/odbc/lib )
-	endif()
-	add_subdirectory( ${jdeRoot}/libs/ql/src ../../libs/ql/lib )
-	add_subdirectory( ${jdeRoot}/libs/access/src ../../libs/access/lib )
-	add_subdirectory( ${jdeRoot}/libs/web/server ../../libs/web/server )
-	add_subdirectory( ${jdeRoot}/libs/web/client ../../libs/web/client )
-	add_subdirectory( ${jdeRoot}/libs/app/shared ../../libs/app/shared )
-	add_subdirectory( ${jdeRoot}/libs/calendar/src ../../libs/calendar/lib ) #links Jde.App.Shared, so after it.
 	add_subdirectory( src lib )
 	if( jde_TESTS )
 		add_subdirectory( tests )

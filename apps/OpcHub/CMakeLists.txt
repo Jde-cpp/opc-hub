@@ -7,24 +7,11 @@ include( ${jdeRoot}/build/dependencies.cmake )
 #exe, so Jde.App.Server and Jde.Opc.Gateway keep building for split deployments.  Dependency lines follow the gateway exe's:
 #linking Jde.Opc.GatewayLib needs open62541, ZLIB and (non-Debug linux) jsonnet; OpenSSL comes through Jde, which links it PUBLIC.
 find_package( open62541 REQUIRED )
-findZlibAndJsonnet()
 
 if( NOT jde_Superbuild )
 	set( libDir ${jdeRoot}/libs )
-	add_subdirectory( ${libDir}/fwk/src ../../libs/fwk/lib )
-	add_subdirectory( ${libDir}/db/src ../../libs/db/lib )
-	add_subdirectory( ${libDir}/db/drivers/sqlite/src ../../libs/db/drivers/sqlite/lib )
-	add_subdirectory( ${libDir}/db/drivers/mysql/src ../../libs/db/drivers/mysql/lib )
-	if( WIN32 ) #odbc is windows-only; mysql builds everywhere.
-		add_subdirectory( ${libDir}/db/drivers/odbc/src ../../libs/db/drivers/odbc/lib )
-	endif()
-	add_subdirectory( ${libDir}/ql/src ../../libs/ql/lib )
-	add_subdirectory( ${libDir}/access/src ../../libs/access/lib )
-	add_subdirectory( ${libDir}/web/client ../../libs/web/client )
-	add_subdirectory( ${libDir}/web/server ../../libs/web/server )
-	add_subdirectory( ${libDir}/app/shared ../../libs/app/shared )
-	add_subdirectory( ${libDir}/calendar/src ../../libs/calendar/lib ) #links Jde.App.Shared, so after it.
-	add_subdirectory( ${libDir}/app/client ../../libs/app/client )
+	set( jdeLibBuildDir ../../libs )
+	include( ${jdeRoot}/build/jdeCore.cmake )
 	add_subdirectory( ${libDir}/opc/shared/src ../../libs/opc/shared/lib )
 	add_subdirectory( ${libDir}/opc/openProtocol/src ../../libs/opc/openProtocol/lib ) #Jde.Opc.GatewayLib links it;  it links Jde alone.
 	add_subdirectory( ${libDir}/historian/src ../../libs/historian/lib ) #Jde.Opc.GatewayLib links it.
@@ -44,6 +31,7 @@ if( NOT jde_Superbuild )
 		add_subdirectory( tests )
 	endif()
 endif()
+findZlibAndJsonnet() #after the libs:  Jde's configure sets the JSONNET_DIR it reads.
 
 set( targetName Jde.Opc.Hub )
 
