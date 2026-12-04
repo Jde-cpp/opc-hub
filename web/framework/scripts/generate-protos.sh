@@ -1,7 +1,7 @@
 #!/bin/bash
 #Generates the jde-proto package - web/proto, the workspace's `proto` link - from the .proto files the lists name, in one pass.
 #usage:  generate-protos.sh <workspace dir> <clean 0|1> <list>...
-#A list is a file of `<dir under $JDE_BASH> <name>...` lines (framework.protos, opc.protos), the names the .proto files there.
+#A list is a file of `<dir under the list's checkout> <name>...` lines (framework.protos, opc.protos), the names the .proto files there.
 #Every list's files are linked into one generation dir first, then the set is generated and compiled once - when `clean`, or
 #when a name's .ts is missing or older than a .proto it was generated from.  One flat set:  ts-proto has no per-module registry,
 #and buf generates every .proto in the dir, whichever list linked it.
@@ -35,11 +35,23 @@ moveToDir src;
 #all linked before anything is generated:  buf compiles every .proto here, so one whose link is stale - Opc.Common.proto moved
 #from the gateway to libs/opc - fails the pass however up to date the names asked about are.
 names=();
+declare -A protoDirs;
 for list in "$@"; do
 	[ -f "$list" ] || { echo $list not found; exit 1; };
+	#A list's folders are in the checkout that holds the list, which for a site built outside this repo isn't $JDE_BASH:  each is
+	#looked for from the list's real folder up.
+	listDir=$(dirname "$(readlink -f "$list")");
 	while read -r dir files || [ -n "$dir" ]; do	#the last line has no newline
 		if [ -z "$dir" ] || [ "${dir:0:1}" == "#" ]; then continue; fi;
-		linkProtos $JDE_BASH/$dir $files;
+		root=$listDir;
+		while [ -n "$root" ] && [ ! -d "$root/$dir" ]; do root=${root%/*}; done;
+		for name in $files; do
+			#ln -s links a file that isn't there, and buf skips it without a word.
+			[ -f "$root/$dir/$name.proto" ] || { echo "$list: no $dir/$name.proto in $listDir or a folder above it"; exit 1; };
+			if [ "${protoDirs[$name]:-$root/$dir}" != "$root/$dir" ]; then echo "$list: $name.proto is in $root/$dir and in ${protoDirs[$name]} - the generated set has one of a name"; exit 1; fi;
+			protoDirs[$name]=$root/$dir;
+		done;
+		linkProtos $root/$dir $files;
 		names+=( $files );
 	done < "$list";
 done;
