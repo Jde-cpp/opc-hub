@@ -6,6 +6,15 @@ description: >-
   Shared by win2025-deps.yml and win2025-build.yml so the toolchain and — most
   importantly — the cache key can never drift between the two workflows. This
   action does NOT build the third-party deps; the deps workflow does that.
+  A repo that builds on this one (#685) checks this repo out beside its own and
+  names the checkout as `root`.
+
+inputs:
+  root:
+    description: >-
+      This repo's checkout, as a path from the workspace: where vcpkg.json and
+      the files the deps cache key hashes are read.
+    default: '.'
 
 outputs:
   deps-cache-key:
@@ -51,8 +60,9 @@ runs:
     # build while the ports tree it now serves may want a newer tool.
     - name: Pin vcpkg to the baseline
       shell: pwsh
+      working-directory: ${{ inputs.root }}
       run: |
-        $baseline = (Get-Content "$env:GITHUB_WORKSPACE/vcpkg.json" -Raw | ConvertFrom-Json).'builtin-baseline'
+        $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
         if( -not $baseline ){ Write-Host 'vcpkg.json has no builtin-baseline - leaving the image vcpkg as it is'; exit 0 }
         $root = $env:VCPKG_INSTALLATION_ROOT
         if( -not (Test-Path "$root/.git") ){ Write-Host "::error::$root is not a git clone, so the vcpkg builtin-baseline ($baseline) cannot resolve."; exit 1 }
@@ -77,9 +87,12 @@ runs:
     # before hashing. No dependency is built from it (build/CMakeLists.txt only names
     # its project() with it), and hashing it made every version bump a cache miss
     # that failed the tag's build until "Win2025 Deps" ran on main again.
+    # Run in `root`, so the names hashed are this repo's own wherever it is
+    # checked out, and a repo building on it computes the key this one does.
     - name: Compute versions and deps cache key
       id: meta
       shell: pwsh
+      working-directory: ${{ inputs.root }}
       run: |
         $llvm  = "23.1.1"
         $boost = "1.91.0"

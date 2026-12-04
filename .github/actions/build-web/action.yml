@@ -4,7 +4,9 @@ description: >-
   web/opc/scripts/setup.sh - which scaffolds the workspace (`ng new`, Material, ts-proto/buf for the generated proto package,
   all from npm), links the tracked sources in and runs `ng build`.  Nothing of the workspace is tracked, so every run scaffolds
   it from scratch (~5 min);  ~/.npm is cached between runs.  Linux on purpose:  the scaffold symlinks and hard-links, which a
-  Windows runner would need Developer Mode for.  Shared by web-tests.yml and the two release workflows' `web` jobs.
+  Windows runner would need Developer Mode for.  Shared by web-tests.yml and the two release workflows' `web` jobs, which
+  pass none of the three paths below.  A repo that builds a site of its own on this one's libraries (#685) checks this repo
+  out beside its own and passes all three.
 
 inputs:
   release:
@@ -12,7 +14,22 @@ inputs:
       'true' for a release (a tag run):  hashed output names, which the hub serves as immutable.  Other builds keep main.js.
     default: 'false'
   artifact:
-    description: The name to upload dist/my-workspace/browser under, for a later job;  empty uploads nothing.
+    description: The name to upload `dist` under, for a later job;  empty uploads nothing.
+    default: ''
+  root:
+    description: >-
+      This repo's checkout, as a path from the workspace:  its libraries name the Angular major and key the npm cache, and it
+      is the JDE_BASH the setup script starts with.
+    default: '.'
+  setup:
+    description: >-
+      The site's setup script, as a path from the workspace, run from the workspace with --release for a release.  Empty is
+      this repo's site:  web/opc/scripts/setup.sh under `root`.
+    default: ''
+  dist:
+    description: >-
+      The folder `setup` builds the site into, as a path from the workspace:  what `artifact` uploads.  Empty is this repo's
+      site:  web/opc/my-workspace/dist/my-workspace/browser under `root`.
     default: ''
 
 runs:
@@ -23,40 +40,68 @@ runs:
       with:
         node-version: 26 # @angular/cli 22 takes ^22.22 || ^24.15 || >=26;  the dev box is on 26
 
+    # Every path the steps below use, each from the workspace.  With no inputs they are the text they were when they were
+    # fixed - `under` is empty, not ./, and JDE_BASH is the workspace as github.workspace spells it - so this repo's callers
+    # build, cache and upload as they did.  `root` and `setup` are checked here, ahead of the minutes of installs.
+    - name: Paths
+      id: paths
+      shell: bash
+      env:
+        ROOT: ${{ inputs.root }}
+        SETUP: ${{ inputs.setup }}
+        DIST: ${{ inputs.dist }}
+      run: |
+        root=${ROOT:-.}; root=${root%/}
+        if [ "$root" = . ]; then under=""; else under=$root/; fi
+        [ -f "${under}web/spa/control/package.json" ] || { echo "::error::root '$ROOT' is not a checkout of opc-hub: ${under}web/spa/control/package.json is not a file, from $PWD."; exit 1; }
+        setup=${SETUP:-${under}web/opc/scripts/setup.sh}
+        [ -f "$setup" ] || { echo "::error::the setup script $setup is not a file, from $PWD."; exit 1; }
+        {
+          echo "under=$under"
+          echo "jde-bash=$(cd "$GITHUB_WORKSPACE" && cd "${under:-.}" && pwd)"
+          echo "setup=$setup"
+          echo "scripts=$(dirname "$setup")"
+          echo "dist=${DIST:-${under}web/opc/my-workspace/dist/my-workspace/browser}"
+        } >> "$GITHUB_OUTPUT"
+
     # The global cli decides which Angular `ng new` scaffolds (create-workspace.sh pins everything to it), so it is the
     # major of jde-spa's @angular/core peer - the range every library names - rather than @latest.
     - name: Angular cli major
       id: cli
       shell: bash
+      env:
+        PACKAGE: ${{ steps.paths.outputs.under }}web/spa/control/package.json
       run: |
-        major=$(jq -r '.peerDependencies["@angular/core"]' web/spa/control/package.json | grep -oE '[0-9]+' | head -1)
-        [ -n "$major" ] || { echo "no @angular/core peer in web/spa/control/package.json"; exit 1; }
+        major=$(jq -r '.peerDependencies["@angular/core"]' "$PACKAGE" | grep -oE '[0-9]+' | head -1)
+        [ -n "$major" ] || { echo "no @angular/core peer in $PACKAGE"; exit 1; }
         echo "major=$major" >> "$GITHUB_OUTPUT"
 
     # setup-node's own cache needs a lockfile, which the generated workspace does not commit.  Keyed on what decides the
-    # installs:  the libraries' package files and the scripts.  A stale entry only means more downloads.
+    # installs:  the libraries' package files and the scripts, and the files beside `setup`, which for this repo's site are
+    # among those scripts.  A stale entry only means more downloads.
     - name: npm cache
       uses: actions/cache@v4
       with:
         path: ~/.npm
-        key: web-npm-${{ runner.os }}-cli${{ steps.cli.outputs.major }}-${{ hashFiles('web/*/control/package.json', 'web/*/scripts/**') }}
+        key: web-npm-${{ runner.os }}-cli${{ steps.cli.outputs.major }}-${{ hashFiles(format('{0}web/*/control/package.json', steps.paths.outputs.under), format('{0}web/*/scripts/**', steps.paths.outputs.under), format('{0}/*', steps.paths.outputs.scripts)) }}
         restore-keys: web-npm-${{ runner.os }}-cli${{ steps.cli.outputs.major }}-
 
     - name: Build the site
       shell: bash
       env:
-        JDE_BASH: ${{ github.workspace }}
+        JDE_BASH: ${{ steps.paths.outputs.jde-bash }}
         RELEASE: ${{ inputs.release }}
+        SETUP: ${{ steps.paths.outputs.setup }}
       run: |
         npm install -g @angular/cli@${{ steps.cli.outputs.major }}
         release=""; if [ "$RELEASE" = true ]; then release=--release; fi
-        bash web/opc/scripts/setup.sh $release
+        bash "$SETUP" $release
 
     - name: Upload the site
       if: inputs.artifact != ''
       uses: actions/upload-artifact@v4
       with:
         name: ${{ inputs.artifact }}
-        path: web/opc/my-workspace/dist/my-workspace/browser
+        path: ${{ steps.paths.outputs.dist }}
         if-no-files-found: error
         retention-days: 1 # only the job that packs it needs it

@@ -48,6 +48,11 @@ windows-deps-release-llvm23.1.1-boost1.91.0-<hash of CMakePresets*.json, build/C
 `build/CMakeLists.txt` holds every dependency `GIT_TAG`, so bumping any dep
 changes the hash and forces a fresh deps build.
 
+The action reads those files, and `vcpkg.json`'s baseline, from its `root`
+input: the workspace here. A repo that builds on this one checks it out beside
+its own, passes that folder as `root` and gets the key this repo computes at
+that commit, to which it can add a hash of its own third-party builds.
+
 ## Bootstrap / order of operations (strict coupling)
 
 The build workflow **fails fast** if the deps cache is absent — it never builds
