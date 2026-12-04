@@ -87,6 +87,42 @@ describe( 'ProtoService.sendAuthorization', ()=>{
 	});
 });
 
+//A socket lost with its handshake unanswered rejects it, and that released the backlog:  by then the next socket's, whose sends
+//went out ahead of its own handshake (tws-reviews/m2-web.md #3).
+describe( 'ProtoService and a socket lost in its handshake', ()=>{
+	class Reconnecting extends TestProtoService{
+		constructor(){ super( storeFor("1a2b"), {codec: stubCodec( ()=>({messages:[]}) )} ); }
+		sockets:Subject<Uint8Array>[] = [];
+		sentOn = vi.fn<( socket:number )=>void>();
+		protected override openSocket(){
+			const socket = new Subject<Uint8Array>(), index = this.sockets.push( socket );
+			socket.subscribe( {next: ()=>this.sentOn(index), error: ()=>{}} );
+			return socket;
+		}
+		protected override handleConnectionError():void{//as a service does for who still listens
+			if( this.sockets.length==1 )
+				this.send( {subscribe: {}}, "subscribe" );
+		}
+		handshake( socketId:number ):Promise<void>{ return this.sendAuthorization( socketId ); }
+		get id():number{ return this.socketId; }
+	}
+	beforeEach( ()=>{ silence( 'log' ); silence( 'error' ); } );
+	afterEach( ()=>vi.restoreAllMocks() );
+
+	it( 'holds the next socket\'s sends for its own handshake', async ()=>{
+		const service = new Reconnecting();
+		service.connect();
+		const handshake = service.handshake( 7 );
+		expect( service.sentOn.mock.calls ).toEqual( [[1]] );
+		service.sockets[0].error( new Error("lost") );
+		await handshake;
+		expect( service.sockets.length ).toBe( 2 );
+		expect( service.sentOn.mock.calls ).toEqual( [[1]] );
+		expect( service.id ).toBeFalsy();//the next socket's ack names it
+		service.sockets[1].complete();
+	} );
+} );
+
 //review3 L12: sendTransmission dumped every outgoing transmission with an unconditional console.log - so the handshake
 //printed the session id, the credential the socket authenticates with, past the log.sockRequests gate the rest of the
 //class honours.
@@ -221,6 +257,16 @@ describe( 'ProtoService.loginWait', ()=>{
 		await service.loginWait( "graphql?query=x" );
 		expect( sent() ).toEqual( ["a1b2c3d4"] );
 		expect( authStore.user()?.sessionId ).toBe( "a1b2c3d4" );
+	} );
+
+	//another window renewed it while /serverSettings was out:  `active` is the old session's, and dropping the new one signed both out
+	it( "keeps the session another window stored since it asked", async ()=>{
+		const { authStore, service, sent } = load( {id:"bob", sessionId:"a1b2c3d4"}, false );
+		const wait = service.loginWait( "graphql?query=x" );
+		authStore.append( {sessionId:"5e6f7a8b"} );
+		await wait;
+		expect( sent() ).toEqual( ["5e6f7a8b"] );
+		expect( authStore.user()?.id ).toBe( "bob" );
 	} );
 
 	//483-demo-guest-sessions review #6:  a stored session gone stale - the demo's hour, a hub restart - answers `active:false`, and
