@@ -217,7 +217,9 @@ Run `ng` from `web/opc/my-workspace`.
   builder inherits `preserveSymlinks`. Without it esbuild realpaths every spec out of the workspace and the target silently
   runs nothing. A library with no spec files errors with "No tests found" and fails bare `ng test`, so keep at least one.
   The environment is jsdom (`ng new` adds it as a devDependency, and the builder picks it), so `window` and a working
-  `localStorage` are globals - a spec needs no polyfill for either.
+  `localStorage` are globals - a spec needs no polyfill for either. It is jsdom 30 here, where `jde-opc.sh` holds it for
+  Blockly, and `ng new`'s 31 in a site built without jde-opc, so a spec of the other three libraries has to pass under both:
+  31 reads `style.outline = 'none'` back as `'medium'`, for one.
 - **Spec helpers** live in each library's `control/src/testing/index.ts`, imported as `jde-spa/testing`, `jde-framework/testing`
   and `jde-opc/testing` - one tsconfig path, `jde-*/testing`, that `create-workspace.sh` writes beside `jde-proto/*` and links
   the folders for. They are never exported from a public-api, and the library builds exclude `src/testing/**`. A spec imports

@@ -20,7 +20,9 @@ describe( 'NavigationFocus host bindings', ()=>{
 	it( 'makes the host focusable and drops its focus ring', ()=>{
 		const el:HTMLElement = create().fixture.nativeElement.querySelector( '#already-set' );
 		expect( el.tabIndex ).toBe( -1 );//the PROPERTY, which is what @HostBinding('tabindex') set
-		expect( el.style.outline ).toBe( 'none' );
+		//the outline's style, where this jsdom keeps it:  30, which jde-opc.sh holds a workspace with Blockly at, has the shorthand as
+		//it was set and no longhand;  31, which a site built without jde-opc runs, has the longhand and gives the shorthand back as 'medium'.
+		expect( el.style.outlineStyle || el.style.outline ).toBe( 'none' );
 	} );
 
 	it( 'registers and unregisters with the focus service', ()=>{
