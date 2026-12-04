@@ -184,6 +184,8 @@ namespace Jde::Opc::Gateway::Tests{
 		EXPECT_EQ( Total(slug, "Errors"), 1u );
 		WriteRpm( base+2000, Since() );
 		ASSERT_TRUE( WaitUntil([&]{ return Total( slug, "Messages" )==messages+1; }) ) << Total( slug, "Messages" );
+		//Messages counts what `opc in` sent, ahead of the body and the variable's write:  that write is in before the writes are counted below.
+		ASSERT_TRUE( WaitUntil([&]{ return Served( slug, "doubled" )==jvalue{ (base+2000)*2 }; }) ) << serialize( Served(slug, "doubled") );
 
 		//A deploy keeps a variable by its name, with its value, and one its graph lacks leaves the folder.
 		let writes = Server()->Writes();
