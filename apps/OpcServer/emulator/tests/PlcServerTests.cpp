@@ -261,7 +261,7 @@ namespace Jde::Opc::Emulator::Tests{
 	//file's own nodes, i=6001 to i=6005, not copies of MachineType's children:  a history query names them by id.
 	TEST_F( PlcServerTests, TheDemoNodesetIsReadOnlyToASession ){
 		auto settings = *_settings;
-		settings.Port = 4865;//past the gateway suite's throwaway servers, 4855-4864 (TestUaServer.h EThrowawayPort).
+		settings.Port = 4865;//between the gateway suite's throwaway servers, 4855-4864 and 4866 (TestUaServer.h EThrowawayPort).
 		PlcServer demo{ settings, appClient(), nodeset().parent_path()/"demo.NodeSet2.xml", nullopt };
 		demo.Run();
 		let ns = demo.Namespace( "urn:jde:demo" );

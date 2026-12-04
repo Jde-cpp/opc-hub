@@ -1,14 +1,8 @@
 #include <jde/app/server/WebServer.h>
-#include <jde/ql/types/FilterQL.h>
-#include <jde/app/IApp.h>
-#include <jde/app/log/ProtoLog.h>
 #include <jde/access/Authorize.h>//RemoveAdminAuthorizer needs the full type, not just Authorizer()'s forward declaration.
+#include <jde/app/server/HttpRequestAwait.h>
 #include <jde/app/server/LocalClient.h>
 #include "ServerSocketSession.h"
-#include "jde/fwk/usings.h"
-#include <jde/app/server/ql/AppServerQL.h>
-#include <jde/app/server/appStartup.h>
-#include <jde/app/server/HttpRequestAwait.h>
 
 #define let const auto
 namespace Jde::App{

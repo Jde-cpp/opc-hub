@@ -1,11 +1,5 @@
-#include <jde/db/IDataSource.h>
-#include <jde/db/Row.h>
 #include <jde/db/meta/AppSchema.h>
-#include <jde/db/meta/Table.h>
-#include <jde/ql/QLAwait.h>
 #include "helpers.h"
-#include <jde/app/server/appStartup.h>
-#include <jde/app/server/ql/AppServerQL.h>
 #define let const auto
 
 //The `logs` resource on the AppServer:  an instance registers with its access schema (auth_resource), and its forwarded lines

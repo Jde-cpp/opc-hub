@@ -1,7 +1,6 @@
 #pragma once
+#include <jde/db/IDataSource.h>
 #include "usings.h"
-#include <jde/db/awaits/DBAwait.h>
-#include <jde/db/awaits/ExecuteAwait.h>
 
 namespace Jde::DB{ struct AppSchema; }
 

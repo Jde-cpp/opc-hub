@@ -1,9 +1,6 @@
 #include "HubAppClient.h"
-#include <jde/fwk/str.h>
-#include <jde/web/server/Sessions.h>
-#include <jde/web/server/Web.FromServer.h>
 #include <jde/app/server/LocalClient.h>
-#include "../../AppServer/src/awaits/AddSessionAwait.h"
+#include <jde/app/server/awaits/AddSessionAwait.h>
 
 namespace Jde::Opc::Hub{
 	α HubAppClient::SessionInfoAwait( SessionPK id, SL sl )ι->up<TAwait<Web::FromServer::SessionInfo>>{
