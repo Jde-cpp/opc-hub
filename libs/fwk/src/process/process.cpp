@@ -40,9 +40,11 @@ namespace Jde{
 #if _WIN32
 			<< "export REPO_BUILD_DIR=\"" << Process::GetEnv("REPO_BUILD_DIR").value_or("") << "\"" << std::endl
 			<< "export REPO_SOURCE_DIR=\"" << Process::GetEnv("REPO_SOURCE_DIR").value_or("") << "\"" << std::endl
+			<< "export APP_SOURCE_DIR=\"" << Process::GetEnv("APP_SOURCE_DIR").value_or("") << "\"" << std::endl
 #else
 			<< "REPO_BUILD_DIR=" << Process::GetEnv("REPO_BUILD_DIR").value_or("") << std::endl
 			<< "REPO_SOURCE_DIR=" << Process::GetEnv("REPO_SOURCE_DIR").value_or("") << std::endl
+			<< "APP_SOURCE_DIR=" << Process::GetEnv("APP_SOURCE_DIR").value_or("") << std::endl
 #endif
 			<< "@" << fs::current_path().string() << std::endl
 			<< commandLine << std::endl;

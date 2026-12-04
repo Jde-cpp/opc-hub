@@ -27,7 +27,7 @@ It has four more, `DriverControllerTests`: the driver against the bench controll
 
 The two workflows use **different working directories**, so they keep separate logs/db files:
 
-- **ctest**: `addJdeTest()` (`build/functions.cmake`) registers each suite with `WORKING_DIRECTORY $buildDir/Testing` (ctest creates it) and sets the `REPO_SOURCE_DIR`/`REPO_BUILD_DIR` env vars the configs expand via `$(…)` — output lands in `$buildDir/Testing/{logs,sqlite-tests.db}`.
+- **ctest**: `addJdeTest()` (`build/functions.cmake`) registers each suite with `WORKING_DIRECTORY $buildDir/Testing` (ctest creates it) and sets the `REPO_SOURCE_DIR`/`REPO_BUILD_DIR` env vars the configs expand via `$(…)` — output lands in `$buildDir/Testing/{logs,sqlite-tests.db}`. `REPO_SOURCE_DIR` is this checkout wherever the configure starts; `APP_SOURCE_DIR` is the folder it starts in, the same one here and its own for a repo that builds on this one. Such a repo sets `jdeTestInclude`, a list of folders, before the call, and they replace `args/sqlite`.
 - **direct/debugger runs**: run from `runtime/` (created by `reconfig`; the VS Code launch configs use it too) with `REPO_SOURCE_DIR`/`REPO_BUILD_DIR` exported in the shell — output lands in `$buildDir/runtime/{logs,sqlite-tests.db}`.
 
 ```bash
