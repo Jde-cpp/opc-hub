@@ -1,4 +1,4 @@
-#include "QuerySessionsAwait.h"
+#include <jde/app/server/ql/QuerySessionsAwait.h>
 #include "../ServerSocketSession.h"
 
 #define let const auto

@@ -6,9 +6,9 @@
 #include <jde/fwk/co/BlockAwait.h>
 #include <jde/ql/QLAwait.h>
 #include "helpers.h"
-#include "../src/LocalClient.h"
-#include "../src/appStartup.h"
-#include "../src/ql/AppServerQL.h"
+#include <jde/app/server/LocalClient.h>
+#include <jde/app/server/appStartup.h>
+#include <jde/app/server/ql/AppServerQL.h>
 #include <jde/fwk/log/SpdLog.h>	//no longer reachable through <jde/fwk.h>
 #define let const auto
 

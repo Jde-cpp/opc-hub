@@ -8,9 +8,9 @@
 #include <jde/app/proto/common.h>
 #include <jde/web/server/Web.FromServer.h>
 #include <jde/access/Authorize.h>
-#include "LocalClient.h"
-#include "appStartup.h"
-#include "WebServer.h"
+#include <jde/app/server/LocalClient.h>
+#include <jde/app/server/appStartup.h>
+#include <jde/app/server/WebServer.h>
 #define let const auto
 
 namespace Jde::App::Server{

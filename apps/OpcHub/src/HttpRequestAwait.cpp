@@ -1,7 +1,7 @@
 #include "HttpRequestAwait.h"
 #include <jde/web/server/StaticSite.h>
-#include "../../AppServer/src/HttpRequestAwait.h"
-#include "../../AppServer/src/WebServer.h"
+#include <jde/app/server/HttpRequestAwait.h>
+#include <jde/app/server/WebServer.h>
 #include "../../OpcGateway/src/auth/OpcServerSession.h"
 #define let const auto
 

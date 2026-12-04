@@ -1,10 +1,10 @@
-#include "HttpRequestAwait.h"
+#include <jde/app/server/HttpRequestAwait.h>
 #include <jde/fwk/process/execution.h>
 #include <jde/db/meta/AppSchema.h>
 #include <jde/access/Authorize.h>
-#include "appStartup.h"
-#include "LocalClient.h"
-#include "WebServer.h"
+#include <jde/app/server/appStartup.h>
+#include <jde/app/server/LocalClient.h>
+#include <jde/app/server/WebServer.h>
 #include "types/rest/json.h"
 #define let const auto
 

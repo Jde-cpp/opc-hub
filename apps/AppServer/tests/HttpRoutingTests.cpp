@@ -4,8 +4,8 @@
 #include <jde/web/Jwt.h>
 #include <jde/tests/HttpTest.h>
 #include "helpers.h"
-#include "../src/LocalClient.h"
-#include "../src/WebServer.h"
+#include <jde/app/server/LocalClient.h>
+#include <jde/app/server/WebServer.h>
 #define let const auto
 
 //the REST surface: HttpRequestAwait routing (/GoogleAuthClientId, /opcGateways, /opcServers, /login, /logout, 404s)

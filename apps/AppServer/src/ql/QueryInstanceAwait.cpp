@@ -1,7 +1,7 @@
 #include "QueryInstanceAwait.h"
-#include "../LocalClient.h"
+#include <jde/app/server/LocalClient.h>
 #include "../ServerSocketSession.h"
-#include "../WebServer.h"
+#include <jde/app/server/WebServer.h>
 
 namespace Jde::App::Server{
 	α QueryInstanceAwait::Execute()ι->TAwait<jvalue>::Task{

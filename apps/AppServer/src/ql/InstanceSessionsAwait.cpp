@@ -2,8 +2,8 @@
 #include <jde/access/Authorize.h>
 #include <jde/db/meta/AppSchema.h>
 #include <jde/app/usings.h>
-#include "../LocalClient.h"
-#include "../appStartup.h"
+#include <jde/app/server/LocalClient.h>
+#include <jde/app/server/appStartup.h>
 #include "QueryInstanceAwait.h"
 
 #define let const auto

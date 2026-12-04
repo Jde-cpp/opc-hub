@@ -4,7 +4,7 @@
 #include <jde/fwk/crypto/issue.h>
 #include <jde/opc/uatypes/Logger.h>
 #include <jde/opc/openProtocol/logTags.h>
-#include "../../AppServer/src/appStartup.h"
+#include <jde/app/server/appStartup.h>
 #include "../../OpcGateway/src/UAClient.h"
 #include "../../OpcGateway/tests/utils/helpers.h"
 #include "../../OpcServer/src/opcServerStartup.h"

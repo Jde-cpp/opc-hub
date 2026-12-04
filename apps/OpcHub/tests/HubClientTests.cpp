@@ -3,7 +3,7 @@
 #include <jde/ql/ql.h>
 #include <jde/ql/IQL.h>
 #include <jde/web/server/Sessions.h>
-#include "../../AppServer/src/LocalClient.h"
+#include <jde/app/server/LocalClient.h>
 #include "../../OpcGateway/src/GatewayAppClient.h"
 #include "helpers.h"
 #define let const auto

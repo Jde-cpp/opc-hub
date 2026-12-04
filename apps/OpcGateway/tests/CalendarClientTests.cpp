@@ -6,8 +6,8 @@
 #include <jde/calendar/client/Calendars.h>
 #include "../src/GatewayAppClient.h"
 #include "utils/helpers.h"
-#include "../../AppServer/src/appStartup.h"
-#include "../../AppServer/src/ql/AppServerQL.h"
+#include <jde/app/server/appStartup.h>
+#include <jde/app/server/ql/AppServerQL.h>
 
 #define let const auto
 

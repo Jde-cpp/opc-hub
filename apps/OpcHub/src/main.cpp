@@ -2,7 +2,7 @@
 #include <jde/fwk/process/process.h>
 #include <jde/opc/uatypes/Logger.h>
 #include <jde/opc/openProtocol/logTags.h>
-#include "../../AppServer/src/appStartup.h"
+#include <jde/app/server/appStartup.h>
 #include "hubStartup.h"
 #include <jde/fwk/process/cpu.h>
 

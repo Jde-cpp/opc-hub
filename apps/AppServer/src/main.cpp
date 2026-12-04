@@ -1,4 +1,4 @@
-﻿#include "appStartup.h"
+﻿#include <jde/app/server/appStartup.h>
 #include <jde/fwk/process/process.h>
 #include <jde/fwk/process/cpu.h>
 

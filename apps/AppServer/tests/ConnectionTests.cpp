@@ -6,8 +6,8 @@
 #include <jde/db/meta/Table.h>
 #include <jde/tests/HttpTest.h>
 #include "helpers.h"
-#include "../src/appStartup.h"
-#include "../src/WebServer.h"
+#include <jde/app/server/appStartup.h>
+#include <jde/app/server/WebServer.h>
 #include <thread>
 #define let const auto
 

@@ -66,6 +66,9 @@ snapshot, this process's connection row, the signing key and the QL hooks.
 
 `ConfigureOptions` serves a host that adds schemas and its own QL over them. It is the seam the hub composes through.
 
+The headers a host includes are public, under `include/jde/app/server`: `appStartup.h`, `LocalClient.h`, `WebServer.h`,
+`HttpRequestAwait.h` and `ql/AppServerQL.h`. Each compiles after `jde/fwk.h` alone. The rest of `src` is private.
+
 ## Run
 
 The executable is `<buildDir>/apps/AppServer/exe/Jde.App.Server`. Run it from `<buildDir>/runtime`, since `-tests` puts

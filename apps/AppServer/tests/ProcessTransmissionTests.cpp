@@ -4,8 +4,8 @@
 #include <jde/ql/ql.h>
 #include <jde/ql/QLAwait.h>
 #include "helpers.h"
-#include "../src/LocalClient.h"
-#include "../src/appStartup.h"
+#include <jde/app/server/LocalClient.h>
+#include <jde/app/server/appStartup.h>
 #include <thread>
 #define let const auto
 

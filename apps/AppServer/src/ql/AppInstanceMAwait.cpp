@@ -1,7 +1,7 @@
 #include "AppInstanceMAwait.h"
 #include <jde/ql/types/TableQL.h>
-#include "../LocalClient.h"
-#include "../WebServer.h"
+#include <jde/app/server/LocalClient.h>
+#include <jde/app/server/WebServer.h>
 #include "../ServerSocketSession.h"
 
 #define let const auto

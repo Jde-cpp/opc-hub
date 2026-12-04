@@ -10,7 +10,7 @@
 #include "../src/GatewayAppClient.h"
 #include "../src/gatewayStartup.h"
 #include "../src/UAClient.h"
-#include "../../AppServer/src/appStartup.h"
+#include <jde/app/server/appStartup.h>
 #include "../../OpcServer/src/opcServerStartup.h"
 #include "utils/helpers.h"
 #include <jde/tests/testMain.h>

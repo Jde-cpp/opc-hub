@@ -1,8 +1,8 @@
 #include "HubQL.h"
 #include <jde/db/meta/AppSchema.h>
-#include "../../../AppServer/src/LocalClient.h"
-#include "../../../AppServer/src/appStartup.h"
-#include "../../../AppServer/src/ql/AppServerQL.h"
+#include <jde/app/server/LocalClient.h>
+#include <jde/app/server/appStartup.h>
+#include <jde/app/server/ql/AppServerQL.h>
 #include "../../../OpcGateway/src/ql/GatewayQL.h"
 
 namespace Jde::Opc::Hub{

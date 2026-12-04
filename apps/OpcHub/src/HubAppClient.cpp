@@ -2,7 +2,7 @@
 #include <jde/fwk/str.h>
 #include <jde/web/server/Sessions.h>
 #include <jde/web/server/Web.FromServer.h>
-#include "../../AppServer/src/LocalClient.h"
+#include <jde/app/server/LocalClient.h>
 #include "../../AppServer/src/awaits/AddSessionAwait.h"
 
 namespace Jde::Opc::Hub{

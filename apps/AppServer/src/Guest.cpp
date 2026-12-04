@@ -4,7 +4,7 @@
 #include <jde/access/AccessListener.h>
 #include <jde/access/Authorize.h>
 #include <jde/web/server/Sessions.h>
-#include "LocalClient.h"
+#include <jde/app/server/LocalClient.h>
 
 #define let const auto
 namespace Jde::App::Server{

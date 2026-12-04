@@ -1,6 +1,7 @@
 #pragma once
-#include "usings.h"
+#include <boost/asio/ssl/context.hpp>
 #include <jde/fwk/crypto/CryptoSettings.h>
+#include "usings.h"
 #include <jde/app/IApp.h>
 
 namespace Jde::DB{ struct AppSchema; }

@@ -10,7 +10,7 @@ compileOptions( ${targetName} )
 file(GLOB sources CONFIGURE_DEPENDS *.cpp */*.cpp )
 get_filename_component( main_cpp ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp ABSOLUTE )
 list( REMOVE_ITEM sources ${main_cpp} )
-file( GLOB headers CONFIGURE_DEPENDS *.h */*.h )
+file( GLOB headers CONFIGURE_DEPENDS *.h */*.h ${jdeRoot}/include/jde/app/server/*.h ${jdeRoot}/include/jde/app/server/ql/*.h )
 target_sources( ${targetName} PRIVATE ${sources} ${headers} )
 
 dbDriverDependencies( ${targetName} Jde.DB.Sqlite.AppServer ) #config/args/sqlite + the 'Debug - sqlite' launch config load these
@@ -22,5 +22,5 @@ target_precompile_headers( ${targetName} PRIVATE
 	<jde/fwk.h>
 	<jde/fwk/io/protobuf.h>
 	externals.h
-	usings.h
+	<jde/app/server/usings.h>
 )

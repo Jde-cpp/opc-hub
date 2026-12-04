@@ -8,9 +8,9 @@
 #include <jde/tests/HttpTest.h>
 #include "helpers.h"
 #include "../src/Guest.h"
-#include "../src/LocalClient.h"
-#include "../src/appStartup.h"
-#include "../src/ql/AppServerQL.h"
+#include <jde/app/server/LocalClient.h>
+#include <jde/app/server/appStartup.h>
+#include <jde/app/server/ql/AppServerQL.h>
 #define let const auto
 
 //the Web Sessions tab's query (#255):  sessions{…} over this process's map, session( id:… ) for one of them, and

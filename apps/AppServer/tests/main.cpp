@@ -1,7 +1,7 @@
 #include "gtest/gtest.h"
 #include <jde/fwk/settings.h>
 #include <jde/tests/testMain.h>
-#include "../src/appStartup.h"
+#include <jde/app/server/appStartup.h>
 #define let const auto
 
 namespace Jde{

@@ -11,8 +11,8 @@
 #include <jde/app/proto/App.FromServer.pb.h>
 #include <jde/ql/QLAwait.h>
 #include <jde/tests/WaitUntil.h>
-#include "../src/appStartup.h"
-#include "../src/ql/AppServerQL.h"
+#include <jde/app/server/appStartup.h>
+#include <jde/app/server/ql/AppServerQL.h>
 
 namespace Jde::App::Server::Tests{
 	constexpr sv Host{ "127.0.0.1" };//sessions are endpoint-bound; connect by ip so the socket's remote address matches the endpoint sessions are minted with.

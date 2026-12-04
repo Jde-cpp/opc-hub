@@ -1,5 +1,5 @@
 #pragma once
-#include "../../AppServer/src/WebServer.h"
+#include <jde/app/server/WebServer.h>
 
 namespace Jde::Opc::Hub{
 	//One listener for both roles.  An App::Server::RequestHandler (GetJwt signs through it, its base holds the LocalClient the

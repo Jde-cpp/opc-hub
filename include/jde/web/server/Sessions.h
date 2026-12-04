@@ -6,7 +6,7 @@
 
 namespace Jde::App{ struct IApp; }
 namespace Jde::Web{ struct Jwt; }
-namespace Jde::Web::FromServer{ struct SessionInfo; }
+namespace Jde::Web::FromServer{ class SessionInfo; }
 //Holds web session information.
 namespace Jde::Web::Server{
 	struct SessionInfo;

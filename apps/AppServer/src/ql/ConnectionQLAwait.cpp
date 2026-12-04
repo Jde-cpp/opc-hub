@@ -1,8 +1,8 @@
 #include "ConnectionQLAwait.h"
 #include <jde/fwk/co/AnyAwait.h>
 #include <jde/ql/QLAwait.h>
-#include "../LocalClient.h"
-#include "../WebServer.h"
+#include <jde/app/server/LocalClient.h>
+#include <jde/app/server/WebServer.h>
 
 #define let const auto
 

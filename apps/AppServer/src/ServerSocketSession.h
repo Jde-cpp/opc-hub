@@ -6,7 +6,7 @@
 #include <jde/web/server/IWebsocketSession.h>
 #include <jde/web/server/Sessions.h>
 #include <jde/app/proto/LogProto.h>
-#include "appStartup.h"
+#include <jde/app/server/appStartup.h>
 #include "awaits/AddSessionAwait.h"
 #include "awaits/ForwardExecutionAwait.h"
 

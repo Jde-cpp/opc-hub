@@ -1,4 +1,4 @@
-#include "appStartup.h"
+#include <jde/app/server/appStartup.h>
 #include <jde/fwk/co/Await.h>
 #include <jde/fwk/co/BlockAwait.h>
 #include <jde/fwk/crypto/issue.h>
@@ -18,9 +18,9 @@
 #include <jde/web/server/SettingQL.h>
 #include <jde/web/server/SubscribeLog.h>
 #include "Guest.h"
-#include "WebServer.h"
-#include "LocalClient.h"
-#include "ql/AppServerQL.h"
+#include <jde/app/server/WebServer.h>
+#include <jde/app/server/LocalClient.h>
+#include <jde/app/server/ql/AppServerQL.h>
 
 #define let const auto
 namespace Jde{
