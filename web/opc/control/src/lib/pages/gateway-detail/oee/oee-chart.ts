@@ -1,7 +1,7 @@
 import { afterRenderEffect, Component, computed, ElementRef, inject, input, OnDestroy, OnInit, output, signal, untracked, viewChild } from '@angular/core';
 import type Highcharts from 'highcharts/esm/highstock';
+import { HC, HighchartsLoader } from 'jde-framework';
 import { OeeSpan } from '../../../model/oee';
-import { HC, HighchartsLoader } from '../../node-detail/node-history/highcharts-loader';
 import { ColumnPoint, escapeHtml, GanttPoint, OeeLegendItem } from './oee-chart-data';
 
 //What a chart of the machine's page draws:  the Gantt chart's two rows over the period, or a row of columns - the Pareto's

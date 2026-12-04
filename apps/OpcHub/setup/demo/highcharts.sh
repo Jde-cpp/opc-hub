@@ -16,7 +16,7 @@
 # and the folder there is replaced whole.  A package upgrade leaves the folder, which is not the package's.
 set -euo pipefail
 die(){ echo "highcharts.sh: $*" >&2; exit 1; }
-version=13.1.1 #as web/opc/scripts/jde-opc.sh installs it for the typings;  build-demo.sh refuses a tarball where the two differ
+version=13.1.1 #as web/framework/scripts/jde-framework.sh installs it for the typings;  build-demo.sh refuses a tarball where the two differ
 integrity=sha512-k/smhxCgaqHDsuy9ZCWs8FJNTPrbzc8BmMA4M/8f9JMwv9HgmNZjulyWwZ9q9ly6AzHpskL9mhlW8vgsSqnstg== #that version's, as the registry and the workspace's lock have it
 site=${JDE_SITE:-/opt/jde-cpp/web} #the hub's http.site, args/install's siteDir
 addon=$site/addons/highcharts

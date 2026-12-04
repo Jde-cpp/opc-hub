@@ -1,12 +1,13 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import type Highcharts from 'highcharts/esm/highstock';
+import { HighchartsLoader } from 'jde-framework';
 import { PushBuffer } from '../../../model/push-buffer';
 import { WatchRow } from '../../../model/watch';
-import { HighchartsLoader } from '../../node-detail/node-history/highcharts-loader';
 import { WatchTrend } from './watch-trend';
 import { stable } from 'jde-spa/testing';
-import { BundledHighcharts, histValue, nodeA as A, nodeB as B, variable } from 'jde-opc/testing';
+import { BundledHighcharts } from 'jde-framework/testing';
+import { histValue, nodeA as A, nodeB as B, variable } from 'jde-opc/testing';
 
 //a row of `opc` on `node`, described as `name` at `path`
 const row = ( opc:string, name:string, path:string|null=null, node=A )=>{ const r = new WatchRow( opc, node, {} ); r.describe( variable( 1, name ), path ); return r; };

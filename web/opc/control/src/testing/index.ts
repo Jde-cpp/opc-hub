@@ -17,21 +17,9 @@ import { StatusCode } from '../lib/model/types';
 import { Value } from '../lib/model/value';
 import { EventPush, Gateway, HistEvent, HistEventsArgs, HistEventsPage, HistSubscribeArgs, SubscriptionResult } from '../lib/services/gateway-service';
 import { OpcStore } from '../lib/services/opc-store';
-import { HighchartsLoader } from '../lib/pages/node-detail/node-history/highcharts-loader';
 import type { FlowBlocksResult } from '../lib/pages/gateway-detail/flows/blocks/flow-blocks-loader';
 
 export const nodeA = new NodeId( {ns:2, i:1} ), nodeB = new NodeId( {ns:2, i:2} );
-//The trend's add-on, which the installed site serves by URL, here the package itself:  bundled into the test alone.  jsdom lays out
-//no SVG and has no getBBox, so Highcharts measured every label as NaN:  a plot NaN wide, which a chart of one point turned into a
-//NaN tick interval and a RangeError on its next draw (420-clients-live-trend N1).  A box by the text's length stands in.
-export class BundledHighcharts extends HighchartsLoader{
-	constructor(){
-		super();
-		const svg = <any>SVGElement.prototype;
-		svg.getBBox ??= function( this:SVGElement ){ return { x: 0, y: 0, width: 7*(this.textContent?.length ?? 0), height: 12 }; };
-	}
-	protected override importFile( file:string ):Promise<any>{ return file=='highstock.js' ? import('highcharts/esm/highstock') : file=='modules/xrange.js' ? import('highcharts/esm/modules/xrange') : import('highcharts/esm/modules/accessibility'); }
-}
 //A Variable as a browse answers it:  ns 2, browsed by `name`, with `json` on top.
 export const variable = ( i:number, name:string, json:object={} )=>new Variable( <any>{ns:2, i, name, browse: {ns:2, name}, ...json} );
 
@@ -39,15 +27,6 @@ export const variable = ( i:number, name:string, json:object={} )=>new Variable(
 export const histValue = ( node:NodeId, ms:number|null, value?:Value, extra:Partial<HistValue>={} ):HistValue=>
 	({ node: node instanceof UaNode ? node.nodeId : node, source: ms==null ? null : new Date(ms), server: null, status: 0, value, bound: false, heartbeat: false, ...extra });
 export const histTick = ( ms:number, nanos=ms%1000*1_000_000 ):HistTime=>({ seconds: Math.floor(ms/1000), nanos });
-
-//fetch, for the trend's add-on probe:  `answer` gives every url's response - fetchAnswer one with a status and a content type.
-//vi.unstubAllGlobals() puts the real one back.
-export const fetchAnswer = ( status:number, type='text/plain' )=>async ( _url?:string )=>({ status, ok: status>=200 && status<300, headers: {get: ( name:string )=>name.toLowerCase()=='content-type' ? type : null} });
-export function stubFetch( answer:( url:string )=>Promise<unknown> ){
-	const fetch = vi.fn( answer );
-	vi.stubGlobal( 'fetch', fetch );
-	return fetch;
-}
 
 //The pumps server the historian specs browse, as OpcStore.getConnection describes it.
 export const Pumps = 'urn:jde:pumps';

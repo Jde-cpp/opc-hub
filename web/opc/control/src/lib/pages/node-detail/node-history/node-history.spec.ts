@@ -2,7 +2,7 @@ import { Component, input, output, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { MatDialog } from '@angular/material/dialog';
-import { ConfirmData, ConfirmDialog, SnackbarService } from 'jde-framework';
+import { ConfirmData, ConfirmDialog, HighchartsLoader, SnackbarService } from 'jde-framework';
 import { alignUp, HistAggregate, HistCapabilities, HistEditArgs, HistEditResult, HistGroupMembers, HistPage, HistReadArgs, HistSource, HistValue } from '../../../model/hist';
 import { Variable } from '../../../model/node';
 import { NodeId } from '../../../model/node-id';
@@ -14,7 +14,6 @@ import { HistThresholdsDialog, HistThresholdsDialogData } from './hist-threshold
 import { HistTable } from './hist-table';
 import { HistTrend } from './hist-trend';
 import { TrendSeries } from './hist-trend-data';
-import { HighchartsLoader } from './highcharts-loader';
 import { NodeHistory } from './node-history';
 import { flush } from 'jde-spa/testing';
 import { dialogStub, snackbarStub } from 'jde-framework/testing';

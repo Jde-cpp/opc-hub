@@ -10,7 +10,7 @@ import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatToolbarModule } from '@angular/material/toolbar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { Subscription } from 'rxjs';
-import { confirm, errorMessage, SnackbarService } from 'jde-framework';
+import { confirm, errorMessage, HighchartsLoader, SnackbarService } from 'jde-framework';
 import { Latest } from 'jde-spa';
 import { alignUp, applyHistModifications, editRefused, HistAggregate, HistAggregation, HistCapabilities, HistEditArgs, HistEditKind, HistEditResult, HistGroupMembers, HistNodeStatus, HistPage, HistPushedModification, HistReadArgs, HistRights, HistSource, histSourceKey, HistValue, histResumeTime, isNoData, latestHistTimes, mergeHistValues, pushValue } from '../../../model/hist';
 import { Variable } from '../../../model/node';
@@ -27,7 +27,6 @@ import { HistThresholdsDialog } from './hist-thresholds-dialog';
 import { HistTable } from './hist-table';
 import { HistTrend } from './hist-trend';
 import { nodeSeries, TrendSeries } from './hist-trend-data';
-import { HighchartsLoader } from './highcharts-loader';
 
 //what the tab shows:  the values, trended and listed, or the modifications made to them, listed with their ModificationInfo
 export type HistMode = 'values'|'modified';

@@ -2,12 +2,12 @@ import { afterRenderEffect, Component, effect, ElementRef, inject, input, OnDest
 import { MatIconModule } from '@angular/material/icon';
 import { RouterLink } from '@angular/router';
 import type Highcharts from 'highcharts/esm/highstock';
+import { HighchartsLoader } from 'jde-framework';
 import { HistValue } from '../../../model/hist';
 import { NodeKey } from '../../../model/node-id';
 import { OpcError } from '../../../model/opc-error';
 import { statusIcon } from '../../../model/status-code';
 import { badColor, toTrendPoints, TrendFlag, trendKey, trendPalette, TrendPoint, TrendSeries } from './hist-trend-data';
-import { HighchartsLoader } from './highcharts-loader';
 
 //The trend:  one line per series - the History tab's nodes, the watch list's rows (#420) - stepped by default, a gap where a reading
 //is Bad and a flag naming its status, a triangle on an Uncertain one.  A time axis that pans into more pages:  reaching the left
