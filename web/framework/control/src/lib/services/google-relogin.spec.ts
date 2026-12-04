@@ -324,6 +324,31 @@ describe( 'ProtoService silent Google re-login on 401', ()=>{
 		await expect( service.authGetPublic('data', 'stale-session') ).resolves.toEqual( {ok:true} );
 		expect( service.sentAuthorization.mock.calls ).toEqual( [[5]] );
 	});
+
+	//A hub restart 401s every open window.  One renewed the session they share, and the next, which Google gave nothing, signed
+	//both out (tws-reviews/m2-web.md #1).
+	it( 'takes the session another window stored while the prompt was up, and signs no one out', async ()=>{
+		const { authStore, logout, http, googleAuth, service } = create( null );
+		googleUser( authStore );
+		googleAuth.renewCredential.mockImplementation( async ()=>{ authStore.append( {sessionId:'their-session'} ); return null; } );
+		http.get.mockReturnValueOnce( the401() ).mockReturnValueOnce( of({ok:true}) );
+
+		await expect( service.authGetPublic('data', 'stale-session') ).resolves.toEqual( {ok:true} );
+		expect( http.get.mock.calls[1][1].headers.Authorization ).toBe( 'their-session' );
+		expect( logout ).not.toHaveBeenCalled();
+		expect( authStore.user()?.authorization ).toBe( 'their-session' );
+	});
+
+	it( 'asks Google nothing where the session was replaced before the 401 came', async ()=>{
+		const { authStore, http, googleAuth, service } = create( freshJwt );
+		googleUser( authStore );
+		authStore.append( {sessionId:'their-session'} );
+		http.get.mockReturnValueOnce( the401() ).mockReturnValueOnce( of({ok:true}) );
+
+		await expect( service.authGetPublic('data', 'stale-session') ).resolves.toEqual( {ok:true} );
+		expect( googleAuth.renewCredential ).not.toHaveBeenCalled();
+		expect( http.get.mock.calls[1][1].headers.Authorization ).toBe( 'their-session' );
+	});
 });
 
 //reviews/m3-closing.md #22:  a mutation went out with the stored session and a 401 back - the hub restarted, the tab idled past
@@ -393,6 +418,37 @@ describe( 'ProtoService POST on 401', ()=>{
 		http.post.mockReturnValueOnce( the401() );
 		await expect( service.postPublic('graphql', {q:1}) ).rejects.toMatchObject( {status: 401} );
 		expect( logout ).toHaveBeenCalled();
+		expect( http.post ).toHaveBeenCalledTimes( 1 );//never re-run as anonymous
+	});
+
+	//another window's renewal, sign-in or sign-out, which this one hears of while its POST is out
+	const meanwhile = ( http:{post:ReturnType<typeof vi.fn>}, change:()=>void )=>http.post.mockImplementationOnce( ()=>{ change(); return the401(); } );
+
+	it( 'retries with the session another window renewed for the same user', async ()=>{
+		const { authStore, http, service } = create( null );
+		authStore.append( {id:'bob', provider:EProvider.OpcServer, sessionId:'stale-session'} as UserJson );
+		const logout = vi.spyOn( authStore, 'logout' );
+		meanwhile( http, ()=>authStore.append({sessionId:'their-session'}) ).mockReturnValueOnce( of({saved:true}) );
+		await expect( service.postPublic('graphql', {q:1}) ).resolves.toEqual( {saved:true} );
+		expect( http.post.mock.calls[1][2].headers.Authorization ).toBe( 'their-session' );
+		expect( logout ).not.toHaveBeenCalled();
+	});
+
+	it( 'refuses the mutation where another user signed in meanwhile, and leaves them signed in', async ()=>{
+		const { authStore, http, service } = create( null );
+		authStore.append( {id:'bob', provider:EProvider.OpcServer, sessionId:'stale-session'} as UserJson );
+		const logout = vi.spyOn( authStore, 'logout' );
+		meanwhile( http, ()=>authStore.append({id:'alice', sessionId:'their-session'}) );
+		await expect( service.postPublic('graphql', {q:1}) ).rejects.toMatchObject( {status: 401} );
+		expect( http.post ).toHaveBeenCalledTimes( 1 );
+		expect( logout ).not.toHaveBeenCalled();
+	});
+
+	it( 'refuses the mutation where the user signed out meanwhile', async ()=>{
+		const { authStore, http, service } = create( null );
+		authStore.append( {id:'bob', provider:EProvider.OpcServer, sessionId:'stale-session'} as UserJson );
+		meanwhile( http, ()=>authStore.logout() );
+		await expect( service.postPublic('graphql', {q:1}) ).rejects.toMatchObject( {status: 401} );
 		expect( http.post ).toHaveBeenCalledTimes( 1 );//never re-run as anonymous
 	});
 });

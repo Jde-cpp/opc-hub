@@ -175,7 +175,7 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 
 	//the socketId MUST end up set on every path: setSocketId is what flushes the backlog, so an unsent/failed handshake would otherwise strand every queued send forever.
 	protected async sendAuthorization( socketId:number ):Promise<void>{
-		const authorization = this.user()?.authorization;
+		const socket = this.#socket, authorization = this.user()?.authorization;
 		//logout() leaves a truthy serverInstances-only User whose authorization is null; protobufjs omits the null field, so this used to put an *empty* handshake on the wire that the server never acks
 		const message = authorization ? this.authorizationMessage( authorization ) : undefined;
 		if( !message )
@@ -188,7 +188,8 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 				console.error( "sendAuthorization failed - releasing the backlog anyway so queued requests fail against the server instead of hanging.", e );
 			}
 		}
-		this.setSocketId( socketId );//release buffer.
+		if( this.#socket===socket )//else this one was lost meanwhile, and the buffer is the next one's, which its own handshake releases.
+			this.setSocketId( socketId );//release buffer.
 	}
 
 	sendPromise<TResult>( m:any, log:string ):Promise<TResult>{
@@ -212,6 +213,7 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 			if( this.log.restRequests ) console.log( `get: ${url}` );
 			try{
 				const authorization = this.user()?.authorization;
+				let asked = authorization;//the session `active` is of
 				//no session yet, a first visit:  the answer's Authorization header carries the one the server opened for the call - the
 				//guest's where the install has one (#483) - kept as authGet keeps one, so `active` below is that session's.
 				let args = authorization ? {headers:{"Authorization":authorization}} : {observe: "response", transferCache: {includeHeaders: ["Authorization"]}} as any;
@@ -220,8 +222,10 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 				if( !authorization ){
 					settings = answer.body;
 					const newAuth = answer.headers.get( "Authorization" );
-					if( newAuth )
+					if( newAuth ){
 						this.authStore.append( {sessionId:newAuth} );
+						asked = newAuth;
+					}
 				}
 				if( this.log.restResults ) console.log( JSON.stringify(settings) );
 				this.timeoutSeconds = fromIsoDuration( settings["restSessionTimeout"] );
@@ -233,7 +237,8 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 				//EVERY load - wiping the stored user down to the jwt each time.  Instance tracking lives in AuthStore now.
 				//`active` is the server's answer for the session, expiry included.  A guess from this window's own last REST call also
 				//replaced it:  an idle window opened a session while another window kept the first alive.
-				if( !active && this.isLoggedIn() )//`active` is a signed-in session, so an anonymous one never is - dropping it opened another on every page load.  A dead anonymous one 401s, and handle401 replaces it.
+				//Only the session asked about is dropped, not one another window or service has stored since.
+				if( !active && this.isLoggedIn() && this.user()?.authorization==asked )//`active` is a signed-in session, so an anonymous one never is - dropping it opened another on every page load.  A dead anonymous one 401s, and handle401 replaces it.
 					this.authStore.reset( this.user()?.jwt );
 				for( let callback of this.#loginCallbacks ){
 					let y = await this.authGet<any>( callback.target, this.user()?.authorization ?? undefined );//no user at all on a first visit - the reset above no longer makes one
@@ -290,7 +295,8 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 
 	//A 401 with a credential means the session/jwt went stale. A Google user can mint a fresh credential without leaving
 	//the page, so try that first and retry authenticated; otherwise retry anonymously — an anonymous 401 must throw, or
-	//this recurses forever.
+	//this recurses forever.  One that another window or service stored since the request went out is retried with instead:  a
+	//sign-out here would undo their renewal.
 	private async handle401<Y>( e:unknown, target:string, authorization:string|undefined, url:string, renew:boolean ):Promise<Y>{
 		const status = httpStatus( e );//`e["status"]` off an `any` compiled whatever it was spelled; this narrows once and names it
 		if( status!=401 || !authorization ){
@@ -299,11 +305,15 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 			throw e;
 		}
 		console.log( `(${status})${errorText(e)}` );
-		if( renew ){//false on the once-renewed retry: a second 401 against the fresh session must fall through to the anonymous retry, not loop into another prompt
+		const stored = ()=>this.user()?.authorization ?? authorization;
+		if( renew && stored()==authorization ){//false on the once-renewed retry: a second 401 against the fresh session must fall through to the anonymous retry, not loop into another prompt
 			const renewed = await this.renewGoogleSession();
 			if( renewed )
 				return await this.authGet<Y>( target, renewed, false );
+			renew = false;
 		}
+		if( stored()!=authorization )//asked again:  the prompt can be up for 15 s
+			return await this.authGet<Y>( target, stored(), renew );
 		this.authStore.logout();
 		return await this.authGet<Y>( target );
 	}
@@ -312,13 +322,22 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 	//past /http/timeout, a changed client address - and a POST used to report the 401 and keep the stale session, so every Save
 	//repeated it until some unrelated GET renewed it.  A Google session is renewed and the POST retried once with it;  an
 	//anonymous one retries anonymously - it has no identity to lose;  a signed-in user who cannot be renewed is signed out and
-	//the 401 stands, so the navbar says so and the mutation is never re-run as somebody else.
-	async #post401<Y>( e:unknown, target:string, body:any, renew:boolean ):Promise<Y>{
+	//the 401 stands, so the navbar says so and the mutation is never re-run as somebody else.  Nor is it where the stored user
+	//changed since the POST went out as `sender`:  a session renewed for the same one is retried with, any other is left as it is.
+	async #post401<Y>( e:unknown, target:string, body:any, renew:boolean, sender:User ):Promise<Y>{
 		console.log( `(401)${errorText(e)}` );
-		if( renew ){
+		const changed = ()=>this.user()?.authorization!=sender.authorization;
+		const prompt = renew && !changed();
+		if( prompt ){
 			const renewed = await this.renewGoogleSession();
 			if( renewed )
 				return await this.postRaw<Y>( target, body, undefined, false );//carries the renewed session, now stored
+		}
+		if( changed() ){
+			const user = this.user();
+			if( user?.id!=sender.id || user?.email!=sender.email )
+				throw e;
+			return await this.postRaw<Y>( target, body, undefined, renew && !prompt );
 		}
 		const anonymous = !this.isLoggedIn();
 		this.authStore.logout();
@@ -396,7 +415,8 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 		if( !this.#instances )
 			await this.initWait();
 		const url = this.urlWithTarget( target );
-		const sentAuth = options ? undefined : this.user()?.authorization;//only the stored session this call attached is renewable - a caller's own options (login, logout) are theirs to handle, and a wrong-password 401 must stay one
+		const sender = this.user();
+		const sentAuth = options ? undefined : sender?.authorization;//only the stored session this call attached is renewable - a caller's own options (login, logout) are theirs to handle, and a wrong-password 401 must stay one
 		const minting = !options && !sentAuth;//no session to send:  the answer carries the one the server mints for the call
 		if( !options ){
 			if( !this.user()?.authorization )
@@ -417,7 +437,7 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 		catch( e:unknown ){
 			if( httpStatus(e)!=401 || !sentAuth )
 				throw e;
-			return await this.#post401<Y>( e, target, body, renew );
+			return await this.#post401<Y>( e, target, body, renew, sender! );
 		}
 		let y:Y;
 		if( options.observe=="response" ){
