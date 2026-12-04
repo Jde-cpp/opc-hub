@@ -168,9 +168,13 @@ endfunction()
 
 #Registers targetName with ctest: runs from ${CMAKE_BINARY_DIR}/Testing with the env vars the jsonnet
 #configs expand via $(REPO_SOURCE_DIR)/$(REPO_BUILD_DIR); extra COMMAND args can follow the settings file.
+#REPO_SOURCE_DIR is this checkout wherever the configure starts, an app's own folder or a repo that builds on this
+#one;  APP_SOURCE_DIR is the folder it starts in, where that repo's suites find their own files.
 #`-include=args/sqlite -arg path=:memory:` is the default so every ctest run is self-contained (in-memory sqlite, no
 #db server): the db-backed suites need it as a pair, and fwk/web/sqlite-driver import no args dir and don't read
-#`path`, so it is inert for them.  Extra args in ARGN follow it.
+#`path`, so it is inert for them.  Extra args in ARGN follow it.  jdeTestInclude, a list of folders, replaces
+#args/sqlite when the caller sets it:  a suite in a repo that builds on this one imports from its own args folder and
+#from this checkout.
 #app-review3 T9: seconds before ctest kills a test.  Nothing in the suites has a deadline of its own - BlockAwait waits
 #forever - so a lost lock wakeup or a timer that never fires wedges the run, and CI invokes plain `ctest` (linux-ci.yml),
 #where the only backstop is ctest's own 1500s default: 25 minutes of a hung job per suite.  450s is half again the
@@ -181,13 +185,18 @@ endfunction()
 set( JDE_TEST_TIMEOUT 450 CACHE STRING "Seconds before ctest kills one of this repo's test targets" )
 
 function( addJdeTest targetName settingsFile )
+	if( NOT DEFINED jdeTestInclude )
+		set( jdeTestInclude args/sqlite )
+	endif()
+	list( JOIN jdeTestInclude "$<SEMICOLON>" include ) #-include's own separator, which unescaped would split the argument.
+	string( REGEX REPLACE "/$" "" repoSourceDir "${jdeRoot}" ) #jdeRoot ends in a slash, and the settings append "/libs/…".
 	add_test(
 		NAME ${targetName}
-		COMMAND $<TARGET_FILE:${targetName}> -ctest -settings=${settingsFile} -include=args/sqlite -arg path=:memory: ${ARGN}
+		COMMAND $<TARGET_FILE:${targetName}> -ctest -settings=${settingsFile} -include=${include} -arg path=:memory: ${ARGN}
 		WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/Testing
 	)
 	set_tests_properties( ${targetName} PROPERTIES
-		ENVIRONMENT "REPO_SOURCE_DIR=${CMAKE_SOURCE_DIR};REPO_BUILD_DIR=${CMAKE_BINARY_DIR}/.."
+		ENVIRONMENT "REPO_SOURCE_DIR=${repoSourceDir};APP_SOURCE_DIR=${CMAKE_SOURCE_DIR};REPO_BUILD_DIR=${CMAKE_BINARY_DIR}/.."
 		TIMEOUT ${JDE_TEST_TIMEOUT}
 	)
 endfunction()
