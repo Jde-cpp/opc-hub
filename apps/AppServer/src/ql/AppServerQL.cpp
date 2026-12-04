@@ -1,4 +1,4 @@
-#include "AppServerQL.h"
+#include <jde/app/server/ql/AppServerQL.h>
 #include <jde/db/meta/AppSchema.h>
 #include <jde/access/Authorize.h>
 #include <jde/access/server/accessServer.h>
@@ -8,8 +8,8 @@
 #include <jde/calendar/server/OccurrencesQLAwait.h>
 #include <jde/web/server/SessionGraphQL.h>
 #include <jde/web/server/SettingQL.h>
-#include "../LocalClient.h"
-#include "../appStartup.h"
+#include <jde/app/server/LocalClient.h>
+#include <jde/app/server/appStartup.h>
 #include "AppInstanceMAwait.h"
 #include "ConnectionQLAwait.h"
 #include "InstanceSessionsAwait.h"

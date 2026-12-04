@@ -1,14 +1,9 @@
 #include <absl/cleanup/cleanup.h>
 #include <jde/db/db.h>
-#include <jde/db/IDataSource.h>
-#include <jde/db/Row.h>
 #include <jde/db/meta/AppSchema.h>
-#include <jde/db/meta/Table.h>
+#include <jde/app/server/WebServer.h>
 #include <jde/tests/HttpTest.h>
 #include "helpers.h"
-#include "../src/appStartup.h"
-#include "../src/WebServer.h"
-#include <thread>
 #define let const auto
 
 //the connections bookkeeping in appStartup.cpp: AddConnection's proc-minted pks and EndConnection's deleted stamp.

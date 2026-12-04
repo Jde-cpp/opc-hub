@@ -1,7 +1,7 @@
 #include "ForwardExecutionAwait.h"
 #include <jde/app/proto/app.FromServer.h>
 #include "../ServerSocketSession.h"
-#include "../WebServer.h"
+#include <jde/app/server/WebServer.h>
 #define let const auto
 
 namespace Jde::App::Server{

@@ -1,15 +1,7 @@
 #include <jde/db/db.h>
-#include <jde/db/IDataSource.h>
-#include <jde/db/Row.h>
 #include <jde/db/meta/AppSchema.h>
-#include <jde/db/meta/Table.h>
-#include <jde/fwk/co/BlockAwait.h>
-#include <jde/ql/QLAwait.h>
+#include <jde/app/server/LocalClient.h>
 #include "helpers.h"
-#include "../src/LocalClient.h"
-#include "../src/appStartup.h"
-#include "../src/ql/AppServerQL.h"
-#include <jde/fwk/log/SpdLog.h>	//no longer reachable through <jde/fwk.h>
 #define let const auto
 
 //the per-instance log-level overrides: updateInstanceTagLevel mutations and the instanceTagLevels query, driven

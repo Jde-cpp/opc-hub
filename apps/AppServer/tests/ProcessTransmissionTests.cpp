@@ -1,12 +1,6 @@
-#include <jde/fwk/co/BlockAwait.h>
+#include <jde/app/server/LocalClient.h>
 #include <jde/tests/Capture.h>
-#include <jde/access/usings.h>
-#include <jde/ql/ql.h>
-#include <jde/ql/QLAwait.h>
 #include "helpers.h"
-#include "../src/LocalClient.h"
-#include "../src/appStartup.h"
-#include <thread>
 #define let const auto
 
 //ServerSocketSession::ProcessTransmission hardening: hostile or malformed frames on an (unauthenticated) socket must

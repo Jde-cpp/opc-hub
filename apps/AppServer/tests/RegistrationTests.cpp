@@ -5,7 +5,6 @@
 //On sqlite (ctest) the select completes inline and this passes either way;  against MySQL (-include=args/mysql) it is
 //the wedge itself:  two ConnectionInfo replies, or two 10 s timeouts.
 #include "helpers.h"
-#include "../src/appStartup.h"
 
 #define let const auto
 namespace Jde::App::Server::Tests{

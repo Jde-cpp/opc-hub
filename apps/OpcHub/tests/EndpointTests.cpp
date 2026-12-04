@@ -3,7 +3,7 @@
 #include <jde/fwk/io/json.h>
 #include <jde/tests/WaitUntil.h>
 #include <jde/opc/tests/UATestClient.h>
-#include "../../AppServer/src/LocalClient.h"
+#include <jde/app/server/LocalClient.h>
 #include "../../OpcGateway/src/GatewayAppClient.h"
 #include "../../OpcGateway/src/server/GatewayServer.h"
 #include "../../OpcGateway/tests/utils/helpers.h"

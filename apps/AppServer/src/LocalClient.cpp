@@ -1,4 +1,4 @@
-#include "LocalClient.h"
+#include <jde/app/server/LocalClient.h>
 #include <jde/access/Authorize.h>
 #include <jde/app/log/ProtoLog.h>
 

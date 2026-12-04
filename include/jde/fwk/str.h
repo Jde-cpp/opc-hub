@@ -1,7 +1,6 @@
 ﻿#pragma once
 #include "jde/fwk/usings.h"
 DISABLE_WARNINGS
-#pragma GCC diagnostic ignored "-Wsubobject-linkage"
 #include <span>
 #include <absl/strings/ascii.h>
 #include <absl/strings/escaping.h>

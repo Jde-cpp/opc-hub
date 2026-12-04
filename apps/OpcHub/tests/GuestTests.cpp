@@ -3,7 +3,7 @@
 #include <jde/tests/AccessHelpers.h>
 #include <jde/tests/HttpTest.h>
 #include <jde/web/server/Sessions.h>
-#include "../../AppServer/src/LocalClient.h"
+#include <jde/app/server/LocalClient.h>
 #include "../../OpcGateway/src/GatewayAppClient.h"
 #include "../../OpcGateway/tests/utils/GatewayClientSocket.h"
 #include "../../OpcGateway/tests/utils/helpers.h"

@@ -1,7 +1,7 @@
 #pragma once
 #include <jde/web/server/IRequestHandler.h>
-#include <jde/web/Jwt.h>
 #include <jde/web/server/Server.h>
+#include <jde/app/proto/App.FromClient.pb.h>
 #include "ql/QuerySessionsAwait.h"
 
 namespace Jde::DB{ struct AppSchema; }

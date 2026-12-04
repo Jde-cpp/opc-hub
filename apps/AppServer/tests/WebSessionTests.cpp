@@ -1,16 +1,10 @@
 #include <absl/cleanup/cleanup.h>
 #include <jde/db/meta/AppSchema.h>
-#include <jde/fwk/co/BlockAwait.h>
-#include <jde/fwk/crypto/Certificate.h>
-#include <jde/ql/QLAwait.h>
-#include <jde/web/Jwt.h>
+#include <jde/app/server/LocalClient.h>
 #include <jde/tests/Capture.h>
 #include <jde/tests/HttpTest.h>
 #include "helpers.h"
 #include "../src/Guest.h"
-#include "../src/LocalClient.h"
-#include "../src/appStartup.h"
-#include "../src/ql/AppServerQL.h"
 #define let const auto
 
 //the Web Sessions tab's query (#255):  sessions{…} over this process's map, session( id:… ) for one of them, and

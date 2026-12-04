@@ -1,5 +1,7 @@
 #pragma once
+#include <jde/fwk/co/Await.h>
 #include <jde/ql/types/TableQL.h>
+#include "../usings.h"
 
 namespace Jde::App::Server{
 	struct ServerSocketSession;

@@ -1,26 +1,17 @@
-#include "appStartup.h"
-#include <jde/fwk/co/Await.h>
-#include <jde/fwk/co/BlockAwait.h>
+#include <jde/app/server/appStartup.h>
 #include <jde/fwk/crypto/issue.h>
 #include <jde/db/db.h>
-#include <jde/db/IDataSource.h>
-#include <jde/db/Row.h>
-#include <jde/db/generators/Syntax.h>
 #include <jde/db/meta/AppSchema.h>
-#include <jde/db/meta/Table.h>
 #include <jde/access/server/accessServer.h>
 #include <jde/access/Authorize.h>
 #include <jde/access/AccessListener.h>
 #include <jde/calendar/server/CalendarMAwait.h>
 #include <jde/calendar/server/OccurrencesQLAwait.h>
-#include <jde/web/server/IRequestHandler.h>
-#include <jde/web/server/Server.h>
 #include <jde/web/server/SettingQL.h>
 #include <jde/web/server/SubscribeLog.h>
+#include <jde/app/server/WebServer.h>
+#include <jde/app/server/LocalClient.h>
 #include "Guest.h"
-#include "WebServer.h"
-#include "LocalClient.h"
-#include "ql/AppServerQL.h"
 
 #define let const auto
 namespace Jde{

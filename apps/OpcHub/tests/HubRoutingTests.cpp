@@ -3,8 +3,8 @@
 #include <jde/fwk/crypto/issue.h>
 #include <jde/tests/HttpTest.h>
 #include <jde/web/server/Sessions.h>
-#include "../../AppServer/src/appStartup.h"
-#include "../../AppServer/src/LocalClient.h"
+#include <jde/app/server/appStartup.h>
+#include <jde/app/server/LocalClient.h>
 #include "../../OpcGateway/src/GatewayAppClient.h"
 #include "../../OpcGateway/src/opcInternal.h"
 #include "../../OpcGateway/src/auth/OpcServerSession.h"

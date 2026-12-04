@@ -5,7 +5,7 @@
 #include <jde/opc/uatypes/Logger.h>
 #include <jde/tests/testMain.h>
 #include "../src/opcServerStartup.h"
-#include "../../AppServer/src/appStartup.h"
+#include <jde/app/server/appStartup.h>
 #define let const auto
 
 namespace Jde{

@@ -7,9 +7,9 @@
 #include <jde/access/server/awaits/LoginAwait.h>
 #include <jde/app/client/IAppClient.h>
 #include <jde/app/IApp.h>
-#include "../../AppServer/src/appStartup.h"
-#include "../../AppServer/src/LocalClient.h"
-#include "../../AppServer/src/WebServer.h"
+#include <jde/app/server/appStartup.h>
+#include <jde/app/server/LocalClient.h>
+#include <jde/app/server/WebServer.h>
 #include "../../OpcGateway/src/gatewayStartup.h"
 #include "../../OpcGateway/src/WebServer.h"
 #include "../../OpcGateway/src/ql/GatewayQL.h"

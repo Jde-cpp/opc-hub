@@ -1,6 +1,5 @@
-﻿#include "appStartup.h"
-#include <jde/fwk/process/process.h>
-#include <jde/fwk/process/cpu.h>
+﻿#include <jde/fwk/process/cpu.h>
+#include <jde/app/server/appStartup.h>
 
 namespace Jde{
 #ifndef _MSC_VER

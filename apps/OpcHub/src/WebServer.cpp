@@ -1,6 +1,5 @@
 #include "WebServer.h"
 #include <jde/web/server/IWebsocketSession.h>
-#include "../../AppServer/src/ServerSocketSession.h"
 #include "../../OpcGateway/src/GatewaySocketSession.h"
 #include "../../OpcGateway/src/WebServer.h"
 #include "HttpRequestAwait.h"
