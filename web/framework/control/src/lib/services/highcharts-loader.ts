@@ -4,22 +4,22 @@ import type Highcharts from 'highcharts/esm/highstock';
 export type HC = typeof Highcharts;
 
 //Highcharts Stock is an add-on the install never carries (#302):  its licence is a commercial one, so a site that holds one copies
-//the package's esm folder under the site as addons/highcharts/esm/, and the trend imports it from there by URL on first use -
+//the package's esm folder under the site as addons/highcharts/esm/, and a chart imports it from there by URL on first use -
 //highstock and the accessibility module, which share the highcharts.js both reach by relative path.  The package is a
-//devDependency for the typings and the specs alone;  nothing of it is bundled.  Absent, the trend says so and the tab works from
-//the table (web/CLAUDE.md, "Add-ons load by URL").
+//devDependency for the typings and the specs alone;  nothing of it is bundled.  Absent, the chart says so in its place - jde-opc's
+//History trend, whose tab then works from the table (web/CLAUDE.md, "Add-ons load by URL").
 @Service()
 export class HighchartsLoader{
 	//undefined when the site has no add-on, kept for the page's life;  a rejection when it is there and failed to load - the hub
 	//restarting, say - kept for nothing, so the next load tries again
 	load():Promise<HC|undefined>{ return this.#loading ??= this.#import(); }
-	//How the last load settled, which the trend and its toolbar both read:  unset until one has;  'absent' holds for the page's
+	//How the last load settled, which a chart and its toolbar both read:  unset until one has;  'absent' holds for the page's
 	//life, 'failed' until a load succeeds.
 	readonly state = computed( ()=>this.#state() );
 	get highcharts():HC|undefined{ return this.#highcharts; }//once loaded, before the state says so
-	//With the `xrange` series, a module of the same folder the OEE Gantt chart draws with (#405), imported once highstock has run,
-	//as the accessibility module is, and asked for by that chart alone:  a folder without it costs the trend nothing.  A rejection
-	//is kept for nothing, as load's.
+	//With the `xrange` series, a module of the same folder jde-opc's OEE Gantt chart draws with (#405), imported once highstock has
+	//run, as the accessibility module is, and asked for by that chart alone:  a folder without it costs the others nothing.  A
+	//rejection is kept for nothing, as load's.
 	xrange():Promise<HC|undefined>{
 		return this.#xrange ??= this.load().then( async H=>{
 			if( H )
@@ -43,7 +43,7 @@ export class HighchartsLoader{
 		}
 		catch( e ){
 			if( await absent(this.#base) ){
-				console.info( `The history trend is off:  Highcharts is not at ${this.#base}.`, e );
+				console.info( `Charts are off:  Highcharts is not at ${this.#base}.`, e );
 				this.#state.set( 'absent' );
 				return undefined;
 			}

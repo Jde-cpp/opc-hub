@@ -3,12 +3,12 @@ import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatIconModule } from '@angular/material/icon';
 import { MatToolbarModule } from '@angular/material/toolbar';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { HighchartsLoader } from 'jde-framework';
 import { HistValue } from '../../../model/hist';
 import { PushBuffer } from '../../../model/push-buffer';
 import { CnnctnSlug } from '../../../model/server-cnnctn';
 import { WatchRow } from '../../../model/watch';
 import { NodeSearchProvider } from '../../../services/node-search-provider';
-import { HighchartsLoader } from '../../node-detail/node-history/highcharts-loader';
 import { HistTrend } from '../../node-detail/node-history/hist-trend';
 import { TrendSeries } from '../../node-detail/node-history/hist-trend-data';
 

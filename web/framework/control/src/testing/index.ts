@@ -16,6 +16,7 @@ import { AUTH_STORE, AuthStore } from '../lib/services/auth-store';
 import { ETransport, MessageCodec, ProtoService } from '../lib/services/proto-service';
 import { SnackbarService } from '../lib/shared/snackbar/snackbar-service';
 import { GoogleAuthService } from '../lib/services/google-auth-service';
+import { HighchartsLoader } from '../lib/services/highcharts-loader';
 
 //SnackbarService, every level recorded.
 export const snackbarStub = ()=>({ exception: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn() });
@@ -61,6 +62,26 @@ export const protoServiceProviders = ():(Provider|EnvironmentProviders)[]=>[
 	{ provide: IENVIRONMENT, useValue: {get: ()=>undefined} },
 	{ provide: AUTH_STORE, useValue: anonymousAuthStore() }
 ];
+
+//The charts' add-on, which the installed site serves by URL, here the package itself:  bundled into the test alone.  jsdom lays out
+//no SVG and has no getBBox, so Highcharts measured every label as NaN:  a plot NaN wide, which a chart of one point turned into a
+//NaN tick interval and a RangeError on its next draw (420-clients-live-trend N1).  A box by the text's length stands in.
+export class BundledHighcharts extends HighchartsLoader{
+	constructor(){
+		super();
+		const svg = <any>SVGElement.prototype;
+		svg.getBBox ??= function( this:SVGElement ){ return { x: 0, y: 0, width: 7*(this.textContent?.length ?? 0), height: 12 }; };
+	}
+	protected override importFile( file:string ):Promise<any>{ return file=='highstock.js' ? import('highcharts/esm/highstock') : file=='modules/xrange.js' ? import('highcharts/esm/modules/xrange') : import('highcharts/esm/modules/accessibility'); }
+}
+//fetch, for the loader's add-on probe:  `answer` gives every url's response - fetchAnswer one with a status and a content type.
+//vi.unstubAllGlobals() puts the real one back.
+export const fetchAnswer = ( status:number, type='text/plain' )=>async ( _url?:string )=>({ status, ok: status>=200 && status<300, headers: {get: ( name:string )=>name.toLowerCase()=='content-type' ? type : null} });
+export function stubFetch( answer:( url:string )=>Promise<unknown> ){
+	const fetch = vi.fn( answer );
+	vi.stubGlobal( 'fetch', fetch );
+	return fetch;
+}
 
 //An instance page's two log tabs.  stubLogTabs() puts them in InstanceTabs and returns what each was created for:  `settings`
 //is called with the instance id and `logs` with the service, once a tab is built.

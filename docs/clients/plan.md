@@ -52,7 +52,7 @@ A page under the gateway's app page, `apps/gateways/<instance>/watch`, with its 
 
 ## Phase 7 - live trend (piece 7), after 6b
 
-A Trend tab on the watch list: the ticked rows' pushes over a window of 1, 10 or 60 minutes, drawn with the History tab's chart ([`hist-trend.ts:153`](../../web/opc/control/src/lib/pages/node-detail/node-history/hist-trend.ts#L153)) through its add-on loader ([`highcharts-loader.ts:7`](../../web/opc/control/src/lib/pages/node-detail/node-history/highcharts-loader.ts#L7)), the same series, range buttons and navigator over a buffer of pushes, no Load earlier ([#420]). Tests: the buffer's window and the series built from pushes, in the spec the chart has ([`hist-trend.spec.ts`](../../web/opc/control/src/lib/pages/node-detail/node-history/hist-trend.spec.ts)).
+A Trend tab on the watch list: the ticked rows' pushes over a window of 1, 10 or 60 minutes, drawn with the History tab's chart ([`hist-trend.ts:153`](../../web/opc/control/src/lib/pages/node-detail/node-history/hist-trend.ts#L153)) through its add-on loader ([`highcharts-loader.ts:12`](../../web/framework/control/src/lib/services/highcharts-loader.ts#L12)), the same series, range buttons and navigator over a buffer of pushes, no Load earlier ([#420]). Tests: the buffer's window and the series built from pushes, in the spec the chart has ([`hist-trend.spec.ts`](../../web/opc/control/src/lib/pages/node-detail/node-history/hist-trend.spec.ts)).
 
 ## Phase 8a - the type registry (piece 8, the gateway)
 

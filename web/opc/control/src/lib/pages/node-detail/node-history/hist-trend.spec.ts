@@ -1,13 +1,14 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import type Highcharts from 'highcharts/esm/highstock';
+import { HighchartsLoader } from 'jde-framework';
 import { Variable } from '../../../model/node';
 import { OpcError } from '../../../model/opc-error';
 import { HistTrend } from './hist-trend';
 import { nodeSeries, TrendPoint, trendPalette } from './hist-trend-data';
-import { HighchartsLoader } from './highcharts-loader';
 import { silence, stable } from 'jde-spa/testing';
-import { BundledHighcharts, fetchAnswer, histValue, stubFetch, variable } from 'jde-opc/testing';
+import { BundledHighcharts, fetchAnswer, stubFetch } from 'jde-framework/testing';
+import { histValue, variable } from 'jde-opc/testing';
 
 //No add-on to import:  the answer to the fetch the loader makes then, stubbed, says why
 class UnloadedHighcharts extends HighchartsLoader{

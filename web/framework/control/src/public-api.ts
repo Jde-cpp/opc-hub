@@ -40,6 +40,7 @@ export * from './lib/services/proto-service'
 export * from './lib/services/app/app-service';
 export * from './lib/services/app/app-card-status';
 export * from './lib/services/calendar-service';
+export * from './lib/services/highcharts-loader';
 export * from './lib/shared/snackbar/snackbar-service';
 export * from './lib/services/ql-list-resolver';
 export * from './lib/services/detail-resolver';

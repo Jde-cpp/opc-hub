@@ -15,8 +15,5 @@
     "jde-access": "0.0.1",
     "jde-proto": "0.0.1",
     "long": "^5.3.2"
-  },
-  "devDependencies": {
-    "highcharts": "^13.1.1"
   }
 }

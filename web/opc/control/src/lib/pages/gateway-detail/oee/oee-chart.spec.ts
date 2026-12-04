@@ -1,11 +1,11 @@
 import { TestBed } from '@angular/core/testing';
 import type Highcharts from 'highcharts/esm/highstock';
+import { HighchartsLoader } from 'jde-framework';
 import { OeeSegment, toOeeLoss, toOeeTimeline } from '../../../model/oee';
-import { HighchartsLoader } from '../../node-detail/node-history/highcharts-loader';
 import { OeeChart, OeeChartSpec } from './oee-chart';
 import { GanttPoint, oeeKindColors, toGantt, toGanttRows, toPareto } from './oee-chart-data';
 import { flush, silence, stable } from 'jde-spa/testing';
-import { BundledHighcharts } from 'jde-opc/testing';
+import { BundledHighcharts } from 'jde-framework/testing';
 
 const t = ( h:number, m=0 )=>new Date( Date.UTC( 2026, 10, 11, h, m ) );
 const range = { start: t( 6 ), end: t( 14 ) };

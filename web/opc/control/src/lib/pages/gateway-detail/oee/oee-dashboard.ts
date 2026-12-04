@@ -6,7 +6,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { Subscription } from 'rxjs';
 import { ComponentPageTitle, RouteItem } from 'jde-spa';
-import { errorMessage } from 'jde-framework';
+import { errorMessage, HighchartsLoader } from 'jde-framework';
 import { OeeSegment, OeeSpan } from '../../../model/oee';
 import { OeeLiveEvent, OeeLiveStatus } from '../../../model/oee-live';
 import { oeeDashboardGroups, OeeLineGroup, OeeLineRef, oeeLineTitle } from '../../../model/oee-lines';
@@ -15,7 +15,6 @@ import { Gateway, gatewayAnswer } from '../../../services/gateway-service';
 import { OeeFloorService } from '../../../services/oee-floor-service';
 import { OeeService } from '../../../services/oee-service';
 import { WatchPageData } from '../../../services/resolvers/watch-resolver';
-import { HighchartsLoader } from '../../node-detail/node-history/highcharts-loader';
 import { OeeChart, OeeChartSpec } from './oee-chart';
 import { GanttPoint, oeeKindColors, segmentKind, toGanttRows } from './oee-chart-data';
 

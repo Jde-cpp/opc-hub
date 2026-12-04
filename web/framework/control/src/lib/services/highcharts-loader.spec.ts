@@ -1,6 +1,6 @@
 import { HighchartsLoader } from './highcharts-loader';
 import { flush, silence } from 'jde-spa/testing';
-import { fetchAnswer, stubFetch } from 'jde-opc/testing';
+import { fetchAnswer, stubFetch } from 'jde-framework/testing';
 
 //Under jsdom nothing serves the add-on folder, so every import fails:  what the loader makes of it is the answer to the fetch of
 //highstock.js it makes then, stubbed here.
