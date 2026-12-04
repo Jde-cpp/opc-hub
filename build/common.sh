@@ -27,7 +27,8 @@ function addHard {
 #The version the C++ build carries - CMakePresets.common.json's JDE_VERSION, the same string `project( … VERSION ${JDE_VERSION} )`
 #uses and the Windows exes' version resource (build/version.rc.h.in) - into the variable named by $1, normalised to what npm accepts.
 #The presets file to read defaults to $JDE_BASH's, which is the checkout whose build/common.sh was sourced; pass $2
-#to read another one.
+#to read another one.  The first preset that sets JDE_VERSION is the one read, `common` here:  a repo built on this one
+#includes these presets, so the preset that carries its version has a name of its own.
 #JDE_VERSION is a yyyy.MM.dd date and that is not semver: npm's semver rejects leading zeros in a numeric
 #identifier, so semver.valid("2026.09.01") is null and satisfies("2026.09.01","2026.09.01") answers false - a
 #library packed at that version would never match a sibling's peer range.  Drop the zeros: 2026.9.1.
@@ -39,7 +40,7 @@ function jdeVersionRaw {
 	local presets=${2:-$JDE_BASH/CMakePresets.common.json};
 	#assign on its own line - `local raw=`cmd`` returns local's status, not the command's, so the || never fires.
 	local presetsVersion; #not `raw`: a caller passing a variable of that name would be shadowed by it (nameref)
-	presetsVersion=`jq -er '.configurePresets[] | select(.name=="common") | .cacheVariables.JDE_VERSION' "$presets" 2> /dev/null` || { echo `pwd`; echo could not read JDE_VERSION from $presets; exit 1; };
+	presetsVersion=`jq -er 'first( .configurePresets[] | .cacheVariables.JDE_VERSION // empty )' "$presets" 2> /dev/null` || { echo `pwd`; echo could not read JDE_VERSION from $presets; exit 1; };
 	_jdeVersionRaw=$presetsVersion;
 }
 function jdeVersion {

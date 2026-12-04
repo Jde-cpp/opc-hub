@@ -31,13 +31,15 @@ function isStale {
 
 #Symlink $2... (names, no .proto) out of $1 into the generation dir (the cwd).  Everything lands in one directory so
 #cross-directory imports resolve - App.FromServer.proto imports Web.FromServer.proto out of libs/web/client/proto, for instance.
+#A link to another file - another checkout's - is replaced, and what was generated from that file goes with it, so isStale says so.
 function linkProtos {
 	local dir=$1;
 	shift;
 	local name;
 	for name in "$@"; do
-		if [ ! -f $name.proto ]; then
+		if [ ! $name.proto -ef $dir/$name.proto ]; then
 			mklink $name.proto $dir;
+			rm -f $name.ts;
 		fi;
 	done;
 }

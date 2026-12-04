@@ -2,6 +2,10 @@
 #update-angular.sh installs/updates the global @angular/cli - run it first to create the workspace on current Angular.
 #run from the workspace's parent:  create-workspace.sh <workspace> <libraryDir>... - opc/scripts/setup.sh passes web/spa,
 #web/framework, web/access and web/opc, in dependency order.
+#A site built outside this repo passes its own library after this repo's, and names two things of its own:
+#	JDE_PROTO_DIR - the folder, named proto and with a tsconfig.json as web/proto has, that the jde-proto package is generated in;
+#		the one beside the first library otherwise, which is this repo's.
+#	JDE_VERSION_PRESETS - the CMake presets file whose JDE_VERSION the libraries are stamped with;  $JDE_BASH's otherwise.
 workspace=${1:-my-workspace};
 librariesText=( "$@" );
 declare -a libraries=();
@@ -14,6 +18,16 @@ source $JDE_BASH/build/common.sh;
 source $scriptDir/common-ng.sh;
 baseDir=`pwd`;
 echo $baseDir;
+#both before the workspace is made, which takes minutes
+jdeVersion jdeVer "$JDE_VERSION_PRESETS";
+protoDir=$(dirname ${libraries[0]})/proto;
+if [ -n "$JDE_PROTO_DIR" ]; then
+	protoDir=$(cd "$JDE_PROTO_DIR" &> /dev/null && pwd);
+	#mklinkDir links a folder under its own name
+	if [ "$(basename "$protoDir")" != proto ] || [ ! -f "$protoDir/tsconfig.json" ]; then
+		echo `pwd`; echo JDE_PROTO_DIR=$JDE_PROTO_DIR is not a folder named proto with a tsconfig.json; exit 1;
+	fi;
+fi;
 findExecutable npm;
 #bootstrap only - an already-installed cli is left at whatever version it is on, since bumping it here would change
 #the Angular a workspace comes out on as a side effect of creating one.  update-angular.sh is that entry point.
@@ -94,7 +108,6 @@ startDir=`pwd`;
 #not an Angular library - its own tsconfig compiles it - so it is linked in and mapped by path rather than added to
 #angular.json.  Keeping it out of the libraries is what lets `ng build <lib>` package them at all: ng-packagr cannot
 #carry a relatively-imported declaration file into a library's typings.
-protoDir=$(dirname ${libraries[0]})/proto;
 if [ -d $protoDir ]; then
 	mklinkDir proto $(dirname $protoDir);
 	#a /* subpath mapping, so jde-proto/App.FromServer resolves to proto/App.FromServer.d.ts.
@@ -112,7 +125,6 @@ done;
 #(CMakePresets.common.json, read by jdeVersion in build/common.sh).  Stamped onto the generated
 #projects/<lib>/package.json below rather than into the tracked control/package.json, which stays the source of
 #truth for .name, .license and .peerDependencies only - tslib and the version are the generated file's.
-jdeVersion jdeVer;
 echo stamping the libraries at version $jdeVer;
 #the same names as a jq array literal, to spot the sibling jde-* peers below.  jde-proto is deliberately not in it -
 #it is not a workspace library, ships from the tracked web/proto/package.json, and keeps that file's version.

@@ -31,6 +31,12 @@ workspace copy, re-link it with `ln -f <site-file> <workspace-file>` or re-run
 tsc and esbuild resolve the library sources to their real paths outside the workspace, which
 breaks compilation and the sass `node_modules` lookup.
 
+A site built outside this repo makes its workspace with the same `create-workspace.sh`, its own library after this repo's.
+It sets `JDE_PROTO_DIR` to its own `proto` folder, which the workspace then links in place of `web/proto` and which starts as
+copies of that folder's `tsconfig.json` and `package.json`, and `JDE_VERSION_PRESETS` to the CMake presets file whose
+`JDE_VERSION` its libraries carry.  The folders its proto list names are read from its own checkout (`generate-protos.sh`), and
+no `.proto` in them has the name of one in this repo's lists.
+
 ## Help content
 
 The `/help` section renders markdown at runtime. Each library keeps its own under `web/<lib>/control/src/assets/help/*.md`
