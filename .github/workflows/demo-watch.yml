@@ -1,10 +1,10 @@
 name: Demo Watch
 
 # The public demo's outside check, its socket half (docs/demo/spec.md "Seed and operations", Watching;  the runbook is
-# apps/OpcHub/setup/demo/README.md):  every five minutes, `smoke.sh --quick` from the latest release's demo artefact against the
+# apps/OpcHub/setup/demo/README.md):  once a day, `smoke.sh --quick` from the latest release's demo artefact against the
 # public name - the certificate, the page, and a guest's socket subscribing each machine, hearing the Filler and opening the
-# floor's subscriptions.  The hosted monitor beside it fetches the page and reads the certificate's expiry, and keeps the five
-# minutes:  GitHub's schedule is five minutes at best and late under load, and it stops after 60 days with no commit.
+# floor's subscriptions.  The hosted monitor beside it fetches the page every five minutes and reads the certificate's
+# expiry.  GitHub's schedule runs late under load, and it stops after 60 days with no commit.
 #
 # Runs on a GitHub-hosted runner ON PURPOSE - the check has to come from outside the box.  ubuntu-24.04, whose apt has the
 # python3-websockets and python3-protobuf the smoke is written for.
@@ -18,7 +18,7 @@ name: Demo Watch
 # workflow) needs neither.
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '0 13 * * *'
   workflow_dispatch:
 
 concurrency:

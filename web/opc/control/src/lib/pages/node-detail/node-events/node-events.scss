@@ -30,6 +30,9 @@
 .refused{
 	@include status.refused( .5rem 1rem 0, var(--mat-sys-on-surface-variant) );
 }
+.refused.none mat-icon{/* no event history:  a fact, not an error */
+	color: inherit;
+}
 .row-count{
 	white-space: nowrap;
 	color: var(--mat-sys-on-surface-variant);

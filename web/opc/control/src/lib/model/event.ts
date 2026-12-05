@@ -1,4 +1,6 @@
 import { ProtoUtils, Timestamp } from 'jde-framework';
+import { nameKey } from './status-code';
+import { StatusCode } from './types';
 import { hexOf, isPlain, jsonShape, Value, valueString } from './value';
 
 //An event as an events subscription delivers one (clients spec *Events*, #424; Opc.FromServer.proto EventValues):  one field per
@@ -32,6 +34,10 @@ export function isLocalizedText( v:unknown ):v is {text:string; locale?:string}{
 export function eventFieldText( v:Value|undefined ):string{
 	return isLocalizedText( v ) ? v.text : valueString( v );
 }
+//What a history read of a node's events answers where none are kept:  BadHistoryOperationUnsupported, or BadNotSupported or
+//BadServiceUnsupported from a server that keeps no history at all.
+const noEventHistory:StatusCode[] = [0x80720000, 0x803D0000, 0x800B0000];
+export function keepsNoEvents( sc:StatusCode ):boolean{ return noEventHistory.includes( nameKey(sc) ); }
 //A selected field's browse path below the event type, as the gateway reads one (EventClause::Parse):  segments split on `/`, each
 //`name`, `2:name` or `2~name`, the namespace index a UInt16.  Why a path is refused, or nothing.
 export function selectProblem( path:string ):string|undefined{
