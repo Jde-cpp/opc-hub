@@ -6,7 +6,7 @@
 # each reply as it came, and the tool results the runner made for it.  And the loop's body runs between two of its calls, with
 # nothing yet sent for the next, which is where the ledger is asked.  `thread=False` has it send the whole history on each
 # call, as the service holds it:  its default keeps the conversation at Anthropic.
-import datetime, logging, threading, time
+import datetime, json, logging, threading, time
 from typing import Literal
 import anthropic
 from anthropic import beta_tool
@@ -15,7 +15,11 @@ from plant import Refused
 
 log = logging.getLogger( 'chat' )
 FALLBACK = 'server-side-fallback-2026-07-01'
+READ = 30 #a stream silent this long has stalled:  it ends soon past the answer's time, not that time again past it
 Range = Literal['shift', 'today', 'yesterday', 'week']
+
+#A value's tokens, safely over:  two characters a token, where JSON's digits and punctuation run nearer three.
+def tokens( value ): return len( json.dumps(value, ensure_ascii=False, default=str) )//2
 
 class Gone( Exception ): pass #the visitor left:  a write to the page failed
 
@@ -114,6 +118,7 @@ class Turn:
 	def __init__( self ):
 		self.kind, self.cut = 'failed', False #the wire's: end, refused, budget, busy, off or failed;  and `gone`, the visitor having left
 		self.messages = None #what it adds to the conversation, where it ended cleanly
+		self.ended = False #the API refused the conversation's history, so nothing more can be sent on it
 		self.text, self.tools = '', []
 		self.nanos, self.calls, self.model, self.lastInput = 0, 0, None, None
 		self.tokens = { 'input': 0, 'cacheWrite': 0, 'cacheRead': 0, 'output': 0 }
@@ -127,7 +132,12 @@ class Model:
 		self.system = [ {'type': 'text', 'text': system, 'cache_control': {'type': 'ephemeral'}} ]
 		self.plant, self.ledger, self.switch = plant, ledger, switch
 		self.tools = tools( plant )
-		self.client = anthropic.Anthropic( api_key=key, base_url=api, max_retries=2, timeout=anthropic.Timeout(self.seconds, connect=10) )
+		self.client = anthropic.Anthropic( api_key=key, base_url=api, max_retries=1, timeout=anthropic.Timeout(READ, connect=10) )
+
+	#A call's worst case:  the token cap written twice, the model's own attempt and a fallback's, the conversation's last input
+	#read again, and `added`, the tokens the turn has added since, written to the cache.
+	def worst( self, lastInput, added=0 ):
+		return self.ledger.worst( self.name, lastInput, 2*self.cap, added )
 
 	#A call's cost into the ledger in place of what was held for it, from the reply or what there is of one.
 	def settle( self, y, held, message ):
@@ -147,7 +157,7 @@ class Model:
 	def turn( self, history, content, emit, lastInput=0 ):
 		y, added = Turn(), [ {'role': 'user', 'content': content} ]
 		deadline = time.monotonic()+self.seconds
-		held = self.ledger.worst( self.name, lastInput, self.cap )
+		held = self.worst( lastInput, tokens(content) )
 		if not self.ledger.reserve( held ):
 			y.kind = 'budget'
 			return y
@@ -172,31 +182,35 @@ class Model:
 				except BaseException: #what the call is known to have used:  its input, and the output as last counted
 					try: partial = stream.current_message_snapshot
 					except Exception: partial = None
-					self.settle( y, held, partial )
-					held = 0
+					releasing, held = held, 0 #released once, though the ledger's write fails
+					self.settle( y, releasing, partial )
 					raise
-				self.settle( y, held, message )
-				held = 0
+				releasing, held = held, 0
+				self.settle( y, releasing, message )
 				y.calls += 1
-				added.append( echo(message) )
+				reply = echo( message )
+				added.append( reply )
+				calls = { block.id for block in reply['content'] if block.type=='tool_use' }
 				if message.stop_reason=='refusal':
 					y.kind = 'refused'
 					break
 				if message.stop_reason!='tool_use': #the answer, whole or cut short at the token cap
 					y.kind, y.cut = 'end', message.stop_reason!='end_turn'
-					if not any( block.type=='tool_use' for block in message.content ): #a tool call cut short has no result to follow it
+					if not calls: #a tool call cut short has no result to follow it
 						y.messages = added
 					break
 				results = runner.generate_tool_call_response()
 				if results is None:
 					raise ValueError( 'a tool call with no result' )
+				#the runner answers every call of the reply, those `echo` left out before a fallback's block among them
+				results = { **results, 'content': [ result for result in results['content'] if result['tool_use_id'] in calls ] }
 				added.append( results )
 				if y.calls>=self.calls: #the turn ends with what it has
 					y.kind, y.cut, y.messages = 'end', True, added
 					break
 				if time.monotonic()>deadline:
 					raise TimeoutError( f'{self.seconds} s passed' )
-				worst = self.ledger.worst( self.name, y.lastInput or 0, self.cap )
+				worst = self.worst( y.lastInput or 0, (message.usage.output_tokens or 0)+tokens(results) )
 				if not self.ledger.reserve( worst ):
 					y.kind = 'budget'
 					break
@@ -205,6 +219,9 @@ class Model:
 			y.kind = 'gone'
 		except anthropic.BadRequestError as e: #a spend limit the owner set, the organization's or the workspace's, is a 400
 			y.kind = 'budget' if ( e.api_message or '' ).startswith( 'You have reached your specified' ) else 'failed'
+			#any other, after a first message, may be the conversation's own history, past the context window or otherwise:  the
+			#conversation ends, and the switch is not told, so one visitor's conversation cannot turn it off for the rest
+			y.ended = y.kind=='failed' and bool( history )
 			self.said( y, e )
 		except anthropic.RateLimitError as e: #the usage tier's own monthly cap is a 429 with a code and no retry-after
 			y.kind = 'budget' if e.error_code=='enforced_spend_limit_reached' else 'busy'
@@ -227,7 +244,8 @@ class Model:
 			if runner is not None:
 				runner.close()
 		if y.kind=='failed':
-			self.switch.failed()
+			if not y.ended:
+				self.switch.failed()
 		elif y.kind!='gone':
 			self.switch.answered()
 		return y

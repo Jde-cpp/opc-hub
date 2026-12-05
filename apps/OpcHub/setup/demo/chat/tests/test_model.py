@@ -1,6 +1,6 @@
 import json, time, unittest
 from ledger import NANO
-from model import Gone
+from model import Gone, tokens
 from tests.stubs import Api, events, fixture, service, usage
 
 ASK = [ {'type': 'text', 'text': 'Which machines are stopped right now, and why?'} ]
@@ -144,6 +144,19 @@ class ModelTests( unittest.TestCase ):
 		#each attempt at its own model's price
 		self.assertEqual( turn.nanos, (1000*4000+10*20000) + (1000*2000+40*10000) )
 
+	def test_a_call_before_a_fallbacks_block_is_left_out_with_its_result( self ):
+		model = self.make()
+		self.api.stream( events(('tool', 'plant', {}), ('fallback', 'claude-opus-5-5', 'claude-sonnet-5-5'), ('tool', 'plant', {}), stop='tool_use', model='claude-sonnet-5-5') )
+		self.api.stream( events(('text', 'All five are running.')) )
+		turn = model.turn( [], ASK, self.emit )
+		self.assertEqual( turn.kind, 'end' )
+		self.assertEqual( [ block.type for block in turn.messages[1]['content'] ], ['fallback', 'tool_use'] )
+		self.assertEqual( [ result['tool_use_id'] for result in turn.messages[2]['content'] ], ['toolu_stub2'] )
+		#and an answer the fallback model finished after one is kept
+		self.api.stream( events(('tool', 'plant', {}), ('fallback', 'claude-opus-5-5', 'claude-sonnet-5-5'), ('text', 'All five are running.'), model='claude-sonnet-5-5') )
+		turn = model.turn( [], ASK, self.emit )
+		self.assertEqual( (turn.kind, [ block.type for block in turn.messages[1]['content'] ]), ('end', ['fallback', 'text']) )
+
 	def test_a_spend_limit_the_owner_set_is_budget_until_the_next_month( self ):
 		for message in ( 'You have reached your specified workspace API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.',
 			'You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.' ):
@@ -161,20 +174,20 @@ class ModelTests( unittest.TestCase ):
 
 	def test_the_tiers_own_cap_is_budget( self ):
 		model = self.make()
-		for _ in range( 3 ): #it has no retry-after, and the SDK tries a 429 again all the same
+		for _ in range( 2 ): #it has no retry-after, and the SDK tries a 429 again all the same
 			self.api.error( 429, 'rate_limit_error', 'Your organization has reached its monthly spend limit.', 'enforced_spend_limit_reached', {'retry-after-ms': '1'} )
 		with self.assertLogs( 'chat', 'ERROR' ):
 			turn = model.turn( [], ASK, self.emit )
 		self.assertEqual( (turn.kind, self.service.off(), self.api.replies), ('budget', 'budget', []) )
 
-	def test_a_rate_limit_or_an_overload_is_busy_after_two_retries( self ):
+	def test_a_rate_limit_or_an_overload_is_busy_after_one_retry( self ):
 		for status, kind in ( (429, 'rate_limit_error'), (529, 'overloaded_error') ):
 			model = self.make()
-			for _ in range( 3 ):
+			for _ in range( 2 ):
 				self.api.error( status, kind, 'Busy.', headers={'retry-after-ms': '1'} )
 			with self.assertLogs( 'chat', 'WARNING' ):
 				turn = model.turn( [], ASK, self.emit )
-			self.assertEqual( (turn.kind, len(self.api.requests), self.service.off()), ('busy', 3, None) )
+			self.assertEqual( (turn.kind, len(self.api.requests), self.service.off()), ('busy', 2, None) )
 		#an error inside a stream comes under its 200
 		model = self.make()
 		self.api.stream( events(('text', 'The')).split(b'event: content_block_stop')[0]+b'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n' )
@@ -211,6 +224,26 @@ class ModelTests( unittest.TestCase ):
 		at[0] += 1
 		self.assertIsNone( self.service.off() )
 
+	def test_a_400_past_a_first_message_ends_the_conversation_and_is_not_counted( self ):
+		model = self.make()
+		history = [ {'role': 'user', 'content': ASK}, {'role': 'assistant', 'content': [{'type': 'text', 'text': 'Fine.'}]} ]
+		for given, ended, failures in ( (history, True, 0), ([], False, 1) ): #a first message has no history to blame
+			self.api.error( 400, 'invalid_request_error', 'prompt is too long: 1000001 tokens > 1000000 maximum' )
+			with self.assertLogs( 'chat', 'WARNING' ):
+				turn = model.turn( given, ASK, self.emit )
+			self.assertEqual( (turn.kind, turn.ended, self.service.switch.failures), ('failed', ended, failures) )
+
+	def test_a_ledger_that_cannot_be_written_releases_each_hold_once( self ):
+		model = self.make()
+		def full():
+			raise OSError( 28, 'No space left on device' )
+		self.service.ledger.write = full
+		self.api.stream( events(('text', 'Fine.')) )
+		with self.assertLogs( 'chat', 'WARNING' ):
+			turn = model.turn( [], ASK, self.emit )
+		self.assertEqual( (turn.kind, self.service.ledger.held, self.service.switch.failures), ('failed', 0, 1) )
+		self.assertEqual( self.spent(), 10*4000+20*20000 ) #counted, though not saved
+
 	def test_an_answer_past_its_time_is_failed( self ):
 		model = self.make( answerSeconds=0.3 )
 		self.api.stream( events(('text', 'The Labeler stopped at 09:58 for a jam and has not run since.')), pace=0.1 )
@@ -222,18 +255,28 @@ class ModelTests( unittest.TestCase ):
 		self.assertEqual( self.spent(), 10*4000+1*20000 ) #what the call is known to have used
 
 	def test_the_ledger_is_asked_before_each_call( self ):
-		worst = 4096*20000
-		model = self.make( daySpend=(worst-1)/NANO )
+		cap = 2*4096*20000 #the token cap twice, a fallback's attempt beside the model's own
+		model = self.make( daySpend=(cap-1)/NANO )
 		turn = model.turn( [], ASK, self.emit )
 		self.assertEqual( (turn.kind, len(self.api.requests), self.service.status()['why']), ('budget', 0, 'budget') )
-		#and between two calls, the second's worst case being the cap and the first's input again
+		#each call's worst case:  the first's with the question written, the second's with the first's input read again, and its
+		#reply and the tool's result written
+		model = self.make()
+		held, reserve = [], self.service.ledger.reserve
+		self.service.ledger.reserve = lambda worst: held.append( worst ) or reserve( worst )
+		self.api.stream( fixture('plant-call.sse') )
+		self.api.stream( fixture('plant-answer.sse') )
+		self.assertEqual( model.turn([], ASK, self.emit).kind, 'end' )
+		result = self.api.requests[1]['body']['messages'][2]
+		self.assertEqual( held, [cap+tokens(ASK)*5000, cap+1712*4000+(25+tokens(result))*5000] )
+		#and the second is not made where it would pass the day's limit
 		first = 4*4000+1708*5000+25*20000
-		model = self.make( daySpend=(first+worst+1712*4000-1)/NANO )
+		model = self.make( daySpend=(first+held[1]-1)/NANO )
 		self.api.stream( fixture('plant-call.sse') )
 		turn = model.turn( [], ASK, self.emit )
 		self.assertEqual( (turn.kind, turn.messages, len(self.api.requests)), ('budget', None, 1) )
 		self.assertEqual( (self.spent(), self.service.ledger.held), (first, 0) )
-		model = self.make( daySpend=(first+worst+1712*4000)/NANO )
+		model = self.make( daySpend=(first+held[1])/NANO )
 		self.api.stream( fixture('plant-call.sse') )
 		self.api.stream( fixture('plant-answer.sse') )
 		self.assertEqual( model.turn([], ASK, self.emit).kind, 'end' )

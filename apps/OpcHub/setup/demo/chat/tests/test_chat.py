@@ -26,6 +26,7 @@ class ChatTests( unittest.TestCase ):
 	def call( self, method, path, body=None, headers={} ):
 		connection = http.client.HTTPConnection( '127.0.0.1', self.port, timeout=30 )
 		self.addCleanup( connection.close )
+		headers = { **({'Content-Type': 'application/json'} if body is not None else {}), **headers }
 		connection.request( method, path, body if isinstance( body, (bytes, type(None)) ) else json.dumps( body ), headers )
 		response = connection.getresponse()
 		return response.status, response.headers, response.read()
@@ -141,6 +142,26 @@ class ChatTests( unittest.TestCase ):
 		self.assertEqual( self.call('POST', '/chat/messages', b'', {'Content-Length': '-1'})[0], 400 )
 		self.assertEqual( self.api.requests, [] )
 
+	def test_only_json_is_taken( self ): #another site's page posts a form's types from its visitors' browsers with no preflight
+		self.make()
+		for kind in ( 'text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=x', '' ):
+			self.assertEqual( self.call('POST', '/chat/messages', {'text': 'hi'}, {'Content-Type': kind})[0], 415, kind )
+		self.assertEqual( self.api.requests, [] )
+		self.api.stream( events(('text', 'Fine.')) )
+		status, _, body = self.call( 'POST', '/chat/messages', {'text': 'hi'}, {'Content-Type': 'application/json; charset=utf-8'} )
+		self.assertEqual( (status, parse(body)[-1]), (200, ('end', {'left': 19})) )
+
+	def test_a_conversation_the_api_refuses_ends( self ):
+		self.make()
+		self.api.stream( events(('text', 'Fine.')) )
+		id = self.ask()[0][1]['conversation']
+		self.idle()
+		self.api.error( 400, 'invalid_request_error', 'prompt is too long: 1000001 tokens > 1000000 maximum' )
+		with self.assertLogs( 'chat', 'WARNING' ):
+			self.assertEqual( self.ask(conversation=id)[-1], ('error', {'kind': 'failed'}) )
+			self.idle()
+		self.assertEqual( (self.ask(conversation=id), self.service.switch.failures), ([('error', {'kind': 'turns'})], 0) )
+
 	def test_new_conversation_forgets_it( self ):
 		self.make()
 		for _ in range( 2 ):
@@ -184,7 +205,7 @@ class ChatTests( unittest.TestCase ):
 			with socket.socket( socket.AF_UNIX ) as visitor:
 				visitor.settimeout( 30 )
 				visitor.connect( path )
-				visitor.sendall( f'POST /chat/messages HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: {address}\r\nContent-Length: {len(body)}\r\n\r\n{body}'.encode() )
+				visitor.sendall( f'POST /chat/messages HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: {address}\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n{body}'.encode() )
 				read = b''
 				while chunk := visitor.recv( 4096 ):
 					read += chunk

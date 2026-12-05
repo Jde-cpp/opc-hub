@@ -57,10 +57,11 @@ class Ledger:
 	def price( self, model, usage ):
 		attempts = usage.get( 'iterations' ) or [ usage ]
 		return sum( self.cost(self.row(attempt.get('model') or model), attempt) for attempt in attempts )
-	#A call's worst case:  its token cap written, and the turn's last input read again at the full price.
-	def worst( self, model, lastInput, cap ):
+	#A call's worst case:  `cap` tokens written, the conversation's last input read again at the full price, and `added`, the
+	#tokens the turn has added since, written to the cache.
+	def worst( self, model, lastInput, cap, added=0 ):
 		row = self.row( model )
-		return cap*row['output'] + lastInput*row['input']
+		return cap*row['output'] + lastInput*row['input'] + added*row['cacheWrite5m']
 
 	#Whether a call of that worst case fits under both limits with the calls in flight, and if so holds it until `settle`.
 	def reserve( self, worst ):

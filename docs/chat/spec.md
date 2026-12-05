@@ -87,7 +87,7 @@ The panel keeps its transcript in memory while the page lives. A reload starts i
 | `POST /chat/messages` | the conversation's id, absent on the first message; the text; the page's route | an event stream: `start` with the conversation's id, `delta` with text, `tool` with a line to show in place of any text before it, `end` with how many messages the conversation has left, or `error` with its kind |
 | `DELETE /chat/conversations/<id>` | none | the service forgets the conversation |
 
-The `error` kinds are `busy`, `rate`, `length`, `turns`, `budget`, `refused`, `off` and `failed`, and the panel has a plain sentence for each. A message refused by a cap is answered with that one event. An id the service no longer holds, one that expired or that a restart forgot, starts a new conversation, and `start` carries the new id, so the panel takes the conversation's id from each `start`. `end` carries a flag where the answer was cut short.
+The `error` kinds are `busy`, `rate`, `length`, `turns`, `budget`, `refused`, `off` and `failed`, and the panel has a plain sentence for each. A message refused by a cap is answered with that one event. A body that is not `application/json` is refused with a 415: a page of another site can post a form's types from its visitors' browsers with no preflight, and JSON takes one, which the service never grants. An id the service no longer holds, one that expired or that a restart forgot, starts a new conversation, and `start` carries the new id, so the panel takes the conversation's id from each `start`. `end` carries a flag where the answer was cut short.
 
 **The service.** `chat.py`, in a folder of its own in the demo's tarball, a process of its own under a unit of its own, `jde-demo-chat.service`.
 
@@ -136,6 +136,7 @@ The prompt and its pages do not change between deploys, so the API caches them a
 | --- | --- | --- |
 | A message's length | 1,000 characters | refused, `length` |
 | A conversation's messages | 20 | refused, `turns`; New conversation starts another |
+| A conversation's tokens, its last call's input | 100,000 | refused, `turns`, as a conversation whose history the API refused is |
 | Model calls in one turn | 6 | the turn ends with what it has |
 | Tokens written per model call | 4,096 | the answer is cut short and says so |
 | One answer's time | 120 s | ended, `failed` |
@@ -169,6 +170,8 @@ The box keeps each conversation's questions and answers for 14 days, with no add
 - **Use it as a free model.** The prompt declines, and the caps bound what a determined visitor gets to a few short answers a minute until the day's budget stops everyone. That remainder is accepted.
 - **Run up the bill.** The ledger, then the workspace, then the credits.
 - **Tie up the box.** Four answers at once, 120 s each, an 8 KB body.
+- **Spend from another site.** A page elsewhere can make its visitors' browsers post to the service, each an address of its own. The service takes JSON alone, which a browser sends across sites only after a preflight the service never grants.
+- **Turn it off for the rest.** A conversation the API refuses ends, and is not counted toward the failures that turn the assistant off.
 - **Inject markup.** The sanitizer, the link rule and no images.
 
 **Operations.**

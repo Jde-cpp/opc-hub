@@ -16,7 +16,8 @@
 #   POST /chat/messages               { conversation, text, route } in, the conversation absent on the first message;  an event stream out:
 #                                     start { conversation }, delta { text }, tool { line }, then end { left, cut } or error { kind },
 #                                     the kinds busy, rate, length, turns, budget, refused, off and failed.  A `tool` takes the place of
-#                                     the text before it:  what the model wrote before a tool's call is no part of the answer
+#                                     the text before it:  what the model wrote before a tool's call is no part of the answer.  A body
+#                                     that is not application/json is refused, 415
 #   DELETE /chat/conversations/<id>   the service forgets the conversation
 # A connection carries one request, as the hub's does behind the same front.
 import argparse, http.server, json, logging, os, re, signal, socketserver, threading
@@ -56,7 +57,7 @@ class Service:
 
 	#None while the assistant is on, else `off` or `budget`.
 	def off( self ):
-		return self.switch.off() or ( 'budget' if self.ledger.spent(self.ledger.worst(self.settings['model'], 0, self.limits['callTokens'])) else None )
+		return self.switch.off() or ( 'budget' if self.ledger.spent(self.model.worst(0)) else None )
 	def status( self ):
 		why = self.off()
 		return { 'on': why is None, 'why': why, 'notice': self.settings['notice'], 'suggestions': self.settings['suggestions'] }
@@ -83,13 +84,13 @@ class Service:
 			turn = self.model.turn( conversation.messages, content, emit, conversation.lastInput )
 			messages = turn.messages
 			if turn.kind=='end':
-				emit( 'end', {'left': self.conversations.left(conversation), **({'cut': True} if turn.cut else {})} )
+				emit( 'end', {'left': self.conversations.left(conversation, turn.lastInput), **({'cut': True} if turn.cut else {})} )
 			elif turn.kind!='gone':
 				emit( 'error', {'kind': turn.kind} )
 		except Gone:
 			pass
 		finally:
-			self.conversations.leave( conversation, messages, turn.lastInput if turn else None )
+			self.conversations.leave( conversation, messages, turn.lastInput if turn else None, turn is not None and turn.ended )
 		if turn:
 			tokens, kind = turn.tokens, 'end, cut short' if turn.kind=='end' and turn.cut else turn.kind
 			log.info( f"turn {conversation.id[:8]} model={turn.model or self.settings['model']} calls={turn.calls} input={tokens['input']} cacheWrite={tokens['cacheWrite']} cacheRead={tokens['cacheRead']} output={tokens['output']} cost=${turn.nanos/NANO:.6f} {kind}" )
@@ -135,6 +136,10 @@ class Handler( http.server.BaseHTTPRequestHandler ):
 	def do_POST( self ):
 		if self.path!='/chat/messages':
 			return self.answer( 404 )
+		#another site's page can post a form's types from its visitors' browsers with no preflight, and spend the day's budget;
+		#JSON takes a preflight, which nothing here grants
+		if self.headers.get_content_type()!='application/json':
+			return self.answer( 415 )
 		try:
 			length = int( self.headers.get('Content-Length') or 0 )
 		except ValueError:
@@ -202,7 +207,9 @@ def main():
 		parser.error( '--key, or $CREDENTIALS_DIRECTORY/chat.key, holds the API key' )
 	with open( args.key ) as f:
 		key = f.read().strip()
-	server = listen( Service(settings, args.state, key), args.socket, args.port )
+	service = Service( settings, args.state, key )
+	threading.Thread( target=service.transcripts.sweeping, daemon=True ).start()
+	server = listen( service, args.socket, args.port )
 	signal.signal( signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown).start() )
 	log.info( f"listening on {args.socket or f'127.0.0.1:{server.server_address[1]}'}, the model {settings['model']} at {settings['effort']} effort" )
 	try:

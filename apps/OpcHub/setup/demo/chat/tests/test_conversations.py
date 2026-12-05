@@ -1,7 +1,7 @@
 import datetime, json, os, tempfile, unittest
 from conversations import Conversations, Transcripts, addressKey
 
-LIMITS = { 'messageCharacters': 1000, 'conversationMessages': 20, 'conversationIdleMinutes': 30, 'conversations': 200, 'answersAtOnce': 4, 'addressMessagesPerDay': 60 }
+LIMITS = { 'messageCharacters': 1000, 'conversationMessages': 20, 'conversationTokens': 100000, 'conversationIdleMinutes': 30, 'conversations': 200, 'answersAtOnce': 4, 'addressMessagesPerDay': 60 }
 
 class Clock:
 	def __init__( self ): self.seconds, self.at = 0, datetime.datetime( 2026, 12, 5, 12, tzinfo=datetime.timezone.utc )
@@ -34,6 +34,19 @@ class ConversationsTests( unittest.TestCase ):
 			self.assertEqual( held.left(first), left )
 		self.assertEqual( self.said(held, first.id), (None, 'turns') )
 		self.assertIsNone( self.said(held)[1] ) #a new conversation starts another
+
+	def test_a_conversation_past_its_tokens_or_ended_is_turns( self ):
+		held = self.make( conversationTokens=1000 )
+		first, _ = self.said( held )
+		conversation, _ = held.enter( first.id, '203.0.113.7', 'hi' )
+		self.assertEqual( (held.left(conversation, 999), held.left(conversation, 1000)), (18, 0) ) #the turn's own, before it leaves
+		held.leave( conversation, lastInput=1000 )
+		self.assertEqual( self.said(held, first.id), (None, 'turns') )
+		#and one whose history the API refused
+		second, _ = self.said( held )
+		conversation, _ = held.enter( second.id, '203.0.113.7', 'hi' )
+		held.leave( conversation, ended=True )
+		self.assertEqual( (held.left(second), self.said(held, second.id)), (0, (None, 'turns')) )
 
 	def test_an_address_past_its_day_is_rate( self ):
 		held = self.make( addressMessagesPerDay=2 )
@@ -130,14 +143,31 @@ class TranscriptsTests( unittest.TestCase ):
 		self.assertEqual( (lines[1]['question'], lines[1]['end']), ('Größe?', 'refused') )
 		self.assertEqual( os.stat(os.path.join(directory, '2026-12-05.jsonl')).st_mode&0o777, 0o600 )
 
-	def test_a_file_15_days_old_is_removed( self ):
+	def test_a_file_14_days_old_is_removed( self ): #so that no line is kept past 14 days
 		directory = self.make()
-		for name in ( '2026-11-20.jsonl', '2026-11-21.jsonl', '2026-12-04.jsonl', 'notes.txt', '2026-13-99.jsonl' ):
+		for name in ( '2026-11-21.jsonl', '2026-11-22.jsonl', '2026-12-04.jsonl', 'notes.txt', '2026-13-99.jsonl' ):
 			with open( os.path.join(directory, name), 'w' ) as f:
 				f.write( '{}\n' )
 		transcripts = Transcripts( directory, 14, self.clock.now )
-		self.assertEqual( sorted(os.listdir(directory)), ['2026-11-21.jsonl', '2026-12-04.jsonl', '2026-13-99.jsonl', 'notes.txt'] )
+		self.assertEqual( sorted(os.listdir(directory)), ['2026-11-22.jsonl', '2026-12-04.jsonl', '2026-13-99.jsonl', 'notes.txt'] )
 		#and as each day turns
 		self.clock.at += datetime.timedelta( days=1 )
 		transcripts.write( 'c0ffee', 'q', 'a', [], 0.0, 'end' )
 		self.assertEqual( sorted(os.listdir(directory)), ['2026-12-04.jsonl', '2026-12-06.jsonl', '2026-13-99.jsonl', 'notes.txt'] )
+
+	def test_a_sweep_as_each_day_turns_though_nothing_is_written( self ):
+		directory = self.make()
+		self.clock.at = datetime.datetime( 2026, 12, 5, 23, tzinfo=datetime.timezone.utc )
+		with open( os.path.join(directory, '2026-11-22.jsonl'), 'w' ) as f:
+			f.write( '{}\n' )
+		transcripts = Transcripts( directory, 14, self.clock.now )
+		slept = []
+		class Done( Exception ): pass
+		def sleep( seconds ):
+			if slept:
+				raise Done()
+			slept.append( seconds )
+			self.clock.at += datetime.timedelta( seconds=seconds )
+		with self.assertRaises( Done ):
+			transcripts.sweeping( sleep )
+		self.assertEqual( (slept, os.listdir(directory)), ([3601.0], []) )

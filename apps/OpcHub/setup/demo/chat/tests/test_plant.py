@@ -1,4 +1,4 @@
-import datetime, json, unittest
+import datetime, http.client, json, threading, unittest, unittest.mock
 from plant import LIST, Hub, Plant, Refused
 from tests.stubs import Canned, HubStub
 
@@ -59,6 +59,32 @@ class PlantTests( unittest.TestCase ):
 		self.clock[0] = 60
 		plant.plant()
 		self.assertEqual( len(self.hub.queries), asked+4+5 )
+
+	def test_a_slow_read_holds_only_its_own_key( self ):
+		plant = self.make()
+		reading, release = threading.Event(), threading.Event()
+		def slow():
+			reading.set()
+			release.wait( 10 )
+			return 'slow'
+		asking = threading.Thread( target=plant.keep, args=('slow', slow) )
+		asking.start()
+		self.assertTrue( reading.wait(5) )
+		other = []
+		answering = threading.Thread( target=lambda: other.append(plant.keep('other', lambda: 'other')) )
+		answering.start()
+		answering.join( 2 )
+		held = answering.is_alive() #behind the slow read
+		release.set()
+		asking.join()
+		answering.join()
+		self.assertEqual( (held, other), (False, ['other']) )
+		self.assertEqual( plant.keep('slow', lambda: 'again'), 'slow' )
+
+	def test_an_answer_cut_short_is_refused( self ):
+		with unittest.mock.patch( 'urllib.request.urlopen', side_effect=http.client.IncompleteRead(b'{"da', 20) ):
+			with self.assertRaisesRegex( Refused, 'could not be read' ):
+				Hub( 'http://127.0.0.1:1' ).ql( LIST )
 
 	def test_a_slug_not_on_the_list_is_refused_with_no_query( self ):
 		plant = self.make()

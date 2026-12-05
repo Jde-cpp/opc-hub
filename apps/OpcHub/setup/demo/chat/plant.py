@@ -1,7 +1,7 @@
 # The chat service's reads of the plant (docs/chat/spec.md *What it knows*, plan.md Phase 1, *The hub's client* and *The four
 # reads*):  the hub's /graphql on loopback as a guest, and the four tools' answers made from it.  The service builds every
 # query;  the model names a slug and a range, and each is checked here before it is used.  Nothing writes.
-import datetime, json, threading, time, urllib.error, urllib.request, zoneinfo
+import datetime, http.client, json, threading, time, urllib.error, urllib.request, zoneinfo
 
 UTC = datetime.timezone.utc
 FIGURES = 'planned run unplanned plannedStop small excluded unknown good reject availability performance quality oee partial'
@@ -39,7 +39,8 @@ def unit( row ): return { 'countUnit': row['countUnit'] } if row.get( 'countUnit
 def cause( reason ): return { 'reason': reason['name'], 'category': reason['category'] } if reason else {}
 
 class Hub:
-	def __init__( self, url, timeout=30 ):
+	#timeout: a query's, short against the answer's 120 s, which a `plant` read of several queries spends from
+	def __init__( self, url, timeout=10 ):
 		self.url, self.timeout = url.rstrip( '/' ), timeout
 		self.session, self.lock = None, threading.Lock()
 	#a session the hub mints for a call that names none:  the guest's
@@ -69,7 +70,7 @@ class Hub:
 							self.session = None
 					continue
 				raise Refused( f"The hub refused the read ({e.code}):  {said[0][:300] if said else e.reason}" )
-			except (OSError, ValueError) as e: #not listening, a timeout, or no json
+			except (OSError, ValueError, http.client.HTTPException) as e: #not listening, a timeout, an answer cut short, or no json
 				raise Refused( f'The hub could not be read:  {e}.' )
 			data = answer.get( 'data' ) if isinstance( answer, dict ) else None
 			if not isinstance( data, dict ) or answer.get( 'errors' ) or any( v is None for v in data.values() ):
@@ -83,7 +84,7 @@ class Plant:
 		self.time = now or ( lambda: datetime.datetime.now(UTC) )
 		self.clock = clock
 		self.listing, self.listed, self.listLock = None, 0, threading.Lock()
-		self.kept, self.keptLock = {}, threading.Lock()
+		self.kept, self.keptLocks, self.keptLock = {}, {}, threading.Lock()
 
 	#--- the plant's list ------------------------------------------------------------------------------------------------
 	#The machines and the lines by slug, read again once a minute:  { plant, zone, targets, under, machines }.
@@ -142,9 +143,12 @@ class Plant:
 		return f"Reading the {row['name']}'s {tool}" if kind=='machine' else f"Reading {row['name']}'s {tool}" if kind else f'Reading {tool}'
 
 	#--- ranges ----------------------------------------------------------------------------------------------------------
-	#A read kept for five seconds, so visitors asking together share it.
+	#A read kept for five seconds, so visitors asking together share it.  Each key has a lock of its own, so a slow read holds
+	#only those waiting for the same answer.
 	def keep( self, key, read ):
 		with self.keptLock:
+			lock = self.keptLocks.setdefault( key, threading.Lock() )
+		with lock:
 			kept = self.kept.get( key )
 			if kept is None or self.clock()-kept[0]>=KEPT:
 				kept = self.kept[key] = ( self.clock(), read() )

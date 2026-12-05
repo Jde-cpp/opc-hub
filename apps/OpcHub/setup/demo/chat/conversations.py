@@ -1,8 +1,9 @@
 # The chat service's conversations (docs/chat/spec.md *Limits*, *Privacy*;  plan.md Phase 1, *The rest*):  each held in memory
 # as the messages the API returned, the caps on a message, a conversation, an address and the answers written at once, and the
 # transcripts, a line a turn in a file a UTC day, with no address, kept 14 days.
-import datetime, ipaddress, json, os, re, secrets, threading, time
+import datetime, ipaddress, json, logging, os, re, secrets, threading, time
 
+log = logging.getLogger( 'chat' )
 UTC = datetime.timezone.utc
 
 #What a message is counted against:  the address, an IPv6 one by its /64.
@@ -21,6 +22,7 @@ class Conversation:
 		self.messages = [] #as the API returned them, and as the next request sends them
 		self.count = 0 #the visitor's messages
 		self.lastInput = 0 #the tokens its last call read, for the next call's worst case
+		self.ended = False #the API refused its history
 		self.used, self.busy = now, False
 
 class Conversations:
@@ -49,7 +51,7 @@ class Conversations:
 				return None, 'rate'
 			self.expire()
 			conversation = self.held.get( id ) if isinstance( id, str ) else None
-			if conversation and conversation.count>=self.limits['conversationMessages']:
+			if conversation and not self.left( conversation ):
 				return None, 'turns'
 			if self.writing>=self.limits['answersAtOnce'] or ( conversation and conversation.busy ):
 				return None, 'busy'
@@ -64,16 +66,22 @@ class Conversations:
 			conversation.used, conversation.busy = self.clock(), True
 			self.writing += 1
 			return conversation, None
-	#The turn is over.  `messages`: what it adds, where it ended cleanly.
-	def leave( self, conversation, messages=None, lastInput=None ):
+	#The turn is over.  `messages`: what it adds, where it ended cleanly.  `ended`: the API refused the conversation's history.
+	def leave( self, conversation, messages=None, lastInput=None, ended=False ):
 		with self.lock:
 			if messages:
 				conversation.messages.extend( messages )
 			if lastInput is not None:
 				conversation.lastInput = lastInput
+			conversation.ended = conversation.ended or ended
 			conversation.used, conversation.busy = self.clock(), False
 			self.writing -= 1
-	def left( self, conversation ): return max( 0, self.limits['conversationMessages']-conversation.count )
+	#The messages a conversation has left:  none once the API refused its history, or once its last call read `conversationTokens`,
+	#which keeps it inside the context window and bounds what its next call can cost.  `lastInput`: the turn's, not yet left.
+	def left( self, conversation, lastInput=None ):
+		if conversation.ended or ( conversation.lastInput if lastInput is None else lastInput )>=self.limits['conversationTokens']:
+			return 0
+		return max( 0, self.limits['conversationMessages']-conversation.count )
 	def forget( self, id ):
 		with self.lock:
 			return self.held.pop( id, None ) is not None
@@ -85,14 +93,24 @@ class Transcripts:
 		self.lock, self.day = threading.Lock(), None
 		os.makedirs( directory, mode=0o700, exist_ok=True )
 		self.sweep()
-	def sweep( self ): #the files of days more than `days` before today
+	def sweep( self ): #the files of days `days` or more before today, so that no line is kept past `days` days
 		self.day = self.now().date()
 		for name in os.listdir( self.directory ):
 			if found := re.fullmatch( r'(\d{4}-\d{2}-\d{2})\.jsonl', name ):
 				try: day = datetime.date.fromisoformat( found[1] )
 				except ValueError: continue
-				if ( self.day-day ).days>self.days:
+				if ( self.day-day ).days>=self.days:
 					os.remove( os.path.join(self.directory, name) )
+	#A sweep as each UTC day turns, whether a turn is written that day or not, for the service's life:  its thread's body.
+	def sweeping( self, sleep=time.sleep ):
+		while True:
+			now = self.now()
+			sleep( (datetime.datetime.combine(now.date()+datetime.timedelta(days=1), datetime.time(), UTC)-now).total_seconds()+1 )
+			try:
+				with self.lock:
+					self.sweep()
+			except OSError as e:
+				log.error( f'the transcripts were not swept:  {e}' )
 	#A turn's line.  It has no address, and nothing the visitor's address can be told from.
 	def write( self, conversation, question, answer, tools, cost, end ):
 		now = self.now()
