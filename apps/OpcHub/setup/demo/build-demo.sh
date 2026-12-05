@@ -5,7 +5,8 @@
 # runbook the tarball ships;  the tarball mirrors the box's root, which install-demo.sh lays:
 #   opt/jde-cpp/demo                        Jde.Opc.PlcEmulator with the .so's it loads, seed.sh, seed.py, floor.json, reset.sh, retention.sh, demo-lib.sh, the
 #                                           runbook, the smoke:  smoke.sh, smoke.py and proto/, its Python modules of the gateway's socket, and
-#                                           highcharts.sh, which fetches the charts' add-on on the box:  none of Highcharts is in the tarball
+#                                           highcharts.sh, which fetches the charts' add-on on the box:  none of Highcharts is in the tarball,
+#                                           and chat/help, the assistant's copy of the help's pages (docs/chat/plan.md Phase 3)
 #   etc/jde-cpp/apps/OpcHub/config          Opc.Hub.Demo.jsonnet and args/demo, beside the package's Opc.Hub.jsonnet
 #   etc/jde-cpp/apps/OpcServer/emulator     the emulator's installed config, its args and the five PLCs' overlays, the repo's layout
 #   etc/jde-cpp/demo                        the site's config.json and the two nginx sites
@@ -51,6 +52,7 @@ repo=$(cd "$demoDir/../../../.." && pwd) #apps/OpcHub/setup/demo -> the repo roo
 emulator=$buildDir/apps/OpcServer/emulator/Jde.Opc.PlcEmulator
 [ -f "$emulator" ] || die "missing $emulator - build Jde.Opc.PlcEmulator in the release tree first, or pass --build-dir"
 for t in dpkg dpkg-deb ldd; do command -v $t >/dev/null || die "$t not found (dpkg, binutils)"; done
+command -v python3 >/dev/null || die "python3 not found - chat/help.py lays the assistant's copy of the help"
 [ $strip = 0 ] || command -v strip >/dev/null || die "strip not found (binutils) - or --no-strip"
 command -v "$patchelf" >/dev/null || die "patchelf not found - apt install patchelf, or pip install patchelf and --patchelf <path>"
 #smoke.py runs on apt's python3-protobuf, 3.21 on the demo's box and on the watch's runner, which reads the code of a protoc
@@ -82,6 +84,11 @@ if [ $strip = 1 ]; then
 fi
 carry "$stage" "$optDir"
 install -m 755 -t "$optDir" "$demoDir/seed.sh" "$demoDir/seed.py" "$demoDir/reset.sh" "$demoDir/smoke.sh" "$demoDir/smoke.py" "$demoDir/retention.sh" "$demoDir/highcharts.sh"
+#the assistant's copy of the help, flat, as this release has it, {{version}} the JDE_VERSION the site shows:  chat/help.py copies the pages
+#chat/topics.json names, and fails where a help file of the repository has no entry there, or an entry no file, so a page
+#added to the help without a line in topics.json fails here
+python3 -B "$demoDir/chat/help.py" lay "$repo" "$optDir/chat/help" || die "the assistant's copy of the help was not laid - bring apps/OpcHub/setup/demo/chat/topics.json and the help files into agreement"
+find "$optDir/chat" -type f -exec chmod 644 {} +
 #highcharts.sh lays the version the site is written against, the one the workspace installs for its typings
 charts=$(sed -n 's/^version=\([0-9.]*\).*/\1/p' "$demoDir/highcharts.sh")
 grep -qF "highcharts@$charts " "$repo/web/framework/scripts/jde-framework.sh" || die "highcharts.sh lays Highcharts '$charts', and web/framework/scripts/jde-framework.sh installs another:  set its version and integrity to that one's"

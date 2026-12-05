@@ -1,6 +1,6 @@
 # The chat service's model (docs/chat/spec.md *The model's request*;  plan.md Phase 1, *The spike* and *A turn*):  the one module
-# that imports Anthropic's SDK.  The client, the four reads of plant.py as typed tools, a turn's loop on the SDK's streaming
-# tool runner, and the API's errors as the wire's kinds.
+# that imports Anthropic's SDK.  The client, the four reads of plant.py and help.py's page as typed tools, a turn's loop on the
+# SDK's streaming tool runner, and the API's errors as the wire's kinds.
 # The spike of 2026-12-05, on anthropic 2.17.0, settled the runner's three points.  It sends output_config, the system block's
 # cache_control and `fallbacks` with its beta as given.  A turn's messages are read back from it, thinking blocks included:
 # each reply as it came, and the tool results the runner made for it.  And the loop's body runs between two of its calls, with
@@ -50,8 +50,9 @@ class Switch:
 		with self.lock:
 			self.failures = 0
 
-#The four reads as the model calls them.  The SDK holds each input to its types, and plant.py checks it again before use.
-def tools( plant ):
+#The four reads and the help's page as the model calls them.  The SDK holds each input to its types, and plant.py and help.py
+#check it again before use.
+def tools( plant, pages ):
 	def read( reader, *given ):
 		try:
 			return reader( *given )
@@ -63,12 +64,12 @@ def tools( plant ):
 
 	@beta_tool( name='plant', eager_input_streaming=True )
 	def now() -> str:
-		"""The plant right now:  its local time, the shift that is running and the figures so far in it, and every line and machine with its slug, its state and since when, the stop in progress and its reason, and the route of its page.  Call it for any question about what is happening now, such as which machines are running or stopped, and first whenever you need a machine's or a line's slug for another tool."""
+		"""The plant right now:  its local time, the shift that is running and the figures so far in it, and every line and machine with its slug, its state and since when, the stop in progress and its reason, and the route of its page.  A machine's count may have a decimal:  one that straddles the shift's start is shared out.  Call it for any question about what is happening now, such as which machines are running or stopped, and first whenever you need a machine's or a line's slug for another tool."""
 		return read( plant.plant )
 
 	@beta_tool( eager_input_streaming=True )
 	def figures( target: str, range: Range = 'shift', start: str = '', end: str = '', by: Literal['whole', 'shift', 'day'] = 'whole' ) -> str:
-		"""Availability, performance, quality and OEE for one machine or one line over a range of time, with the minutes behind them and, for a machine, its good and rejected counts.  A line's minutes are its machines' added together.  `excludedMinutes`, stops coded Excluded such as No orders, and `unknownMinutes`, time the signals were not read, are given only when there are any, and neither is in the planned time.  Call it for a question about how a machine or a line performed over a shift, a day, a week, or between two times.
+		"""Availability, performance, quality and OEE for one machine or one line over a range of time, with the minutes behind them and, for a machine, its good and rejected counts, which may have a decimal where a count straddles the range's edge and is shared out.  A line's minutes are its machines' added together.  `excludedMinutes`, stops coded Excluded such as No orders, and `unknownMinutes`, time the signals were not read, are given only when there are any, and neither is in the planned time.  Call it for a question about how a machine or a line performed over a shift, a day, a week, or between two times.
 
 		Args:
 			target: The slug of a machine or a line, as `plant` lists them.
@@ -103,7 +104,16 @@ def tools( plant ):
 		"""
 		return read( plant.losses, target, range, start, end )
 
-	return [ now, figures, stops, losses ]
+	@beta_tool( name='help', eager_input_streaming=True )
+	def page( topic: str ) -> str:
+		"""One page of the product's help, whole, by its topic id.  Call it before you answer a question about the product that the pages in your instructions do not cover, with the id of the listed topic whose line fits the question.  An id that is no topic's answers the list of topics.
+
+		Args:
+			topic: A topic id as the list in your instructions gives it, such as gateways/flows.
+		"""
+		return read( pages.read, topic )
+
+	return [ now, figures, stops, losses, page ]
 
 #A reply as the next request sends it back:  as it came, but for one a fallback model finished, where the API takes the blocks
 #before the last `fallback` block without their thinking and tool calls, that block kept where it was.
@@ -124,16 +134,19 @@ class Turn:
 		self.tokens = { 'input': 0, 'cacheWrite': 0, 'cacheRead': 0, 'output': 0 }
 
 class Model:
-	#settings: chat.json's.  system: the system text, the same bytes on every call.  api: the API's address, for the suite.
-	def __init__( self, settings, key, system, plant, ledger, switch, api=None ):
+	#settings: chat.json's.  pages: help.py's Help, whose system text is the same bytes on every call.  api: the API's address,
+	#for the suite.
+	def __init__( self, settings, key, pages, plant, ledger, switch, api=None ):
 		limits = settings['limits']
 		self.name, self.effort = settings['model'], settings['effort']
 		self.cap, self.calls, self.seconds = limits['callTokens'], limits['turnCalls'], limits['answerSeconds']
-		self.system = [ {'type': 'text', 'text': system, 'cache_control': {'type': 'ephemeral'}} ]
-		self.plant, self.ledger, self.switch = plant, ledger, switch
-		self.tools = tools( plant )
+		self.system = [ {'type': 'text', 'text': pages.system(), 'cache_control': {'type': 'ephemeral'}} ]
+		self.plant, self.pages, self.ledger, self.switch = plant, pages, ledger, switch
+		self.tools = tools( plant, pages )
 		self.client = anthropic.Anthropic( api_key=key, base_url=api, max_retries=1, timeout=anthropic.Timeout(READ, connect=10) )
 
+	#What the panel shows while a tool reads.
+	def line( self, tool, given ): return self.pages.line( given ) if tool=='help' else self.plant.line( tool, given )
 	#A call's worst case:  the token cap written twice, the model's own attempt and a fallback's, the conversation's last input
 	#read again, and `added`, the tokens the turn has added since, written to the cache.
 	def worst( self, lastInput, added=0 ):
@@ -177,7 +190,7 @@ class Model:
 						elif event.type=='content_block_stop' and event.content_block.type=='tool_use':
 							y.tools.append( event.content_block.name )
 							y.text = '' #what was written before a tool's call is no part of the answer:  the panel takes it off at the `tool` event
-							emit( 'tool', {'line': self.plant.line(event.content_block.name, event.content_block.input)} )
+							emit( 'tool', {'line': self.line(event.content_block.name, event.content_block.input)} )
 					message = stream.get_final_message()
 				except BaseException: #what the call is known to have used:  its input, and the output as last counted
 					try: partial = stream.current_message_snapshot

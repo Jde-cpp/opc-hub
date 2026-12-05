@@ -1,0 +1,12 @@
+{
+	"models": [ "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5" ],
+	"budget": { "claude-opus-5-5": 4, "claude-sonnet-5-5": 2, "claude-haiku-5-5": 0.5 },
+	"declineCharacters": 400,
+	"judge": {
+		"model": "claude-fable-5-2",
+		"effort": "medium",
+		"tokens": 4096,
+		"budget": 4,
+		"price": { "input": 8, "cacheWrite5m": 10, "cacheWrite1h": 16, "cacheRead": 0.2, "output": 40 }
+	}
+}

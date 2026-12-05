@@ -40,7 +40,7 @@ class ModelTests( unittest.TestCase ):
 		self.assertEqual( { k: v for k, v in body.items() if k not in ('system', 'tools', 'messages') },
 			{'model': 'claude-opus-5-5', 'max_tokens': 4096, 'stream': True, 'output_config': {'effort': 'low'}, 'fallbacks': 'default', 'cache_control': {'type': 'ephemeral'}} )
 		self.assertEqual( (len(body['system']), body['system'][0]['cache_control']), (1, {'type': 'ephemeral'}) )
-		self.assertEqual( [ (t['name'], t['eager_input_streaming']) for t in body['tools'] ], [('plant', True), ('figures', True), ('stops', True), ('losses', True)] )
+		self.assertEqual( [ (t['name'], t['eager_input_streaming']) for t in body['tools'] ], [('plant', True), ('figures', True), ('stops', True), ('losses', True), ('help', True)] )
 		self.assertEqual( body['tools'][1]['input_schema']['properties']['range']['enum'], ['shift', 'today', 'yesterday', 'week'] )
 		self.assertEqual( body['tools'][1]['input_schema']['required'], ['target'] )
 		self.assertEqual( body['messages'], [{'role': 'user', 'content': ASK}] )
