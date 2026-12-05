@@ -253,22 +253,21 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
 
 ## Watching
 
-Two checks from outside the box, every five minutes.
+Two checks from outside the box.
 
 - **A hosted monitor**, the owner's account with any provider. It fetches `https://opchub.trypoply.com/` every five
   minutes and expects a 200, and it reads the certificate's expiry, alerting two weeks ahead: certbot renews at 30
   days left, so less than that is a renewal that failed.
-- **The Demo Watch workflow**, [`demo-watch.yml`](../../../../.github/workflows/demo-watch.yml), for the socket. On a
-  GitHub-hosted runner it takes `smoke.sh`, `smoke.py` and `proto/` from the latest release's demo tarball and runs
-  `smoke.sh --quick` against the public name.
+- **The Demo Watch workflow**, [`demo-watch.yml`](../../../../.github/workflows/demo-watch.yml), for the socket, daily at
+  13:00 UTC. On a GitHub-hosted runner it takes `smoke.sh`, `smoke.py` and `proto/` from the latest release's demo
+  tarball and runs `smoke.sh --quick` against the public name.
     - It runs while the repository variable `DEMO_WATCH` is `on`: Settings, Secrets and variables, Actions,
       Variables. Set it once the box runs a release that carries the tarball. Clear it while the box is down on
       purpose.
     - `DEMO_URL`, where set, is the site in place of `https://opchub.trypoply.com`.
     - A failed run is mailed by GitHub to whoever last changed the workflow's schedule, under their notification
       settings: Notifications, Actions, failed workflows.
-    - GitHub's schedule is five minutes at best and late under load, which is why the monitor keeps the five
-      minutes. It also stops a schedule after 60 days with no commit to the repository.
+    - GitHub's schedule runs late under load, and stops after 60 days with no commit to the repository.
 
 On the box, `journalctl -u jde-opchub --since yesterday` is what went wrong, the hub writing Warning and above there.
 A start writes some sixty lines there: the security policies the hub's certificate cannot carry, the PLC certificates

@@ -12,6 +12,12 @@ It browses a server's address space and reads, writes and subscribes to its node
 
 It also records node values over time, and shows that history as a table and, with the Highcharts add-on, a trend.
 
+It works out each machine's OEE from those records and a shift calendar, and maps a plant's floor with each machine
+outlined by its state.
+
+Its flows run on the gateway: nodes wired on a canvas, from a source such as a node's data change, through filters and
+JavaScript, to a sink such as a derived variable.
+
 Users, groups, roles and resources say who may reach what.
 
 The site talks to the back end over GraphQL and a protobuf websocket.
@@ -21,21 +27,37 @@ The database is SQLite by default.  MySQL and SQL Server are also supported.
 An OPC UA server of our own, `Jde.Opc.Server` on [open62541](https://www.open62541.org/), ships beside it as a first
 connection.
 
-![OPC Hub home page, the search box finding nodes on the bundled server](docs/images/home.png)
+![The plant's floor, each machine outlined by its state, the Capper's figures in the panel](docs/images/plant.png)
 
-A subscribed node streams its value.  Here `status` is written off and on, and `motorRpm` winds down and back up.  The
-values come from the PLC emulator ([`apps/OpcServer/emulator`](apps/OpcServer/emulator/README.md)), which is built from
-the repo; the installers do not ship it.
+<table>
+<tr>
+<td width="33%"><a href="docs/images/node-view.png"><img src="docs/images/node-view.png"
+  alt="A machine's node page: its five variables, subscribed and live"></a></td>
+<td width="33%"><a href="docs/images/historian.png"><img src="docs/images/historian.png"
+  alt="The History tab: the Filler's speed over two hours, each drop a stop"></a></td>
+<td width="33%"><a href="docs/images/flow.png"><img src="docs/images/flow.png"
+  alt="A flow in the editor: Pump 1's rpm, filtered, turned into Hz and written to a derived variable"></a></td>
+</tr>
+<tr>
+<td>A machine's variables, subscribed and live</td>
+<td>A machine's speed over two hours, each drop a stop</td>
+<td>A flow: an rpm, filtered, in Hz, to a derived variable</td>
+</tr>
+</table>
 
-![pump1 in the Web UI: writing status off and on, motorRpm following](https://github.com/user-attachments/assets/85ef0702-d761-474a-ae89-3cec44adc8ab)
+The plant, the node and the history are of five PLC emulators
+([`apps/OpcServer/emulator`](apps/OpcServer/emulator/README.md)), which are built from the repo; the installers do not
+ship them.  The flow reads the bundled server's Pump 1.
 
 ## Install
 
-Each [release](https://github.com/Jde-cpp/opc-hub/releases) carries three assets:
+Each [release](https://github.com/Jde-cpp/opc-hub/releases) carries four assets:
 
 - `OpcHubSetup-<version>.exe` - Windows.  Services for all users, or a per-user install without administrator rights.
 - `jde-opchub_<version>_amd64.deb` - Ubuntu 24.04 or later, with systemd units.
 - `jde-opchub-<version>-linux-amd64.tar.gz` - Linux without root, with `systemctl --user` units.
+- `jde-opc-demo-<version>.tar.gz` - what the public demo's server adds to the `.deb`, not an install
+  ([`apps/OpcHub/setup/demo/README.md`](apps/OpcHub/setup/demo/README.md)).
 
 The installers use SQLite, created on the first start.  There is no database server to set up.
 
@@ -63,7 +85,7 @@ software sends over the network.
 | [`apps/OpcGateway`](apps/OpcGateway) | the gateway role: OPC UA client sessions, browse/read/write/subscribe, the server connections and the OPC login |
 | [`apps/AppServer`](apps/AppServer) | the application server: sessions, the app registry, log collection |
 | [`apps/OpcServer`](apps/OpcServer) | our OPC UA server: the DI/IA nodesets plus a pumps demo address space; under `emulator/`, a PLC stand-in that feeds it moving values |
-| [`libs`](libs) | `fwk` (coroutines, io, settings, logging, crypto), `db` (schema and query layer; sqlite, mysql and odbc drivers), `ql` (GraphQL over `db`), `access` (users, groups, roles, resources), `web` (HTTP and websocket client and server), `app` (the app protocol between services), `calendar` (the shift calendar), `opc` (the open62541 client wrappers under `shared/`, the UA server core under `server/`), `historian` (node history), `oee` (OEE over the historian's records and the calendar) |
+| [`libs`](libs) | `fwk` (coroutines, io, settings, logging, crypto), `db` (schema and query layer; sqlite, mysql and odbc drivers), `ql` (GraphQL over `db`), `access` (users, groups, roles, resources), `web` (HTTP and websocket client and server), `app` (the app protocol between services), `calendar` (the shift calendar), `opc` (the open62541 client wrappers under `shared/`, the UA server core under `server/`, the Open Protocol codec and session under `openProtocol/`), `historian` (node history), `oee` (OEE over the historian's records and the calendar), `flows` (the flow engine the gateway runs) |
 | [`include/jde`](include/jde) | the libraries' public headers |
 | [`web`](web) | the Angular site: four libraries, `spa` → `framework` → `access` → `opc`, the generated `proto` package, and the application under `web/opc/site` |
 | [`build`](build) | the third-party superbuild (`build/CMakeLists.txt`), the cmake helpers and the shell build functions |
@@ -132,13 +154,14 @@ with `ng new`, links the four libraries and the site in, and runs `ng build`.  T
 | Win11 | by hand | the self-hosted Windows workstation: a Debug build and ctest |
 | Win2025 Deps | by hand on `main`, before the first Win2025 run and after any dependency or preset bump | the hosted windows-2025 image: builds the third-party tree and caches it |
 | Win2025 | a `20*` tag push, or by hand | the site, then the release build against the cached deps and the installer; fails if the cache is missing |
-| Linux Release | a `20*` tag push, or by hand | the site on a hosted runner, then the release build, the `.deb` and the tarball on the self-hosted one |
-| Web Tests | a pull request or a push to `main` that touches `web/`, a `.proto` or `CMakePresets.common.json`, or by hand | a hosted runner: the site's build, then `ng test` over every project |
+| Linux Release | a `20*` tag push, or by hand | the site on a hosted runner, then the release build, the `.deb` and the two tarballs on the self-hosted one |
+| Web Tests | a pull request or a push to `main` that touches `web/`, a `.proto`, `CMakePresets.common.json`, `build/common.sh`, `build/common-error.sh` or the workflow and its `build-web` action, or by hand | a hosted runner: the site's build, then `ng test` over every project |
 | Linked Issue | every pull request | fails one that closes no issue and is not `Part of #N` one, unless it carries the `no-issue` label |
 | Runner Version Check | Mondays 13:00 UTC, or by hand | a hosted runner: fails when the runner version pinned in [`.github/docker`](.github/docker) is stale |
+| Demo Watch | daily at 13:00 UTC while the `DEMO_WATCH` repository variable is `on`, or by hand | a hosted runner: `smoke.sh --quick` from the latest release's demo tarball, against the public demo |
 
-A push of a `yyyy.MM.dd` tag runs Win2025 and Linux Release, which publish all three assets on that tag's GitHub release.
-The version is `JDE_VERSION` in [`CMakePresets.common.json`](CMakePresets.common.json).
+A push of a `yyyy.MM.dd` tag runs Win2025 and Linux Release, which publish all four assets on that tag's GitHub
+release.  The version is `JDE_VERSION` in [`CMakePresets.common.json`](CMakePresets.common.json).
 
 ## License
 
