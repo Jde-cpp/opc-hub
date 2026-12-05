@@ -12,10 +12,11 @@ import { MatToolbarModule } from '@angular/material/toolbar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { DateUtils, SnackbarService } from 'jde-framework';
 import { LocalPrefs } from 'jde-spa';
-import { eventColumns, eventFieldText, EventFields, EventRow, eventTime, isLocalizedText, keptSelect, repeatsField, selectProblem, toEventRow } from '../../../model/event';
+import { eventColumns, eventFieldText, EventFields, EventRow, eventTime, isLocalizedText, keepsNoEvents, keptSelect, repeatsField, selectProblem, toEventRow } from '../../../model/event';
 import { UaNode } from '../../../model/node';
 import { OpcError } from '../../../model/opc-error';
 import { isBad, scHex } from '../../../model/status-code';
+import { StatusCode } from '../../../model/types';
 import { NodePageData } from '../../../services/resolvers/node-resolver';
 import { StructureTable } from '../../structure-table/structure-table';
 import { EventStream } from '../event-stream';
@@ -25,7 +26,7 @@ import { EventStream } from '../event-stream';
 //eight of BaseEventType and the browse paths the chips add - "Rpm", "2:Rpm", "EnabledState/Id" - a table of the events newest first,
 //Time and the other base fields as columns, EventId aside, and a column per field added.  **Pause** holds what arrives until **Resume**;
 //**Clear** empties the table.  **Load from** fills the table back from a time through historyEvents, a server's own event history, each
-//event once by its EventId, with the server's status where it keeps none.  A field list change subscribes the node again, which is how
+//event once by its EventId, and says where the server keeps none.  A field list change subscribes the node again, which is how
 //a listener changes its list;  it is kept on this browser per connection and node.  A refusal - the node without the bit, a field the
 //gateway cannot read - shows its status;  a connection lost subscribes again once the gateway is back.
 @Component({
@@ -71,7 +72,14 @@ export class NodeEvents implements OnDestroy{
 	loading = signal( false );//a history fill out
 	//Load from:  a local time to the minute, an hour ago by default, as the datetime-local input holds it
 	from = signal<string>( DateUtils.toLocalInput( new Date( Date.now()-3_600_000 ) ).slice( 0, 16 ) );
-	historyStatus = signal<string|undefined>( undefined );//what the server answered a fill with, when not Good
+	historyStatus = signal<StatusCode|undefined>( undefined );//what the server answered a fill with, when Bad
+	noHistory = computed( ()=>keepsNoEvents( this.historyStatus() ?? 0 ) );
+	historyText = computed( ()=>{
+		const sc = this.historyStatus();
+		return sc===undefined ? undefined
+			: this.noHistory() ? "The server keeps no event history for this node."
+			: `The server answered the history read with ${scHex( sc )} ${OpcError.text( sc )}.`;//again once the name arrives
+	} );
 
 	#prefsName( node:UaNode ):string{ return `${this.pageData().gateway.slug}/${this.cnnctnSlug}/${node.uaString()}/select`; }
 	#restart( node:UaNode, select:string[] ){
@@ -165,9 +173,9 @@ export class NodeEvents implements OnDestroy{
 				if( this.#destroyed || node!==this.node() || select!==this.select() )//its fields are the old list's, or the page has moved on
 					return;
 				if( isBad( page.status ) ){
-					this.historyStatus.set( `${scHex( page.status )} ${OpcError.text( page.status )}` );
-					if( !OpcError.statusCodeText( page.status ) )
-						gateway.updateErrorCodes().then( ()=>{ if( !this.#destroyed && this.historyStatus() ) this.historyStatus.set( `${scHex( page.status )} ${OpcError.text( page.status )}` ); } );
+					this.historyStatus.set( page.status );
+					if( !this.noHistory() && !OpcError.statusCodeText( page.status ) )
+						gateway.updateErrorCodes();
 				}
 				this.#add( page.events.map( ( fields:EventFields )=>toEventRow( fields, from ) ) );
 				continuation = page.continuation;

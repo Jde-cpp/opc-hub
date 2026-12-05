@@ -106,7 +106,7 @@ describe( 'NodeEvents', ()=>{
 		expect( second.tab.select() ).toEqual( ['Rpm'] );
 		expect( second.gateway.subscribeEvents ).toHaveBeenLastCalledWith( 'cn', expect.anything(), ['Rpm'], expect.any( String ) );
 	} );
-	it( 'fills the table from the event history, each event once by its EventId, and says what a server without one answered', async ()=>{
+	it( 'fills the table from the event history, each event once by its EventId', async ()=>{
 		const history:HistEventsPage = { status: 0, events: [fields( 1, 'stored', 50, 1_699_999_000_000 ), fields( 2, 'live too', 60, 1_699_999_500_000 )] };
 		const { fixture, tab, gateway, push } = open( pump(), history );
 		push( fields( 2, 'live too', 60, 1_699_999_500_000 ) );
@@ -114,14 +114,23 @@ describe( 'NodeEvents', ()=>{
 		fixture.detectChanges();
 		expect( gateway.historyEvents ).toHaveBeenCalledWith( 'cn', expect.objectContaining( {ns: 2, id: 5005} ), expect.objectContaining( {select: []} ) );
 		expect( tab.rows().map( r=>[r.key, r.fields[6]] ) ).toEqual( [['02', {text: 'live too'}], ['01', {text: 'stored'}]] );
-		expect( tab.historyStatus() ).toBeUndefined();
-
-		fixture.destroy();
-		TestBed.resetTestingModule();//a second tab in one test, against a server with no event history
-		const unsupported = open( pump(), {status: 0x80710000, events: []} );
-		await unsupported.tab.load();
-		expect( unsupported.tab.historyStatus() ).toContain( '0x80710000' );
-		expect( unsupported.tab.rows() ).toEqual( [] );
+		expect( tab.historyText() ).toBeUndefined();
+	} );
+	it.each( [0x80720000, 0x803D0000, 0x800B0000] )( 'says the server keeps no event history when it answers %i', async status=>{
+		const { fixture, tab } = open( pump(), {status, events: []} );
+		await tab.load();
+		fixture.detectChanges();
+		const notice = fixture.nativeElement.querySelector( '.refused.none' );
+		expect( notice.textContent ).toContain( 'The server keeps no event history for this node.' );
+		expect( notice.textContent ).not.toContain( '0x' );
+		expect( tab.rows() ).toEqual( [] );
+	} );
+	it( 'shows any other status the history read answered as a refusal', async ()=>{
+		const { fixture, tab } = open( pump(), {status: 0x80710000, events: []} );
+		await tab.load();
+		fixture.detectChanges();
+		expect( fixture.nativeElement.querySelector( '.refused:not(.none)' ).textContent ).toContain( 'The server answered the history read with 0x80710000' );
+		expect( tab.rows() ).toEqual( [] );
 	} );
 	it( 'reads on through every page of the history', async ()=>{
 		const { tab, gateway } = open();

@@ -14,9 +14,11 @@ This directory holds:
 
 ## Building
 
-Set `JDE_BASH` to the repo root first, then run [`scripts/setup.sh`](scripts/setup.sh). It calls
-[`create-workspace.sh`](../framework/scripts/create-workspace.sh), which runs `ng new` only when `my-workspace` is
-absent. Delete `my-workspace` to start clean.
+Run [`scripts/setup.sh`](scripts/setup.sh), from any folder. It builds the checkout it is in, whatever `JDE_BASH` is set
+to.
+
+It calls [`create-workspace.sh`](../framework/scripts/create-workspace.sh), which runs `ng new` only when `my-workspace`
+is absent. Delete `my-workspace` to start clean.
 
 Each run re-links the libraries and `site` into the workspace and runs `ng build`. Add `--release` to hash the output
 file names.

@@ -36,8 +36,8 @@
 @if( error(); as text ){
 	<p class="refused" role="status"><mat-icon aria-hidden="true" fontIcon="error"></mat-icon>{{ text }}</p>
 }
-@if( historyStatus(); as text ){
-	<p class="refused" role="status"><mat-icon aria-hidden="true" fontIcon="error"></mat-icon>The server answered the history read with {{ text }}.</p>
+@if( historyText(); as text ){
+	<p class="refused" [class.none]="noHistory()" role="status"><mat-icon aria-hidden="true" [fontIcon]="noHistory() ? 'info' : 'error'"></mat-icon>{{ text }}</p>
 }
 <mat-table [dataSource]="rows()" class="mat-elevation-z8 jde-dense">
 	@for( c of columns(); track c.key ){
