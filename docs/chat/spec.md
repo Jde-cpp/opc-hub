@@ -1,6 +1,6 @@
 # Chat bot spec
 
-2026-12-04, drafted from a one-line ask: a chat bot for the demo site, paid for from the owner's Claude API credits. Nothing here is built. Its ten open questions were ruled 2026-12-04, each as recommended but #5, whose figures the owner set: $10 a day and $100 a month in the ledger, and $100 a month on the workspace. Its plan is [`plan.md`](plan.md) (2026-12-04), which corrected four points here: what the `plant` tool reads, what `stops` can say of the stops it leaves out, how the API reports a workspace's limit, and piece 3's size. The plan's Phase 0.1 was ruled 2026-12-05 and is folded into *The key and the account*: the box's key is a service account's, and auto-reload stays off. It has no review yet. Its issues are [#698](https://github.com/Jde-cpp/opc-hub/issues/698), the parent, and #699 to #703, one per plan phase. Line numbers cite opc-hub2 at `ecf89a70`, branch `690-gateways-doc`. Model names and prices are the Claude API's, checked against its pricing page on 2026-12-04 and to be read again before the opening. The cost figures are estimates from assumed sizes, not measurements.
+2026-12-04, drafted from a one-line ask: a chat bot for the demo site, paid for from the owner's Claude API credits. Of it the service alone is built. Its ten open questions were ruled 2026-12-04, each as recommended but #5, whose figures the owner set: $10 a day and $100 a month in the ledger, and $100 a month on the workspace. Its plan is [`plan.md`](plan.md) (2026-12-04), which corrected four points here: what the `plant` tool reads, what `stops` can say of the stops it leaves out, how the API reports a workspace's limit, and piece 3's size. The plan's Phase 0.1 was ruled 2026-12-05 and is folded into *The key and the account*: the box's key is a service account's, and auto-reload stays off. Its Phase 1, the service, was built 2026-12-05 ([#700](https://github.com/Jde-cpp/opc-hub/issues/700)), and what that settled is folded into *The wire*, *The service* and *The model's request*: an id the service no longer holds starts a new conversation, the settings name the plant's line and its pages, and the tool runner stays, sent the whole history on each call. It has no review yet. Its issues are [#698](https://github.com/Jde-cpp/opc-hub/issues/698), the parent, and #699 to #703, one per plan phase. Line numbers cite opc-hub2 at `ecf89a70`, branch `690-gateways-doc`. Model names and prices are the Claude API's, checked against its pricing page on 2026-12-04 and to be read again before the opening. The cost figures are estimates from assumed sizes, not measurements.
 
 ## Overview
 
@@ -84,10 +84,10 @@ The panel keeps its transcript in memory while the page lives. A reload starts i
 | Route | Body | Answer |
 | --- | --- | --- |
 | `GET /chat/status` | none | whether it is on, the notice, the suggestions |
-| `POST /chat/messages` | the conversation's id, absent on the first message; the text; the page's route | an event stream: `start` with the conversation's id, `delta` with text, `tool` with a line to show, `end` with how many messages the conversation has left, or `error` with its kind |
+| `POST /chat/messages` | the conversation's id, absent on the first message; the text; the page's route | an event stream: `start` with the conversation's id, `delta` with text, `tool` with a line to show in place of any text before it, `end` with how many messages the conversation has left, or `error` with its kind |
 | `DELETE /chat/conversations/<id>` | none | the service forgets the conversation |
 
-The `error` kinds are `busy`, `rate`, `length`, `turns`, `budget`, `refused`, `off` and `failed`, and the panel has a plain sentence for each.
+The `error` kinds are `busy`, `rate`, `length`, `turns`, `budget`, `refused`, `off` and `failed`, and the panel has a plain sentence for each. A message refused by a cap is answered with that one event. A body that is not `application/json` is refused with a 415: a page of another site can post a form's types from its visitors' browsers with no preflight, and JSON takes one, which the service never grants. An id the service no longer holds, one that expired or that a restart forgot, starts a new conversation, and `start` carries the new id, so the panel takes the conversation's id from each `start`. `end` carries a flag where the answer was cut short.
 
 **The service.** `chat.py`, in a folder of its own in the demo's tarball, a process of its own under a unit of its own, `jde-demo-chat.service`.
 
@@ -95,9 +95,9 @@ The `error` kinds are `busy`, `rate`, `length`, `turns`, `budget`, `refused`, `o
 - It calls the Claude API through Anthropic's Python SDK, which runs in a virtual environment of its own with every package pinned by hash.
 - It holds the conversations in memory (*Open questions* #9). A conversation is the list of messages exactly as the API returned them, since the model's thinking blocks are valid only when sent back unchanged. One is forgotten after 30 minutes idle, at New conversation, or when the service restarts.
 - It reads the hub at `http://127.0.0.1:1967/graphql` with a guest session of its own, which it asks for again when the hub ends it. Every visitor on the public page is the same guest in the same role, so the service reads exactly what the visitor could.
-- Its settings are `/etc/jde-cpp/demo/chat.json`: the model, the effort, the caps of *Limits* and the prices of *The ledger*.
+- Its settings are `/etc/jde-cpp/demo/chat.json`: the model, the effort, the hub's address, the plant's own line, the route its gateway's pages are under, the notice and the suggestions, the caps of *Limits* and the prices of *The ledger*.
 
-**The model's request.** One conversation turn is a loop: the model answers, or asks for a tool, the service runs the tool and sends the result back, until the model answers. The SDK's tool runner drives that loop, and the service streams the text to the panel as it arrives.
+**The model's request.** One conversation turn is a loop: the model answers, or asks for a tool, the service runs the tool and sends the result back, until the model answers. The SDK's tool runner drives that loop, and the service streams the text to the panel as it arrives. The runner is told to send the whole history on each call. Left to its default it continues a message thread, which keeps the conversation at Anthropic between calls, and the service's own copy is the only one this spec promises.
 
 - The model is a setting, `claude-opus-5-5` as shipped (*Open questions* #2).
 - The effort is `low`. The model's own default is `medium`; a short answer from a help page or one read needs less.
@@ -136,6 +136,7 @@ The prompt and its pages do not change between deploys, so the API caches them a
 | --- | --- | --- |
 | A message's length | 1,000 characters | refused, `length` |
 | A conversation's messages | 20 | refused, `turns`; New conversation starts another |
+| A conversation's tokens, its last call's input | 100,000 | refused, `turns`, as a conversation whose history the API refused is |
 | Model calls in one turn | 6 | the turn ends with what it has |
 | Tokens written per model call | 4,096 | the answer is cut short and says so |
 | One answer's time | 120 s | ended, `failed` |
@@ -169,6 +170,8 @@ The box keeps each conversation's questions and answers for 14 days, with no add
 - **Use it as a free model.** The prompt declines, and the caps bound what a determined visitor gets to a few short answers a minute until the day's budget stops everyone. That remainder is accepted.
 - **Run up the bill.** The ledger, then the workspace, then the credits.
 - **Tie up the box.** Four answers at once, 120 s each, an 8 KB body.
+- **Spend from another site.** A page elsewhere can make its visitors' browsers post to the service, each an address of its own. The service takes JSON alone, which a browser sends across sites only after a preflight the service never grants.
+- **Turn it off for the rest.** A conversation the API refuses ends, and is not counted toward the failures that turn the assistant off.
 - **Inject markup.** The sanitizer, the link rule and no images.
 
 **Operations.**

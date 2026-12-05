@@ -144,9 +144,11 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 	//Was an unconditional, unredacted, untruncated dump of every outgoing transmission - so the handshake printed the
 	//session id on every socket open, past the log.sockRequests gate the rest of this class honours.
 	sendTransmission( t:Transmission ){
+		this.#transmit( t, this.TCreator.encode(t).finish() );
+	}
+	#transmit( t:Transmission, bytes:Uint8Array ):void{
 		if( this.log.sockRequests ) console.log( JSON.stringify(t, redactCredentials).substring(0, this.log.maxLength) );
-		const toSend = this.TCreator.encode(t).finish();
-		this.#socket?.next( toSend );
+		this.#socket?.next( bytes );
 	}
 	send( m:any, log:string ):RequestId{
 		const requestId = this.getRequestId();
@@ -157,11 +159,15 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 		let t = this.TCreator.create() as any;
 		if( this.log.subRequest ) console.log( `[${requestId}]${log.substring(0, this.log.maxLength)}` );
 		t["messages"].push( {requestId:requestId,...m} );
+		//Encoded before it is queued, so a message the codec refuses - a uint32 field given a larger number - throws here, to its own
+		//caller, as it does with the socket up.  The backlog was encoded as it was flushed, and a throw there stopped the flush
+		//partway:  the request never settled, and every one queued after it stayed unsent (tws-reviews/m4-web.md #4).
+		const bytes = this.TCreator.encode( t ).finish();
 		const isAuthorization = Object.hasOwn( m, 'sessionId' );//the handshake message that releases the backlog; must go out before socketId is set
 		if( this.#socket && (this.socketId || isAuthorization) )
-			this.sendTransmission( t );
+			this.#transmit( t, bytes );
 		else{
-			this.backlog.push( t );
+			this.backlog.push( {transmission: t, bytes} );
 			if( !this.#socket )//open exactly one socket; sends before the ack queue rather than each opening a new connection
 				this.connect();
 		}
@@ -192,8 +198,16 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 			this.setSocketId( socketId );//release buffer.
 	}
 
+	//A message that cannot be sent rejects the promise, not throws:  a caller that only `.catch`es it, as an unsubscribe does, would
+	//miss a throw.
 	sendPromise<TResult>( m:any, log:string ):Promise<TResult>{
-		const requestId = this.send( m, log );
+		let requestId:RequestId;
+		try{
+			requestId = this.send( m, log );
+		}
+		catch( e ){
+			return Promise.reject( e );
+		}
 		return new Promise<TResult>( ( resolve, reject )=>{
 			this._callbacks.set( requestId, new RequestPromise(resolve, reject) );
 		});
@@ -570,9 +584,9 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 	protected setSocketId( id:number ){
 		this.#socketId = id;
 		if( !this.#socket )
-			return;//sendTransmission is `#socket?.next(...)`, so flushing without a socket would silently destroy the backlog rather than leave it for the next connect
-		for( const m of this.backlog )
-			this.sendTransmission( m );
+			return;//#transmit is `#socket?.next(...)`, so flushing without a socket would silently destroy the backlog rather than leave it for the next connect
+		for( const {transmission, bytes} of this.backlog )
+			this.#transmit( transmission, bytes );
 		this.backlog.length=0;
 	}
 	private onMessage( event:MessageEvent ):Uint8Array{
@@ -623,7 +637,7 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 	//what a subclass holds beyond _callbacks, which rejectPending has already settled when this runs
 	protected handleConnectionError( _err:unknown ):void{}
 
-	protected backlog:Transmission[] = [];
+	protected backlog:{transmission:Transmission, bytes:Uint8Array}[] = [];//as encoded when sent, so the flush cannot fail on one
 	//Off in every build:  turn one on here, or from the debugger, to log each request.  DevTools anchors the lines at this file;
 	//ignore-list it (see snackbar-service.ts) to see the caller instead.
 	protected log = { sockRequests:false, restRequests:false, restResults:false, subRequest:false, maxLength:255 };

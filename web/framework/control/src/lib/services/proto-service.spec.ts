@@ -52,7 +52,7 @@ class HandshakeService extends TestProtoService{
 	override connect():void{}//no websocket in a unit test
 	protected override authorizationMessage( authorization:string ):any|undefined{ return this.message ? this.message( authorization ) : super.authorizationMessage( authorization ); }
 	handshake( socketId:number ):Promise<void>{ return this.sendAuthorization( socketId ); }
-	get sent():any[]{ return this.backlog.flatMap( (t:any)=>t.messages ); }
+	get sent():any[]{ return this.backlog.flatMap( q=>q.transmission.messages ); }
 	get id():number{ return this.socketId; }
 }
 const storeFor = ( authorization:string|null )=>({ user: ()=>({authorization}), logout: vi.fn() }) as unknown as AuthStore;
@@ -120,6 +120,62 @@ describe( 'ProtoService and a socket lost in its handshake', ()=>{
 		expect( service.sentOn.mock.calls ).toEqual( [[1]] );
 		expect( service.id ).toBeFalsy();//the next socket's ack names it
 		service.sockets[1].complete();
+	} );
+} );
+
+//A message the codec refuses - a uint32 field given a larger number - was encoded only as the backlog was flushed, and the throw
+//stopped the flush partway:  its request never settled, and those queued after it were never sent (tws-reviews/m4-web.md #4).
+describe( 'ProtoService and a message it cannot encode', ()=>{
+	class Queueing extends TestProtoService{
+		constructor(){
+			super( undefined, {codec: {
+				create: ()=>({messages: []}),
+				encode: ( t:{messages:{requestId:number, id?:number}[]} )=>{
+					const big = t.messages.find( m=>( m.id ?? 0 )>0xFFFF_FFFF );
+					if( big )
+						throw new Error( `invalid uint32: ${big.id}` );//as @bufbuild's assertUInt32
+					return { finish: ()=>Uint8Array.from( t.messages.map( m=>m.requestId ) ) };
+				}
+			}} );
+		}
+		socket = new Subject<Uint8Array>();
+		protected override openSocket(){ return this.socket; }
+		acked( socketId:number ){ this.setSocketId( socketId ); }
+	}
+	const open = ()=>{
+		const service = new Queueing(), sent = vi.fn<( bytes:Uint8Array )=>void>();
+		service.socket.subscribe( sent );
+		return { service, requestIds: ()=>sent.mock.calls.flatMap( ([bytes])=>[...bytes] ) };
+	};
+	beforeEach( ()=>silence( 'log' ) );
+	afterEach( ()=>vi.restoreAllMocks() );
+
+	it( 'rejects it before the socket is up, and sends those queued after it once it is', async ()=>{
+		const { service, requestIds } = open();
+		const first = service.sendPromise( {id: 1}, "first" );
+		const refused = service.sendPromise( {id: 99999999999}, "refused" );
+		const last = service.sendPromise( {id: 2}, "last" );
+		expect( requestIds() ).toEqual( [] );//queued for the socket's ack
+		service.acked( 7 );
+		expect( requestIds() ).toEqual( [1, 3] );
+		await expect( refused ).rejects.toThrow( "invalid uint32: 99999999999" );
+		service.processCommonMessage( {requestId: 1}, 1 );
+		service.processCommonMessage( {requestId: 3}, 3 );
+		await expect( first ).resolves.toBeNull();
+		await expect( last ).resolves.toBeNull();
+		service.socket.complete();
+	} );
+
+	it( 'rejects it with the socket up, rather than throwing', async ()=>{
+		const { service, requestIds } = open();
+		service.connect();
+		service.acked( 7 );
+		let refused!:Promise<unknown>;
+		expect( ()=>{ refused = service.sendPromise( {id: 99999999999}, "refused" ); } ).not.toThrow();
+		await expect( refused ).rejects.toThrow( "invalid uint32: 99999999999" );
+		service.send( {id: 2}, "next" );
+		expect( requestIds() ).toEqual( [2] );
+		service.socket.complete();
 	} );
 } );
 

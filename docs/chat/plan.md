@@ -51,17 +51,18 @@ Where any of the three fails, the turn's loop is the SDK's documented manual loo
 
 - `POST /chat/messages` answers `text/event-stream`: an `event:` line and a `data:` line of JSON for each of the spec's five events, flushed as written, and the connection closed after `end` or `error`.
 - A write that fails means the visitor left. The handler then closes the model's stream, which ends the spend.
+- A body whose type is not `application/json` is refused, 415, before it is read (spec *The wire*).
 - The visitor's address is the `X-Forwarded-For` header, which nginx sets to the peer alone in Phase 4. Under `--port` it is the peer.
 
 **The hub's client.** `urllib`, as the seed's ([`seed.py:93`](../../apps/OpcHub/setup/demo/seed.py#L93)).
 
-- It takes a guest's session from the `Authorization` header of `/serverSettings`' answer, as the smoke does ([`smoke.py:66`](../../apps/OpcHub/setup/demo/smoke.py#L66)), and sends it with every query. A 401 gets one new session and one retry.
+- It takes a guest's session from the `Authorization` header of `/serverSettings`' answer, as the smoke does ([`smoke.py:66`](../../apps/OpcHub/setup/demo/smoke.py#L66)), and sends it with every query. A 401 gets one new session and one retry. A query waits 10 s at most, short against the answer's 120 s, which a `plant` read of several queries spends from.
 - It reads the plant's list, `oeeMachines` and `oeeLines` with their ids, slugs and names, at the start and every minute after. `chat.json` names the plant's own line, `plant` on the demo.
 - A slug not on the list is refused before any query, with the list in the refusal, so the model can correct itself.
 
 **The four reads.**
 
-- **`plant`** makes three kinds of query and keeps the answer for five seconds, so visitors asking together share one read.
+- **`plant`** makes three kinds of query and keeps the answer for five seconds, so visitors asking together share one read. Each answer kept has a lock of its own, so a slow read holds only those waiting for it.
     - `oee` on the plant's line over the last day, `by: "shift"`. The bucket that holds now is the current shift: its name, its bounds and the plant's figures so far ([`OeeQLAwait.h:13`](../../apps/OpcGateway/src/ql/OeeQLAwait.h#L13)).
     - The same on each line under it with `members: true`, which adds a bucket for each machine ([`OeeQLAwait.h:20`](../../apps/OpcGateway/src/ql/OeeQLAwait.h#L20)).
     - `oeeTimeline` on the plant's line from the shift's start to now ([`OeeQLAwait.h:34`](../../apps/OpcGateway/src/ql/OeeQLAwait.h#L34)). A machine's last segment is its state, since when, and its stop's reason. Its `planned` list, with the breaks, says whether this instant is planned time. A segment that begins where the range begins is reported as "since before the shift began".
@@ -78,6 +79,7 @@ Every tool answers compact JSON with its keys sorted, times in the plant's zone 
 - The request is the spec's: the model and effort from `chat.json`, 4,096 tokens a call, six calls a turn, the system text with a cache breakpoint at its end, the conversation's tail cached automatically, the fallback asked for.
 - The tools are typed functions, their inputs streamed as written, and each input is checked again by the service before it is used.
 - Before each call the ledger is asked. During it, text is sent on as `delta` events, and a tool's start as a `tool` event with its line.
+- The client waits 30 s for a read and tries a call once more, so a stream that stalls ends soon past the answer's 120 s, and a call that never answers within it.
 - A turn that ends cleanly, whole or cut short, is added to the conversation as the API returned it. A turn that ends any other way leaves the conversation as it was, so what is sent next is always a history the API itself produced.
 
 | The API says | The wire's kind | Then |
@@ -86,14 +88,15 @@ Every tool answers compact JSON with its keys sorted, times in the plant's zone 
 | a refusal, the fallback's included | `refused` | |
 | 400 beginning "You have reached your specified" | `budget` | off until the next UTC month |
 | 429 with `enforced_spend_limit_reached` | `budget` | off until the next UTC month |
-| 429 otherwise, or 529 | `busy` | after the SDK's own two retries |
+| 400 otherwise, past a conversation's first message | `failed` | the conversation ends, its next message `turns`, and it is not one of the three below |
+| 429 otherwise, or 529 | `busy` | after the SDK's own retry |
 | 401, 402 or 403 | `off` | off until the unit restarts, and an Error in the journal |
 | anything else, or 120 s passing | `failed` | three in a row turn it off for ten minutes |
 
 **The ledger.** A file in the state directory holding the UTC day and month with their totals, written whole and renamed into place under a lock.
 
 - A response is priced from its token counts, input, each cache write by its lifetime, cache reads and output, at `chat.json`'s row for the model that served it. A model with no row, a fallback's, is priced at the dearest row and logged.
-- A call's worst case is its token cap at the output price plus the turn's last input at the full input price. A call that would carry either total past its limit is refused as `budget`.
+- A call's worst case is its token cap twice at the output price, a fallback's attempt beside the model's own, plus the conversation's last input at the full input price, plus what the turn has added since at the cache-write price: the question, the replies and the tools' results, counted at two characters a token. A call that would carry either total past its limit is refused as `budget`.
 - `chat.py --spend` prints both totals, for the runbook.
 
 The prices in `chat.json` as shipped, per million tokens, from the pricing page on 2026-12-04:
@@ -108,7 +111,7 @@ The prices in `chat.json` as shipped, per million tokens, from the pricing page 
 
 - **Conversations:** in memory under a lock, by a random 128-bit id. The caps and the expiry are the spec's.
 - **Addresses:** the day's count for each, in memory, an IPv6 address keyed by its /64.
-- **Transcripts:** a line of JSON for each turn in a file for each UTC day: the time, the conversation, the question, the answer, the tools called, the cost and how it ended. No address. Files older than 14 days are removed at the start and as each day turns.
+- **Transcripts:** a line of JSON for each turn in a file for each UTC day: the time, the conversation, the question, the answer, the tools called, the cost and how it ended. No address. A file 14 days old or more is removed at the start and as each UTC day turns, on a timer of its own, so that no line is kept past 14 days.
 - **The journal:** a line for each turn with its model, token counts, cost and kind.
 
 **Tests**, in `tests/`, on `unittest`, with a stub of the hub and a stub of the API on loopback ports, the client's `base_url` pointed at the second:
@@ -120,11 +123,58 @@ The prices in `chat.json` as shipped, per million tokens, from the pricing page 
 - a named range resolved from the hub's buckets, and two instants 32 days apart refused;
 - a turn of two calls with a tool between them streamed as events in order, and a failed turn leaving the conversation unchanged;
 - a write that fails closing the model's stream;
-- a transcript line with no address, and a file 15 days old removed.
+- a transcript line with no address, and a file 14 days old removed.
 
 A new workflow, `chat-tests.yml`, in the shape of the web's ([`web-tests.yml:31`](../../.github/workflows/web-tests.yml#L31)): on a hosted runner, for a change under `chat/`, it makes an environment from `requirements.txt` with `--require-hashes` on the Python of the box's release, and runs the suite.
 
 By hand, against 0.2's plant on the development key: three questions through `curl`, one for each of `plant`, `stops` and `figures`, each answer agreeing with the page it describes, and the ledger's total beside the Console's cost for the same calls. Size M.
+
+Built 2026-12-05, where it differs from the text above:
+
+- **The spike held on all three points**, so the runner stays and the spec's sentence stands. It ran on `anthropic` 2.17.0, the release current that day, a major past the 1.1.0 named above, which sends API version `2026-10-21`. Two turns and four calls on `claude-opus-5-5` cost about two cents.
+    - The runner sends `output_config`, the system block's `cache_control`, the top-level one and `fallbacks: "default"` with its beta as given, and the API took each: the second call read from the cache what the first wrote.
+    - A turn's messages are mirrored as its loop goes, each reply from the stream's `get_final_message()` and the tool results from the runner's `generate_tool_call_response()`. The second turn sent them back, a thinking block among them, and was answered.
+    - The loop's body runs after a reply and its tools and before the next request goes out, which is where the ledger is asked.
+    - Its four recorded responses are the suite's `tests/fixtures/`, their ids and signatures replaced, and [`model.py`](../../apps/OpcHub/setup/demo/chat/model.py) heads with what it settled.
+- **`thread=False`.** The 2.x runner continues a message thread by default, which keeps the conversation at Anthropic between calls. The service passes `thread=False`, so each call sends the history the service holds (spec *The model's request*).
+- **The pins** are 17 packages, 16 of which a Linux box installs, resolved for every platform by `uv pip compile --generate-hashes --universal --python-version 3.14`, 3.14 being Ubuntu 26.04's Python, the box's, and the workflow's. An environment made from them with `--require-hashes` and wheels alone runs the suite.
+- **The ledger holds a call's worst case while the call is in flight**, and puts its cost in that place when it ends, so four answers written at once cannot each pass the check and together pass the limit. Its amounts are whole nanodollars, a price per million tokens being a thousand of them a token. A ledger file that cannot be read counts as spent, until it is removed or the month turns.
+- **A call that is cut off is priced from what its stream had counted**, its input and the output so far: the visitor leaving, or the 120 s passing.
+- **The `tool` event is sent as the tool's input completes**, not as the call starts: its line names the target, "Reading the Filler's stops", which is in the input.
+- **A `tool` event takes the place of the text before it** (spec *The wire*). The model sometimes writes a few words before a tool's call, "The slug is likely filler from the route", in two of the hand check's seven turns, and the prompt's sentence against it did not hold. They are no part of the answer: the turn's text, the transcript's, starts again at each tool's call, and the panel is to take off what it showed.
+- **How a turn ends, past the table.**
+    - A turn that makes its sixth call and is asked for a tool again ends as `end`, cut short, with that tool's results kept, since a call with no result cannot be sent back.
+    - An answer cut at the token cap inside a tool call is shown and not kept, for the same reason.
+    - A reply a fallback model finished is kept as the API takes it back: the thinking and the tool calls before its last `fallback` block left out, that block where it was. No fallback has been seen from the API yet, so this is the documented rule and a stubbed response.
+- **A message is counted where it passes the caps**, against its address and its conversation, however its turn then ends. A conversation takes one message at a time, a second while the first is answered being `busy`.
+- **An id the service does not hold starts a new conversation** (spec *The wire*).
+- **`plant` with no shift.** On a plant with no calendar, or between two shifts, it answers the states over the last eight hours and no figures, where the hub would refuse `by: "shift"`.
+- **The list is every machine and line the hub answers**, not those under the plant's line alone, and a machine has a slug it shares with a line.
+- **The figures are the pages'**, a change the hand check brought.
+    - A machine's carry its counts and what it counts, `countUnit`, bottles or cases. A count shared across a bucket's edge is a fraction, given to a tenth as its page gives it.
+    - A line's carry no counts, as its page shows none: the hub's are its machines' added together, bottles with cases.
+    - Excluded and unknown time are given where there is any. The `figures` tool's description says neither is in the planned time, and that a line's minutes are its machines' added together.
+- **`chat.json`** also holds the hub's address, the route the gateway's pages are under, `/apps/gateways/OpcHub` on the demo, which the tools' routes are made from, the notice and the suggestions.
+- **The system text** is a paragraph in [`chat.py`](../../apps/OpcHub/setup/demo/chat/chat.py) until Phase 3's `chat-prompt.md` takes its place.
+- **`chat.py`** takes `--settings`, `--state` and `--key`, a file, beside `--socket` or `--port`. Without them it reads `chat.json` beside it, `$STATE_DIRECTORY` and `$CREDENTIALS_DIRECTORY/chat.key`, which are Phase 4's unit's.
+- **The suite** is 66 cases in about 3 s, `python3 -m unittest discover -s tests -t .` in the folder. It drives the SDK itself against the API's stub, so each row of the errors table is the SDK's own exception.
+- **The three questions by hand**, asked 2026-12-05 against 0.2's plant on the development key, each answer held to its page, read as a guest in Chrome within seconds of it.
+    - 0.2's plant on this box was a hub on a scratch sqlite database, the five emulators with `-include=../args/dev`, and [`seed.py`](../../apps/OpcHub/setup/demo/seed.py) `plant` run as a plain user with `JDE_HUB` and `JDE_DATA` set. The hub ran under an overlay beside `Opc.Hub.jsonnet`: [`Opc.Hub.Demo.jsonnet`](../../apps/OpcHub/config/Opc.Hub.Demo.jsonnet) with the five PLCs' login dirs and the seed's trusted, the release seeds for its data path, the dev seeds having no `owner` role, loopback for its address, and for its `site` the built site with the demo's `config.json` in it, which the hub serves as a file. The plant was a quarter of an hour old, in its Night shift.
+    - `plant`: "Which machines are running right now, and how is the shift going so far?" All five, the Filler again since 05:14, the plant's OEE 91.7 %, Bottling's 85.6 % and Packing's 100.9 %. The floor six seconds on: 5 of 5 running, 91.7 %, 85.7 % and 100.9 %. Asked while the Filler was jammed, "Is anything stopped right now?": the Filler, a jam, unplanned, since 05:09, as the floor had it, 4 of 5 running.
+    - `stops`: "What has stopped the Filler this shift, and for how long?" One stop, a jam from 05:09 to 05:14, 5.2 minutes. Its page: 05:09:29 to 05:14:43, 5m 14s, Jam. The model called `losses` beside `stops`.
+    - `figures`: "What is the Bottling line's OEE this shift, and its availability, performance and quality?" 85.2 %, 84.7 %, 101.8 % and 98.8 %, 29.0 of 34.2 planned minutes run. The line's page, loaded in the same seconds: the same four figures, 28m 57s of 34m 11s.
+    - The ledger read $0.1323 for seven turns: those four, and the three first asked before the changes the check brought. With the spike, about two cents, and the pumps' plant's six turns below, the development key's day is near $0.24. The Console's cost beside it is the owner's to read.
+    - Earlier that day the service ran against the box's own hub, the pumps' plant, which has no calendar: six questions for $0.0863, the four reads each called, a slug the model guessed refused with the list and right in its next call, and a question off the subject declined in a line with no tool called.
+    - Not seen live: a break, a planned stop in progress, a shift's change, a fallback.
+- **The review's fixes**, 2026-12-05, from a review of the commit; the text above now says each.
+    - The answer's 120 s is a bound: a read waits 30 s, a call is tried once more, not twice, a hub query waits 10 s, and each answer `plant` keeps has a lock of its own.
+    - A 400 past a conversation's first message ends that conversation and is not counted toward the switch, and a conversation whose last call read 100,000 tokens, `conversationTokens`, is at its end as at its twenty messages: so one visitor's conversation cannot turn the assistant off for the rest.
+    - A call's hold is released once, though the ledger's file cannot be written: the turn is `failed`, so three such turns turn the assistant off.
+    - The results of the calls a fallback's reply leaves out before its block are left out with them.
+    - A body that is not `application/json` is refused, 415.
+    - A transcript file 14 days old goes, on a timer at each UTC day's turn as well as at a turn's write.
+    - A call's worst case adds what the turn added, and a second cap's output for a fallback's attempt.
+    - A hub's answer cut short is a refusal, not an escaped `http.client` error.
 
 ## Phase 2 - the panel (piece 1)
 

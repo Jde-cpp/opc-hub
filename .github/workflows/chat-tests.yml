@@ -1,0 +1,50 @@
+name: Chat Tests
+
+# The chat service's suite (apps/OpcHub/setup/demo/chat/tests, `unittest`) on every pull request that can change it.
+# GitHub-hosted, as web-tests.yml is, so a fork's PR is safe to run: nothing here reaches the self-hosted runner, and the
+# token is read-only. The suite stubs the hub and the Claude API on loopback ports, so it needs no key and spends nothing.
+# The environment is made from requirements.txt with --require-hashes and wheels alone, as the demo's box makes its own,
+# on the Python of the box's release, Ubuntu 26.04's 3.14: a pin that no longer installs fails here first.
+on:
+  pull_request:
+    paths: &paths
+      - apps/OpcHub/setup/demo/chat/**
+      - .github/workflows/chat-tests.yml
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+# A newer push supersedes a pull request's run. A push to main gets a group of its own, so no merge loses its result.
+concurrency:
+  group: chat-tests-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Chat Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10 # the install and the suite take under a minute; a hung install would otherwise hold the runner for 6 h
+    defaults:
+      run:
+        working-directory: apps/OpcHub/setup/demo/chat
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: The pinned packages
+        run: |
+          python -m venv "$RUNNER_TEMP/chat"
+          "$RUNNER_TEMP/chat/bin/pip" install --require-hashes --only-binary :all: -r requirements.txt
+
+      - name: Test
+        run: |
+          "$RUNNER_TEMP/chat/bin/python" -W error::ResourceWarning -m unittest discover -s tests -t .
