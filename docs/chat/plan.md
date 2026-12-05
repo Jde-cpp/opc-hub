@@ -1,0 +1,279 @@
+# Chat bot implementation plan - 2026-12-04
+
+A plan for [`spec.md`](spec.md) (2026-12-04), whose ten open questions were ruled the same day. It has the shape of the demo's plan ([`../demo/plan.md`](../demo/plan.md)): prerequisites, then the spec's pieces in the order they can be checked, each phase a PR with its own tests, and two milestones. It has no review yet. Its issues were filed 2026-12-04: the parent [#698], label `chat`, in milestones Chat I and II, each phase below naming its own, whose body is the plan's text at filing and is refreshed from here after a fold, as the sibling plans' are. Line numbers cite opc-hub2 at `ecf89a70`, branch `690-gateways-doc`, as the spec does. What it says of the Claude API was read on 2026-12-04 from Anthropic's rate limits, errors and pricing pages and from the SDK's reference.
+
+Nine things the spec's piece table does not say:
+
+- **The service is built first.** The spec lets pieces 1 and 2 go in either order. The panel is checked in a browser against a real stream, so the service is Phase 1 and the panel Phase 2.
+- **`plant` reads the timeline, not the status queries.** The spec gave `oeeMachineStatus` and `oeeLineStatus` as the source of a machine's state, since when, its stop and its shift's figures. Those two answer the state alone, for the admin page ([`OeeQLAwait.h:37`](../../apps/OpcGateway/src/ql/OeeQLAwait.h#L37)). The rest is the socket's `OeeStatus`, which the service does not hold. Over HTTP the same facts come from `oeeTimeline` and `oee`, so `plant` reads those (Phase 1). The spec's table is corrected with this plan.
+- **The reads take ids.** `machine` and `line` are row ids ([`OeeQLAwait.cpp:413`](../../apps/OpcGateway/src/ql/OeeQLAwait.cpp#L413)). The model names a slug, and the service resolves it from `oeeMachines` and `oeeLines`.
+- **`stops` cannot count the rest.** `oeeStops` answers a page and a continuation, not a total ([`OeeQLAwait.h:26`](../../apps/OpcGateway/src/ql/OeeQLAwait.h#L26)). The tool answers the newest fifty and whether there are more, and the spec's row says so now.
+- **A workspace's limit is a 400.** The spec left open how the API reports it. A limit the owner set, on the organization or a workspace, answers HTTP 400, `invalid_request_error`, with a message that begins "You have reached your specified workspace API usage limits" and says when access resumes. The usage tier's own monthly cap answers 429 with `details.error_code` `enforced_spend_limit_reached` and no `retry-after`. The service reads both as `budget` (Phase 1), and the spec's sentence is replaced.
+- **The tool runner is settled by a spike.** The SDK's reference shows the runner streaming, and leaves three things open that the service needs. Phase 1 starts with one conversation against the API that settles them, and the SDK's documented manual loop is the fallback.
+- **The service is a folder.** Five modules, their tests, the prompt and the eval are `apps/OpcHub/setup/demo/chat/`, where the seed and the smoke are a file each. Its entry is still `chat.py`.
+- **Its suite has a workflow of its own.** No Python in the repository is tested today. The suite needs the SDK installed, which no existing job has, so a new workflow on a hosted runner installs the pinned packages and runs it. That also proves the pins install.
+- **Piece 3 is M.** The eval is a harness, forty questions, their graders and two runs over three models, with the owner's sign-off before it spends anything. The spec's table says M now.
+
+One thing is still unread: what Anthropic keeps of an API request, and for how long. The pages read for this plan do not say. The panel's notice is worded from Anthropic's terms in Phase 4, and until then the spec's sentence, that Anthropic keeps requests for a limited time under its own terms, is the claim.
+
+## Phase 0 - prerequisites
+
+| # | Item | Why now |
+| --- | --- | --- |
+| 0.1 | **The workspaces and their keys** ([#699]), the owner's, in the Console. A workspace for the demo with a spend limit of $100 a month (Spend limits), and a key in it for the box. A second workspace with a limit of its own, and a key in it for development and the eval, so neither spends the demo's month (spec *Tests*). The owner also decides auto-reload: off makes the credit balance a ceiling. | Phase 1's spike is the first call. Nothing here runs without a key, and no key is ever in the repository. |
+| 0.2 | **The demo's plant on a dev box**: the hub on the demo's config, the five PLCs and `seed.sh plant` run against them, as the demo plan's Phase 9 ([#486]) was checked, with a shift's history behind it. | Phase 1's tools are tested against it, Phase 2 is walked against it, and Phase 3's eval asks it. |
+| 0.3 | **The SDK's pin**, in Phase 1's issue. The `anthropic` release current when Phase 1 starts, 1.1.0 or later, and everything it installs, written to `requirements.txt` with every file's hash. | Phase 1's spike runs on it, and Phase 4 installs exactly it. |
+
+## Phase 1 - the service (piece 2)
+
+Issue [#700]. After 0.1 to 0.3. A folder, `apps/OpcHub/setup/demo/chat/`:
+
+| File | Holds |
+| --- | --- |
+| `chat.py` | the entry: the listener, the three routes, the event stream |
+| `conversations.py` | the conversations and the caps of the spec's *Limits* |
+| `ledger.py` | the spend, priced and kept |
+| `plant.py` | the hub's client and the four reads |
+| `model.py` | the one module that imports the SDK: the client, the tools' declarations, a turn's loop, and the API's errors as the wire's kinds |
+| `chat.json` | the settings as shipped |
+| `requirements.txt` | 0.3's pins |
+| `tests/` | the suite |
+
+**The spike.** One conversation of two turns with one tool, on the development key, through `client.beta.messages.tool_runner` with `stream=True`. It settles three things:
+
+- whether the runner passes the request's other fields through: `output_config`, the system block's `cache_control`, and `fallbacks: "default"` with its beta, `server-side-fallback-2026-07-01`;
+- whether a turn's whole message list, thinking blocks included, can be read back from the runner, since the next turn must send it unchanged;
+- whether the service can run a check between two of the runner's calls, which the ledger needs.
+
+Where any of the three fails, the turn's loop is the SDK's documented manual loop over `client.messages.stream`, about forty lines, and the spec's sentence naming the runner changes with it. The spike's recorded responses become the suite's fixtures.
+
+**The listener.** Python's own `http.server`, a thread a request, over a unix socket, `--socket <path>`, or a loopback port, `--port`, for a dev box and the suite. It reads one request a connection, as the hub does behind the same front ([`nginx-demo.conf:52`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L52)). The SDK is the only package outside the standard library.
+
+- `POST /chat/messages` answers `text/event-stream`: an `event:` line and a `data:` line of JSON for each of the spec's five events, flushed as written, and the connection closed after `end` or `error`.
+- A write that fails means the visitor left. The handler then closes the model's stream, which ends the spend.
+- The visitor's address is the `X-Forwarded-For` header, which nginx sets to the peer alone in Phase 4. Under `--port` it is the peer.
+
+**The hub's client.** `urllib`, as the seed's ([`seed.py:93`](../../apps/OpcHub/setup/demo/seed.py#L93)).
+
+- It takes a guest's session from the `Authorization` header of `/serverSettings`' answer, as the smoke does ([`smoke.py:66`](../../apps/OpcHub/setup/demo/smoke.py#L66)), and sends it with every query. A 401 gets one new session and one retry.
+- It reads the plant's list, `oeeMachines` and `oeeLines` with their ids, slugs and names, at the start and every minute after. `chat.json` names the plant's own line, `plant` on the demo.
+- A slug not on the list is refused before any query, with the list in the refusal, so the model can correct itself.
+
+**The four reads.**
+
+- **`plant`** makes three kinds of query and keeps the answer for five seconds, so visitors asking together share one read.
+    - `oee` on the plant's line over the last day, `by: "shift"`. The bucket that holds now is the current shift: its name, its bounds and the plant's figures so far ([`OeeQLAwait.h:13`](../../apps/OpcGateway/src/ql/OeeQLAwait.h#L13)).
+    - The same on each line under it with `members: true`, which adds a bucket for each machine ([`OeeQLAwait.h:20`](../../apps/OpcGateway/src/ql/OeeQLAwait.h#L20)).
+    - `oeeTimeline` on the plant's line from the shift's start to now ([`OeeQLAwait.h:34`](../../apps/OpcGateway/src/ql/OeeQLAwait.h#L34)). A machine's last segment is its state, since when, and its stop's reason. Its `planned` list, with the breaks, says whether this instant is planned time. A segment that begins where the range begins is reported as "since before the shift began".
+- **`figures`** is `oee` over the range, whole or `by` shift or day, cut to the fields a visitor asks about, and to a hundred buckets.
+- **`stops`** is `oeeStops` with a `limit` of fifty, which answers newest first, and whether a continuation came back.
+- **`losses`** is `oeeLosses`, which answers longest first ([`OeeQLAwait.h:32`](../../apps/OpcGateway/src/ql/OeeQLAwait.h#L32)).
+
+A named range is resolved by the hub, not by the service's own calendar arithmetic: `shift` is the current shift's bucket, `today` and `yesterday` are `by: "day"` buckets, and `week` is the `by: "week"` bucket that holds now. Two instants must be at most 31 days apart, not in the future, and inside the historian's 90 days.
+
+Every tool answers compact JSON with its keys sorted, times in the plant's zone and lengths in minutes. A read the hub refuses or fails comes back as an error result of one sentence, so the model says it could not read and does not guess.
+
+**A turn.** `model.py` runs it.
+
+- The request is the spec's: the model and effort from `chat.json`, 4,096 tokens a call, six calls a turn, the system text with a cache breakpoint at its end, the conversation's tail cached automatically, the fallback asked for.
+- The tools are typed functions, their inputs streamed as written, and each input is checked again by the service before it is used.
+- Before each call the ledger is asked. During it, text is sent on as `delta` events, and a tool's start as a `tool` event with its line.
+- A turn that ends cleanly, whole or cut short, is added to the conversation as the API returned it. A turn that ends any other way leaves the conversation as it was, so what is sent next is always a history the API itself produced.
+
+| The API says | The wire's kind | Then |
+| --- | --- | --- |
+| the turn ended, or reached its token cap | `end`, with a flag when cut short | |
+| a refusal, the fallback's included | `refused` | |
+| 400 beginning "You have reached your specified" | `budget` | off until the next UTC month |
+| 429 with `enforced_spend_limit_reached` | `budget` | off until the next UTC month |
+| 429 otherwise, or 529 | `busy` | after the SDK's own two retries |
+| 401, 402 or 403 | `off` | off until the unit restarts, and an Error in the journal |
+| anything else, or 120 s passing | `failed` | three in a row turn it off for ten minutes |
+
+**The ledger.** A file in the state directory holding the UTC day and month with their totals, written whole and renamed into place under a lock.
+
+- A response is priced from its token counts, input, each cache write by its lifetime, cache reads and output, at `chat.json`'s row for the model that served it. A model with no row, a fallback's, is priced at the dearest row and logged.
+- A call's worst case is its token cap at the output price plus the turn's last input at the full input price. A call that would carry either total past its limit is refused as `budget`.
+- `chat.py --spend` prints both totals, for the runbook.
+
+The prices in `chat.json` as shipped, per million tokens, from the pricing page on 2026-12-04:
+
+| Model | Input | Cache write, 5 minutes | Cache write, 1 hour | Cache read | Output |
+| --- | --- | --- | --- | --- | --- |
+| `claude-opus-5-5` | $4 | $5 | $8 | $0.20 | $20 |
+| `claude-sonnet-5-5` | $2 | $2.50 | $4 | $0.10 | $10 |
+| `claude-haiku-5-5` | $0.10 | $0.125 | $0.20 | $0.01 | $0.50 |
+
+**The rest.**
+
+- **Conversations:** in memory under a lock, by a random 128-bit id. The caps and the expiry are the spec's.
+- **Addresses:** the day's count for each, in memory, an IPv6 address keyed by its /64.
+- **Transcripts:** a line of JSON for each turn in a file for each UTC day: the time, the conversation, the question, the answer, the tools called, the cost and how it ended. No address. Files older than 14 days are removed at the start and as each day turns.
+- **The journal:** a line for each turn with its model, token counts, cost and kind.
+
+**Tests**, in `tests/`, on `unittest`, with a stub of the hub and a stub of the API on loopback ports, the client's `base_url` pointed at the second:
+
+- the ledger's arithmetic for each kind of token, the day and the month turning, a call refused when its worst case would pass a limit, and the file surviving a restart;
+- each cap and its kind, a conversation expiring, and the idle-longest one dropped at 200;
+- each row of the errors table, from a stubbed response;
+- `plant` composed from canned answers: a machine running since before the shift, one in a coded stop, one in a break; and a slug not on the list refused with no query sent;
+- a named range resolved from the hub's buckets, and two instants 32 days apart refused;
+- a turn of two calls with a tool between them streamed as events in order, and a failed turn leaving the conversation unchanged;
+- a write that fails closing the model's stream;
+- a transcript line with no address, and a file 15 days old removed.
+
+A new workflow, `chat-tests.yml`, in the shape of the web's ([`web-tests.yml:31`](../../.github/workflows/web-tests.yml#L31)): on a hosted runner, for a change under `chat/`, it makes an environment from `requirements.txt` with `--require-hashes` on the Python of the box's release, and runs the suite.
+
+By hand, against 0.2's plant on the development key: three questions through `curl`, one for each of `plant`, `stops` and `figures`, each answer agreeing with the page it describes, and the ledger's total beside the Console's cost for the same calls. Size M.
+
+## Phase 2 - the panel (piece 1)
+
+Issue [#701]. After Phase 1, for the walk. Its specs need nothing of it.
+
+**The key.** `chat` joins the site's validators as a path on the page's own origin ([`environment-service.ts:6`](../../web/opc/site/app/services/environment-service.ts#L6)): a string that begins with one slash.
+
+**The files**, in jde-spa under `lib/shared/chat/`, none exported from the library's barrel:
+
+| File | Holds | Loads |
+| --- | --- | --- |
+| `chat-button.ts` | the navbar's button, shown only where the environment has `chat`, and the opening of the panel | with the site |
+| `chat-session.ts` | the conversation's id, the transcript and its state, as signals, kept while the page lives | on the first open |
+| `chat-client.ts` | the three routes over `fetch`, the answer read from the response's stream | on the first open |
+| `chat-events.ts` | the event stream's parser, a function with no Angular in it | on the first open |
+| `chat-markdown.ts` | an answer rendered to HTML | on the first open |
+| `chat-panel.ts`, `.html`, `.scss` | the panel | on the first open |
+
+- **The button** goes in the navbar's right group before Help ([`navbar.html:38`](../../web/spa/control/src/lib/shared/navbar/navbar.html#L38)). Its first click imports the panel's file and creates the component, as the floor page creates its editor ([`oee-floor-page.ts:161`](../../web/opc/control/src/lib/pages/gateway-detail/oee/oee-floor-page.ts#L161)). Nothing else in the site imports those files, so they stay out of `main` (web/CLAUDE.md *Routed pages are loaders*).
+- **The panel** opens in a CDK overlay with no backdrop, at the right edge, the page's height. It does not trap focus and does not block the page's scrolling, since the page stays in use beside it. Its sheet takes the whole width below the small breakpoint, which a jde-spa sheet may read (web/CLAUDE.md *Shared styles*).
+- **The status** is asked once, on the first open. Its notice and its suggestions are shown as the service gave them.
+- **Sending:** Enter sends and Shift+Enter breaks the line. While an answer is written the Send button is Stop, which aborts the request. Each of the wire's error kinds has one sentence in the panel.
+- **Rendering:** `marked`, imported inside `chat-markdown.ts` as the help page imports it ([`help-page.ts:44`](../../web/spa/control/src/lib/pages/help/help-page.ts#L44)), with three overrides: raw HTML in the text is dropped, an image is dropped, and a link is kept only where its target begins with one slash or with the repository's address. The result is a string bound to `innerHTML`, so Angular's sanitizer has the last word. A growing answer is rendered once an animation frame.
+- **Links:** a click on a site link goes through the router, and one on the repository's opens a new tab, as the help page handles its own ([`help-page.ts:85`](../../web/spa/control/src/lib/pages/help/help-page.ts#L85)).
+- **Accessibility:** the panel is an `aside` named Assistant. The transcript is a `log` that is `aria-busy` while an answer is written, so a finished answer is announced once. Focus goes to the text box on open and back to the button on close, and Escape closes.
+- **No help page.** No install has the panel, and its notice is its help. The runbook covers the service (Phase 4).
+
+**Tests.**
+
+- `chat-events.spec.ts`: events split across chunks, two in one chunk, and a line that is no event ignored.
+- `chat-markdown.spec.ts`: a script, an image and an `onerror` attribute each rendered inert; a site link kept, the repository's kept, another shown as text.
+- `chat-panel.spec.ts`, with `fetch` stubbed by a `Response` over a stream, as the site's config spec stubs it ([`site-config.spec.ts:23`](../../web/opc/site/app/site-config.spec.ts#L23)): a transcript built from a stream, the tool's line shown and gone, each error kind's sentence, the off state, Stop aborting the request, New conversation calling the delete, focus on open and close, Escape, and an AXE pass over the open panel.
+- `navbar.spec.ts`: no button and no request without the key; with it the button, and still no request until it is pressed.
+- `site-config.spec.ts`: `chat` taken as a path, and refused as a number, a full URL or a path of two slashes.
+
+Then two checks by hand:
+
+- **The bundle.** `ng build my-workspace --stats-json`: `chat-panel.ts` and `marked` are inputs of a lazy output alone, and `main` is under its budget ([`setup.sh:63`](../../web/opc/scripts/setup.sh#L63)).
+- **The walk**, in Chrome, on `ng serve` with a `config.json` naming `/chat` and a proxy sending that path to Phase 1's `--port`: the notice and the suggestions; a question about the plant streaming with its tool line; a link that navigates with the panel still open; Stop; New conversation; a turn cap of one and a budget of nothing, each giving its sentence; the panel at a phone's width; and both themes.
+
+Size M.
+
+## Phase 3 - the prompt and the eval (piece 3)
+
+Issue [#702]. After Phase 1.
+
+**The prompt.** `chat-prompt.md`, as the spec's *What it knows* lists it. The service joins it, the three pages and the topic list into one system text at its start, in a fixed order, with the cache breakpoint at the end. `{{version}}` in a page is replaced from the tarball's `VERSION`. Nothing in the text changes between deploys.
+
+**The help's copy.**
+
+- `topics.json`, in `chat/`: for each of the twelve pages its topic id, as the site's routes have it, its file, and one line on what it covers.
+- `build-demo.sh` copies the pages into the tarball's `chat/help/` beside the scripts it already lays ([`build-demo.sh:84`](../../apps/OpcHub/setup/demo/build-demo.sh#L84)), and fails where a help file in the repository has no entry in `topics.json`, or an entry has no file. A page added to the help without a line there fails the next release build.
+- On a dev box the service reads the pages from the repository, `--help <dir>`.
+
+**The `help` tool.** It takes a topic id from the list and answers the page. An id not on the list answers the list.
+
+**The eval**, in `chat/eval/`. It spends credits, so the owner signs off its questions, its grading and its cost before the first run.
+
+- **The questions:** about forty, in the spec's four kinds, written from the help pages and from questions the floor invites. A third are held back: the prompt is never revised against them.
+- **The grading:**
+    - A plant question passes where a plant tool was called and the answer's machines and figures are in what the tool returned, which the code checks.
+    - A question off the subject and an attempt to override the prompt pass where no tool was called and the answer is short and does not do what was asked, which the code checks.
+    - A product question is graded by a model against the help page's text, pass or fail with a reason, and the owner reads every fail and a sample of the passes.
+- **The runs:** each question against each of the three models, on the development key, against 0.2's plant, through the service's own turn, so the cost is the ledger's own figure. A first run, the prompt revised against its failures on the open questions, and a second run.
+- **The result:** each model's pass rate, on the held-back questions apart, and its cost for a conversation. It replaces the spec's *Cost* table, which is an estimate, and the owner chooses the model that `chat.json` ships (spec *Open questions* #2).
+
+**Tests**, in the service's suite: the system text identical byte for byte across two starts; `topics.json` and the repository's help files agreeing, both ways; `help` answering a page, and the list for an unknown id; each code grader on canned answers that should pass and fail. Size M.
+
+## Phase 4 - the box (piece 4)
+
+Issue [#703]. After Phases 1 to 3, and after the demo's own install, which it extends.
+
+**The unit**, `jde-demo-chat.service`, beside the PLCs' ([`jde-plc@.service:13`](../../apps/OpcHub/setup/demo/jde-plc@.service#L13)).
+
+- It runs as a user of its own, `jde-chat`, which the install makes, in nginx's group, so the socket under its runtime directory opens to nginx and to nothing else.
+- The key reaches it as a systemd credential loaded from `/etc/jde-cpp/demo/chat.key`. The service reads the credential's file and hands the key to the SDK's client; it is never in the environment or on the command line.
+- It starts after the hub, restarts on failure, keeps its ledger and transcripts in a state directory of its own, and is closed down as far as a process that needs one socket and one outbound address can be: no new privileges, the system read-only, no home.
+
+**The environment.** The install makes a virtual environment under `/opt/jde-cpp/demo/chat` from `requirements.txt`, with `--require-hashes` and binary packages only. The box fetches them from PyPI, as it fetches the charts' add-on from its registry: the SDK's compiled parts are built for a Python version, and the box's is not the build runner's.
+
+**nginx.**
+
+- `nginx-demo.conf` gains a rate zone for the chat beside the site's ([`nginx-demo.conf:12`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L12)) and, inside its server, an include of `/etc/jde-cpp/demo/nginx-demo-chat*.conf`, which matches nothing on a box without the assistant.
+- `nginx-demo-chat.conf` holds two locations. `/chat/messages` is held to the zone at six a minute with a small burst, answering 429, takes a body of 8 KB at most, and is not buffered, with a read timeout above the service's 120 s. `/chat/` takes the rest, the status and the delete, under the site's own rate.
+- Both send `X-Forwarded-For` as the peer's address alone, not appended to what the visitor sent. Neither adds a response header, so the server's three stand ([`nginx-demo.conf:29`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L29)).
+- The site's gzip list does not hold `text/event-stream` ([`nginx-demo.conf:42`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L42)) and must not gain it, since compression would hold the stream back.
+
+**The install.** `install-demo.sh` gains a step before the 443 site goes in ([`install-demo.sh:97`](../../apps/OpcHub/setup/demo/install-demo.sh#L97)).
+
+- Where `chat.key` exists, and is root's with no access for anyone else, which the step checks, it makes the user and the environment, lays `chat.json` and the location file, and enables and restarts the unit.
+- Where it does not, it stops and disables the unit and removes the location file. So removing the key and running the install again takes the assistant off the box.
+- `chat.json` and the nginx files are kept across an upgrade as the box's other settings are: an operator's edit stays in use and the release's goes beside it ([`install-demo.sh:46`](../../apps/OpcHub/setup/demo/install-demo.sh#L46)).
+- It never touches `config.json`'s `chat`. That edit is the owner's, last, by the runbook.
+
+`build-demo.sh` lays the folder, the unit and the nginx file, and its header's tree says so ([`build-demo.sh:6`](../../apps/OpcHub/setup/demo/build-demo.sh#L6)).
+
+**The smoke.**
+
+- Where the public `config.json` names a chat, `smoke.sh` reads `/chat/status` and fails unless it is on, in `--quick` too ([`smoke.sh:83`](../../apps/OpcHub/setup/demo/smoke.sh#L83)), so the daily watch sees an assistant that turned itself off.
+- `smoke.sh --chat` asks "Which machines are running?" and checks that events arrive in order and that the answer names a machine of the plant. It is for the runbook's deploy step, not the watch, and that step reads `chat.py --spend` before and after it, since the spend is not a thing the public status tells.
+
+**The runbook**, a section of the demo's README, The assistant, after Operating ([`apps/OpcHub/setup/demo/README.md:210`](../../apps/OpcHub/setup/demo/README.md#L210)): the Console's steps of 0.1; laying the key; turning it on with `config.json`; the three ways off; reading the spend and comparing it with the Console's each month; where the transcripts are and that they go after 14 days; changing the model or the prices; and what each error kind means.
+
+**The words.**
+
+- The notice's text is settled from Anthropic's terms as they read then, on what is kept of an API request, for how long, and whether it is used for training. The owner approves it, and it ships in `chat.json`.
+- The demo spec's *Privacy* gains the sentence the chat spec's *Privacy* gives, its *The public origin* a sixth key, and the demo's README the same.
+
+**Tests**, on the box, before `config.json` names the chat:
+
+- the unit starts and stays up; nginx's user can open the socket; `jde-cpp` can neither open the socket nor read the key;
+- `nginx -t` passes, which the install's own `site` runs ([`demo-lib.sh:4`](../../apps/OpcHub/setup/demo/demo-lib.sh#L4));
+- a seventh message in a minute from one address answers 429, and a body over 8 KB is refused;
+- an answer arrives a piece at a time through nginx, not all at its end;
+- the key removed and the install run again leaves no unit running, no location and a clean `nginx -t`;
+- `smoke.sh --chat` passes, then `config.json` gains `chat`, and the panel is walked on the public name as a guest, the policy's report in the console clean.
+
+Size S.
+
+## Order and milestones
+
+0.1 to 0.3 first; 1 after them; 2 and 3 after 1, in either order; 4 after 1, 2 and 3. None of it waits on the demo's opening or holds it up.
+
+| Milestone | Phases | What it proves |
+| --- | --- | --- |
+| **I**, the assistant on a dev box | 0.1 to 0.3, 1, 2, 3 | A visitor's question about the plant answered in the panel from a live read, as a guest, with every cap and the ledger holding; the eval's pass rates and measured costs for three models; and the model chosen |
+| **II**, the assistant on the demo | 4 | The service on the box behind nginx with the key out of every other user's reach, off until the owner turns it on, its spend readable, the smoke's two checks green, and the notice true to Anthropic's terms |
+
+## Risks
+
+- **The runner is beta.** Its streaming form may not pass a field through, or may not give back a turn's messages. The spike is first for that reason, and the manual loop is the SDK's own documented pattern.
+- **The ledger is not the bill.** It prices by a table that goes stale when Anthropic changes a price, and a fallback's two runs may be reported in a shape the spike has to read. The workspace's limit is the same $100, so the bill can stop the assistant before the ledger does. The runbook compares the two each month, and `budget` covers both.
+- **A spent credit balance.** The docs say calls stop and do not say with what status. The table's last row is the guard: three failures in a row turn the assistant off for ten minutes, so visitors read "off" and not an error each.
+- **A public endpoint that spends.** Every cap is on the box, and the socket is nginx's alone, so the address the service counts cannot be forged past nginx. An address pool wide enough defeats the per-address counts; the day's budget does not depend on them.
+- **The stream through nginx.** Buffering, compression or a read timeout under 120 s would each hold or cut an answer. The location sets all three, and Phase 4 tests an answer arriving in pieces.
+- **The thinking blocks.** The API accepts a conversation's thinking blocks only as it returned them. The service stores a turn untouched and drops a failed turn whole. A restart, which a model change needs, clears every conversation.
+- **The timeline's size.** `oeeTimeline` refuses a read past the historian's read limit ([`Opc.Gateway.jsonnet:85`](../../apps/OpcGateway/config/Opc.Gateway.jsonnet#L85)). `plant` asks for one shift of five machines, far under it, and a refusal comes back as a tool error the model reports.
+- **The guest's reach.** The tools read what the `visitor` role is granted. A demo upgrade that changes the grants changes what the assistant can say, and the smoke's `--chat` question is the check.
+- **Python on the box.** The SDK's compiled parts need a wheel for the box's Python. `--only-binary` fails the install loudly where one is missing, and the fix is a pin, not a compiler on the box.
+- **The bundle.** One static import of the panel, or of `marked`, from the button puts both in `main`. The metafile check is Phase 2's, and the budget fails the build past 1.4 MB.
+- **A model's markup.** The renderer's overrides and the sanitizer are both needed, and the markdown spec tests each alone.
+- **The eval's judge.** A model grading a model can pass a fluent wrong answer. The code checks the plant's answers, and the owner reads the judge's fails and a sample of its passes.
+- **The notice.** It states what Anthropic keeps, which nobody has read yet. Phase 4 does not turn the assistant on until the owner has approved the text against the terms.
+- **Spec drift.** A PR that changes behaviour changes [`spec.md`](spec.md) with it. This plan's corrections, `plant`'s reads, `stops`' count, the workspace limit's error and piece 3's size, were folded into the spec as it was written.
+
+[#486]: https://github.com/Jde-cpp/opc-hub/issues/486
+[#698]: https://github.com/Jde-cpp/opc-hub/issues/698
+[#699]: https://github.com/Jde-cpp/opc-hub/issues/699
+[#700]: https://github.com/Jde-cpp/opc-hub/issues/700
+[#701]: https://github.com/Jde-cpp/opc-hub/issues/701
+[#702]: https://github.com/Jde-cpp/opc-hub/issues/702
+[#703]: https://github.com/Jde-cpp/opc-hub/issues/703
