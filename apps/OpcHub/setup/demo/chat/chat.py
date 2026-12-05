@@ -23,7 +23,7 @@
 #                                     that is not application/json is refused, 415
 #   DELETE /chat/conversations/<id>   the service forgets the conversation
 # A connection carries one request, as the hub's does behind the same front.
-import argparse, http.server, json, logging, os, re, signal, socketserver, threading
+import argparse, hashlib, http.server, json, logging, os, re, signal, socketserver, threading
 from conversations import Conversations, Transcripts
 from help import Help
 from ledger import Ledger, NANO
@@ -64,13 +64,12 @@ class Service:
 	#A visitor's message, answered through `emit( event, data )`, which raises Gone once the visitor has left.
 	def message( self, body, address, emit ):
 		text = body['text'].strip()
-		try:
-			if why := self.off():
-				return emit( 'error', {'kind': why} )
+		if not ( refused := self.off() ):
 			conversation, refused = self.conversations.enter( body.get('conversation'), address, text )
-			if refused:
-				return emit( 'error', {'kind': refused} )
-		except Gone:
+		if refused:
+			log.info( f'refused before a turn:  {refused}' )
+			try: emit( 'error', {'kind': refused} )
+			except Gone: pass
 			return
 		turn = messages = None
 		try:
@@ -79,7 +78,9 @@ class Service:
 			#the page the visitor is on travels with the message, and never in the system text, which is cached
 			if isinstance( route := body.get('route'), str ) and re.fullmatch( r'/[A-Za-z0-9/_.~%-]{0,200}', route ):
 				content.append( {'type': 'text', 'text': f'(The visitor is on the page {route}.)'} )
-			turn = self.model.turn( conversation.messages, content, emit, conversation.lastInput )
+			#the conversation, as Anthropic's abuse detection is given it:  a hash of its id, which names no visitor
+			user = hashlib.sha256( conversation.id.encode() ).hexdigest()
+			turn = self.model.turn( conversation.messages, content, emit, conversation.lastInput, user )
 			messages = turn.messages
 			if turn.kind=='end':
 				emit( 'end', {'left': self.conversations.left(conversation, turn.lastInput), **({'cut': True} if turn.cut else {})} )
@@ -89,6 +90,8 @@ class Service:
 			pass
 		finally:
 			self.conversations.leave( conversation, messages, turn.lastInput if turn else None, turn is not None and turn.ended )
+		if turn and turn.kind=='refused' and self.conversations.refused( address ):
+			log.warning( f"an address had {self.limits['addressRefusalsPerDay']} answers refused this UTC day:  it is refused the rest of the day" )
 		if turn:
 			tokens, kind = turn.tokens, 'end, cut short' if turn.kind=='end' and turn.cut else turn.kind
 			log.info( f"turn {conversation.id[:8]} model={turn.model or self.settings['model']} calls={turn.calls} input={tokens['input']} cacheWrite={tokens['cacheWrite']} cacheRead={tokens['cacheRead']} output={tokens['output']} cost=${turn.nanos/NANO:.6f} {kind}" )

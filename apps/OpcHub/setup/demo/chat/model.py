@@ -166,8 +166,8 @@ class Model:
 
 	#One turn:  the visitor's message, `content`, after `history`, until the model answers.  `emit( event, data )` sends the
 	#page a `delta` or a `tool` event, and raises Gone when the visitor has left.  `lastInput`: the tokens the conversation's
-	#last call read.
-	def turn( self, history, content, emit, lastInput=0 ):
+	#last call read.  `user`:  each call's metadata.user_id, an opaque id Anthropic may use to detect abuse.
+	def turn( self, history, content, emit, lastInput=0, user=None ):
 		y, added = Turn(), [ {'role': 'user', 'content': content} ]
 		deadline = time.monotonic()+self.seconds
 		held = self.worst( lastInput, tokens(content) )
@@ -178,7 +178,7 @@ class Model:
 		try:
 			runner = self.client.beta.messages.tool_runner( model=self.name, max_tokens=self.cap, max_iterations=self.calls, stream=True, thread=False,
 				system=self.system, cache_control={'type': 'ephemeral'}, output_config={'effort': self.effort}, fallbacks='default', betas=[FALLBACK],
-				tools=self.tools, messages=[*history, *added] )
+				tools=self.tools, messages=[*history, *added], **({'metadata': {'user_id': user}} if user else {}) )
 			for stream in runner:
 				try:
 					for event in stream:

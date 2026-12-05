@@ -1,0 +1,6 @@
+# The demo's assistant (docs/chat/spec.md "Privacy"):  its transcripts removed by systemd-tmpfiles-clean.timer, daily, whether
+# jde-demo-chat.service runs or not, so a stop of some days keeps no line past the notice's 14.  12 days from a file's last
+# line, as a file holds a UTC day's lines and the timer runs up to a day after one is due:  with the service running, before
+# its own sweep would take them, so chat.json's transcriptDays has effect only below 12.  By the mtime alone, which a read
+# leaves.  Laid on every box, the transcripts outliving the assistant turned off;  where there are none it does nothing.
+e /var/lib/jde-demo-chat/transcripts - - - m:12d

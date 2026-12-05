@@ -4,7 +4,7 @@
 	"hub": "http://127.0.0.1:1967",
 	"plant": "plant",
 	"pages": "/apps/gateways/OpcHub",
-	"notice": "Answers are written by Claude, an AI model made by Anthropic, and can be wrong. What you type is sent to Anthropic to answer it. The site keeps the conversation for 14 days to improve the demo, without your address. Do not enter personal information.",
+	"notice": "Answers are written by Claude, an AI model made by Anthropic, and can be wrong. What you type is sent to Anthropic to answer it. Anthropic does not train its models on it, and deletes it within 30 days unless it is flagged under Anthropic's usage policy. The site keeps the conversation for 14 days to improve the demo, without your address. Do not enter personal information.",
 	"suggestions": [
 		"What am I looking at?",
 		"Which machine has lost the most time this shift?",
@@ -12,7 +12,7 @@
 		"What would it take to connect my own PLC?"
 	],
 	"limits": {
-		"messageCharacters": 1000,
+		"messageCharacters": 300,
 		"conversationMessages": 20,
 		"conversationTokens": 100000,
 		"conversationIdleMinutes": 30,
@@ -21,7 +21,8 @@
 		"callTokens": 4096,
 		"answerSeconds": 120,
 		"answersAtOnce": 4,
-		"addressMessagesPerDay": 60,
+		"addressMessagesPerDay": 20,
+		"addressRefusalsPerDay": 3,
 		"daySpend": 10,
 		"monthSpend": 100,
 		"transcriptDays": 14

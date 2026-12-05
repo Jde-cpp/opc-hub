@@ -1,7 +1,7 @@
 import datetime, json, os, tempfile, unittest
 from conversations import Conversations, Transcripts, addressKey
 
-LIMITS = { 'messageCharacters': 1000, 'conversationMessages': 20, 'conversationTokens': 100000, 'conversationIdleMinutes': 30, 'conversations': 200, 'answersAtOnce': 4, 'addressMessagesPerDay': 60 }
+LIMITS = { 'messageCharacters': 1000, 'conversationMessages': 20, 'conversationTokens': 100000, 'conversationIdleMinutes': 30, 'conversations': 200, 'answersAtOnce': 4, 'addressMessagesPerDay': 60, 'addressRefusalsPerDay': 3 }
 
 class Clock:
 	def __init__( self ): self.seconds, self.at = 0, datetime.datetime( 2026, 12, 5, 12, tzinfo=datetime.timezone.utc )
@@ -62,6 +62,19 @@ class ConversationsTests( unittest.TestCase ):
 		#the count is the UTC day's
 		self.clock.at += datetime.timedelta( hours=12 )
 		self.assertIsNone( self.said(held)[1] )
+
+	def test_an_address_refused_past_its_cap_is_rate( self ):
+		held = self.make( addressRefusalsPerDay=2 )
+		self.assertEqual( [ held.refused('2001:db8:1:2::1'), held.refused('2001:db8:1:2:ffff::9') ], [False, True] ) #by its /64, the cap's reaching said once
+		self.assertEqual( self.said(held, address='2001:db8:1:2:aaaa::1'), (None, 'rate') )
+		self.assertFalse( held.refused('2001:db8:1:2::1') )
+		self.assertIsNone( self.said(held, address='2001:db8:1:3::1')[1] )
+		self.assertFalse( held.refused('203.0.113.7') )
+		self.assertIsNone( self.said(held)[1] )
+		#the count is the UTC day's, its turning seen at a refusal as at a message
+		self.clock.at += datetime.timedelta( hours=12 )
+		self.assertFalse( held.refused('2001:db8:1:2::1') )
+		self.assertIsNone( self.said(held, address='2001:db8:1:2::1')[1] )
 
 	def test_an_address_key( self ):
 		self.assertEqual( addressKey('203.0.113.7'), '203.0.113.7' )

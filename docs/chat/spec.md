@@ -18,11 +18,11 @@ This spec adds three things:
 
 What it builds on:
 
-- **The site's config.** The site layers `config.json` over its build's environment, one validator per key ([`environment-service.ts:6`](../../web/opc/site/app/services/environment-service.ts#L6)). The demo's file is nginx's alone ([`nginx-demo.conf:57`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L57)).
+- **The site's config.** The site layers `config.json` over its build's environment, one validator per key ([`environment-service.ts:6`](../../web/opc/site/app/services/environment-service.ts#L6)). The demo's file is nginx's alone ([`nginx-demo.conf:60`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L60)).
 - **The guest.** A call to the hub that names no session is given one ([`ServerImpl.cpp:522`](../../libs/web/server/ServerImpl.cpp#L522)), on the demo the guest's, in the `visitor` role (demo spec *Guests*). The smoke already reads the plant that way ([`smoke.py:66`](../../apps/OpcHub/setup/demo/smoke.py#L66)).
 - **One query endpoint.** The hub answers GraphQL at `/graphql` over HTTP ([`ServerImpl.cpp:528`](../../libs/web/server/ServerImpl.cpp#L528)), and the OEE reads are queries of it: `oee`, `oeeStops`, `oeeLosses`, `oeeTimeline`, `oeeMachineStatus` and `oeeLineStatus` ([`OeeQLAwait.h:51`](../../apps/OpcGateway/src/ql/OeeQLAwait.h#L51)).
 - **The help.** Twelve markdown pages, 154 KB, which the site renders with `marked`, imported only when a page is opened ([`help-page.ts:44`](../../web/spa/control/src/lib/pages/help/help-page.ts#L44)).
-- **The front.** nginx holds each address to a request rate ([`nginx-demo.conf:12`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L12)) and sends every path it does not name to the hub ([`:86`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L86)).
+- **The front.** nginx holds each address to a request rate ([`nginx-demo.conf:12`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L12)) and sends every path it does not name to the hub ([`:92`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L92)).
 - **Python on the box.** The seed and the smoke are Python, which the install requires ([`install-demo.sh:33`](../../apps/OpcHub/setup/demo/install-demo.sh#L33)).
 
 Nothing in the repository calls a model today.
@@ -104,6 +104,7 @@ The `error` kinds are `busy`, `rate`, `length`, `turns`, `budget`, `refused`, `o
 - Each model call may write at most 4,096 tokens, and a turn may make at most six calls.
 - The request asks for the API's server-side fallback, `fallbacks: "default"`. The model's safety classifiers can decline a request, and a question about PLC security or certificates is the kind one might decline wrongly. With the fallback, the API runs a declined request again on another model inside the same call. The second run is billed at that model's prices, and a request declined part-way through its answer is billed for what it wrote.
 - An answer that ends as a refusal, the fallback's included, shows the panel's `refused` sentence. One cut off at the token cap is shown with a note that it was cut short.
+- Each call carries `metadata.user_id`, a SHA-256 of the conversation's id, which Anthropic may use to detect abuse. It names no visitor, and a new conversation has another.
 
 **What it knows.** The model is given a fixed prompt and five tools.
 
@@ -136,18 +137,19 @@ The prompt and its pages do not change between deploys, so the API caches them a
 
 | Limit | Shipped | At the limit |
 | --- | --- | --- |
-| A message's length | 1,000 characters | refused, `length` |
+| A message's length | 300 characters | refused, `length` |
 | A conversation's messages | 20 | refused, `turns`; New conversation starts another |
 | A conversation's tokens, its last call's input | 100,000 | refused, `turns`, as a conversation whose history the API refused is |
 | Model calls in one turn | 6 | the turn ends with what it has |
 | Tokens written per model call | 4,096 | the answer is cut short and says so |
 | One answer's time | 120 s | ended, `failed` |
 | Answers being written at once, all visitors | 4 | refused, `busy` |
-| Messages per address | 6 a minute at nginx, 60 a day in the service | refused, `rate` |
+| Messages per address | 6 a minute at nginx, 20 a day in the service | refused, `rate` |
+| Answers the API refused, per address | 3 a UTC day, an answer the fallback gave in its place not counted | the address refused the rest of the day, `rate`, and a Warning in the journal, with no address |
 | Conversations held | 200 | the one idle longest is forgotten |
 | Spend per day and per month | $10 and $100 (*Open questions* #5) | the assistant is off, `budget`, until the next UTC day or month |
 
-nginx gives `/chat/messages` a rate zone of its own, far under the site's twenty a second, a body limit of 8 KB, and no buffering, so the stream reaches the visitor as it is written. The address the service counts is the one nginx forwards, with an IPv6 address counted by its /64.
+nginx gives `/chat/messages` a rate zone of its own, far under the site's twenty a second, with a burst of two, a body limit of 8 KB, and no buffering, so the stream reaches the visitor as it is written. The address the service counts is the one nginx forwards, with an IPv6 address counted by its /64.
 
 **The ledger.** Every response from the API carries its token counts: input, cache writes, cache reads and output. The service prices each response from `chat.json`'s table, by the model that served it, and adds it to the day's and the month's totals, kept in a file under its state directory so a restart keeps them. Before each model call it checks both totals with the call's worst case added, so calls in flight cannot carry the day far past its limit. The ledger is the service's estimate, there to stop early. The Console's cost page is the bill. The two can differ, and the workspace's limit is the ledger's own month, so the workspace's may be reached first. The API refuses a call past it with a 400 whose message begins "You have reached your specified workspace API usage limits", and that turns the assistant off as the ledger's limit does, `budget`.
 
@@ -159,17 +161,18 @@ nginx gives `/chat/messages` a rate zone of its own, far under the site's twenty
 
 The key is a file only root can read, `/etc/jde-cpp/demo/chat.key`. systemd hands it to the unit as a credential, and the unit runs as a user of its own. The hub and the PLCs run as `jde-cpp` and nginx as `www-data`, and none of them can read it. The key is never in the repository, the tarball, `config.json`, a log or an answer.
 
-**Privacy.** The demo's promise changes in one respect, and its spec's *Privacy* and its runbook are edited with this one: what a visitor types into the assistant is sent from the box to Anthropic, which keeps API requests for a limited time under its own terms. The rest stands. The page still loads no third-party script and makes no third-party request, since the service is on the page's own origin, and the policy's `connect-src 'self'` already covers it ([`nginx-demo.conf:37`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L37)). A visitor who never opens the panel sends nothing.
+**Privacy.** The demo's promise changes in one respect, and its spec's *Privacy* and its runbook are edited with this one: what a visitor types into the assistant is sent from the box to Anthropic. By Anthropic's terms, read 2026-12-05, it deletes an API request's inputs and outputs within 30 days, or keeps them up to 2 years where its systems flag them under its usage policy, and does not train its models on them. The rest stands. The page still loads no third-party script and makes no third-party request, since the service is on the page's own origin, and the policy's `connect-src 'self'` already covers it ([`nginx-demo.conf:39`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L39)). A visitor who never opens the panel sends nothing.
 
-The notice above the transcript says: answers are written by Claude, an AI model made by Anthropic, and can be wrong; what you type is sent to Anthropic to answer it; the site keeps the conversation for 14 days to improve the demo, without your address; do not enter personal information.
+The notice above the transcript says: answers are written by Claude, an AI model made by Anthropic, and can be wrong; what you type is sent to Anthropic to answer it; Anthropic does not train its models on it, and deletes it within 30 days unless it is flagged under its usage policy; the site keeps the conversation for 14 days to improve the demo, without your address; do not enter personal information. It is `chat.json`'s, checked against the terms when they change.
 
-The box keeps each conversation's questions and answers for 14 days, with no address, in a file under the service's state directory (*Open questions* #6). The per-address counts are held in memory alone.
+The box keeps each conversation's questions and answers for 14 days, with no address, in a file under the service's state directory (*Open questions* #6). The service removes a day's file 14 days on while it runs, and the system's daily clean removes it 12 days after its last line whether the service runs or not, so a stop keeps no line past the notice's 14. The per-address counts are held in memory alone.
 
 **Abuse.** What a hostile visitor can and cannot do:
 
 - **Steer it.** A visitor can try to talk the model out of its prompt. What they gain is their own conversation: the tools read what any visitor reads, none writes, and the prompt holds no secret, being in the repository.
 - **Reach another visitor.** They cannot. Conversations share nothing, and a guest writes nothing to the hub (demo spec *Guests*), so no text a tool returns was written by a visitor.
 - **Use it as a free model.** The prompt declines, and the caps bound what a determined visitor gets to a few short answers a minute until the day's budget stops everyone. That remainder is accepted.
+- **Break Anthropic's usage policy.** The account answers for what its visitors send (Commercial Terms D.5), and Anthropic can warn, throttle, suspend or end its access. The API's classifiers refuse such a request, and an address with three answers refused in a day is refused the rest of it, as Anthropic's safeguards guidance asks of a site whose users break the policy again and again. Each call's `metadata.user_id` lets Anthropic tell one conversation's requests from the rest.
 - **Run up the bill.** The ledger, then the workspace, then the credits.
 - **Tie up the box.** Four answers at once, 120 s each, an 8 KB body.
 - **Spend from another site.** A page elsewhere can make its visitors' browsers post to the service, each an address of its own. The service takes JSON alone, which a browser sends across sites only after a preflight the service never grants.
@@ -178,9 +181,9 @@ The box keeps each conversation's questions and answers for 14 days, with no add
 
 **Operations.**
 
-- **Install.** `install-demo.sh` lays the service only where `chat.key` exists, so a box without a key is today's box. It makes the environment, lays the unit and nginx's `/chat` location, a file of its own, and leaves `config.json` alone: adding `"chat": "/chat"` there is the owner's step, the last.
+- **Install.** `install-demo.sh` lays the service only where `chat.key` exists, so a box without a key is today's box. It checks the key is root's alone before it changes anything, makes the service's user and its environment, from PyPI by `requirements.txt`'s hashes, lays nginx's `/chat` location, a file of its own, and starts the unit, and leaves `config.json` alone: adding `"chat": "/chat"` there is the owner's step, the last. Run again without the key, it takes the service off.
 - **Off.** Three switches, from mildest: take `chat` out of `config.json`, and the button is gone at the next load; stop the unit, and an open panel reads `off`; revoke the key in the Console.
-- **Smoke.** `smoke.sh --quick` reads `/chat/status` where `config.json` names a chat, which costs nothing. `smoke.sh --chat`, run after a deploy, asks one question, "Which machines are running?", and checks that an answer streams, that it names a machine, and that the ledger moved.
+- **Smoke.** `smoke.sh` reads `/chat/status` where `config.json` names a chat, `--quick` too, which costs nothing, and fails unless it is on. `smoke.sh --chat`, run after a deploy, asks one question, "Which machines are running?", and checks that its events arrive in order, that the answer names a machine, and, run as root on the box, that the ledger moved. An answer after a tool's read comes from the API whole, so arriving in pieces through nginx is checked on a question answered with no tool, `smoke.py chat --question 'How is OEE calculated?'`.
 - **Watching.** The service logs each conversation's cost and each refusal by kind to the journal. The runbook has a line that prints the day's and the month's totals.
 - **Upgrade.** A new model or new prices are an edit of `chat.json` and a restart.
 

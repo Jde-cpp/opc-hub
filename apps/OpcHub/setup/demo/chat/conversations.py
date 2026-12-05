@@ -32,8 +32,11 @@ class Conversations:
 		self.now = now or ( lambda: datetime.datetime.now(UTC) )
 		self.lock = threading.Lock()
 		self.held, self.writing = {}, 0
-		self.day, self.addresses = None, {}
+		self.day, self.addresses, self.refusals = None, {}, {}
 
+	def today( self ): #under the lock:  an address's counts are a UTC day's
+		if ( day := self.now().strftime('%Y-%m-%d') )!=self.day:
+			self.day, self.addresses, self.refusals = day, {}, {}
 	def expire( self ): #under the lock
 		idle = self.clock()-self.limits['conversationIdleMinutes']*60
 		for id in [ id for id, c in self.held.items() if c.used<=idle and not c.busy ]:
@@ -44,10 +47,9 @@ class Conversations:
 		with self.lock:
 			if len( text )>self.limits['messageCharacters']:
 				return None, 'length'
-			if ( day := self.now().strftime('%Y-%m-%d') )!=self.day:
-				self.day, self.addresses = day, {}
+			self.today()
 			key = addressKey( address )
-			if self.addresses.get( key, 0 )>=self.limits['addressMessagesPerDay']:
+			if self.addresses.get( key, 0 )>=self.limits['addressMessagesPerDay'] or self.refusals.get( key, 0 )>=self.limits['addressRefusalsPerDay']:
 				return None, 'rate'
 			self.expire()
 			conversation = self.held.get( id ) if isinstance( id, str ) else None
@@ -76,6 +78,15 @@ class Conversations:
 			conversation.ended = conversation.ended or ended
 			conversation.used, conversation.busy = self.clock(), False
 			self.writing -= 1
+	#An answer of the address's that the API refused, the fallback's too:  at `addressRefusalsPerDay` in a UTC day the address is
+	#refused the rest of it, `rate`, as Anthropic asks of a site whose users break its usage policy again and again.  An answer the
+	#fallback gave in place of a refusal is no refusal.  Whether this one reached the cap.
+	def refused( self, address ):
+		with self.lock:
+			self.today()
+			key = addressKey( address )
+			self.refusals[key] = self.refusals.get( key, 0 )+1
+			return self.refusals[key]==self.limits['addressRefusalsPerDay']
 	#The messages a conversation has left:  none once the API refused its history, or once its last call read `conversationTokens`,
 	#which keeps it inside the context window and bounds what its next call can cost.  `lastInput`: the turn's, not yet left.
 	def left( self, conversation, lastInput=None ):

@@ -11,6 +11,11 @@
 #     the soak's load (README.md, The soak), on the box against the hub itself, http://127.0.0.1:1967 by default:  n visitors
 #     on a PLC's node browser, plc1's by default, each a guest's session at an address of its own, a socket and a subscription
 #     to the machine's five variables, held for --hold, 60 s by default.  It says how many were taken and what refused the rest.
+#   smoke.py chat [--url <site>] [--resolve <address>] [--insecure] [--path <path>] [--question <text>]
+#     the assistant (docs/chat/spec.md), smoke.sh --chat's half:  one question, "Which machines are running?" by default, asked at
+#     --path, /chat by default, as the panel asks it, which the owner pays for.  Its events in order, start, the answer and end;  to
+#     that question, an answer that names a machine of the plant, read as a guest;  where no tool was read, the answer arriving a
+#     piece at a time, as nginx must pass it on:  after a tool's read the API sends it whole;  and the conversation forgotten.
 # Each check is a line, `ok` or `FAILED`, as smoke.sh's;  the exit is 0 when none failed.
 # Python on apt's python3-websockets and python3-protobuf.  The modules under proto/ beside this file are build-demo.sh's, made
 # from the gateway's proto files by apt's protoc, whose code the apt runtime reads.
@@ -49,8 +54,8 @@ class Site:
 			self.context.check_hostname = False
 			self.context.verify_mode = ssl.CERT_NONE
 	def dial( self ): return socket.create_connection( (self.address, self.port), timeout=30 )
-	#the status, the response's headers and its body
-	def call( self, method, path, headers={}, body=None ):
+	#the response, its body unread, and the socket under it, which the caller closes
+	def open( self, method, path, headers={}, body=None ):
 		sock = self.dial()
 		try:
 			if self.secure:
@@ -58,7 +63,14 @@ class Site:
 			c = http.client.HTTPConnection( self.host, self.port )
 			c.sock = sock
 			c.request( method, path, body, {'Host': self.authority, 'Connection': 'close', **headers} )
-			r = c.getresponse()
+			return sock, c.getresponse()
+		except BaseException:
+			sock.close()
+			raise
+	#the status, the response's headers and its body
+	def call( self, method, path, headers={}, body=None ):
+		sock, r = self.open( method, path, headers, body )
+		try:
 			return r.status, r.headers, r.read()
 		finally:
 			sock.close()
@@ -254,6 +266,73 @@ async def visitor( site, i, connection, hold, tally, gate, ns ):
 		if ws:
 			await ws.close()
 
+QUESTION = 'Which machines are running?' #the assistant's smoke:  its answer names a machine of the plant
+
+#An answer's event stream as it arrives:  each event's time from the request, its name and its data.
+def events( r, t0 ):
+	got, name, data = [], None, None
+	while line := r.readline():
+		line = line.decode().rstrip( '\r\n' )
+		if line.startswith( 'event: ' ):
+			name = line[7:]
+		elif line.startswith( 'data: ' ):
+			data = json.loads( line[6:] )
+		elif not line and name:
+			got.append( (time.monotonic()-t0, name, data) )
+			name = data = None
+	return got
+
+def chat( site, path, question ):
+	names = None #the plant's machines, one of which the answer to QUESTION names
+	if question==QUESTION:
+		try:
+			names = [ m['name'] for m in site.ql( site.guest(), 'oeeMachines{ name deleted }' )['oeeMachines'] if not m['deleted'] and m['name'] ]
+		except (OSError, RuntimeError, ValueError) as e:
+			return fail( f"the guest reads the plant's machines, which the answer is to name:  {e}" )
+	t0 = time.monotonic()
+	try:
+		sock, r = site.open( 'POST', f'{path}/messages', {'Content-Type': 'application/json'}, json.dumps({'text': question}) )
+		try:
+			kind = r.headers.get_content_type()
+			got = events( r, t0 ) if r.status==200 and kind=='text/event-stream' else []
+		finally:
+			sock.close()
+	except (OSError, ValueError, http.client.HTTPException) as e:
+		return fail( f"the assistant at {path} answers {question!r}:  {e}" )
+	if r.status!=200 or kind!='text/event-stream':
+		return fail( f"the assistant at {path} answers {question!r} as an event stream ({r.status} {kind})" )
+	ok( f"the assistant at {path} answers {question!r} as an event stream ({r.status})" )
+	kinds = [ name for _, name, _ in got ]
+	errors = [ data.get( 'kind' ) for _, name, data in got if name=='error' ]
+	deltas, tools = kinds.count( 'delta' ), kinds.count( 'tool' )
+	if kinds and kinds[0]=='start' and kinds[-1]=='end' and all( k in ('delta', 'tool') for k in kinds[1:-1] ) and deltas:
+		ok( f"  its events in order:  start, {deltas} pieces of text and {tools} tool line(s), end" )
+	else:
+		fail( f"  its events in order:  start, the answer, end - {', '.join(kinds) or 'none'}{f' (error {errors[0]})' if errors else ''}" )
+	text, times = '', []
+	for at, name, data in got: #a tool's line takes the place of the text before it, as the panel shows it
+		if name=='tool':
+			text, times = '', []
+		elif name=='delta':
+			text += data['text']
+			times.append( at )
+	said = repr( ' '.join(text.split())[:160] )
+	if names is None:
+		print( f"        the answer:  {said}", flush=True )
+	else:
+		named = [ n for n in names if n.lower() in text.lower() ]
+		(ok if named else fail)( f"  the answer names a machine of the plant ({', '.join(named) or 'none of ' + ', '.join(names)}):  {said}" )
+	if times:
+		spread = f'{len(times)} pieces over {times[-1]-times[0]:.2f} s, the first at {times[0]:.2f} s'
+		if tools:
+			print( f"        the answer came after a tool's read, which the API sends whole:  {spread}, not checked", flush=True )
+		else:
+			(ok if times[-1]-times[0]>=0.25 else fail)( f"  the answer arrived a piece at a time, not held back:  {spread}" )
+	if got and got[0][1]=='start':
+		id = got[0][2].get( 'conversation' )
+		status, _, _ = site.call( 'DELETE', f'{path}/conversations/{id}' )
+		(ok if status==204 else fail)( f"  the conversation forgotten ({status})" )
+
 async def guests( site, n, connection, hold ):
 	tally = { 'sessions': 0, 'sockets': 0, 'subscribed': 0, 'values': 0, 'refused': {} }
 	gate, ns = asyncio.Semaphore( 20 ), asyncio.get_running_loop().create_future()
@@ -267,7 +346,7 @@ async def guests( site, n, connection, hold ):
 
 def main():
 	p = argparse.ArgumentParser( add_help=False )
-	p.add_argument( 'mode', nargs='?', choices=['guests'] )
+	p.add_argument( 'mode', nargs='?', choices=['guests', 'chat'] )
 	p.add_argument( 'n', nargs='?', type=int )
 	p.add_argument( '--url' )
 	p.add_argument( '--resolve' )
@@ -276,14 +355,18 @@ def main():
 	p.add_argument( '--margin', type=float, default=10 )
 	p.add_argument( '--connection', default='plc1' )
 	p.add_argument( '--hold', type=float, default=60 )
+	p.add_argument( '--path', default='/chat' )
+	p.add_argument( '--question', default=QUESTION )
 	p.add_argument( '-h', '--help', action='store_true' )
 	a = p.parse_args()
 	if a.help or ( a.mode=='guests' and not a.n ):
 		with open( __file__ ) as f:
-			print( ''.join( l[2:] if l.startswith('# ') else l[1:] for l in f.readlines()[1:16] ), end='' )
+			print( ''.join( l[2:] if l.startswith('# ') else l[1:] for l in f.readlines()[1:21] ), end='' )
 		sys.exit( 0 if a.help else 2 )
 	if a.mode=='guests':
 		asyncio.run( guests(Site((a.url or 'http://127.0.0.1:1967').rstrip('/'), a.resolve, a.insecure), a.n, a.connection, a.hold) )
+	elif a.mode=='chat':
+		chat( Site((a.url or 'https://opchub.trypoply.com').rstrip('/'), a.resolve, a.insecure), '/'+a.path.strip('/'), a.question )
 	else:
 		asyncio.run( smoke(Site((a.url or 'https://opchub.trypoply.com').rstrip('/'), a.resolve, a.insecure), a.live, a.margin) )
 	sys.exit( 1 if failed else 0 )
