@@ -89,8 +89,8 @@ class Service:
 		except Gone:
 			pass
 		finally:
-			self.conversations.leave( conversation, messages, turn.lastInput if turn else None, turn is not None and turn.ended )
-		if turn and turn.kind=='refused' and self.conversations.refused( address ):
+			reached = self.conversations.leave( conversation, messages, turn.lastInput if turn else None, turn is not None and turn.ended, turn is not None and turn.kind=='refused' )
+		if reached:
 			log.warning( f"an address had {self.limits['addressRefusalsPerDay']} answers refused this UTC day:  it is refused the rest of the day" )
 		if turn:
 			tokens, kind = turn.tokens, 'end, cut short' if turn.kind=='end' and turn.cut else turn.kind

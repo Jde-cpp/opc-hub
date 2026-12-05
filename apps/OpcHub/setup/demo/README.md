@@ -184,7 +184,8 @@ Each check is a line, `ok` or `FAILED`, and the exit is 0 when none failed. It n
   Connected, and the floor offering Edit.
 - **The assistant**, where `config.json` names it: its status, which costs nothing, on. In `--quick` too, so the watch
   sees an assistant that turned itself off. `--chat` asks it a question, which costs a few cents (The assistant).
-- `--quick` is the certificate, the page, the assistant's status and the socket alone.
+- `--quick` is the certificate, the page, `config.json` answering as JSON, the assistant's status and the socket
+  alone.
 - `--url <site>` checks another site than `https://opchub.trypoply.com`, as the watch's `DEMO_URL` does.
 - `--resolve <address>` dials the name at an address, before the DNS records exist. `--insecure` takes any
   certificate, and says the certificate was not checked.
@@ -254,8 +255,8 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
 - **The policy.** `nginx-demo.conf` sends it as `Content-Security-Policy-Report-Only`. The comment above that line
   says how to enforce it, at the opening.
 - **Back to the package's hub:** `sudo systemctl revert jde-opchub && sudo systemctl restart jde-opchub`, and
-  `sudo systemctl disable --now jde-plc@{1,2,3,4,5} jde-demo-retention.timer`. Remove the two links under
-  `/etc/nginx/sites-enabled` first: the package's unit listens on every interface.
+  `sudo systemctl disable --now jde-plc@{1,2,3,4,5} jde-demo-retention.timer jde-demo-chat`. Remove the two links
+  under `/etc/nginx/sites-enabled` first: the package's unit listens on every interface.
 
 ## The assistant
 
@@ -367,7 +368,7 @@ The panel has a sentence for each kind of error.
 
 | kind | when |
 |---|---|
-| `busy` | four answers being written at once, or the API overloaded or rate-limited |
+| `busy` | four answers being written at once, an address's being written reaching three with those refused that day, or the API overloaded or rate-limited |
 | `rate` | from one address, a seventh message in a minute, nginx's 429, a 21st in a UTC day, or any after three answers the API refused that day, the service's |
 | `length` | a message over 300 characters, or a body over 8 KB, nginx's 413 |
 | `turns` | a conversation at its 20 messages or 100,000 tokens, or one the API refused; New conversation is the way on |
@@ -383,7 +384,9 @@ access. Its warnings count across the whole API account.
 
 - The API's own classifiers refuse such a request, `refused`. An address whose answers were refused three times in a
   UTC day is refused the rest of it, `rate`, and the journal has a Warning, with no address: `addressRefusalsPerDay` in
-  `chat.json`. An answer the fallback gave after the model declined is not counted.
+  `chat.json`. An answer the fallback gave after the model declined is not counted. Each of an address's answers being
+  written counts toward the three until it ends, as it may be refused too, a message past that being `busy`, so no
+  address passes them.
 - Each call carries `metadata.user_id`, a hash of the conversation's id, so Anthropic can tell one conversation's
   requests from the rest. It names no visitor.
 - On a warning from Anthropic, read the days' transcripts for what was asked, and take the assistant off, *Off*, until

@@ -286,13 +286,16 @@ def chat( site, path, question ):
 	names = None #the plant's machines, one of which the answer to QUESTION names
 	if question==QUESTION:
 		try:
-			names = [ m['name'] for m in site.ql( site.guest(), 'oeeMachines{ name deleted }' )['oeeMachines'] if not m['deleted'] and m['name'] ]
-		except (OSError, RuntimeError, ValueError) as e:
+			if not ( session := site.guest() ):
+				return fail( "the guest reads the plant's machines, which the answer is to name:  a call with no session is given none" )
+			names = [ m['name'] for m in site.ql( session, 'oeeMachines{ name deleted }' )['oeeMachines'] if not m['deleted'] and m['name'] ]
+		except (OSError, RuntimeError, ValueError, http.client.HTTPException) as e:
 			return fail( f"the guest reads the plant's machines, which the answer is to name:  {e}" )
 	t0 = time.monotonic()
 	try:
 		sock, r = site.open( 'POST', f'{path}/messages', {'Content-Type': 'application/json'}, json.dumps({'text': question}) )
 		try:
+			sock.settimeout( 150 ) #nginx's read:  the service writes nothing while the hub is read or the API stalls, an answer having 120 s
 			kind = r.headers.get_content_type()
 			got = events( r, t0 ) if r.status==200 and kind=='text/event-stream' else []
 		finally:
@@ -330,7 +333,10 @@ def chat( site, path, question ):
 			(ok if times[-1]-times[0]>=0.25 else fail)( f"  the answer arrived a piece at a time, not held back:  {spread}" )
 	if got and got[0][1]=='start':
 		id = got[0][2].get( 'conversation' )
-		status, _, _ = site.call( 'DELETE', f'{path}/conversations/{id}' )
+		try:
+			status, _, _ = site.call( 'DELETE', f'{path}/conversations/{id}' )
+		except (OSError, http.client.HTTPException) as e:
+			return fail( f"  the conversation forgotten:  {e}" )
 		(ok if status==204 else fail)( f"  the conversation forgotten ({status})" )
 
 async def guests( site, n, connection, hold ):

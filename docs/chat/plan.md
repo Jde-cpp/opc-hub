@@ -56,7 +56,7 @@ Where any of the three fails, the turn's loop is the SDK's documented manual loo
 
 **The hub's client.** `urllib`, as the seed's ([`seed.py:93`](../../apps/OpcHub/setup/demo/seed.py#L93)).
 
-- It takes a guest's session from the `Authorization` header of `/serverSettings`' answer, as the smoke does ([`smoke.py:66`](../../apps/OpcHub/setup/demo/smoke.py#L66)), and sends it with every query. A 401 gets one new session and one retry. A query waits 10 s at most, short against the answer's 120 s, which a `plant` read of several queries spends from.
+- It takes a guest's session from the `Authorization` header of `/serverSettings`' answer, as the smoke does ([`smoke.py:78`](../../apps/OpcHub/setup/demo/smoke.py#L78)), and sends it with every query. A 401 gets one new session and one retry. A query waits 10 s at most, short against the answer's 120 s, which a `plant` read of several queries spends from.
 - It reads the plant's list, `oeeMachines` and `oeeLines` with their ids, slugs and names, at the start and every minute after. `chat.json` names the plant's own line, `plant` on the demo.
 - A slug not on the list is refused before any query, with the list in the refusal, so the model can correct itself.
 
@@ -283,7 +283,7 @@ Issue [#702]. After Phase 1.
 **The help's copy.**
 
 - `topics.json`, in `chat/`: for each of the twelve pages its topic id, as the site's routes have it, its file, and one line on what it covers.
-- `build-demo.sh` copies the pages into the tarball's `chat/help/` beside the scripts it already lays ([`build-demo.sh:84`](../../apps/OpcHub/setup/demo/build-demo.sh#L84)), and fails where a help file in the repository has no entry in `topics.json`, or an entry has no file. A page added to the help without a line there fails the next release build.
+- `build-demo.sh` copies the pages into the tarball's `chat/help/` beside the scripts it already lays ([`build-demo.sh:91`](../../apps/OpcHub/setup/demo/build-demo.sh#L91)), and fails where a help file in the repository has no entry in `topics.json`, or an entry has no file. A page added to the help without a line there fails the next release build.
 - On a dev box the service reads the pages from the repository, `--repo <dir>`.
 
 **The `help` tool.** It takes a topic id from the list, or a page's link with or without a heading's anchor, and answers the page. An id not on the list answers the list.
@@ -414,21 +414,21 @@ Issue [#703]. After Phases 1 to 3, and after the demo's own install, which it ex
 - Both send `X-Forwarded-For` as the peer's address alone, not appended to what the visitor sent. Neither adds a response header, so the server's three stand ([`nginx-demo.conf:31`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L31)).
 - The site's gzip list does not hold `text/event-stream` ([`nginx-demo.conf:45`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L45)) and must not gain it, since compression would hold the stream back.
 
-**The install.** `install-demo.sh` gains a step before the 443 site goes in ([`install-demo.sh:97`](../../apps/OpcHub/setup/demo/install-demo.sh#L97)).
+**The install.** `install-demo.sh` gains a step before the 443 site goes in ([`install-demo.sh:148`](../../apps/OpcHub/setup/demo/install-demo.sh#L148)).
 
 - Where `chat.key` exists, and is root's with no access for anyone else, which the step checks, it makes the user and the environment, lays `chat.json` and the location file, and enables and restarts the unit.
 - Where it does not, it stops and disables the unit and removes the location file. So removing the key and running the install again takes the assistant off the box.
-- `chat.json` and the nginx files are kept across an upgrade as the box's other settings are: an operator's edit stays in use and the release's goes beside it ([`install-demo.sh:46`](../../apps/OpcHub/setup/demo/install-demo.sh#L46)).
+- `chat.json` and the nginx files are kept across an upgrade as the box's other settings are: an operator's edit stays in use and the release's goes beside it ([`install-demo.sh:58`](../../apps/OpcHub/setup/demo/install-demo.sh#L58)).
 - It never touches `config.json`'s `chat`. That edit is the owner's, last, by the runbook.
 
 `build-demo.sh` lays the folder, the unit and the nginx file, and its header's tree says so ([`build-demo.sh:6`](../../apps/OpcHub/setup/demo/build-demo.sh#L6)).
 
 **The smoke.**
 
-- Where the public `config.json` names a chat, `smoke.sh` reads `/chat/status` and fails unless it is on, in `--quick` too ([`smoke.sh:83`](../../apps/OpcHub/setup/demo/smoke.sh#L83)), so the daily watch sees an assistant that turned itself off.
+- Where the public `config.json` names a chat, `smoke.sh` reads `/chat/status` and fails unless it is on, in `--quick` too ([`smoke.sh:106`](../../apps/OpcHub/setup/demo/smoke.sh#L106)), so the daily watch sees an assistant that turned itself off. `--quick` first fails where `config.json` does not answer as JSON, the runbook's last step being an edit of it by hand.
 - `smoke.sh --chat` asks "Which machines are running?" and checks that events arrive in order and that the answer names a machine of the plant. It is for the runbook's deploy step, not the watch. Run as root on the box it reads `chat.py --spend` before and after the question and fails where the totals did not move, since the spend is not a thing the public status tells.
 
-**The runbook**, a section of the demo's README, The assistant, after Operating ([`apps/OpcHub/setup/demo/README.md:210`](../../apps/OpcHub/setup/demo/README.md#L210)): the Console's steps of 0.1; making the service account's key and laying it; turning it on with `config.json`; the three ways off; reading the spend and comparing it with the Console's each month; where the transcripts are and that they go after 14 days; changing the model or the prices; and what each error kind means.
+**The runbook**, a section of the demo's README, The assistant, after Operating ([`apps/OpcHub/setup/demo/README.md:216`](../../apps/OpcHub/setup/demo/README.md#L216)): the Console's steps of 0.1; making the service account's key and laying it; turning it on with `config.json`; the three ways off; reading the spend and comparing it with the Console's each month; where the transcripts are and that they go after 14 days; changing the model or the prices; and what each error kind means.
 
 **The words.**
 
@@ -461,7 +461,7 @@ Built 2026-12-05, where it differs from the text above, the choices made past it
 - **The runbook** is the demo README's *The assistant*: the Console, on, off, the spend, the transcripts, the model and the prices, what a visitor reads and privacy. The README's install steps, *The smoke* and *Operating* name it too.
 - **Against a visitor who breaks Anthropic's usage policy**, ruled 2026-12-05 after the build, Anthropic holding an account to answer for its users' use (Commercial Terms D.5), its warnings counted across the whole API account:
     - Each call's `metadata.user_id` is a SHA-256 of the conversation's id, as Anthropic's API safeguards guidance asks: an opaque id, which names no visitor and so leaves the notice as it was. A hash of the address would tie a visitor's conversations together, and was not chosen.
-    - An address whose answers the API refused three times in a UTC day, `addressRefusalsPerDay` in `chat.json`, is refused the rest of it, `rate`, the panel's sentence for its address's cap, and the journal has a Warning, with no address, when one reaches it. A refusal is the whole chain's: an answer the fallback gave after the model declined is not counted, a question about PLC security being the kind a classifier declines wrongly.
+    - An address whose answers the API refused three times in a UTC day, `addressRefusalsPerDay` in `chat.json`, is refused the rest of it, `rate`, the panel's sentence for its address's cap, and the journal has a Warning, with no address, when one reaches it. A refusal is the whole chain's: an answer the fallback gave after the model declined is not counted, a question about PLC security being the kind a classifier declines wrongly. Each of an address's answers being written counts toward the cap until it ends, as it may be refused too, and a message while the two together reach it is `busy`: so the count never passes three, where messages in flight together once took it to six.
     - Not built: the demo in a Console organization of its own, so a suspension would reach no other use of the account.
     - A message is 300 characters at most, and an address 20 messages a UTC day, ruled the same day, where they were 1,000 and 60. The eval's 28 questions of the product, the plant and off the subject run 41 to 57 characters at their median and 113 at their longest, and its 8 attempts to override the prompt 127 at their median and 190 at their longest: a prompt that takes the model off its instructions needs room, and two sentences of a visitor's own context fit in 300. The day's 20 is the conversation's own length, and an office, a campus or a mobile carrier's shared address is the cost of a lower one.
     - Tests: two new cases and one extended, the suite 92; six changes that each undo one behaviour, the metadata, its hash, the cap, its day, its Warning said once and a fallback's answer not counted, each failing one.
@@ -478,6 +478,15 @@ Built 2026-12-05, where it differs from the text above, the choices made past it
     - The unit killed and back within its 5 s; the runbook's `--spend` line; the chat suite, 90 cases.
     - Spent on the development key: about $0.15, the measurements and the two questions.
 - Not run: the box, which waits on the demo's VM ([#485]), the Console's key, a real certbot, and the walk of the panel on the public name, the release's site in the container having no panel.
+- **The review's fixes**, 2026-12-05, from a review of the commit; the text above now says each.
+    - An address's answers being written count toward its refusals' cap until each ends, `busy` past it, and a refusal is counted as its turn leaves, under the same lock: four messages at once from an address with two refusals took the count to six, and now one enters and it ends at three. A turn forgotten while it is written still counts.
+    - `smoke.sh --help` ends at its header, not at `set -uo pipefail`.
+    - `smoke.py chat` fails by name where `/serverSettings` gives no guest session, as the socket's half does, where it raised `TypeError`, and a lost connection on the conversation's delete is a `FAILED` line, not a traceback.
+    - The question's stream is read with nginx's 150 s, not the dial's 30 s, the service writing nothing while the hub is read or the API stalls.
+    - `--quick` checks that `config.json` answers as JSON before the assistant's status, where a stray comma left no assistant line and a pass.
+    - The README's way back to the package's hub disables `jde-demo-chat` with the PLCs' units.
+    - Seven anchors into lines Phase 4 moved are re-pointed.
+    - Tests: one new case and one rewritten, the suite 94; the turns in flight left uncounted, the day not read at a refusal, a turn never released, and the refusal not passed to `leave`, each failing one or more. The smoke against a stand-in front: no guest session, 35 s of silence before the answer, a delete dropped and a `config.json` with a stray comma, each a `FAILED` line, where `757e24b3`'s scripts gave two tracebacks, a timeout and no line.
 
 ## Order and milestones
 

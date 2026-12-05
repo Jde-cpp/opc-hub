@@ -17,6 +17,10 @@ class ConversationsTests( unittest.TestCase ):
 		if conversation:
 			held.leave( conversation )
 		return conversation, refused
+	def refusal( self, held, address ): #a message whose answer the API refused:  whether it reached the cap
+		conversation, refused = held.enter( None, address, 'hi' )
+		self.assertIsNone( refused )
+		return held.leave( conversation, refused=True )
 
 	def test_a_message_too_long_is_length( self ):
 		held = self.make()
@@ -65,16 +69,33 @@ class ConversationsTests( unittest.TestCase ):
 
 	def test_an_address_refused_past_its_cap_is_rate( self ):
 		held = self.make( addressRefusalsPerDay=2 )
-		self.assertEqual( [ held.refused('2001:db8:1:2::1'), held.refused('2001:db8:1:2:ffff::9') ], [False, True] ) #by its /64, the cap's reaching said once
+		self.assertEqual( [ self.refusal(held, '2001:db8:1:2::1'), self.refusal(held, '2001:db8:1:2:ffff::9') ], [False, True] ) #by its /64
 		self.assertEqual( self.said(held, address='2001:db8:1:2:aaaa::1'), (None, 'rate') )
-		self.assertFalse( held.refused('2001:db8:1:2::1') )
 		self.assertIsNone( self.said(held, address='2001:db8:1:3::1')[1] )
-		self.assertFalse( held.refused('203.0.113.7') )
+		self.assertFalse( self.refusal(held, '203.0.113.7') )
 		self.assertIsNone( self.said(held)[1] )
-		#the count is the UTC day's, its turning seen at a refusal as at a message
+		#the count is the UTC day's
 		self.clock.at += datetime.timedelta( hours=12 )
-		self.assertFalse( held.refused('2001:db8:1:2::1') )
 		self.assertIsNone( self.said(held, address='2001:db8:1:2::1')[1] )
+		#and a refusal is the day's its turn ends in
+		self.clock.at += datetime.timedelta( hours=23, minutes=59 )
+		late, _ = held.enter( None, '203.0.113.7', 'hi' )
+		self.clock.at += datetime.timedelta( minutes=2 )
+		self.assertEqual( [ held.leave(late, refused=True), self.refusal(held, '203.0.113.7') ], [False, True] )
+
+	def test_an_address_turns_being_written_count_toward_its_refusals( self ): #each may yet be refused, so none passes the cap
+		held = self.make( addressRefusalsPerDay=3 )
+		turns = [ held.enter(None, '2001:db8:1:2::1', 'hi')[0] for _ in range(3) ]
+		self.assertEqual( held.enter(None, '2001:db8:1:2::9', 'hi'), (None, 'busy') ) #by its /64
+		self.assertIsNone( self.said(held, address='203.0.113.8')[1] )
+		self.assertEqual( [ held.leave(turns[0], refused=True), held.leave(turns[1], refused=True), held.leave(turns[2]) ], [False]*3 )
+		#two refused:  one at a time, a turn forgotten while it is written counted still
+		last, _ = held.enter( None, '2001:db8:1:2::1', 'hi' )
+		self.assertTrue( held.forget(last.id) )
+		self.assertEqual( held.enter(None, '2001:db8:1:2::1', 'hi'), (None, 'busy') )
+		self.assertTrue( held.leave(last, refused=True) ) #the cap reached and said once, never passed
+		self.assertEqual( self.said(held, address='2001:db8:1:2::1'), (None, 'rate') )
+		self.assertIsNone( self.said(held, address='203.0.113.8')[1] )
 
 	def test_an_address_key( self ):
 		self.assertEqual( addressKey('203.0.113.7'), '203.0.113.7' )

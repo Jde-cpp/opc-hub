@@ -8,8 +8,8 @@
 #     --insecure   take any certificate - a container's self-signed pair.  TLS is then not checked, and the run says so
 #     --hub        the hub, not through nginx:  http://127.0.0.1:1967 on the box, or the tunnel's end.  The owner's
 #                  session is $JDE_SESSION, a signed-in browser's, else as root on the box the seed's (seed.sh session)
-#     --quick      the watch's:  the certificate, the page, the assistant's status where config.json names it, and the socket's
-#                  half alone, in seconds, with no wait on the plant
+#     --quick      the watch's:  the certificate, the page, config.json, the assistant's status where it names it, and the
+#                  socket's half alone, in seconds, with no wait on the plant
 #     --chat       the assistant's deploy step (README.md, The assistant), which the owner pays for:  one question asked at
 #                  config.json's `chat`, or at /chat where it names none yet, smoke.py's chat half.  As root on the box, the
 #                  ledger's totals before and after it, which must have moved
@@ -26,7 +26,7 @@ while [ $# -gt 0 ]; do
 		--hub) hub=${2:?}; shift 2;;          --hub=*) hub=${1#*=}; shift;;
 		--quick) quick=1; shift;;
 		--chat) ask=1; shift;;
-		-h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
+		-h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
 		*) echo "smoke.sh: unknown option '$1'" >&2; exit 2;;
 	esac
 done
@@ -105,6 +105,8 @@ check "the page answers ($status)" [ "$status" = 200 ]
 check "  as html" header page 'content-type: text/html'
 if [ $quick = 1 ]; then
 	status=$(get config "${site[@]}" "${tls[@]}" "$url/config.json")
+	check "config.json answers ($status)" [ "$status" = 200 ]
+	check "  and parses" json config 'isinstance( d, dict )'
 	[ "$status" = 200 ] && assistant
 	socket
 	finish

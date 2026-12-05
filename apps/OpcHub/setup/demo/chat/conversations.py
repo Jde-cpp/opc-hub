@@ -24,6 +24,7 @@ class Conversation:
 		self.lastInput = 0 #the tokens its last call read, for the next call's worst case
 		self.ended = False #the API refused its history
 		self.used, self.busy = now, False
+		self.key = None #its turn's address, as addressKey has it
 
 class Conversations:
 	#limits: chat.json's.  clock: seconds that only go forward.  now: the UTC time, whose day the addresses are counted by.
@@ -32,6 +33,7 @@ class Conversations:
 		self.now = now or ( lambda: datetime.datetime.now(UTC) )
 		self.lock = threading.Lock()
 		self.held, self.writing = {}, 0
+		self.answering = {} #by address, its turns being written, whatever the day
 		self.day, self.addresses, self.refusals = None, {}, {}
 
 	def today( self ): #under the lock:  an address's counts are a UTC day's
@@ -55,7 +57,8 @@ class Conversations:
 			conversation = self.held.get( id ) if isinstance( id, str ) else None
 			if conversation and not self.left( conversation ):
 				return None, 'turns'
-			if self.writing>=self.limits['answersAtOnce'] or ( conversation and conversation.busy ):
+			#each of an address's turns being written may yet be refused, so counts toward its refusals' cap until it ends
+			if self.writing>=self.limits['answersAtOnce'] or ( conversation and conversation.busy ) or self.refusals.get( key, 0 )+self.answering.get( key, 0 )>=self.limits['addressRefusalsPerDay']:
 				return None, 'busy'
 			if conversation is None:
 				others = [ c for c in self.held.values() if not c.busy ]
@@ -65,11 +68,15 @@ class Conversations:
 				self.held[conversation.id] = conversation
 			self.addresses[key] = self.addresses.get( key, 0 )+1
 			conversation.count += 1
-			conversation.used, conversation.busy = self.clock(), True
+			conversation.used, conversation.busy, conversation.key = self.clock(), True, key
 			self.writing += 1
+			self.answering[key] = self.answering.get( key, 0 )+1
 			return conversation, None
 	#The turn is over.  `messages`: what it adds, where it ended cleanly.  `ended`: the API refused the conversation's history.
-	def leave( self, conversation, messages=None, lastInput=None, ended=False ):
+	#`refused`: the API refused its answer, the fallback's too:  at `addressRefusalsPerDay` in a UTC day the address is refused the
+	#rest of it, `rate`, as Anthropic asks of a site whose users break its usage policy again and again.  An answer the fallback
+	#gave in place of a refusal is no refusal.  Whether this one reached the cap.
+	def leave( self, conversation, messages=None, lastInput=None, ended=False, refused=False ):
 		with self.lock:
 			if messages:
 				conversation.messages.extend( messages )
@@ -78,13 +85,14 @@ class Conversations:
 			conversation.ended = conversation.ended or ended
 			conversation.used, conversation.busy = self.clock(), False
 			self.writing -= 1
-	#An answer of the address's that the API refused, the fallback's too:  at `addressRefusalsPerDay` in a UTC day the address is
-	#refused the rest of it, `rate`, as Anthropic asks of a site whose users break its usage policy again and again.  An answer the
-	#fallback gave in place of a refusal is no refusal.  Whether this one reached the cap.
-	def refused( self, address ):
-		with self.lock:
+			key = conversation.key
+			if ( answering := self.answering[key]-1 ):
+				self.answering[key] = answering
+			else:
+				del self.answering[key]
+			if not refused:
+				return False
 			self.today()
-			key = addressKey( address )
 			self.refusals[key] = self.refusals.get( key, 0 )+1
 			return self.refusals[key]==self.limits['addressRefusalsPerDay']
 	#The messages a conversation has left:  none once the API refused its history, or once its last call read `conversationTokens`,

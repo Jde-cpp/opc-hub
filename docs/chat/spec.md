@@ -19,7 +19,7 @@ This spec adds three things:
 What it builds on:
 
 - **The site's config.** The site layers `config.json` over its build's environment, one validator per key ([`environment-service.ts:6`](../../web/opc/site/app/services/environment-service.ts#L6)). The demo's file is nginx's alone ([`nginx-demo.conf:60`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L60)).
-- **The guest.** A call to the hub that names no session is given one ([`ServerImpl.cpp:522`](../../libs/web/server/ServerImpl.cpp#L522)), on the demo the guest's, in the `visitor` role (demo spec *Guests*). The smoke already reads the plant that way ([`smoke.py:66`](../../apps/OpcHub/setup/demo/smoke.py#L66)).
+- **The guest.** A call to the hub that names no session is given one ([`ServerImpl.cpp:522`](../../libs/web/server/ServerImpl.cpp#L522)), on the demo the guest's, in the `visitor` role (demo spec *Guests*). The smoke already reads the plant that way ([`smoke.py:78`](../../apps/OpcHub/setup/demo/smoke.py#L78)).
 - **One query endpoint.** The hub answers GraphQL at `/graphql` over HTTP ([`ServerImpl.cpp:528`](../../libs/web/server/ServerImpl.cpp#L528)), and the OEE reads are queries of it: `oee`, `oeeStops`, `oeeLosses`, `oeeTimeline`, `oeeMachineStatus` and `oeeLineStatus` ([`OeeQLAwait.h:51`](../../apps/OpcGateway/src/ql/OeeQLAwait.h#L51)).
 - **The help.** Twelve markdown pages, 154 KB, which the site renders with `marked`, imported only when a page is opened ([`help-page.ts:44`](../../web/spa/control/src/lib/pages/help/help-page.ts#L44)).
 - **The front.** nginx holds each address to a request rate ([`nginx-demo.conf:12`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L12)) and sends every path it does not name to the hub ([`:92`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L92)).
@@ -145,7 +145,7 @@ The prompt and its pages do not change between deploys, so the API caches them a
 | One answer's time | 120 s | ended, `failed` |
 | Answers being written at once, all visitors | 4 | refused, `busy` |
 | Messages per address | 6 a minute at nginx, 20 a day in the service | refused, `rate` |
-| Answers the API refused, per address | 3 a UTC day, an answer the fallback gave in its place not counted | the address refused the rest of the day, `rate`, and a Warning in the journal, with no address |
+| Answers the API refused, per address | 3 a UTC day, an answer the fallback gave in its place not counted, and each of its answers being written counted until it ends | the address refused the rest of the day, `rate`, and a Warning in the journal, with no address; a message while its refusals and its answers being written together reach 3, `busy` |
 | Conversations held | 200 | the one idle longest is forgotten |
 | Spend per day and per month | $10 and $100 (*Open questions* #5) | the assistant is off, `budget`, until the next UTC day or month |
 
@@ -183,7 +183,7 @@ The box keeps each conversation's questions and answers for 14 days, with no add
 
 - **Install.** `install-demo.sh` lays the service only where `chat.key` exists, so a box without a key is today's box. It checks the key is root's alone before it changes anything, makes the service's user and its environment, from PyPI by `requirements.txt`'s hashes, lays nginx's `/chat` location, a file of its own, and starts the unit, and leaves `config.json` alone: adding `"chat": "/chat"` there is the owner's step, the last. Run again without the key, it takes the service off.
 - **Off.** Three switches, from mildest: take `chat` out of `config.json`, and the button is gone at the next load; stop the unit, and an open panel reads `off`; revoke the key in the Console.
-- **Smoke.** `smoke.sh` reads `/chat/status` where `config.json` names a chat, `--quick` too, which costs nothing, and fails unless it is on. `smoke.sh --chat`, run after a deploy, asks one question, "Which machines are running?", and checks that its events arrive in order, that the answer names a machine, and, run as root on the box, that the ledger moved. An answer after a tool's read comes from the API whole, so arriving in pieces through nginx is checked on a question answered with no tool, `smoke.py chat --question 'How is OEE calculated?'`.
+- **Smoke.** `smoke.sh` reads `/chat/status` where `config.json` names a chat, `--quick` too, which costs nothing, and fails unless it is on. `--quick` fails where `config.json` does not answer as JSON, an owner's edit gone wrong being an assistant the watch would otherwise not see. `smoke.sh --chat`, run after a deploy, asks one question, "Which machines are running?", and checks that its events arrive in order, that the answer names a machine, and, run as root on the box, that the ledger moved. An answer after a tool's read comes from the API whole, so arriving in pieces through nginx is checked on a question answered with no tool, `smoke.py chat --question 'How is OEE calculated?'`.
 - **Watching.** The service logs each conversation's cost and each refusal by kind to the journal. The runbook has a line that prints the day's and the month's totals.
 - **Upgrade.** A new model or new prices are an edit of `chat.json` and a restart.
 
