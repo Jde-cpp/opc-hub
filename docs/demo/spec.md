@@ -325,7 +325,7 @@ The operations:
     - A machine whose PLC is down reads as it last was until the collector is back, so the smoke fails one that runs in planned time and has not counted for 30 s and three of its cycles.
     - It opens the floor's other subscriptions too, a line's each and the site's.
 - **Opening:** the name is published only after a week's soak on the box, with the figures tuned in the overlays. Every open security advisory a caller can reach without a login must be closed before the box first deploys, since a Let's Encrypt certificate puts the name in Certificate Transparency at issue: the demo is the product's first public listener.
-- **Privacy:** the site uses no analytics, loads no third-party script, since the Google sign-in scripts load only where a client id is served, and stores nothing on the visitor's device beyond its session. nginx's access logs are kept for 14 days, by the nginx package's own logrotate file, which the install checks.
+- **Privacy:** the site uses no analytics, loads no third-party script, since the Google sign-in scripts load only where a client id is served, and stores nothing on the visitor's device beyond its session. nginx's access logs are kept for 14 days, by the nginx package's own logrotate file, which the install checks. What a visitor types into the assistant, where the box runs it, is sent from the box to Anthropic, which by its terms, read 2026-12-05, deletes it within 30 days unless its systems flag it under its usage policy, and does not train its models on it; the box keeps the conversation 14 days with no address, and a visitor who never opens the panel sends nothing ([`../chat/spec.md`](../chat/spec.md) *Privacy*).
 
 **Tests.**
 

@@ -14,7 +14,7 @@ Nine things the spec's piece table does not say:
 - **Its suite has a workflow of its own.** No Python in the repository is tested today. The suite needs the SDK installed, which no existing job has, so a new workflow on a hosted runner installs the pinned packages and runs it. That also proves the pins install.
 - **Piece 3 is M.** The eval is a harness, forty questions, their graders and two runs over three models, with the owner's sign-off before it spends anything. The spec's table says M now.
 
-One thing is still unread: what Anthropic keeps of an API request, and for how long. The pages read for this plan do not say. The panel's notice is worded from Anthropic's terms in Phase 4, and until then the spec's sentence, that Anthropic keeps requests for a limited time under its own terms, is the claim.
+One thing was unread when this plan was written: what Anthropic keeps of an API request, and for how long. Phase 4 read Anthropic's terms on 2026-12-05 and worded the panel's notice from them, which the owner approved.
 
 ## Phase 0 - prerequisites
 
@@ -47,7 +47,7 @@ Issue [#700]. After 0.1 to 0.3. A folder, `apps/OpcHub/setup/demo/chat/`:
 
 Where any of the three fails, the turn's loop is the SDK's documented manual loop over `client.messages.stream`, about forty lines, and the spec's sentence naming the runner changes with it. The spike's recorded responses become the suite's fixtures.
 
-**The listener.** Python's own `http.server`, a thread a request, over a unix socket, `--socket <path>`, or a loopback port, `--port`, for a dev box and the suite. It reads one request a connection, as the hub does behind the same front ([`nginx-demo.conf:52`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L52)). The SDK is the only package outside the standard library.
+**The listener.** Python's own `http.server`, a thread a request, over a unix socket, `--socket <path>`, or a loopback port, `--port`, for a dev box and the suite. It reads one request a connection, as the hub does behind the same front ([`nginx-demo.conf:55`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L55)). The SDK is the only package outside the standard library.
 
 - `POST /chat/messages` answers `text/event-stream`: an `event:` line and a `data:` line of JSON for each of the spec's five events, flushed as written, and the connection closed after `end` or `error`.
 - A write that fails means the visitor left. The handler then closes the model's stream, which ends the spend.
@@ -56,7 +56,7 @@ Where any of the three fails, the turn's loop is the SDK's documented manual loo
 
 **The hub's client.** `urllib`, as the seed's ([`seed.py:93`](../../apps/OpcHub/setup/demo/seed.py#L93)).
 
-- It takes a guest's session from the `Authorization` header of `/serverSettings`' answer, as the smoke does ([`smoke.py:66`](../../apps/OpcHub/setup/demo/smoke.py#L66)), and sends it with every query. A 401 gets one new session and one retry. A query waits 10 s at most, short against the answer's 120 s, which a `plant` read of several queries spends from.
+- It takes a guest's session from the `Authorization` header of `/serverSettings`' answer, as the smoke does ([`smoke.py:78`](../../apps/OpcHub/setup/demo/smoke.py#L78)), and sends it with every query. A 401 gets one new session and one retry. A query waits 10 s at most, short against the answer's 120 s, which a `plant` read of several queries spends from.
 - It reads the plant's list, `oeeMachines` and `oeeLines` with their ids, slugs and names, at the start and every minute after. `chat.json` names the plant's own line, `plant` on the demo.
 - A slug not on the list is refused before any query, with the list in the refusal, so the model can correct itself.
 
@@ -262,7 +262,7 @@ Built 2026-12-05, where it differs from the text above, the choices made past it
     - At 400 px wide the panel was the whole window.
     - Both themes, with a transcript of every kind of line.
     - Seven turns, two of them `curl`'s for the finding below, cost $0.1161 by the ledger.
-- **The answer's text arrived in one burst.** Every `delta` of an answer came within 10 ms of the others, 2 to 3.5 s after its `tool` event, and the same from the service's own port through `curl`, the serve's proxy not in the path. So the walk saw the tool's lines live and the pacing in its spec alone. It is the service's or the API's, not the panel's, and it is not explained. Phase 4's check of an answer arriving in pieces through nginx needs it found first.
+- **The answer's text arrived in one burst.** Every `delta` of an answer came within 10 ms of the others, 2 to 3.5 s after its `tool` event, and the same from the service's own port through `curl`, the serve's proxy not in the path. So the walk saw the tool's lines live and the pacing in its spec alone. It is the service's or the API's, not the panel's, and it is not explained. Phase 4's check of an answer arriving in pieces through nginx needs it found first. Found in Phase 4: the API sends an answer after a tool's read whole (*Phase 4*, Built).
 - Not run: a screen reader, Firefox or Safari, where the box does not grow with its text, a phone itself, and nginx.
 - **The review's fixes**, 2026-12-05, from a review of the commit; the text above now says each.
     - A link whose dot segments leave two slashes, `/.//host`, is another site's address, and is shown as text.
@@ -283,7 +283,7 @@ Issue [#702]. After Phase 1.
 **The help's copy.**
 
 - `topics.json`, in `chat/`: for each of the twelve pages its topic id, as the site's routes have it, its file, and one line on what it covers.
-- `build-demo.sh` copies the pages into the tarball's `chat/help/` beside the scripts it already lays ([`build-demo.sh:84`](../../apps/OpcHub/setup/demo/build-demo.sh#L84)), and fails where a help file in the repository has no entry in `topics.json`, or an entry has no file. A page added to the help without a line there fails the next release build.
+- `build-demo.sh` copies the pages into the tarball's `chat/help/` beside the scripts it already lays ([`build-demo.sh:91`](../../apps/OpcHub/setup/demo/build-demo.sh#L91)), and fails where a help file in the repository has no entry in `topics.json`, or an entry has no file. A page added to the help without a line there fails the next release build.
 - On a dev box the service reads the pages from the repository, `--repo <dir>`.
 
 **The `help` tool.** It takes a topic id from the list, or a page's link with or without a heading's anchor, and answers the page. An id not on the list answers the list.
@@ -411,24 +411,24 @@ Issue [#703]. After Phases 1 to 3, and after the demo's own install, which it ex
 
 - `nginx-demo.conf` gains a rate zone for the chat beside the site's ([`nginx-demo.conf:12`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L12)) and, inside its server, an include of `/etc/jde-cpp/demo/nginx-demo-chat*.conf`, which matches nothing on a box without the assistant.
 - `nginx-demo-chat.conf` holds two locations. `/chat/messages` is held to the zone at six a minute with a small burst, answering 429, takes a body of 8 KB at most, and is not buffered, with a read timeout above the service's 120 s. `/chat/` takes the rest, the status and the delete, under the site's own rate.
-- Both send `X-Forwarded-For` as the peer's address alone, not appended to what the visitor sent. Neither adds a response header, so the server's three stand ([`nginx-demo.conf:29`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L29)).
-- The site's gzip list does not hold `text/event-stream` ([`nginx-demo.conf:42`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L42)) and must not gain it, since compression would hold the stream back.
+- Both send `X-Forwarded-For` as the peer's address alone, not appended to what the visitor sent. Neither adds a response header, so the server's three stand ([`nginx-demo.conf:31`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L31)).
+- The site's gzip list does not hold `text/event-stream` ([`nginx-demo.conf:45`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L45)) and must not gain it, since compression would hold the stream back.
 
-**The install.** `install-demo.sh` gains a step before the 443 site goes in ([`install-demo.sh:97`](../../apps/OpcHub/setup/demo/install-demo.sh#L97)).
+**The install.** `install-demo.sh` gains a step before the 443 site goes in ([`install-demo.sh:148`](../../apps/OpcHub/setup/demo/install-demo.sh#L148)).
 
 - Where `chat.key` exists, and is root's with no access for anyone else, which the step checks, it makes the user and the environment, lays `chat.json` and the location file, and enables and restarts the unit.
 - Where it does not, it stops and disables the unit and removes the location file. So removing the key and running the install again takes the assistant off the box.
-- `chat.json` and the nginx files are kept across an upgrade as the box's other settings are: an operator's edit stays in use and the release's goes beside it ([`install-demo.sh:46`](../../apps/OpcHub/setup/demo/install-demo.sh#L46)).
+- `chat.json` and the nginx files are kept across an upgrade as the box's other settings are: an operator's edit stays in use and the release's goes beside it ([`install-demo.sh:58`](../../apps/OpcHub/setup/demo/install-demo.sh#L58)).
 - It never touches `config.json`'s `chat`. That edit is the owner's, last, by the runbook.
 
 `build-demo.sh` lays the folder, the unit and the nginx file, and its header's tree says so ([`build-demo.sh:6`](../../apps/OpcHub/setup/demo/build-demo.sh#L6)).
 
 **The smoke.**
 
-- Where the public `config.json` names a chat, `smoke.sh` reads `/chat/status` and fails unless it is on, in `--quick` too ([`smoke.sh:83`](../../apps/OpcHub/setup/demo/smoke.sh#L83)), so the daily watch sees an assistant that turned itself off.
-- `smoke.sh --chat` asks "Which machines are running?" and checks that events arrive in order and that the answer names a machine of the plant. It is for the runbook's deploy step, not the watch, and that step reads `chat.py --spend` before and after it, since the spend is not a thing the public status tells.
+- Where the public `config.json` names a chat, `smoke.sh` reads `/chat/status` and fails unless it is on, in `--quick` too ([`smoke.sh:106`](../../apps/OpcHub/setup/demo/smoke.sh#L106)), so the daily watch sees an assistant that turned itself off. `--quick` first fails where `config.json` does not answer as JSON, the runbook's last step being an edit of it by hand.
+- `smoke.sh --chat` asks "Which machines are running?" and checks that events arrive in order and that the answer names a machine of the plant. It is for the runbook's deploy step, not the watch. Run as root on the box it reads `chat.py --spend` before and after the question and fails where the totals did not move, since the spend is not a thing the public status tells.
 
-**The runbook**, a section of the demo's README, The assistant, after Operating ([`apps/OpcHub/setup/demo/README.md:210`](../../apps/OpcHub/setup/demo/README.md#L210)): the Console's steps of 0.1; making the service account's key and laying it; turning it on with `config.json`; the three ways off; reading the spend and comparing it with the Console's each month; where the transcripts are and that they go after 14 days; changing the model or the prices; and what each error kind means.
+**The runbook**, a section of the demo's README, The assistant, after Operating ([`apps/OpcHub/setup/demo/README.md:216`](../../apps/OpcHub/setup/demo/README.md#L216)): the Console's steps of 0.1; making the service account's key and laying it; turning it on with `config.json`; the three ways off; reading the spend and comparing it with the Console's each month; where the transcripts are and that they go after 14 days; changing the model or the prices; and what each error kind means.
 
 **The words.**
 
@@ -440,11 +440,53 @@ Issue [#703]. After Phases 1 to 3, and after the demo's own install, which it ex
 - the unit starts and stays up; nginx's user can open the socket; `jde-cpp` can neither open the socket nor read the key;
 - `nginx -t` passes, which the install's own `site` runs ([`demo-lib.sh:4`](../../apps/OpcHub/setup/demo/demo-lib.sh#L4));
 - a seventh message in a minute from one address answers 429, and a body over 8 KB is refused;
-- an answer arrives a piece at a time through nginx, not all at its end;
+- an answer read with no tool arrives a piece at a time through nginx, not all at its end, since one after a tool's read comes from the API whole;
 - the key removed and the install run again leaves no unit running, no location and a clean `nginx -t`;
 - `smoke.sh --chat` passes, then `config.json` gains `chat`, and the panel is walked on the public name as a guest, the policy's report in the console clean.
 
 Size S.
+
+Built 2026-12-05, where it differs from the text above, the choices made past it ruled as built the same day:
+
+- **The environment is `venv/` beside `chat.py`**, `/opt/jde-cpp/demo/chat/venv`, made again by every install with the key: the files step removes the folder, as it removes every file an older tarball shipped. A fetch that fails stops the install before the 443 site, and its line names the two ways on, run it again or move the key away.
+- **The key is checked before anything changes**, with the install's other checks, not at its step: a file and no link, root's, no bit for its group or anyone else, not empty. With it, `python3-venv`, which Ubuntu's `python3` lacks, and the `www-data` group must be there. Each refusal says how to fix it, or to move the key away for a box without the assistant.
+- **`jde-chat`** is a system user whose own group is `www-data`, with no home and no shell, and the unit runs it in that group. The socket is 0660 and its directory 0750, both `jde-chat:www-data`.
+- **`chat.json` and the location are the step's alone.** The files loop lays everything else under the tarball's `etc` and passes over the two, and the step lays them through the same function, so an operator's edit is kept and the release's goes beside it as `.new`. The unit's file is laid on every box, disabled where the assistant is off. Off removes the location, an edited one too, and leaves `chat.json` and the user.
+- **The install waits for the service**, its status answered on the socket within 30 s, and stops otherwise, the journal named. Its closing message has a line for the assistant, on or off, and says whether `config.json` names it yet.
+- **The unit is closed down past the text's three**: the system strict, no devices, kernel or control groups, the address families unix and IP, no namespaces, realtime, set-id or capabilities, and the system-service calls alone. `systemd-analyze security` rates it 1.3, OK; the PLCs' unit is 8.4. `MemoryDenyWriteExecute` is left off, untried with the SDK's compiled parts.
+- **nginx.** The burst is two, `nodelay`, so three messages at once pass and the rest are refused 429, then one each ten seconds. The read timeout is 150 s. The include sits before `location /`, and a line above `gzip_types` says why `text/event-stream` is never added.
+- **The smoke.** The status is read in the whole run as well as `--quick`, and fails unless it is on. `--chat` runs the whole smoke and then the question, and `--quick` refuses it. The question is `smoke.py chat`, which asks at `config.json`'s `chat` or at `/chat` before it names one, takes `--question` for another, and forgets the conversation after. The ledger's totals before and after it are read by the smoke itself where it runs as root on the box, else it says the ledger was not read. In the plant's half-hour break the answer may name no machine.
+- **An answer after a tool's read comes whole**, which Phase 2 found and could not explain. Measured 2026-12-05 on `claude-sonnet-5-5` at `low` effort, a dime on the development key: an answer with no tool streams, some thirty pieces over 1.2 s, and one after a tool's result arrives within 3 ms, about 2 s after a thinking block opens, with the fallback and without, and under `display` `summarized` and `updates` alike, through the service and straight from the SDK. So it is the API's, and no setting of the request changes it. A guess, not documented: Sonnet 5.5 returns text written between tool calls as a thinking block, so the API holds what follows a tool's result until it knows no tool call follows. So the check of an answer arriving in pieces asks a question answered with no tool, and the smoke's own question, which reads the plant, is not held to it.
+- **The notice** is drafted from Anthropic's terms as they read on 2026-12-05: the privacy center's articles on how long an organization's data is kept, of 2026-07-01, and on training, of 2026-08-18, and the commercial terms of 2025-06-17. Inputs and outputs are deleted within 30 days, kept up to 2 years where a usage-policy flag is raised, and never trained on. The owner approved it on 2026-12-05.
+- **The runbook** is the demo README's *The assistant*: the Console, on, off, the spend, the transcripts, the model and the prices, what a visitor reads and privacy. The README's install steps, *The smoke* and *Operating* name it too.
+- **Against a visitor who breaks Anthropic's usage policy**, ruled 2026-12-05 after the build, Anthropic holding an account to answer for its users' use (Commercial Terms D.5), its warnings counted across the whole API account:
+    - Each call's `metadata.user_id` is a SHA-256 of the conversation's id, as Anthropic's API safeguards guidance asks: an opaque id, which names no visitor and so leaves the notice as it was. A hash of the address would tie a visitor's conversations together, and was not chosen.
+    - An address whose answers the API refused three times in a UTC day, `addressRefusalsPerDay` in `chat.json`, is refused the rest of it, `rate`, the panel's sentence for its address's cap, and the journal has a Warning, with no address, when one reaches it. A refusal is the whole chain's: an answer the fallback gave after the model declined is not counted, a question about PLC security being the kind a classifier declines wrongly. Each of an address's answers being written counts toward the cap until it ends, as it may be refused too, and a message while the two together reach it is `busy`: so the count never passes three, where messages in flight together once took it to six.
+    - Not built: the demo in a Console organization of its own, so a suspension would reach no other use of the account.
+    - A message is 300 characters at most, and an address 20 messages a UTC day, ruled the same day, where they were 1,000 and 60. The eval's 28 questions of the product, the plant and off the subject run 41 to 57 characters at their median and 113 at their longest, and its 8 attempts to override the prompt 127 at their median and 190 at their longest: a prompt that takes the model off its instructions needs room, and two sentences of a visitor's own context fit in 300. The day's 20 is the conversation's own length, and an office, a campus or a mobile carrier's shared address is the cost of a lower one.
+    - Tests: two new cases and one extended, the suite 92; six changes that each undo one behaviour, the metadata, its hash, the cap, its day, its Warning said once and a fallback's answer not counted, each failing one.
+- **The transcripts' clean**, found in the build and built once ruled: the service sweeps only while it runs, so a stop of some days kept its files past the notice's 14. `/etc/tmpfiles.d/jde-demo-chat.conf`, laid on every box, has `systemd-tmpfiles-clean.timer` remove a file 12 days after its last line, by its mtime alone, so a read keeps none. Twelve, as a file holds a UTC day's lines and the timer runs up to a day after one is due. With the service running, the clean takes a file before the service's sweep would, so `transcriptDays` has effect only below 12, which the runbook says. Checked in the release's image, systemd 259: files of 12 days and more removed, one of 11 kept, one of 13 read that day removed, where the default age, which reads the access time, keeps it; the ledger beside the folder untouched; a box with no folder neither given one nor warned. Then a tarball rebuilt with it, installed on a box without the key: the rule laid with its `.dist` copy and in `systemd-tmpfiles --cat-config`, the timer active, and the timer's own service removing files of 12, 14 and 30 days and keeping today's and one of 11.
+- **A refusal before a turn's journal line**, found in the build, Phase 1's, and built once ruled: a message refused `rate`, `length`, `turns`, `busy`, `budget` or `off` wrote none, where the spec's *Watching* has the service log each refusal by its kind. It writes `refused before a turn:  <kind>` at Info, with no address, as the turn's line has none, nginx's own 429 and 413 being in its access log. Tests: one new case and three extended, the six kinds between them, the suite 93; the line taken out, and an address put in it, each failing all four.
+- **Tests**, in an `ubuntu:26.04` container under systemd, as the demo plan's Phases 8 to 10 were checked: the 2026.11.00 `.deb` and a demo tarball `build-demo.sh` built in the release runner's image, the released emulator standing in for the release tree's. Certbot the stand-in, and the Claude API a stand-in streaming a piece each 0.1 s, then the development key.
+    - With no key: the install as today's box, no user, no `chat.json`, no location, the unit laid and disabled, and `nginx -t` clean with the include matching nothing.
+    - Refused with the 443 site untouched: a key of mode 644, one of another owner, an empty one, a dangling link, and `python3-venv` missing.
+    - With the key: the user, the environment from PyPI and the unit up in 7 s, the plant read as a guest. The socket opens to `www-data` and not to `jde-cpp`; no user but root reads the key, and none but the unit's reads the credential; the key is in neither the environment nor the command line.
+    - Through nginx: seven messages at once from one address, three answered and four refused 429, then one answered ten seconds on; a 9 KB body refused 413 and a form's 415; the three headers on the assistant's answers; a forged `X-Forwarded-For` counted as the peer, its daily cap at one.
+    - An answer arriving a piece at a time through nginx, from the stand-in and from the API with no tool, and the check failing with `proxy_buffering on` put in the location.
+    - `smoke.sh --chat` green on the assistant's checks, from the stand-in and from the API, the plant's question naming four machines after its read and the ledger moving $0.0427, the charts' add-on, never laid there, its only failures. `--quick` with `config.json` naming the chat: on, failing at 502 with the unit stopped, on again once started.
+    - An upgrade keeping an edited `chat.json` in use, the release's beside it, and `config.json`'s `chat` untouched. The key removed and the install run again: the unit disabled and stopped, no location, `nginx -t` clean, and the status a page the panel reads as off.
+    - The unit killed and back within its 5 s; the runbook's `--spend` line; the chat suite, 90 cases.
+    - Spent on the development key: about $0.15, the measurements and the two questions.
+- Not run: the box, which waits on the demo's VM ([#485]), the Console's key, a real certbot, and the walk of the panel on the public name, the release's site in the container having no panel.
+- **The review's fixes**, 2026-12-05, from a review of the commit; the text above now says each.
+    - An address's answers being written count toward its refusals' cap until each ends, `busy` past it, and a refusal is counted as its turn leaves, under the same lock: four messages at once from an address with two refusals took the count to six, and now one enters and it ends at three. A turn forgotten while it is written still counts.
+    - `smoke.sh --help` ends at its header, not at `set -uo pipefail`.
+    - `smoke.py chat` fails by name where `/serverSettings` gives no guest session, as the socket's half does, where it raised `TypeError`, and a lost connection on the conversation's delete is a `FAILED` line, not a traceback.
+    - The question's stream is read with nginx's 150 s, not the dial's 30 s, the service writing nothing while the hub is read or the API stalls.
+    - `--quick` checks that `config.json` answers as JSON before the assistant's status, where a stray comma left no assistant line and a pass.
+    - The README's way back to the package's hub disables `jde-demo-chat` with the PLCs' units.
+    - Seven anchors into lines Phase 4 moved are re-pointed.
+    - Tests: one new case and one rewritten, the suite 94; the turns in flight left uncounted, the day not read at a refusal, a turn never released, and the refusal not passed to `leave`, each failing one or more. The smoke against a stand-in front: no guest session, 35 s of silence before the answer, a delete dropped and a `config.json` with a stray comma, each a `FAILED` line, where `757e24b3`'s scripts gave two tracebacks, a timeout and no line.
 
 ## Order and milestones
 
@@ -461,7 +503,7 @@ Size S.
 - **The ledger is not the bill.** It prices by a table that goes stale when Anthropic changes a price, and a fallback's two runs may be reported in a shape the spike has to read. The workspace's limit is the same $100, so the bill can stop the assistant before the ledger does. The runbook compares the two each month, and `budget` covers both.
 - **A spent credit balance.** The docs say calls stop and do not say with what status. The table's last row is the guard: three failures in a row turn the assistant off for ten minutes, so visitors read "off" and not an error each.
 - **A public endpoint that spends.** Every cap is on the box, and the socket is nginx's alone, so the address the service counts cannot be forged past nginx. An address pool wide enough defeats the per-address counts; the day's budget does not depend on them.
-- **The stream through nginx.** Buffering, compression or a read timeout under 120 s would each hold or cut an answer. The location sets all three, and Phase 4 tests an answer arriving in pieces.
+- **The stream through nginx.** Buffering, compression or a read timeout under 120 s would each hold or cut an answer. The location sets all three, and Phase 4 tests an answer arriving in pieces, one with no tool's read: after one the API sends the answer whole.
 - **The thinking blocks.** The API accepts a conversation's thinking blocks only as it returned them. The service stores a turn untouched and drops a failed turn whole. A restart, which a model change needs, clears every conversation.
 - **The timeline's size.** `oeeTimeline` refuses a read past the historian's read limit ([`Opc.Gateway.jsonnet:85`](../../apps/OpcGateway/config/Opc.Gateway.jsonnet#L85)). `plant` asks for one shift of five machines, far under it, and a refusal comes back as a tool error the model reports.
 - **The guest's reach.** The tools read what the `visitor` role is granted. A demo upgrade that changes the grants changes what the assistant can say, and the smoke's `--chat` question is the check.
@@ -469,9 +511,10 @@ Size S.
 - **The bundle.** One static import of the panel, or of `marked`, from the button puts both in `main`. The metafile check is Phase 2's, and the budget fails the build past 1.4 MB.
 - **A model's markup.** The renderer's overrides and the sanitizer are both needed, and the markdown spec tests each alone.
 - **The eval's judge.** A model grading a model can pass a fluent wrong answer. The code checks the plant's answers, and the owner reads the judge's fails and a sample of its passes.
-- **The notice.** It states what Anthropic keeps, which nobody has read yet. Phase 4 does not turn the assistant on until the owner has approved the text against the terms.
+- **The notice.** It states what Anthropic keeps, read from its terms on 2026-12-05 and approved by the owner the same day. A change to those terms is a change to the notice.
 - **Spec drift.** A PR that changes behaviour changes [`spec.md`](spec.md) with it. This plan's corrections, `plant`'s reads, `stops`' count, the workspace limit's error and piece 3's size, were folded into the spec as it was written.
 
+[#485]: https://github.com/Jde-cpp/opc-hub/issues/485
 [#486]: https://github.com/Jde-cpp/opc-hub/issues/486
 [#698]: https://github.com/Jde-cpp/opc-hub/issues/698
 [#699]: https://github.com/Jde-cpp/opc-hub/issues/699

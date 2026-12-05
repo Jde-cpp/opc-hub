@@ -2,18 +2,22 @@
 # The public demo's smoke (docs/demo/plan.md Phases 8 to 10):  what a visitor's browser meets at the public name, the plant as a
 # visitor reads it, the gateway's socket as the floor page uses it, smoke.py's half, and with --hub what the owner meets at the
 # hub itself.  Run it after every deploy;  the watch's workflow runs it with --quick (.github/workflows/demo-watch.yml).
-#   smoke.sh [--url <site>] [--resolve <address>] [--insecure] [--hub <hub>] [--quick]
+#   smoke.sh [--url <site>] [--resolve <address>] [--insecure] [--hub <hub>] [--quick | --chat]
 #     --url        the site                                   default: https://opchub.trypoply.com
 #     --resolve    dial the site's name at this address:  127.0.0.1 on the box, or before the DNS records exist
 #     --insecure   take any certificate - a container's self-signed pair.  TLS is then not checked, and the run says so
 #     --hub        the hub, not through nginx:  http://127.0.0.1:1967 on the box, or the tunnel's end.  The owner's
 #                  session is $JDE_SESSION, a signed-in browser's, else as root on the box the seed's (seed.sh session)
-#     --quick      the watch's:  the certificate, the page and the socket's half alone, in seconds, with no wait on the plant
+#     --quick      the watch's:  the certificate, the page, config.json, the assistant's status where it names it, and the
+#                  socket's half alone, in seconds, with no wait on the plant
+#     --chat       the assistant's deploy step (README.md, The assistant), which the owner pays for:  one question asked at
+#                  config.json's `chat`, or at /chat where it names none yet, smoke.py's chat half.  As root on the box, the
+#                  ledger's totals before and after it, which must have moved
 # Each check is a line, `ok` or `FAILED`;  the exit is 0 when none failed.  It needs curl and python3, and for the socket's
 # half apt's python3-websockets and python3-protobuf, with proto/ beside this file, the demo tarball's.
 set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-url=https://opchub.trypoply.com; resolve=; insecure=0; hub=; quick=0
+url=https://opchub.trypoply.com; resolve=; insecure=0; hub=; quick=0; ask=0
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--url) url=${2:?}; shift 2;;          --url=*) url=${1#*=}; shift;;
@@ -21,11 +25,13 @@ while [ $# -gt 0 ]; do
 		--insecure) insecure=1; shift;;
 		--hub) hub=${2:?}; shift 2;;          --hub=*) hub=${1#*=}; shift;;
 		--quick) quick=1; shift;;
-		-h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
+		--chat) ask=1; shift;;
+		-h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
 		*) echo "smoke.sh: unknown option '$1'" >&2; exit 2;;
 	esac
 done
 [ $quick = 0 ] || [ -z "$hub" ] || { echo "smoke.sh: --quick takes no --hub" >&2; exit 2; }
+[ $quick = 0 ] || [ $ask = 0 ] || { echo "smoke.sh: --quick takes no --chat, which spends" >&2; exit 2; }
 url=${url%/}; hub=${hub%/}
 host=${url#*://}; host=${host%%[:/]*}
 tmp=$(mktemp -d)
@@ -66,6 +72,23 @@ socket(){
 	[ $insecure = 0 ] || args+=( --insecure )
 	python3 "$here/smoke.py" "${args[@]}" || failed=1
 }
+#The assistant (docs/chat/spec.md), where config.json names its path:  its status, which costs nothing, on, so the watch sees an
+#assistant that turned itself off.  `why` says off or budget where it is not.
+chat=
+assistant(){
+	chat=$(pick config 'd.get("chat") or ""')
+	[ -n "$chat" ] || return 0
+	local status why
+	status=$(get chatStatus "${site[@]}" "${tls[@]}" "$url$chat/status")
+	why=$(pick chatStatus 'd.get("why") or ""')
+	check "the assistant at $chat answers its status ($status)" [ "$status" = 200 ]
+	check "  and is on${why:+ - it says $why}" json chatStatus 'd["on"] is True'
+}
+#The ledger's two totals, chat.py --spend's, where this runs as root on the box with the assistant laid;  else nothing.
+spend(){
+	[ "$(id -u)" = 0 ] && [ -x "$here/chat/venv/bin/python" ] && [ -d /var/lib/jde-demo-chat ] || return 0
+	"$here/chat/venv/bin/python" "$here/chat/chat.py" --spend --settings /etc/jde-cpp/demo/chat.json --state /var/lib/jde-demo-chat 2>&1
+}
 finish(){
 	[ $failed = 0 ] && echo "SMOKE PASS" || echo "SMOKE FAIL"
 	exit $failed
@@ -81,6 +104,10 @@ status=$(get page "${site[@]}" "${tls[@]}" "$url/")
 check "the page answers ($status)" [ "$status" = 200 ]
 check "  as html" header page 'content-type: text/html'
 if [ $quick = 1 ]; then
+	status=$(get config "${site[@]}" "${tls[@]}" "$url/config.json")
+	check "config.json answers ($status)" [ "$status" = 200 ]
+	check "  and parses" json config 'isinstance( d, dict )'
+	[ "$status" = 200 ] && assistant
 	socket
 	finish
 fi
@@ -105,6 +132,7 @@ if [ -n "$home" ]; then
 	check "    which answers the page ($status)" [ "$status" = 200 ]
 	check "    as html" header home 'content-type: text/html'
 fi
+assistant
 
 #--- the charts --------------------------------------------------------------------------------------------------------
 #Highcharts Stock, which the OEE pages' charts and the trend import from the site:  highcharts.sh lays it on the box.  Without it
@@ -181,6 +209,23 @@ fi
 
 #--- the socket, as the floor page uses it -----------------------------------------------------------------------------
 socket
+
+#--- the assistant's question, with --chat -----------------------------------------------------------------------------
+#Before config.json names it, the runbook's step, at /chat, where nginx-demo-chat.conf puts it.
+if [ $ask = 1 ]; then
+	before=$(spend)
+	args=( chat --url "$url" --path "${chat:-/chat}" )
+	[ -z "$resolve" ] || args+=( --resolve "$resolve" )
+	[ $insecure = 0 ] || args+=( --insecure )
+	python3 "$here/smoke.py" "${args[@]}" || failed=1
+	if [ -n "$before" ]; then
+		after=$(spend)
+		printf 'the ledger before it:\n%s\nand after:\n%s\n' "$before" "$after" | sed 's/^/        /'
+		check "  the ledger moved" [ "$before" != "$after" ]
+	else
+		echo "        the ledger was not read:  it is root's, on the box - read chat.py --spend there before and after (README.md, The assistant)"
+	fi
+fi
 
 #--- the hub itself, as the owner --------------------------------------------------------------------------------------
 if [ -n "$hub" ]; then

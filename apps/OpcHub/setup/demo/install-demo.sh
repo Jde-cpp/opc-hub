@@ -6,8 +6,8 @@
 #     --email   the certbot account's address, for the first certificate on a box where certbot has no account yet
 # In this order, so the 443 site never fronts a hub whose resources are not enforced, where every caller holds every right:
 # the 443 site out, on an upgrade;  the files;  the port-80 site, and certbot's first certificate over it;  the hub on the demo's
-# config;  `seed.sh certs`, the PLC units and `seed.sh plant`, which runs the access half first;  the retention's timer;  and
-# the 443 site last.
+# config;  `seed.sh certs`, the PLC units and `seed.sh plant`, which runs the access half first;  the retention's timer;  the
+# assistant, on where /etc/jde-cpp/demo/chat.key is and off where it is not;  and the 443 site last.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 name=opchub.trypoply.com #the two nginx sites' server_name, the certificate's and the policy's
@@ -35,6 +35,18 @@ python3 -c 'import websockets, google.protobuf' 2>/dev/null || die "the smoke's 
 [ -d /etc/nginx/sites-enabled ] || die "no /etc/nginx/sites-enabled - the sites are laid for Ubuntu's nginx package"
 missing=$(for f in "$here"/opt/jde-cpp/demo/*; do { ldd "$f" 2>/dev/null || true; } | awk '/ => not found/{print $1}'; done | sort -u | paste -sd' ')
 [ -z "$missing" ] || die "the PLC emulator loads $missing, which neither this tarball nor the system has - nothing was installed"
+#The assistant's API key (docs/chat/spec.md, README.md The assistant):  where it is, the assistant is laid and on, so it is checked
+#before anything changes.  Root's alone:  the unit is handed it as a credential, and no other user may read it.
+key=/etc/jde-cpp/demo/chat.key
+if [ -e $key ] || [ -L $key ]; then
+	off="or move $key away for a box without the assistant - nothing was installed"
+	[ -f $key ] && [ ! -L $key ] || die "$key is not a file:  the API key, pasted into a file of root's alone;  $off"
+	read -r keyOwner keyMode <<<"$(stat -c '%u %a' $key)"
+	[ "$keyOwner" = 0 ] && (( (8#$keyMode & 8#077) == 0 )) || die "$key is not root's alone (owner $keyOwner, mode $keyMode) - sudo chown root:root $key && sudo chmod 600 $key;  $off"
+	[ -s $key ] || die "$key is empty;  $off"
+	python3 -c 'import ensurepip, venv' 2>/dev/null || die "the assistant's environment needs python3-venv - apt install python3-venv;  $off"
+	getent group www-data >/dev/null || die "no www-data group, nginx's user on Ubuntu, whose group alone opens the assistant's socket;  $off"
+fi
 
 #An upgrade:  the 443 site out before anything changes.  The upgraded hub may hold tables nothing enforces yet.
 rm -f /etc/nginx/sites-enabled/jde-demo
@@ -48,7 +60,8 @@ cp -r "$here/opt/jde-cpp/demo" /opt/jde-cpp/
 #the operator's:  it stays in use, this release's goes beside it as .new, and the closing message names it.
 dist=/etc/jde-cpp/demo/.dist
 kept=()
-while IFS= read -r -d '' f; do
+lay(){ #path under etc
+	local f=$1 mode
 	mode=$(stat -c %a "$here/etc/$f")
 	rm -f "/etc/$f.new"
 	if [ -f "/etc/$f" ] && ! cmp -s "/etc/$f" "$here/etc/$f" && ! cmp -s "/etc/$f" "$dist/$f"; then
@@ -58,6 +71,10 @@ while IFS= read -r -d '' f; do
 		install -D -m "$mode" "$here/etc/$f" "/etc/$f"
 	fi
 	install -D -m 644 "$here/etc/$f" "$dist/$f"
+}
+while IFS= read -r -d '' f; do
+	case "$f" in jde-cpp/demo/chat.json|jde-cpp/demo/nginx-demo-chat.conf) continue;; esac #the assistant's, laid by its step where the key is
+	lay "$f"
 done < <(cd "$here/etc" && find . -type f -printf '%P\0')
 install -d -o jde-cpp -g jde-cpp /var/lib/Jde-Cpp/PlcEmulator /var/lib/Jde-Cpp/PlcEmulator/nodesets
 install -m 644 -o jde-cpp -g jde-cpp -t /var/lib/Jde-Cpp/PlcEmulator/nodesets "$here"/var/lib/Jde-Cpp/PlcEmulator/nodesets/*
@@ -93,6 +110,40 @@ systemctl restart jde-plc@{1,2,3,4,5}.service #an upgrade's, onto the new files
 /opt/jde-cpp/demo/seed.sh plant
 systemctl enable --quiet --now jde-demo-retention.timer #daily:  the historian's day directories older than 90 days
 
+#--- the assistant -----------------------------------------------------------------------------------------------------
+#On where the key is:  its user, jde-chat in nginx's group;  its environment, made from PyPI by requirements.txt's hashes, binary
+#packages alone, since the SDK's compiled parts are the box's Python's;  chat.json and nginx's location, kept where edited as the
+#files above;  and the unit, restarted onto them.  Off where it is not:  the unit stopped and disabled and the location removed, so
+#taking the key away and running this again takes the assistant off the box.  config.json's `chat`, which puts the button on the
+#page, is never touched here:  the owner adds it, last (README.md, The assistant).
+chatUp(){ #the service answering its status on the socket, within 30 s
+	for _ in $(seq 30); do
+		curl -fs -o /dev/null --max-time 5 --unix-socket /run/jde-demo-chat/chat.sock http://chat/chat/status && return 0
+		sleep 1
+	done
+	return 1
+}
+if [ -f $key ]; then
+	getent passwd jde-chat >/dev/null || useradd --system --gid www-data --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin jde-chat
+	venv=/opt/jde-cpp/demo/chat/venv #beside chat.py:  the files step above removed the last release's
+	( umask 022 && python3 -m venv $venv && $venv/bin/pip install --quiet --disable-pip-version-check --no-cache-dir --require-hashes --only-binary :all: -r /opt/jde-cpp/demo/chat/requirements.txt ) \
+		|| die "the assistant's packages did not install from PyPI - run this again, or move $key away for a box without the assistant"
+	lay jde-cpp/demo/chat.json
+	lay jde-cpp/demo/nginx-demo-chat.conf
+	systemctl enable --quiet jde-demo-chat.service
+	systemctl restart jde-demo-chat.service
+	chatUp || die "the assistant does not answer on /run/jde-demo-chat/chat.sock - journalctl -u jde-demo-chat -e;  or move $key away and run this again for a box without it"
+	if python3 -c 'import json, sys; sys.exit( 0 if json.load(open(sys.argv[1])).get("chat") else 1 )' /etc/jde-cpp/demo/config.json 2>/dev/null; then
+		assistant="jde-demo-chat, /chat/ through nginx, which config.json names for the page - journalctl -u jde-demo-chat"
+	else
+		assistant="jde-demo-chat, /chat/ through nginx;  the page offers it once config.json names \`chat\` - journalctl -u jde-demo-chat"
+	fi
+else
+	systemctl disable --now --quiet jde-demo-chat.service 2>/dev/null || true
+	rm -f /etc/jde-cpp/demo/nginx-demo-chat.conf /etc/jde-cpp/demo/nginx-demo-chat.conf.new
+	assistant="off:  no $key (README.md, The assistant)"
+fi
+
 #--- 443 ---------------------------------------------------------------------------------------------------------------
 site nginx-demo.conf jde-demo
 
@@ -102,6 +153,7 @@ installed the demo at https://$name:
   the PLCs     jde-plc@1 to jde-plc@5 - journalctl -u 'jde-plc@*'
   the plant    plc1 to plc5 on opc.tcp 4842 to 4846, five machines, the site and its two lines - /opt/jde-cpp/demo/seed.sh plant
   retention    jde-demo-retention.timer, daily:  the history's days older than 90 - journalctl -u jde-demo-retention
+  assistant    $assistant
   settings     /etc/jde-cpp/demo/config.json, the nginx sites beside it, /etc/jde-cpp/apps/OpcServer/emulator/config/demo/plc<N>.jsonnet
 next:
   sudo /opt/jde-cpp/demo/smoke.sh --hub http://127.0.0.1:1967

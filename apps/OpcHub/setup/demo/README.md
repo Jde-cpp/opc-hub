@@ -7,13 +7,14 @@ The box is one VM, `opchub.trypoply.com`:
 
 - the hub on loopback behind nginx;
 - five emulated PLCs and the plant they make;
-- a visitor who is a guest.
+- a visitor who is a guest;
+- the assistant, where its key is laid (The assistant).
 
 It takes two artefacts of one release, built by the Linux Release workflow:
 
 - `jde-opchub_<version>_amd64.deb`, the package every install has ([`../linux/README.md`](../linux/README.md)).
 - `jde-opc-demo-<version>.tar.gz`, the demo's own: the PLC emulator, the demo's settings, units, nginx sites and
-  scripts. The package carries none of it, so no customer install has the demo.
+  scripts, and the assistant's service. The package carries none of it, so no customer install has the demo.
 
 ## Building the tarball
 
@@ -38,7 +39,8 @@ It also makes the smoke's Python modules, `proto/`, from the gateway socket's pr
 - The firewall first. It opens 80 and 443 and SSH by key from the admin's addresses, and nothing else.
     - Until the release and the review of the guest's surface close (plan 0.4), 443 is the admin's addresses alone.
     - The package's first start listens on every interface, 1967 and 4841, until `install-demo.sh` puts it on loopback.
-- `sudo apt install nginx certbot python3-websockets python3-protobuf`. The last two are the smoke's.
+- `sudo apt install nginx certbot python3-websockets python3-protobuf`. The last two are the smoke's. Where the
+  assistant is to run, `python3-venv` too.
 
 ## Install
 
@@ -61,7 +63,8 @@ site never fronts a hub whose resources are not enforced, where every caller hol
 6. The five PLC units enabled and started. Each logs in to the hub, which enrolls it as `plc<N>`.
 7. `seed.sh plant`, below, which runs `seed.sh access` first.
 8. The retention's timer, `jde-demo-retention.timer`.
-9. The 443 site.
+9. The assistant, where `/etc/jde-cpp/demo/chat.key` is, and off where it is not (The assistant).
+10. The 443 site.
 
 It ends by checking that nginx's own logrotate file keeps the access log 14 days, and says so where it does not.
 
@@ -179,7 +182,10 @@ Each check is a line, `ok` or `FAILED`, and the exit is 0 when none failed. It n
       waited on.
 - **The owner**, with `--hub`: the hub answering the page with no `config.json`, `users` read, the five connections
   Connected, and the floor offering Edit.
-- `--quick` is the certificate, the page and the socket alone.
+- **The assistant**, where `config.json` names it: its status, which costs nothing, on. In `--quick` too, so the watch
+  sees an assistant that turned itself off. `--chat` asks it a question, which costs a few cents (The assistant).
+- `--quick` is the certificate, the page, `config.json` answering as JSON, the assistant's status and the socket
+  alone.
 - `--url <site>` checks another site than `https://opchub.trypoply.com`, as the watch's `DEMO_URL` does.
 - `--resolve <address>` dials the name at an address, before the DNS records exist. `--insecure` takes any
   certificate, and says the certificate was not checked.
@@ -211,8 +217,9 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
 
 | what | where |
 |---|---|
-| the site's `config.json` | `/etc/jde-cpp/demo/config.json`: the port, the banner, `login` false, `home`, the page a visit lands on, and `closed`, the sections the public page does not offer, Access and Applications. An edit shows at the next page load |
-| the nginx sites | `/etc/jde-cpp/demo/nginx-demo-80.conf` and `nginx-demo.conf`, linked from `/etc/nginx/sites-enabled`. After an edit: `sudo nginx -t && sudo systemctl reload nginx` |
+| the site's `config.json` | `/etc/jde-cpp/demo/config.json`: the port, the banner, `login` false, `home`, the page a visit lands on, `closed`, the sections the public page does not offer, Access and Applications, and `chat`, the assistant's path, which the release's file does not name (The assistant). An edit shows at the next page load |
+| the nginx sites | `/etc/jde-cpp/demo/nginx-demo-80.conf` and `nginx-demo.conf`, linked from `/etc/nginx/sites-enabled`, and the assistant's location, `nginx-demo-chat.conf`, which `nginx-demo.conf` includes. After an edit: `sudo nginx -t && sudo systemctl reload nginx` |
+| the assistant | `/etc/jde-cpp/demo/chat.json`, its key `chat.key` beside it, the unit `jde-demo-chat`, its ledger and transcripts under `/var/lib/jde-demo-chat`, the transcripts' clean `/etc/tmpfiles.d/jde-demo-chat.conf` (The assistant) |
 | a PLC's figures | `/etc/jde-cpp/apps/OpcServer/emulator/config/demo/plc<N>.jsonnet`, then `sudo systemctl restart jde-plc@<N>` |
 | the hub's config | `/etc/jde-cpp/apps/OpcHub/config/Opc.Hub.Demo.jsonnet` and `args/demo/args.libsonnet`, run by the drop-in `/etc/systemd/system/jde-opchub.service.d/demo.conf` |
 | the logs | `journalctl -u jde-opchub`, Warning and above; every level in `/var/lib/Jde-Cpp/OpcHub/Opc.Hub.log` and on the Logs page. `journalctl -u 'jde-plc@*'`. `/var/log/nginx`, kept 14 days by the nginx package's `/etc/logrotate.d/nginx` |
@@ -248,8 +255,150 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
 - **The policy.** `nginx-demo.conf` sends it as `Content-Security-Policy-Report-Only`. The comment above that line
   says how to enforce it, at the opening.
 - **Back to the package's hub:** `sudo systemctl revert jde-opchub && sudo systemctl restart jde-opchub`, and
-  `sudo systemctl disable --now jde-plc@{1,2,3,4,5} jde-demo-retention.timer`. Remove the two links under
-  `/etc/nginx/sites-enabled` first: the package's unit listens on every interface.
+  `sudo systemctl disable --now jde-plc@{1,2,3,4,5} jde-demo-retention.timer jde-demo-chat`. Remove the two links
+  under `/etc/nginx/sites-enabled` first: the package's unit listens on every interface.
+
+## The assistant
+
+The demo's chat assistant, [`chat/spec.md`](../../../../docs/chat/spec.md), built in
+[`chat/plan.md`](../../../../docs/chat/plan.md). A visitor asks about the product and the plant in a panel of the page,
+and a service on the box answers on the Claude API, on the owner's credits.
+
+- **The service**, `jde-demo-chat`: `/opt/jde-cpp/demo/chat/chat.py` in an environment of its own beside it, `venv/`,
+  as the user `jde-chat`, in nginx's group. It listens on `/run/jde-demo-chat/chat.sock`, which nginx alone opens, and
+  reads the plant from the hub on loopback as a guest.
+- **nginx** sends `/chat/` there through `/etc/jde-cpp/demo/nginx-demo-chat.conf`, which the 443 site includes: six
+  messages a minute an address past a burst of two, and a message of 8 KB at most.
+- **The key** is `/etc/jde-cpp/demo/chat.key`, root's alone, which systemd hands the unit as a credential. Where it is,
+  `install-demo.sh` lays the service and starts it. Where it is not, it takes the service off.
+- **The page** offers the assistant once `config.json` names it, the owner's step and the last.
+
+### The Console
+
+The owner's, once, in the Anthropic Console (`chat/plan.md` *Phase 0*, 0.1):
+
+- the workspace `demo-chat`, with a spend limit of $100 a month and an email alert at $50;
+- the service account `demo-chat-box`, a member of `demo-chat`;
+- the credits' auto-reload off, so the balance is the last ceiling.
+
+### On
+
+1. **The key.** In the Console, make a key for `demo-chat-box` in `demo-chat`, and paste it straight into the file on
+   the box, never into a chat, an issue, a commit or another file:
+
+   ```bash
+   sudo install -d /etc/jde-cpp/demo
+   sudo sh -c 'umask 077 && cat > /etc/jde-cpp/demo/chat.key'     # paste the key, Enter, then Ctrl-D
+   ```
+
+2. **The install.** `sudo apt install python3-venv`, then `sudo ./install-demo.sh` from this release's tarball, as an
+   upgrade. Before it changes anything it checks that the key is a file of root's with no access for anyone else.
+   Then it makes the user and the environment, from PyPI, `requirements.txt`'s packages by their hashes and binary ones
+   alone, lays `chat.json` and the location, and starts the unit.
+3. **The checks**, on the box, before the page offers it:
+
+   ```bash
+   sudo /opt/jde-cpp/demo/smoke.sh --resolve 127.0.0.1 --chat
+   /opt/jde-cpp/demo/smoke.py chat --resolve 127.0.0.1 --question 'How is OEE calculated?'
+   ```
+
+    - The first is the whole smoke and one question, "Which machines are running?": its events in order, an answer
+      naming a machine of the plant, and the ledger's totals before and after it, which must have moved. In the
+      plant's half-hour break the answer may name none: ask again after it.
+    - The second is a question the model answers from the help, with no tool, which must arrive a piece at a time:
+      nginx holding it back is what it checks. An answer after a tool's read comes whole from the API.
+    - Each question costs a few cents.
+4. **On the page.** Add `"chat": "/chat"` to `/etc/jde-cpp/demo/config.json`. The Assistant button is on the navbar at
+   the next page load. Walk it as a guest with the browser's console open: a suggestion answered, a question about a
+   machine, New conversation, and no `[Report Only]` line.
+
+### Off
+
+Three ways, from the mildest:
+
+- **`config.json`**: take `chat` out. The button is gone at the next page load, and the service runs on, unasked.
+- **The unit**: `sudo systemctl stop jde-demo-chat`. An open panel says the assistant is off. A boot or the next install
+  starts it again, so `sudo systemctl disable --now jde-demo-chat` keeps it off until the next install.
+- **The key**: revoke it in the Console. The next question is refused, an Error in the journal, and the service is
+  off until it restarts.
+
+To take the assistant off the box: take `chat` out of `config.json`, `sudo rm /etc/jde-cpp/demo/chat.key`, and run
+`install-demo.sh` again. The unit is stopped and disabled and the location removed, an edited one too.
+
+### The spend
+
+```bash
+sudo /opt/jde-cpp/demo/chat/venv/bin/python /opt/jde-cpp/demo/chat/chat.py --spend --settings /etc/jde-cpp/demo/chat.json --state /var/lib/jde-demo-chat
+```
+
+- It prints the UTC day's and month's totals against the limits, $10 and $100. At either the assistant is off,
+  `budget`, until the next UTC day or month.
+- The totals are the service's ledger, `/var/lib/jde-demo-chat/ledger.json`, priced by `chat.json`'s table. The bill is
+  the Console's cost page for `demo-chat`. Each month, read the two side by side.
+    - A model with no row in the table, a fallback's, is priced at the dearest row and logged as a Warning.
+    - The workspace's limit is the ledger's own month, so either can stop the assistant first. Anthropic's turns it off,
+      `budget`, until the next UTC month.
+    - A ledger that cannot be read counts as spent: the assistant is off until the file is removed or the month turns.
+- `journalctl -u jde-demo-chat` has a line for each turn, with its model, calls, tokens, cost and how it ended, and one
+  for each message refused before its turn, `refused before a turn:  rate`, by the kinds of *What a visitor reads*. Neither
+  has an address.
+
+### The transcripts
+
+- `/var/lib/jde-demo-chat/transcripts/<day>.jsonl`, root's to read: each turn's question, answer, the tools it read,
+  its cost and how it ended, with no address. What visitors ask is the best account the demo gives of what the product
+  fails to explain.
+- A day's file goes 12 days after its last line, by `/etc/tmpfiles.d/jde-demo-chat.conf` and the system's daily clean,
+  `systemd-tmpfiles-clean.timer`, whether the service runs or not, so no line is kept past the notice's 14 days. The
+  service's own sweep, at `chat.json`'s `transcriptDays`, takes them sooner only where that is below 12. To keep them
+  longer, change both, and the notice.
+
+### The model and the prices
+
+- `/etc/jde-cpp/demo/chat.json` holds the model and its effort, the notice, the suggestions, the limits and the prices,
+  a row per model in dollars per million tokens. After an edit: `sudo systemctl restart jde-demo-chat`, which forgets
+  every conversation.
+- A price Anthropic changed is changed in its row the same day, else the ledger drifts from the bill.
+- Another model is chosen by a run of the eval first (`chat/plan.md` *Phase 3*).
+- An upgrade keeps an edited `chat.json` and lays the release's beside it as `chat.json.new`.
+
+### What a visitor reads
+
+The panel has a sentence for each kind of error.
+
+| kind | when |
+|---|---|
+| `busy` | four answers being written at once, an address's being written reaching three with those refused that day, or the API overloaded or rate-limited |
+| `rate` | from one address, a seventh message in a minute, nginx's 429, a 21st in a UTC day, or any after three answers the API refused that day, the service's |
+| `length` | a message over 300 characters, or a body over 8 KB, nginx's 413 |
+| `turns` | a conversation at its 20 messages or 100,000 tokens, or one the API refused; New conversation is the way on |
+| `budget` | the ledger's day or month spent, or a spend limit at Anthropic |
+| `refused` | the model declined, its fallback too |
+| `off` | the unit stopped, nginx's 502; the key or the account refused, until a restart; or three failed turns in a row, for ten minutes |
+| `failed` | anything else, or 120 s passing |
+
+### A visitor who breaks Anthropic's usage policy
+
+Anthropic holds the account to answer for what visitors send through its key, and can warn, throttle, suspend or end its
+access. Its warnings count across the whole API account.
+
+- The API's own classifiers refuse such a request, `refused`. An address whose answers were refused three times in a
+  UTC day is refused the rest of it, `rate`, and the journal has a Warning, with no address: `addressRefusalsPerDay` in
+  `chat.json`. An answer the fallback gave after the model declined is not counted. Each of an address's answers being
+  written counts toward the three until it ends, as it may be refused too, a message past that being `busy`, so no
+  address passes them.
+- Each call carries `metadata.user_id`, a hash of the conversation's id, so Anthropic can tell one conversation's
+  requests from the rest. It names no visitor.
+- On a warning from Anthropic, read the days' transcripts for what was asked, and take the assistant off, *Off*, until
+  it is understood.
+
+### Privacy
+
+What a visitor types into the assistant is sent from the box to Anthropic, to answer it. By Anthropic's terms, read
+2026-12-05, it deletes an API request's inputs and outputs within 30 days, or keeps them up to 2 years where its
+systems flag one under the usage policy, and does not train its models on them. The notice above the panel says so:
+`chat.json`'s `notice`, checked against the terms when they change. The page still loads nothing from a third party,
+and a visitor who never opens the panel sends nothing.
 
 ## Watching
 

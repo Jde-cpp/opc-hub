@@ -1,4 +1,4 @@
-import http.client, json, os, socket, subprocess, sys, tempfile, threading, time, unittest
+import datetime, hashlib, http.client, json, os, socket, subprocess, sys, tempfile, threading, time, unittest
 from chat import listen
 from tests.stubs import Api, events, fixture, service
 
@@ -56,7 +56,15 @@ class ChatTests( unittest.TestCase ):
 		self.service.switch.stop()
 		y = json.loads( self.call('GET', '/chat/status')[2] )
 		self.assertEqual( (y['on'], y['why']), (False, 'off') )
-		self.assertEqual( self.ask(), [('error', {'kind': 'off'})] )
+		with self.assertLogs( 'chat', 'INFO' ) as logged:
+			self.assertEqual( self.ask(), [('error', {'kind': 'off'})] )
+		self.assertEqual( logged.output, ['INFO:chat:refused before a turn:  off'] )
+
+	def test_a_spent_day_is_budget( self ):
+		self.make( daySpend=0 )
+		with self.assertLogs( 'chat', 'INFO' ) as logged:
+			self.assertEqual( self.ask(), [('error', {'kind': 'budget'})] )
+		self.assertEqual( (logged.output, self.api.requests), (['INFO:chat:refused before a turn:  budget'], []) )
 
 	def test_a_question_answered_as_events_in_order( self ):
 		self.make()
@@ -76,6 +84,9 @@ class ChatTests( unittest.TestCase ):
 		#the page travels with the message, after it
 		self.assertEqual( self.api.requests[0]['body']['messages'][0]['content'], [ {'type': 'text', 'text': 'Which machines are stopped right now, and why?'},
 			{'type': 'text', 'text': '(The visitor is on the page /apps/gateways/OpcHub/lines/plant/floor.)'} ] )
+		#each call carries the conversation as an opaque id Anthropic may use to detect abuse:  a hash of its id, no address
+		user = { 'user_id': hashlib.sha256(id.encode()).hexdigest() }
+		self.assertEqual( [ request['body']['metadata'] for request in self.api.requests ], [user]*2 )
 		#the journal's line:  the model, the token counts, the cost and the kind
 		self.assertRegex( logged.output[-1], rf'turn {id[:8]} model=claude-opus-5-5 calls=2 input=6 cacheWrite=2123 cacheRead=1708 output=158 cost=\$0\.014141 end$' )
 
@@ -84,6 +95,7 @@ class ChatTests( unittest.TestCase ):
 		again = self.ask( 'And how long has the Labeler been down?', conversation=id, route='/a b<script>' )
 		self.idle()
 		self.assertEqual( (again[0], again[-1]), (('start', {'conversation': id}), ('end', {'left': 18})) )
+		self.assertEqual( self.api.requests[2]['body']['metadata'], user )
 		sent = self.api.requests[2]['body']['messages']
 		self.assertEqual( [ m['role'] for m in sent ], ['user', 'assistant', 'user', 'assistant', 'user'] )
 		self.assertEqual( sent[4]['content'], [{'type': 'text', 'text': 'And how long has the Labeler been down?'}] ) #a route that is none is left out
@@ -101,12 +113,16 @@ class ChatTests( unittest.TestCase ):
 
 	def test_each_cap_is_an_error_of_its_kind( self ):
 		self.make( conversationMessages=1, addressMessagesPerDay=3 )
-		self.assertEqual( self.ask('x'*1001), [('error', {'kind': 'length'})] )
+		with self.assertLogs( 'chat', 'INFO' ) as logged:
+			self.assertEqual( self.ask('x'*1001), [('error', {'kind': 'length'})] )
+		self.assertEqual( logged.output, ['INFO:chat:refused before a turn:  length'] )
 		self.api.stream( events(('text', 'Fine.')) )
 		first = self.ask()
 		self.idle()
 		self.assertEqual( first[-1], ('end', {'left': 0}) )
-		self.assertEqual( self.ask(conversation=first[0][1]['conversation']), [('error', {'kind': 'turns'})] )
+		with self.assertLogs( 'chat', 'INFO' ) as logged:
+			self.assertEqual( self.ask(conversation=first[0][1]['conversation']), [('error', {'kind': 'turns'})] )
+		self.assertEqual( logged.output, ['INFO:chat:refused before a turn:  turns'] )
 		self.api.error( 500, 'api_error', 'Internal server error', headers={'x-should-retry': 'false'} )
 		with self.assertLogs( 'chat', 'WARNING' ):
 			failed = self.ask()
@@ -116,8 +132,39 @@ class ChatTests( unittest.TestCase ):
 		self.api.stream( events(stop='refusal') )
 		self.assertEqual( self.ask()[-1], ('error', {'kind': 'refused'}) )
 		self.idle()
-		self.assertEqual( self.ask(), [('error', {'kind': 'rate'})] )
+		with self.assertLogs( 'chat', 'INFO' ) as logged:
+			self.assertEqual( self.ask(), [('error', {'kind': 'rate'})] )
+		self.assertEqual( logged.output, ['INFO:chat:refused before a turn:  rate'] ) #no address
 		self.assertEqual( [ line['end'] for line in self.transcript() ], ['end', 'failed', 'refused'] )
+
+	def test_an_address_the_api_refused_past_its_cap_is_refused_its_day( self ):
+		self.make( addressRefusalsPerDay=2 )
+		def ask( address ):
+			got = []
+			self.service.message( {'text': 'How is OEE calculated?'}, address, lambda event, data: got.append((event, data)) )
+			return got
+		self.api.stream( events(stop='refusal', details={'type': 'refusal', 'category': 'cyber', 'explanation': None}) )
+		self.api.stream( events(('fallback', 'claude-opus-5-5', 'claude-opus-5'), ('text', 'I can'), stop='refusal', model='claude-opus-5', details={'type': 'refusal', 'category': None}) )
+		with self.assertLogs( 'chat', 'WARNING' ) as logged:
+			self.assertEqual( [ ask('203.0.113.7')[-1] for _ in range(2) ], [('error', {'kind': 'refused'})]*2 )
+		self.assertEqual( len(logged.output), 1 )
+		self.assertRegex( logged.output[0], r'an address had 2 answers refused this UTC day:  it is refused the rest of the day$' )
+		self.assertNotIn( '203.0.113', logged.output[0] )
+		users = [ request['body']['metadata']['user_id'] for request in self.api.requests ]
+		self.assertEqual( len(set(users)), 2 ) #a conversation each
+		self.assertNotIn( '203.0.113', json.dumps([request['body']['metadata'] for request in self.api.requests]) )
+		#the rest of the day:  refused before any call
+		self.assertEqual( ask('203.0.113.7'), [('error', {'kind': 'rate'})] )
+		self.assertEqual( len(self.api.requests), 2 )
+		#another address, whose answers the fallback gave in place of a refusal:  answered, and no refusal counted
+		for _ in range( 3 ):
+			self.api.stream( events(('fallback', 'claude-opus-5-5', 'claude-opus-5'), ('text', 'OEE is availability by performance by quality.'), model='claude-opus-5') )
+		self.assertEqual( [ ask('198.51.100.9')[-1][0] for _ in range(3) ], ['end']*3 )
+		#the next UTC day
+		tomorrow = datetime.datetime.now( datetime.timezone.utc )+datetime.timedelta( days=1 )
+		self.service.conversations.now = lambda: tomorrow
+		self.api.stream( events(('text', 'OEE is availability by performance by quality.')) )
+		self.assertEqual( ask('203.0.113.7')[-1], ('end', {'left': 19}) )
 
 	def test_answers_at_once( self ):
 		self.make( answersAtOnce=1 )
@@ -129,8 +176,10 @@ class ChatTests( unittest.TestCase ):
 			if self.service.conversations.writing:
 				break
 			time.sleep( 0.01 )
-		self.assertEqual( self.ask(), [('error', {'kind': 'busy'})] )
+		with self.assertLogs( 'chat', 'INFO' ) as logged:
+			self.assertEqual( self.ask(), [('error', {'kind': 'busy'})] )
 		asking.join()
+		self.assertIn( 'INFO:chat:refused before a turn:  busy', logged.output )
 		self.assertEqual( first[-1], ('end', {'left': 19}) )
 
 	def test_what_is_no_request_of_the_wire( self ):

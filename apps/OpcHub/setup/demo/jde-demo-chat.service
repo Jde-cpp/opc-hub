@@ -1,0 +1,54 @@
+# The demo's assistant (docs/chat/spec.md "The service"):  chat.py on a unix socket under its runtime directory, which nginx alone
+# opens, nginx-demo-chat.conf's two locations sending /chat/ there.  Laid by the demo tarball's install-demo.sh, which enables it only
+# where /etc/jde-cpp/demo/chat.key is, root's alone, and makes its user, jde-chat in nginx's group, and the environment, venv/ beside
+# chat.py.  README.md beside chat/, The assistant, is its runbook.
+[Unit]
+Description=Jde demo assistant - the chat service (a unix socket behind nginx)
+Documentation=https://github.com/Jde-cpp/opc-hub
+# It reads the plant from the hub on loopback, as a guest, and the Claude API over the network.
+After=jde-opchub.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=jde-chat
+# nginx's:  the socket, 0660, and its directory, 0750, open to nginx and to no other user
+Group=www-data
+# The key is handed over as a credential, a file under $CREDENTIALS_DIRECTORY only this unit's user reads, never the environment.
+LoadCredential=chat.key:/etc/jde-cpp/demo/chat.key
+# $STATE_DIRECTORY:  the ledger, ledger.json, and the transcripts, transcripts/<day>.jsonl, which it removes after 14 days
+StateDirectory=jde-demo-chat
+StateDirectoryMode=0700
+RuntimeDirectory=jde-demo-chat
+RuntimeDirectoryMode=0750
+UMask=0077
+ExecStart=/opt/jde-cpp/demo/chat/venv/bin/python /opt/jde-cpp/demo/chat/chat.py --socket /run/jde-demo-chat/chat.sock --settings /etc/jde-cpp/demo/chat.json
+Restart=on-failure
+RestartSec=5
+# Closed down as far as a process with one socket and one outbound address can be.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RemoveIPC=true
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target
