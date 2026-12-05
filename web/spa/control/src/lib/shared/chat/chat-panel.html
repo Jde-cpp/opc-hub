@@ -1,0 +1,68 @@
+<aside aria-label="Assistant" (keydown.escape)="close()">
+	<header>
+		<h2>Assistant</h2>
+		<button matIconButton type="button" aria-label="New conversation" matTooltip="New conversation" [disabled]="!session.entries().length" disabledInteractive (click)="onNew()"><mat-icon>add_comment</mat-icon></button>
+		<button matIconButton type="button" aria-label="Close" matTooltip="Close" (click)="close()"><mat-icon>close</mat-icon></button>
+	</header>
+	@if( session.status()?.notice; as notice ){
+		<p class="notice">{{notice}}</p>
+	}
+	<!--busy while an answer is written, so a finished answer is announced once, not each word-->
+	<div #log class="log" role="log" aria-label="Conversation" tabindex="0" [attr.aria-busy]="session.writing()" (scroll)="onScroll()" (click)="onClick($event)">
+		@for( entry of session.entries(); track $index ){
+			@if( entry.question ){
+				<p class="question"><span class="cdk-visually-hidden">You asked: </span>{{entry.text}}</p>
+			}
+			@else{
+				<div class="answer">
+					<span class="cdk-visually-hidden">The assistant answered: </span>
+					@if( entry.error ){
+						<p class="failure">{{sentences[entry.error]}}</p>
+					}
+					@else{
+						@if( entry.text ){
+							@if( render() ){
+								<div class="text" [innerHTML]="html(entry)"></div>
+							}
+							@else{
+								<p class="text plain">{{entry.text}}</p>
+							}
+						}
+						@if( entry.tool ){
+							<p class="reading">{{entry.tool}}</p>
+						}
+						@else if( !entry.text && $last && session.writing() ){
+							<p class="reading">Answering</p>
+						}
+						@if( entry.cut ){
+							<p class="remark">This answer was cut short at its length limit.</p>
+						}
+						@if( entry.stopped ){
+							<p class="remark">Stopped.</p>
+						}
+					}
+				</div>
+			}
+		}
+		@if( session.off(); as off ){
+			<p class="failure">{{sentences[off]}}</p>
+		}
+		@else if( session.ended() ){
+			<p class="remark">{{sentences.turns}}</p>
+		}
+	</div>
+	@if( !session.entries().length && session.ready() && session.status()!.suggestions.length ){
+		<div class="suggestions" role="group" aria-label="Suggested questions">
+			@for( suggestion of session.status()!.suggestions; track suggestion ){
+				<button matButton="outlined" type="button" (click)="ask(suggestion)">{{suggestion}}</button>
+			}
+		</div>
+	}
+	<div class="compose">
+		<textarea #box rows="2" aria-label="Message" placeholder="Ask a question" [formField]="draft.text" (keydown.enter)="onEnter($event)"></textarea>
+		<!--one button, Send or Stop, so the focus stays on it as an answer starts and ends-->
+		<button matIconButton type="button" [attr.aria-label]="sendLabel()" [matTooltip]="sendLabel()" [disabled]="!session.writing() && !session.canSend()" disabledInteractive (click)="session.writing() ? session.stop() : send()">
+			<mat-icon>{{session.writing() ? 'stop_circle' : 'send'}}</mat-icon>
+		</button>
+	</div>
+</aside>

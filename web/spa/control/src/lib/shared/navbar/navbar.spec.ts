@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router, Routes } from '@angular/router';
-import { signal, Provider } from '@angular/core';
+import { NO_ERRORS_SCHEMA, signal, Provider } from '@angular/core';
 import { NavigationFocusService } from '../navigation-focus/navigation-focus-service';
 import { SearchService } from '../../services/search/search-service';
 import { SearchResult } from '../../services/search/search-provider';
@@ -9,7 +9,11 @@ import { IPROFILE_SERVICE } from '../../services/profile/profile-service';
 import { RecentVisits } from '../../services/recent-visits';
 import { RouteStore } from '../../services/route-store';
 import { HELP_TOPICS, HelpAnchor } from '../../services/help/help-topic';
-import { Blank, flush, screenSize } from 'jde-spa/testing';
+import { IENVIRONMENT } from '../../services/environment/environment';
+import { Authorization } from '../authorization/authorization';
+import { ThemePicker } from '../theme-picker/theme-picker';
+import { Favorites } from './favorites/favorites-dialog';
+import { Blank, flush, screenSize, stable } from 'jde-spa/testing';
 
 //The bar over the router `routes` builds, with no search and nothing to focus.
 const configure = ( routes:Routes, ...providers:Provider[] )=>{
@@ -232,5 +236,46 @@ describe( 'NavBar help', ()=>{
 		navbar.route.set( '/help/gateways' );
 		expect( navbar.helpRoute() ).toEqual( ['/help'] );
 		expect( navbar.helpFragment() ).toBeUndefined();
+	} );
+} );
+
+//docs/chat/spec.md *The panel*, #701:  the Assistant button is there only where the site's environment names a chat service, and
+//a site that names none - every install - makes no request for it.  With one, nothing is asked until the button is pressed.
+describe( 'NavBar assistant', ()=>{
+	afterEach( ()=>vi.unstubAllGlobals() );
+
+	//the bar as it is drawn, its own row alone:  the sign-in, the theme picker and the star are not what is asked about
+	const create = async ( environment?:Record<string,unknown> )=>{
+		const fetch = vi.fn( async ()=>new Response( JSON.stringify({on: true, notice: 'A notice.', suggestions: []}), {status: 200, headers: {'Content-Type': 'application/json'}} ) );
+		vi.stubGlobal( 'fetch', fetch );
+		configure( [], { provide: RecentVisits, useValue: {visit: vi.fn( async ()=>{} )} }, ...( environment ? [{ provide: IENVIRONMENT, useValue: {get: ( key:string )=>environment[key]} }] : [] ) );
+		TestBed.overrideComponent( NavBar, {remove: {imports: [Authorization, ThemePicker, Favorites]}, add: {schemas: [NO_ERRORS_SCHEMA]}} );//not CUSTOM_ELEMENTS_SCHEMA:  `authorization` and `favorites` have no dash
+		const fixture = TestBed.createComponent( NavBar );
+		await stable( fixture );
+		const bar = fixture.nativeElement as HTMLElement;
+		return { fixture, fetch, bar, button: bar.querySelector( 'chat-button button' ) as HTMLButtonElement|null };
+	};
+
+	it.each( [['no environment', undefined], ['an environment that names no chat', {banner: 'Live demo'}]] as const )( 'has no button and makes no request with %s', async ( _, environment )=>{
+		const { fetch, bar, button } = await create( environment );
+		expect( bar.querySelector('a[aria-label="Help"]') ).not.toBeNull();
+		expect( button ).toBeNull();
+		expect( fetch ).not.toHaveBeenCalled();
+	} );
+
+	it( 'has the button before Help where the environment names a chat, and asks nothing until it is pressed', async ()=>{
+		const { fixture, fetch, bar, button } = await create( {chat: '/chat'} );
+		expect( button!.getAttribute('aria-label') ).toBe( 'Assistant' );
+		expect( button!.getAttribute('aria-expanded') ).toBe( 'false' );
+		const help = bar.querySelector( 'a[aria-label="Help"]' )!;
+		expect( button!.compareDocumentPosition(help) & Node.DOCUMENT_POSITION_FOLLOWING ).toBeTruthy();
+		expect( document.querySelector('chat-panel') ).toBeNull();
+		expect( fetch ).not.toHaveBeenCalled();
+
+		await import( '../chat/chat-panel' );//loaded, so the press waits a turn for it
+		button!.click();
+		await stable( fixture );
+		expect( document.querySelector('chat-panel') ).not.toBeNull();
+		expect( fetch ).toHaveBeenCalledExactlyOnceWith( '/chat/status', {cache: 'no-store'} );
 	} );
 } );

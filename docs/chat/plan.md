@@ -217,6 +217,54 @@ Then two checks by hand:
 
 Size M.
 
+Built 2026-12-05, where it differs from the text above, the choices made past it listed for a ruling:
+
+- **The panel is over the routed page, under the navbar**, not the window's height. A panel the window's height would cover the navbar's right group, its own button among them, and leave the keyboard's focus on buttons nobody can see. The overlay's pane sits at the window's right and bottom edges, and [`chat-button.ts`](../../web/spa/control/src/lib/shared/chat/chat-button.ts) gives it the navbar's foot as `--jde-chat-top`, kept by a `ResizeObserver` as the breadcrumbs go or the search takes its row, from which [`chat-panel.scss`](../../web/spa/control/src/lib/shared/chat/chat-panel.scss) computes the height. It is 26rem wide. Below the small breakpoint it is the whole window, the navbar under it, where the banner and the navbar's rows would take a quarter of a phone's screen from it. The spec's bullet says both.
+- **The button toggles.** With the navbar in reach, a second press closes the panel, and the button carries `aria-expanded`. Where the panel's chunk does not load, a tab from before an upgrade, the button's name and tip say so, and the next press tries again.
+- **`repository` is the build's.** The repository's address is a key of the site's environment, `https://github.com/Jde-cpp/opc-hub` in both of its files, not one `config.json` can set, and jde-spa names no repository. A site that names none links none.
+- **`chat` is segments of unreserved characters, a slash before each**: `/chat`, `/demo/chat-1.2`. So no second slash, no trailing one and no query, beside the number and the full URL the text names.
+- **A link's target is read as a browser reads it**, by `URL`, before the rule is held to it. `/\host`, and a path with a tab between its first two slashes, are another origin's address to a browser, and are shown as text. What is kept is the address as parsed, and a link's title is dropped. A repository whose name only begins with the product's is not the product's.
+- **The status is asked again while the assistant is off.** Once the service has said it is on, it is not asked again while the page lives. While it says off, or does not answer, each later open asks, so a visitor need not reload once the day turns. A status that is not answered, a 502 or a page in its place, is shown as `off`.
+- **An answer of the front's own.** A message answered with no event stream is read by its status: 429 `rate`, 413 `length`, 502 to 504 `off`, any other `failed`. A stream that closes with no `end` is `failed`. The spec's wire says so now.
+- **How an answer ends in the transcript.**
+    - An error's sentence takes the place of what was written.
+    - A Stop keeps what was written, with "Stopped." under it.
+    - An answer cut short has a line saying so.
+    - Where `end` says no message is left, or an error is `turns`, the box is read-only and `turns`' sentence is under the transcript, with no request made to learn it.
+    - The answer's last event ends the read. The panel does not wait for the service to close the stream.
+- **One button, Send or Stop**, so the focus stays on it as an answer starts and ends. While it has nothing to do it is `aria-disabled`, not disabled, for the same reason.
+- **The box is read-only, not disabled, while no message may be typed**: it takes the focus at open, before the status has answered, which a disabled box cannot. It is a signal form's field, emptied by the field's `reset`: a `set` on its model left the box as typed where nothing was drawn between the last key and Enter.
+- **Escape closes from inside the panel alone.** The overlay's own key events are every key on the page, and the page has uses of Escape of its own, a filter box and a grid.
+- **The transcript.** The log takes the focus by Tab, so a keyboard scrolls it. A question and an answer each begin with words a screen reader alone reads, "You asked" and "The assistant answered". Until an answer's first event its line reads "Answering". The suggestions are a group named Suggested questions.
+- **The pacing is the session's.** [`chat-session.ts`](../../web/spa/control/src/lib/shared/chat/chat-session.ts) holds the text that arrives and adds it to the transcript once an animation frame. A `tool`, an `end` or an error is drawn at once, with what was held.
+- **The eight sentences**, in [`chat-panel.ts`](../../web/spa/control/src/lib/shared/chat/chat-panel.ts):
+    - `busy`: The assistant is busy, so try again in a moment.
+    - `rate`: The assistant has taken as many messages from your address as it allows for now, so try again later.
+    - `length`: That message is too long for the assistant, so shorten it and send it again.
+    - `turns`: This conversation has reached its length, and a new conversation is the way on.
+    - `budget`: The assistant is off until its spending limit renews.
+    - `refused`: The assistant declined to answer that.
+    - `off`: The assistant is off at the moment.
+    - `failed`: The answer could not be written, so try again.
+- **AXE is `axe-core`**, 4.14, a devDependency [`jde-spa.sh`](../../web/spa/scripts/jde-spa.sh) installs, the repository's first. jsdom lays nothing out, so its `color-contrast` rule is off in the spec, and the contrast was measured in Chrome in its place, in both themes: every text 5.8 to 1 or better, the box's border 4.3 to 1. The box's placeholder was 4.4 to 1 in the browser's own grey, and has the theme's colour now.
+- **The specs** are 51, 50 of them jde-spa's: 6 of the parser, 11 of the markdown, the sanitizer's own among them, 30 of the panel and the button, opened through the button over a `fetch` the spec answers, 3 of the navbar, and 1 of the site's config. Thirty-three changes that each break one behaviour were made to the sources, and each failed a spec. Three more changed nothing a spec could see: an error's entry keeping its hidden text, the box named by its placeholder alone, and the suggestions' group unnamed, the last two no fault to AXE.
+- **The bundle.** `main` is 1,273,161 bytes, 2,437 of them the button's, under the 1.4 MB it fails at, and past the 1.2 MB it warns at as it was before. The panel's chunk is 15 kB with a sheet of 2.9 kB, imported by `main` alone and dynamically. `marked`'s is 57 kB, imported dynamically by the help page's chunk and the panel's. `axe-core` is in no output.
+- **The walk**, 2026-12-05, in Chrome on `ng serve` over 0.2's plant as Phase 1 raised it, the service on `--port` behind the serve's proxy, and a `config.json` in the workspace's `public` folder with the demo's keys and `chat`.
+    - The button was before Help.
+    - The notice and the four suggestions, and the focus in the box.
+    - "Which machines are running right now, and what has stopped the Filler this shift?" read "Answering", "Reading the plant", "Reading the Filler's stops", then the answer, its machines linked.
+    - The Filler's link opened its page through the router, the document not loaded again and the panel open with its transcript.
+    - Stop, pressed before any text had come, left "Stopped." and Send, and the service's journal has the turn as `gone` after one call.
+    - New conversation sent the DELETE, answered 204, and left the suggestions and the focus in the box.
+    - Escape closed it with the focus on the button, Enter there opened it, and the status was not asked again.
+    - The breadcrumbs hidden and shown moved the panel's top with the navbar's foot, 120 to 84 px and back.
+    - A turn cap of one: the answer, then `turns`' sentence and a read-only box. A budget of nothing: `budget`'s sentence at open with no suggestions, and as an event where the budget went while the panel was open.
+    - At 400 px wide the panel was the whole window.
+    - Both themes, with a transcript of every kind of line.
+    - Seven turns, two of them `curl`'s for the finding below, cost $0.1161 by the ledger.
+- **The answer's text arrived in one burst.** Every `delta` of an answer came within 10 ms of the others, 2 to 3.5 s after its `tool` event, and the same from the service's own port through `curl`, the serve's proxy not in the path. So the walk saw the tool's lines live and the pacing in its spec alone. It is the service's or the API's, not the panel's, and it is not explained. Phase 4's check of an answer arriving in pieces through nginx needs it found first.
+- Not run: a screen reader, Firefox or Safari, where the box does not grow with its text, a phone itself, and nginx.
+
 ## Phase 3 - the prompt and the eval (piece 3)
 
 Issue [#702]. After Phase 1.

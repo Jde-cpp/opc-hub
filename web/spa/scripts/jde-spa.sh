@@ -19,5 +19,10 @@ jqEdit angular.json "$stylesPath = $stylesContent";
 if ! jq -e '.dependencies.marked' package.json > /dev/null; then
 	npm --silent install marked@^18.0.0 || { echo `pwd`; echo npm install marked failed; exit 1; };
 fi;
+#axe-core is the accessibility pass a spec runs over what it rendered (chat-panel.spec.ts):  a devDependency, for the specs alone
+#and never in a bundle.  Installed here for the reason marked is.
+if ! jq -e '.devDependencies["axe-core"]' package.json > /dev/null; then
+	npm --silent install --save-dev axe-core@^4.14.0 || { echo `pwd`; echo npm install axe-core failed; exit 1; };
+fi;
 
 popd > /dev/null;

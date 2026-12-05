@@ -11,5 +11,6 @@ export const environment = {
 	defaultNS: 0,
 	applicationServer: {port:1967, host:"localhost"},//a loopback host is rewritten to the page's (resolveInstanceHost) - localhost under ng serve, 127.0.0.1 when browsed so.
 	version: typeof JDE_VERSION=='string' ? JDE_VERSION : 'unversioned',
+	repository: 'https://github.com/Jde-cpp/opc-hub',//the one address off the site that the assistant's answers may link (jde-spa's chat-markdown)
 	production: false
 };
