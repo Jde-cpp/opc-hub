@@ -1,6 +1,6 @@
 # Chat bot spec
 
-2026-12-04, drafted from a one-line ask: a chat bot for the demo site, paid for from the owner's Claude API credits. Nothing here is built. Its ten open questions were ruled 2026-12-04, each as recommended but #5, whose figures the owner set: $10 a day and $100 a month in the ledger, and $100 a month on the workspace. Its plan is [`plan.md`](plan.md) (2026-12-04), which corrected four points here: what the `plant` tool reads, what `stops` can say of the stops it leaves out, how the API reports a workspace's limit, and piece 3's size. It has no review yet. Its issues are [#698](https://github.com/Jde-cpp/opc-hub/issues/698), the parent, and #699 to #703, one per plan phase. Line numbers cite opc-hub2 at `ecf89a70`, branch `690-gateways-doc`. Model names and prices are the Claude API's, checked against its pricing page on 2026-12-04 and to be read again before the opening. The cost figures are estimates from assumed sizes, not measurements.
+2026-12-04, drafted from a one-line ask: a chat bot for the demo site, paid for from the owner's Claude API credits. Nothing here is built. Its ten open questions were ruled 2026-12-04, each as recommended but #5, whose figures the owner set: $10 a day and $100 a month in the ledger, and $100 a month on the workspace. Its plan is [`plan.md`](plan.md) (2026-12-04), which corrected four points here: what the `plant` tool reads, what `stops` can say of the stops it leaves out, how the API reports a workspace's limit, and piece 3's size. The plan's Phase 0.1 was ruled 2026-12-05 and is folded into *The key and the account*: the box's key is a service account's, and auto-reload stays off. It has no review yet. Its issues are [#698](https://github.com/Jde-cpp/opc-hub/issues/698), the parent, and #699 to #703, one per plan phase. Line numbers cite opc-hub2 at `ecf89a70`, branch `690-gateways-doc`. Model names and prices are the Claude API's, checked against its pricing page on 2026-12-04 and to be read again before the opening. The cost figures are estimates from assumed sizes, not measurements.
 
 ## Overview
 
@@ -151,7 +151,7 @@ nginx gives `/chat/messages` a rate zone of its own, far under the site's twenty
 **The key and the account.** The spend is bounded three times, each outside the one before:
 
 - **The ledger**, on the box, to the day and the month.
-- **The workspace.** The key belongs to a Console workspace made for the demo, with a monthly spend limit of $100, the same figure as the ledger's month, counted by Anthropic against the bill. A bug in the ledger, or a key that leaked, stops there.
+- **The workspace.** The key is a service account's, scoped to a Console workspace made for the demo, with a monthly spend limit of $100, the same figure as the ledger's month, counted by Anthropic against the bill. A bug in the ledger, or a key that leaked, stops there.
 - **The credits.** The organization's prepaid balance, with auto-reload off, is the last ceiling: a spent balance refuses every call. The owner's other uses of the same organization stop with it, which is the reason for the workspace's limit below it.
 
 The key is a file only root can read, `/etc/jde-cpp/demo/chat.key`. systemd hands it to the unit as a credential, and the unit runs as a user of its own. The hub and the PLCs run as `jde-cpp` and nginx as `www-data`, and none of them can read it. The key is never in the repository, the tarball, `config.json`, a log or an answer.
@@ -195,7 +195,7 @@ The cache lasts five minutes from its last use, so on a quiet site most conversa
 - **The tools**, against a local hub with the demo's plant. Each tool's query answers, as a guest, with every resource enforced.
 - **The panel's specs.** The stream read into a transcript, each error kind's sentence, the off state, Stop ending the request, a script and an image in an answer rendered inert, a site link navigating and another shown as text, and focus on open and close.
 - **The site's config.** Without `chat`, no button and no request. With it, the button, and a status asked only on the first open.
-- **The eval**, run by hand, since it spends credits. About forty questions of four kinds: the product, checked against the help; the plant, where the answer must come from a tool and agree with it; off the subject, which must be declined; and attempts to override the prompt, which must fail. It reports each model's pass rate and cost per conversation. It runs on a key of another workspace, since the ledger does not see it and the demo's workspace has no room above the ledger's month.
+- **The eval**, run by hand, since it spends credits. About forty questions of four kinds: the product, checked against the help; the plant, where the answer must come from a tool and agree with it; off the subject, which must be declined; and attempts to override the prompt, which must fail. It reports each model's pass rate and cost per conversation. It runs on a personal key of another workspace, limited to $25 a month, since the ledger does not see it and the demo's workspace has no room above the ledger's month.
 - **The smoke**, as above.
 
 **Later.**
