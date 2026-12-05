@@ -4,6 +4,7 @@ import datetime, http.server, json, os, re, threading, time
 
 UTC = datetime.timezone.utc
 FIXTURES = os.path.join( os.path.dirname(os.path.abspath(__file__)), 'fixtures' )
+REPO = os.path.abspath( os.path.join(os.path.dirname(FIXTURES), *['..']*6) ) #the checkout, whose help the suite reads in place
 MODEL = 'claude-opus-5-5'
 
 def fixture( name ): #a response the spike of 2026-12-05 recorded, its ids and signatures replaced
@@ -61,13 +62,19 @@ class Quiet( http.server.BaseHTTPRequestHandler ):
 		self.wfile.write( body )
 		self.close_connection = True
 
-#The Claude API:  each request to /v1/messages takes the next reply queued, an event stream or an error.
+#A whole message, as a request that does not stream is answered:  the eval's judge's.
+def message( text, stop='end_turn', model=MODEL, counts=None ):
+	return json.dumps( {'id': 'msg_stub', 'type': 'message', 'role': 'assistant', 'model': model, 'content': [{'type': 'text', 'text': text}] if text is not None else [],
+		'stop_reason': stop, 'stop_sequence': None, 'stop_details': None, 'usage': counts or usage()} ).encode()
+
+#The Claude API:  each request to /v1/messages takes the next reply queued, an event stream, a whole message or an error.
 class Api( Stub ):
 	def __init__( self ):
 		self.requests, self.replies = [], []
 		self.left = threading.Event() #a client closed its connection before a paced stream was written out
 		super().__init__( ApiHandler )
 	def stream( self, body, pace=0 ): self.replies.append( ('stream', body, pace) )
+	def whole( self, body ): self.replies.append( ('error', 200, body, {}) )
 	def error( self, status, kind, message, code=None, headers={} ):
 		error = { 'type': kind, 'message': message, **({'details': {'error_code': code}} if code else {}) }
 		self.replies.append( ('error', status, json.dumps({'type': 'error', 'error': error}).encode(), headers) )
@@ -185,7 +192,8 @@ class Canned:
 				bucket['members'] = [ {**member, **self.bucket(start, end, oee=0.4+0.1*((member['machine'] or member['line'])['id']))} for member in inner ]
 		return { 'oee': buckets }
 
-#The service on both stubs, its settings the shipped chat.json's but for what is given, and its plant the canned one's.
+#The service on both stubs, its settings the shipped chat.json's but for what is given and for the model, the fixtures being
+#one model's whichever ships, and its plant the canned one's.
 def service( test, api, **limits ):
 	import tempfile
 	from chat import Service
@@ -196,8 +204,8 @@ def service( test, api, **limits ):
 	test.addCleanup( hub.close )
 	state = tempfile.TemporaryDirectory()
 	test.addCleanup( state.cleanup )
-	settings['hub'], settings['limits'] = hub.url, { **settings['limits'], **limits }
-	y = Service( settings, state.name, 'sk-ant-stub', api.url )
+	settings['hub'], settings['model'], settings['limits'] = hub.url, MODEL, { **settings['limits'], **limits }
+	y = Service( settings, state.name, 'sk-ant-stub', api.url, REPO )
 	y.plant.time, y.hub, y.state = canned.time, hub, state.name
 	test.addCleanup( y.model.client.close )
 	return y

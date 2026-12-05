@@ -1,6 +1,8 @@
 name: Chat Tests
 
-# The chat service's suite (apps/OpcHub/setup/demo/chat/tests, `unittest`) on every pull request that can change it.
+# The chat service's suite (apps/OpcHub/setup/demo/chat/tests, `unittest`) on every pull request that can change it: the
+# service's own folder, and the help, whose pages its system text carries and whose files and topic ids its topics.json must
+# agree with, so a help page added without a line there fails here before a release build does.
 # GitHub-hosted, as web-tests.yml is, so a fork's PR is safe to run: nothing here reaches the self-hosted runner, and the
 # token is read-only. The suite stubs the hub and the Claude API on loopback ports, so it needs no key and spends nothing.
 # The environment is made from requirements.txt with --require-hashes and wheels alone, as the demo's box makes its own,
@@ -9,6 +11,11 @@ on:
   pull_request:
     paths: &paths
       - apps/OpcHub/setup/demo/chat/**
+      - web/*/control/src/assets/help/**
+      - web/opc/site/assets/help/**
+      - web/*/control/src/lib/**/*help-topics.ts
+      - web/opc/site/app/app.config.ts
+      - CMakePresets.common.json
       - .github/workflows/chat-tests.yml
   push:
     branches: [main]

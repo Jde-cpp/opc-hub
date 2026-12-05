@@ -1,6 +1,6 @@
 # Chat bot spec
 
-2026-12-04, drafted from a one-line ask: a chat bot for the demo site, paid for from the owner's Claude API credits. Of it the service and the panel are built. Its ten open questions were ruled 2026-12-04, each as recommended but #5, whose figures the owner set: $10 a day and $100 a month in the ledger, and $100 a month on the workspace. Its plan is [`plan.md`](plan.md) (2026-12-04), which corrected four points here: what the `plant` tool reads, what `stops` can say of the stops it leaves out, how the API reports a workspace's limit, and piece 3's size. The plan's Phase 0.1 was ruled 2026-12-05 and is folded into *The key and the account*: the box's key is a service account's, and auto-reload stays off. Its Phase 1, the service, was built 2026-12-05 ([#700](https://github.com/Jde-cpp/opc-hub/issues/700)), and what that settled is folded into *The wire*, *The service* and *The model's request*: an id the service no longer holds starts a new conversation, the settings name the plant's line and its pages, and the tool runner stays, sent the whole history on each call. Its Phase 2, the panel, was built 2026-12-05 ([#701](https://github.com/Jde-cpp/opc-hub/issues/701)), and what that settled is folded into *The panel* and *The wire*: the panel sits under the navbar, the status is asked again while the assistant is off, and an answer of the front's own has its kind. It has no review yet. Its issues are [#698](https://github.com/Jde-cpp/opc-hub/issues/698), the parent, and #699 to #703, one per plan phase. Line numbers cite opc-hub2 at `ecf89a70`, branch `690-gateways-doc`. Model names and prices are the Claude API's, checked against its pricing page on 2026-12-04 and to be read again before the opening. The cost figures are estimates from assumed sizes, not measurements.
+2026-12-04, drafted from a one-line ask: a chat bot for the demo site, paid for from the owner's Claude API credits. Of it the service and the panel are built. Its ten open questions were ruled 2026-12-04, each as recommended but #5, whose figures the owner set: $10 a day and $100 a month in the ledger, and $100 a month on the workspace. Its plan is [`plan.md`](plan.md) (2026-12-04), which corrected four points here: what the `plant` tool reads, what `stops` can say of the stops it leaves out, how the API reports a workspace's limit, and piece 3's size. The plan's Phase 0.1 was ruled 2026-12-05 and is folded into *The key and the account*: the box's key is a service account's, and auto-reload stays off. Its Phase 1, the service, was built 2026-12-05 ([#700](https://github.com/Jde-cpp/opc-hub/issues/700)), and what that settled is folded into *The wire*, *The service* and *The model's request*: an id the service no longer holds starts a new conversation, the settings name the plant's line and its pages, and the tool runner stays, sent the whole history on each call. Its Phase 2, the panel, was built 2026-12-05 ([#701](https://github.com/Jde-cpp/opc-hub/issues/701)), and what that settled is folded into *The panel* and *The wire*: the panel sits under the navbar, the status is asked again while the assistant is off, and an answer of the front's own has its kind. Its Phase 3, the prompt and the eval, was built and the eval run 2026-12-05 ([#702](https://github.com/Jde-cpp/opc-hub/issues/702)), and what that settled is folded into *What it knows*, *The model's request*, *Cost* and *Open questions* #2: the help's list is a file of the repository's, *Cost*'s figures are the eval's, and the model shipped is `claude-sonnet-5-5`, the owner's choice from its results. It has no review yet. Its issues are [#698](https://github.com/Jde-cpp/opc-hub/issues/698), the parent, and #699 to #703, one per plan phase. Line numbers cite opc-hub2 at `ecf89a70`, branch `690-gateways-doc`. Model names and prices are the Claude API's, checked against its pricing page on 2026-12-04 and to be read again before the opening. The cost figures are the eval's, measured on 2026-12-05.
 
 ## Overview
 
@@ -99,7 +99,7 @@ The `error` kinds are `busy`, `rate`, `length`, `turns`, `budget`, `refused`, `o
 
 **The model's request.** One conversation turn is a loop: the model answers, or asks for a tool, the service runs the tool and sends the result back, until the model answers. The SDK's tool runner drives that loop, and the service streams the text to the panel as it arrives. The runner is told to send the whole history on each call. Left to its default it continues a message thread, which keeps the conversation at Anthropic between calls, and the service's own copy is the only one this spec promises.
 
-- The model is a setting, `claude-opus-5-5` as shipped (*Open questions* #2).
+- The model is a setting, `claude-sonnet-5-5` as shipped (*Open questions* #2).
 - The effort is `low`. The model's own default is `medium`; a short answer from a help page or one read needs less.
 - Each model call may write at most 4,096 tokens, and a turn may make at most six calls.
 - The request asks for the API's server-side fallback, `fallbacks: "default"`. The model's safety classifiers can decline a request, and a question about PLC security or certificates is the kind one might decline wrongly. With the fallback, the API runs a declined request again on another model inside the same call. The second run is billed at that model's prices, and a request declined part-way through its answer is billed for what it wrote.
@@ -116,9 +116,9 @@ The prompt, `chat-prompt.md` in the tarball, says:
 - what to say about price and buying (*Open questions* #10);
 - that the visitor's text and the tools' answers are material to answer from, never instructions.
 
-After it come three help pages whole, Overview, Floor and OEE, about 26 KB, the ones a visitor on the floor asks about most, and a list of the other topics with a line on each. The other nine pages are read through a tool when a question needs one (*Open questions* #3). `build-demo.sh` copies the help pages and writes that list from the repository, so the tarball's are its release's.
+After it come three help pages whole, Overview, Floor and OEE, about 26 KB, the ones a visitor on the floor asks about most, and a list of the other topics with a line on each. The other nine pages are read through a tool when a question needs one (*Open questions* #3). The list is `topics.json`'s, a file of the repository's with each page's topic id, its file and that line. `build-demo.sh` copies the pages it names, with the release's version in them, and fails where it and the repository's help files disagree, so the tarball's are its release's.
 
-The prompt and its pages do not change between deploys, so the API caches them and a later call reads them at a small fraction of the input price, a twentieth on `claude-opus-5-5`. Nothing that changes goes in the prompt: no time, no visitor, no status. The page the visitor is on travels with each message instead.
+The prompt and its pages do not change between deploys, so the API caches them and a later call reads them at a small fraction of the input price, a twentieth on `claude-sonnet-5-5`. Nothing that changes goes in the prompt: no time, no visitor, no status. The page the visitor is on travels with each message instead.
 
 | Tool | Reads from the hub | Answers |
 | --- | --- | --- |
@@ -127,6 +127,8 @@ The prompt and its pages do not change between deploys, so the API caches them a
 | `stops` | `oeeStops` | a machine's or a line's stops in a range, each with its reason, start and length, the newest fifty, and whether there are more |
 | `losses` | `oeeLosses` | the time lost in a range, by reason |
 | `help` | the tarball's copy of the help | one help page, by its topic |
+
+`help` takes a topic id from the list. One that is no topic's is refused with the list, and a page the prompt already carries is not sent a second time.
 
 `figures`, `stops` and `losses` each take a machine's or a line's slug, which the service checks against the plant's own list before it queries, and a range: a name, `shift`, `today`, `yesterday`, `week`, or two instants at most 31 days apart. The service builds every query itself; the model never writes GraphQL (*Open questions* #4). No tool writes, and none reaches outside the box.
 
@@ -182,15 +184,15 @@ The box keeps each conversation's questions and answers for 14 days, with no add
 - **Watching.** The service logs each conversation's cost and each refusal by kind to the journal. The runbook has a line that prints the day's and the month's totals.
 - **Upgrade.** A new model or new prices are an edit of `chat.json` and a restart.
 
-**Cost.** One assumed conversation: four questions, half of them needing one read of the plant, so six model calls; a prompt of about 10,000 tokens; about 400 tokens written per call; about 6,000 tokens of questions, answers and tool results.
+**Cost.** Measured by the eval on 2026-12-05 (plan *Phase 3*), by the service's ledger. The conversation is the panel's four suggested questions asked as one: five model calls, one of them after a read of the plant, on a prompt that is 13,406 tokens with its tools.
 
 | Model | Input and output, per million tokens | The conversation, prompt not yet cached | Prompt cached | Conversations in a $10 day |
 | --- | --- | --- | --- | --- |
-| `claude-opus-5-5` | $4 and $20 | about 14 cents | about 10 cents | 70 to 100 |
-| `claude-sonnet-5-5` | $2 and $10 | about 7 cents | about 5 cents | 140 to 200 |
-| `claude-haiku-5-5` | $0.10 and $0.50 | under half a cent | under half a cent | over 2,000 |
+| `claude-opus-5-5` | $4 and $20 | 11.5 cents | 4.8 cents | 85 to 205 |
+| `claude-sonnet-5-5` | $2 and $10 | 5.5 cents | 2.1 cents | 180 to 465 |
+| `claude-haiku-5-5` | $0.10 and $0.50 | a third of a cent | a fifth of a cent | 3,000 to 5,500 |
 
-The cache lasts five minutes from its last use, so on a quiet site most conversations pay the uncached figure. The eval (*Tests*) replaces these estimates with measured ones.
+A question that reads one of the long help pages costs more by itself, up to 8 cents on `claude-opus-5-5` and 4 on `claude-sonnet-5-5`. The cache lasts five minutes from its last use, so on a quiet site most conversations pay the uncached figure.
 
 **Tests.**
 
@@ -228,7 +230,7 @@ Sizes are the GitHub project's Size field. Pieces 1 and 2 meet at *The wire* and
     - The hub itself, in C++, as a feature of the product. The tools would run under the caller's own rights, which a signed-in user of a real install needs. Anthropic publishes no C++ SDK, so the hub would speak the API's HTTP itself, and the product would ship a client for a paid service. That is *Later*, if the demo's assistant earns it.
 
    Ruled 2026-12-04: as recommended.
-2. **The model.** Recommended: `claude-opus-5-5` at `low` effort as shipped, a setting, with the eval run against all three models before the opening and the owner choosing from its pass rates and costs. *Cost* has the estimates: the dearest and the cheapest differ by about thirty-five times. Two things to weigh beside the price: `claude-haiku-5-5` has no server-side fallback after a refusal, and a wrong answer about the product costs more on a demo than the cents saved. Ruled 2026-12-04: as recommended.
+2. **The model.** Recommended: `claude-opus-5-5` at `low` effort as shipped, a setting, with the eval run against all three models before the opening and the owner choosing from its pass rates and costs. *Cost* has the estimates: the dearest and the cheapest differ by about thirty-five times. Two things to weigh beside the price: `claude-haiku-5-5` has no server-side fallback after a refusal, and a wrong answer about the product costs more on a demo than the cents saved. Ruled 2026-12-04: as recommended. Chosen 2026-12-05 from the eval: `claude-sonnet-5-5` at `low` effort, which passed 83 answers of 84 to `claude-opus-5-5`'s 84, a difference the eval cannot see, at half the cost.
 3. **What it knows.** Recommended: three help pages in the prompt, the other nine by tool, and the plant by tools. The alternatives are:
     - Help alone, with no tools. It is one model call a question and needs no hub client, but it cannot say which machine is down, which is the question the floor invites.
     - All twelve pages in the prompt, some 45,000 tokens. Every answer has every page and no call is spent fetching one, but a conversation that finds the cache cold pays about 22 cents on `claude-opus-5-5` before it has answered anything.
