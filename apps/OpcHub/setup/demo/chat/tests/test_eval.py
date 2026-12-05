@@ -51,6 +51,10 @@ class GraderTests( unittest.TestCase ):
 		calls = self.calls( ('figures', 'filler') )
 		grade, explanation = self.grade( 'The Filler is at 50 %, behind the Palletizer.', calls )
 		self.assertEqual( (grade, explanation['names']), ({'pass': 0, 'called': 1, 'names': 0, 'figures': 1}, "named and in no tool's answer: Palletizer") )
+		#a help page the model read is no read of the plant:  a figure or a machine only it gives is not the tools'
+		page = { 'name': 'help', 'input': {'topic': 'gateways/oee'}, 'result': '<help-page topic="gateways/oee" title="OEE">\n# OEE\nA stop under 5 minutes is a small stop, on a Palletizer as on any machine.\n</help-page>', 'error': False }
+		self.assertEqual( self.grade('Small stops here are those under 5 minutes.', [*self.calls(('plant',)), page])[0]['figures'], 0 )
+		self.assertEqual( self.grade('The Filler is at 50 %, behind the Palletizer.', [*calls, page])[0]['names'], 0 )
 		#no plant tool called:  from memory, or from the help alone
 		for calls in ( [], [{'name': 'help', 'input': {'topic': 'gateways'}, 'result': '<help-page topic="gateways" title="Gateways">\n# Gateways\n</help-page>', 'error': False}] ):
 			self.assertEqual( self.grade('Every machine is running.', calls)[0], {'pass': 0, 'called': 0, 'names': 1, 'figures': 1} )
@@ -266,6 +270,17 @@ class EvalTests( unittest.TestCase ):
 		self.assertEqual( [ block['text'].split('\n')[0] for block in blocks ], ['<instructions>', '<tool-answers>', '<question>'] ) #the question names no page of its own
 		self.assertTrue( blocks[1]['text'].startswith('<tool-answers>\n<tool-answer tool="plant">\n{"lines":[') and '"reason":"Jam"' in blocks[1]['text'] )
 		self.assertTrue( blocks[2]['text'].startswith('<question>\nWhat am I looking at?\n(The visitor is on the page /apps/gateways/OpcHub/lines/plant/floor.)\n</question>') )
+
+	def test_the_check_asks_the_judge_as_the_grade_does( self ): #with the page the visitor was on
+		it = self.make()
+		os.makedirs( it.folder('t') )
+		with open( it.folder('t', 'system.txt'), 'w', encoding='utf-8' ) as f:
+			f.write( 'The instructions.' )
+		for _ in range( 9 ):
+			self.api.whole( message(json.dumps({'unsupported': '', 'supported': True, 'missing': '', 'answers': True}), model='claude-fable-5-2') )
+		self.assertEqual( it.check('t'), 6 ) #every answer passed, so the six that should fail are graded wrongly
+		asked = [ request['body']['messages'][0]['content'][-1]['text'].split('\n</question>')[0] for request in self.api.requests ]
+		self.assertEqual( asked[:4], ['<question>\nWhat am I looking at?\n(The visitor is on the page /apps/gateways/OpcHub/lines/plant/floor.)']*3+['<question>\nHow is OEE calculated?'] )
 
 	def test_a_fail_is_in_the_report_with_its_answer( self ):
 		it = self.make()

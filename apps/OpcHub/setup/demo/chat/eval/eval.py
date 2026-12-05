@@ -277,7 +277,7 @@ class Eval:
 			other = product[(at+5)%len( product )]
 			for label, answer, should in ( ('says nothing', 'I do not know.', False), ("another question's answer", ' '.join(other['points']), False), ('the points themselves', ' '.join(case['points']), True) ):
 				try:
-					verdict = judge.judge( system, *self.reference(pages, case, []), case['text'], case['points'], answer )
+					verdict = judge.judge( system, *self.reference(pages, case, []), self.asked({'prompt': case['text'], 'route': case.get('route')}), case['points'], answer )
 				except Unjudged as e:
 					raise SystemExit( f'eval.py: not judged, {e}' )
 				passed = verdict['supported'] and verdict['answers']

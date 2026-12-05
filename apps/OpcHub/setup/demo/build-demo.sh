@@ -84,10 +84,10 @@ if [ $strip = 1 ]; then
 fi
 carry "$stage" "$optDir"
 install -m 755 -t "$optDir" "$demoDir/seed.sh" "$demoDir/seed.py" "$demoDir/reset.sh" "$demoDir/smoke.sh" "$demoDir/smoke.py" "$demoDir/retention.sh" "$demoDir/highcharts.sh"
-#the assistant's copy of the help, flat, as this release has it, {{version}} filled in:  chat/help.py copies the pages
+#the assistant's copy of the help, flat, as this release has it, {{version}} the JDE_VERSION the site shows:  chat/help.py copies the pages
 #chat/topics.json names, and fails where a help file of the repository has no entry there, or an entry no file, so a page
 #added to the help without a line in topics.json fails here
-python3 -B "$demoDir/chat/help.py" lay "$repo" "$optDir/chat/help" "$version" || die "the assistant's copy of the help was not laid - bring apps/OpcHub/setup/demo/chat/topics.json and the help files into agreement"
+python3 -B "$demoDir/chat/help.py" lay "$repo" "$optDir/chat/help" || die "the assistant's copy of the help was not laid - bring apps/OpcHub/setup/demo/chat/topics.json and the help files into agreement"
 find "$optDir/chat" -type f -exec chmod 644 {} +
 #highcharts.sh lays the version the site is written against, the one the workspace installs for its typings
 charts=$(sed -n 's/^version=\([0-9.]*\).*/\1/p' "$demoDir/highcharts.sh")

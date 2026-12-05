@@ -4,9 +4,9 @@
 # tarball's copy, help/ beside this file, which build-demo.sh lays through `lay` below, or a checkout's own, read in place.
 # Nothing here changes between two starts of one release:  the system text is the same bytes each time, which is what the
 # API's cache needs.
-#   help.py lay <repo> <dir> <version>   copy the repository's pages into <dir>, flat, {{version}} filled in.  It fails, and
-#                                        copies nothing, where a help file of the repository has no entry in topics.json, or
-#                                        an entry has no file
+#   help.py lay <repo> <dir>             copy the repository's pages into <dir>, flat, {{version}} filled in with its version,
+#                                        the one its site shows.  It fails, and copies nothing, where a help file of the
+#                                        repository has no entry in topics.json, or an entry has no file
 #   help.py check <repo>                 that check alone
 import glob, json, os, re, sys
 from plant import Refused
@@ -36,10 +36,11 @@ def differences( repo, listed=None ):
 		seen = [ of(topic) for topic in listed ]
 		y += [ f"topics.json has the {key} '{value}' twice" for value in sorted(set(seen)) if seen.count(value)>1 ]
 	return y
-#The repository's pages into `directory`, each by its file's name, as the release has them.
-def lay( repo, directory, release ):
+#The repository's pages into `directory`, each by its file's name, as the release has them, with the version its site shows.
+def lay( repo, directory ):
 	if found := differences( repo ):
 		raise ValueError( ';  '.join(found) )
+	release = version( repo )
 	os.makedirs( directory, exist_ok=True )
 	for topic in topics():
 		with open( os.path.join(repo, topic['file']), encoding='utf-8' ) as f:
@@ -69,8 +70,8 @@ class Help:
 		with open( os.path.join(HERE, 'chat-prompt.md'), encoding='utf-8' ) as f:
 			prompt = f.read().strip()
 		return '\n\n'.join( [prompt, *(self.page(id) for id, topic in self.topics.items() if topic.get('prompt')), f'<help-topics>\n{self.listing()}\n</help-topics>'] )
-	def find( self, topic ): #an id as the model gave it, or as a link has it, /help/gateways/flows
-		return self.topics.get( topic.strip().lower().removeprefix('/help/').strip('/') ) if isinstance( topic, str ) else None
+	def find( self, topic ): #an id as the model gave it, or as a link has it, /help/gateways/flows#replay
+		return self.topics.get( re.split(r'[#?]', topic.strip().lower())[0].strip('/').removeprefix('help/').strip('/') ) if isinstance( topic, str ) else None
 	#The `help` tool's answer:  the page.  An id that is no topic's is refused with the list, so the model can correct itself.
 	def read( self, topic ):
 		found = self.find( topic )
@@ -87,12 +88,12 @@ class Help:
 def main():
 	if len( sys.argv )==3 and sys.argv[1]=='check':
 		found = differences( sys.argv[2] )
-	elif len( sys.argv )==5 and sys.argv[1]=='lay':
+	elif len( sys.argv )==4 and sys.argv[1]=='lay':
 		found = differences( sys.argv[2] )
 		if not found:
 			lay( *sys.argv[2:] )
 	else:
-		sys.exit( 'usage: help.py lay <repo> <dir> <version> | help.py check <repo>' )
+		sys.exit( 'usage: help.py lay <repo> <dir> | help.py check <repo>' )
 	if found:
 		sys.exit( 'help.py: '+'\nhelp.py: '.join(found) )
 

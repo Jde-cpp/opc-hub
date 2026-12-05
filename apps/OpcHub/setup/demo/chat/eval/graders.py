@@ -165,7 +165,7 @@ def stated( token, facts, asked=() ):
 #lines by name, but the plant's own line, whose name is a word.  The grade:  whether a plant tool was called, whether each
 #machine or line the answer names is in what the tools returned, and whether each of its figures is.
 def plant( answer, calls, names, question='' ):
-	results = [ call['result'] for call in calls if isinstance( call.get('result'), str ) ]
+	results = [ call['result'] for call in calls if call['name'] in PLANT and isinstance( call.get('result'), str ) ] #a help page is no read of the plant
 	said = [ name for name in names if re.search(rf'(?<!\w){re.escape(name)}(?!\w)', answer, re.I) ]
 	absent = [ name for name in said if not any( name.lower() in result.lower().replace('-', ' ') for result in results ) ] #by its name, or its slug
 	facts, asked = Facts( results ), figures( question )

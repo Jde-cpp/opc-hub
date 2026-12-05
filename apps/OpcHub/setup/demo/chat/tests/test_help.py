@@ -1,4 +1,4 @@
-import glob, json, os, re, shutil, tempfile, unittest
+import glob, json, os, re, shutil, subprocess, sys, tempfile, unittest
 from help import Help, PAGES, differences, lay, topics, version
 from tests.stubs import Api, REPO, events, service
 
@@ -76,6 +76,8 @@ class HelpTests( unittest.TestCase ):
 		#a page's link names it too, and its {{version}} is the release's
 		pages = self.service.help
 		self.assertEqual( pages.read('/help/gateways/flows'), result['content'] )
+		for link in ( '/help/gateways/flows#replay', 'help/gateways/flows', '/help/gateways/flows?tab=versions' ): #with a heading's anchor, as the pages link one
+			self.assertEqual( pages.read(link), result['content'], link )
 		self.assertIn( f'OPC Hub, version **{version(REPO)}**.', pages.read('about') )
 		#a page the system text carries is not sent again
 		self.assertEqual( pages.read('gateways/oee'), 'The OEE page is in your instructions already, whole.' )
@@ -95,7 +97,7 @@ class HelpTests( unittest.TestCase ):
 		directory = tempfile.TemporaryDirectory()
 		self.addCleanup( directory.cleanup )
 		copy = os.path.join( directory.name, 'chat', 'help' )
-		lay( REPO, copy, version(REPO) )
+		lay( REPO, copy )
 		self.assertEqual( sorted(os.listdir(copy)), sorted(os.path.basename(topic['file']) for topic in topics()) )
 		self.assertEqual( Help(copy=copy).system().encode(), Help(REPO).system().encode() )
 		self.assertEqual( Help(copy=copy).read('about'), Help(REPO).read('about') )
@@ -104,5 +106,16 @@ class HelpTests( unittest.TestCase ):
 		with open( os.path.join(tree, 'web/spa/control/src/assets/help/keys.md'), 'w' ) as f:
 			f.write( '# Keys' )
 		with self.assertRaisesRegex( ValueError, r'keys\.md has no entry in topics\.json' ):
-			lay( tree, os.path.join(directory.name, 'again'), '1' )
+			lay( tree, os.path.join(directory.name, 'again') )
 		self.assertFalse( os.path.exists(os.path.join(directory.name, 'again')) )
+		#the version is the checkout's JDE_VERSION, the one its site shows, as build-demo.sh lays it
+		tree = self.tree()
+		presets = os.path.join( tree, 'CMakePresets.common.json' )
+		with open( presets, encoding='utf-8' ) as f:
+			text = re.sub( r'("JDE_VERSION":\s*")[^"]*', r'\g<1>2031.01.02', f.read() )
+		with open( presets, 'w', encoding='utf-8' ) as f:
+			f.write( text )
+		laid = os.path.join( directory.name, 'laid' )
+		subprocess.run( [sys.executable, '-B', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'help.py'), 'lay', tree, laid], check=True )
+		with open( os.path.join(laid, 'about.md'), encoding='utf-8' ) as f:
+			self.assertIn( 'OPC Hub, version **2031.01.02**.', f.read() )
