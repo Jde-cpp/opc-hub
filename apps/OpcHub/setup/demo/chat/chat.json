@@ -1,0 +1,33 @@
+{
+	"model": "claude-opus-5-5",
+	"effort": "low",
+	"hub": "http://127.0.0.1:1967",
+	"plant": "plant",
+	"pages": "/apps/gateways/OpcHub",
+	"notice": "Answers are written by Claude, an AI model made by Anthropic, and can be wrong. What you type is sent to Anthropic to answer it. The site keeps the conversation for 14 days to improve the demo, without your address. Do not enter personal information.",
+	"suggestions": [
+		"What am I looking at?",
+		"Which machine has lost the most time this shift?",
+		"How is OEE calculated?",
+		"What would it take to connect my own PLC?"
+	],
+	"limits": {
+		"messageCharacters": 1000,
+		"conversationMessages": 20,
+		"conversationIdleMinutes": 30,
+		"conversations": 200,
+		"turnCalls": 6,
+		"callTokens": 4096,
+		"answerSeconds": 120,
+		"answersAtOnce": 4,
+		"addressMessagesPerDay": 60,
+		"daySpend": 10,
+		"monthSpend": 100,
+		"transcriptDays": 14
+	},
+	"prices": {
+		"claude-opus-5-5": { "input": 4, "cacheWrite5m": 5, "cacheWrite1h": 8, "cacheRead": 0.2, "output": 20 },
+		"claude-sonnet-5-5": { "input": 2, "cacheWrite5m": 2.5, "cacheWrite1h": 4, "cacheRead": 0.1, "output": 10 },
+		"claude-haiku-5-5": { "input": 0.1, "cacheWrite5m": 0.125, "cacheWrite1h": 0.2, "cacheRead": 0.01, "output": 0.5 }
+	}
+}

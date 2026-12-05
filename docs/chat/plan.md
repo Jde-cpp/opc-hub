@@ -126,6 +126,44 @@ A new workflow, `chat-tests.yml`, in the shape of the web's ([`web-tests.yml:31`
 
 By hand, against 0.2's plant on the development key: three questions through `curl`, one for each of `plant`, `stops` and `figures`, each answer agreeing with the page it describes, and the ledger's total beside the Console's cost for the same calls. Size M.
 
+Built 2026-12-05, where it differs from the text above:
+
+- **The spike held on all three points**, so the runner stays and the spec's sentence stands. It ran on `anthropic` 2.17.0, the release current that day, a major past the 1.1.0 named above, which sends API version `2026-10-21`. Two turns and four calls on `claude-opus-5-5` cost about two cents.
+    - The runner sends `output_config`, the system block's `cache_control`, the top-level one and `fallbacks: "default"` with its beta as given, and the API took each: the second call read from the cache what the first wrote.
+    - A turn's messages are mirrored as its loop goes, each reply from the stream's `get_final_message()` and the tool results from the runner's `generate_tool_call_response()`. The second turn sent them back, a thinking block among them, and was answered.
+    - The loop's body runs after a reply and its tools and before the next request goes out, which is where the ledger is asked.
+    - Its four recorded responses are the suite's `tests/fixtures/`, their ids and signatures replaced, and [`model.py`](../../apps/OpcHub/setup/demo/chat/model.py) heads with what it settled.
+- **`thread=False`.** The 2.x runner continues a message thread by default, which keeps the conversation at Anthropic between calls. The service passes `thread=False`, so each call sends the history the service holds (spec *The model's request*).
+- **The pins** are 17 packages, 16 of which a Linux box installs, resolved for every platform by `uv pip compile --generate-hashes --universal --python-version 3.14`, 3.14 being Ubuntu 26.04's Python, the box's, and the workflow's. An environment made from them with `--require-hashes` and wheels alone runs the suite.
+- **The ledger holds a call's worst case while the call is in flight**, and puts its cost in that place when it ends, so four answers written at once cannot each pass the check and together pass the limit. Its amounts are whole nanodollars, a price per million tokens being a thousand of them a token. A ledger file that cannot be read counts as spent, until it is removed or the month turns.
+- **A call that is cut off is priced from what its stream had counted**, its input and the output so far: the visitor leaving, or the 120 s passing.
+- **The `tool` event is sent as the tool's input completes**, not as the call starts: its line names the target, "Reading the Filler's stops", which is in the input.
+- **A `tool` event takes the place of the text before it** (spec *The wire*). The model sometimes writes a few words before a tool's call, "The slug is likely filler from the route", in two of the hand check's seven turns, and the prompt's sentence against it did not hold. They are no part of the answer: the turn's text, the transcript's, starts again at each tool's call, and the panel is to take off what it showed.
+- **How a turn ends, past the table.**
+    - A turn that makes its sixth call and is asked for a tool again ends as `end`, cut short, with that tool's results kept, since a call with no result cannot be sent back.
+    - An answer cut at the token cap inside a tool call is shown and not kept, for the same reason.
+    - A reply a fallback model finished is kept as the API takes it back: the thinking and the tool calls before its last `fallback` block left out, that block where it was. No fallback has been seen from the API yet, so this is the documented rule and a stubbed response.
+- **A message is counted where it passes the caps**, against its address and its conversation, however its turn then ends. A conversation takes one message at a time, a second while the first is answered being `busy`.
+- **An id the service does not hold starts a new conversation** (spec *The wire*).
+- **`plant` with no shift.** On a plant with no calendar, or between two shifts, it answers the states over the last eight hours and no figures, where the hub would refuse `by: "shift"`.
+- **The list is every machine and line the hub answers**, not those under the plant's line alone, and a machine has a slug it shares with a line.
+- **The figures are the pages'**, a change the hand check brought.
+    - A machine's carry its counts and what it counts, `countUnit`, bottles or cases. A count shared across a bucket's edge is a fraction, given to a tenth as its page gives it.
+    - A line's carry no counts, as its page shows none: the hub's are its machines' added together, bottles with cases.
+    - Excluded and unknown time are given where there is any. The `figures` tool's description says neither is in the planned time, and that a line's minutes are its machines' added together.
+- **`chat.json`** also holds the hub's address, the route the gateway's pages are under, `/apps/gateways/OpcHub` on the demo, which the tools' routes are made from, the notice and the suggestions.
+- **The system text** is a paragraph in [`chat.py`](../../apps/OpcHub/setup/demo/chat/chat.py) until Phase 3's `chat-prompt.md` takes its place.
+- **`chat.py`** takes `--settings`, `--state` and `--key`, a file, beside `--socket` or `--port`. Without them it reads `chat.json` beside it, `$STATE_DIRECTORY` and `$CREDENTIALS_DIRECTORY/chat.key`, which are Phase 4's unit's.
+- **The suite** is 57 cases in about 3 s, `python3 -m unittest discover -s tests -t .` in the folder. It drives the SDK itself against the API's stub, so each row of the errors table is the SDK's own exception.
+- **The three questions by hand**, asked 2026-12-05 against 0.2's plant on the development key, each answer held to its page, read as a guest in Chrome within seconds of it.
+    - 0.2's plant on this box was a hub on a scratch sqlite database, the five emulators with `-include=../args/dev`, and [`seed.py`](../../apps/OpcHub/setup/demo/seed.py) `plant` run as a plain user with `JDE_HUB` and `JDE_DATA` set. The hub ran under an overlay beside `Opc.Hub.jsonnet`: [`Opc.Hub.Demo.jsonnet`](../../apps/OpcHub/config/Opc.Hub.Demo.jsonnet) with the five PLCs' login dirs and the seed's trusted, the release seeds for its data path, the dev seeds having no `owner` role, loopback for its address, and for its `site` the built site with the demo's `config.json` in it, which the hub serves as a file. The plant was a quarter of an hour old, in its Night shift.
+    - `plant`: "Which machines are running right now, and how is the shift going so far?" All five, the Filler again since 05:14, the plant's OEE 91.7 %, Bottling's 85.6 % and Packing's 100.9 %. The floor six seconds on: 5 of 5 running, 91.7 %, 85.7 % and 100.9 %. Asked while the Filler was jammed, "Is anything stopped right now?": the Filler, a jam, unplanned, since 05:09, as the floor had it, 4 of 5 running.
+    - `stops`: "What has stopped the Filler this shift, and for how long?" One stop, a jam from 05:09 to 05:14, 5.2 minutes. Its page: 05:09:29 to 05:14:43, 5m 14s, Jam. The model called `losses` beside `stops`.
+    - `figures`: "What is the Bottling line's OEE this shift, and its availability, performance and quality?" 85.2 %, 84.7 %, 101.8 % and 98.8 %, 29.0 of 34.2 planned minutes run. The line's page, loaded in the same seconds: the same four figures, 28m 57s of 34m 11s.
+    - The ledger read $0.1323 for seven turns: those four, and the three first asked before the changes the check brought. With the spike, about two cents, and the pumps' plant's six turns below, the development key's day is near $0.24. The Console's cost beside it is the owner's to read.
+    - Earlier that day the service ran against the box's own hub, the pumps' plant, which has no calendar: six questions for $0.0863, the four reads each called, a slug the model guessed refused with the list and right in its next call, and a question off the subject declined in a line with no tool called.
+    - Not seen live: a break, a planned stop in progress, a shift's change, a fallback.
+
 ## Phase 2 - the panel (piece 1)
 
 Issue [#701]. After Phase 1, for the walk. Its specs need nothing of it.
