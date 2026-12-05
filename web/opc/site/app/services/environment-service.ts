@@ -8,7 +8,8 @@ const keys:Record<string,( x:any )=>boolean> = {
 	home: x=>typeof x=="string" && /^\/[^/]/.test( x ),//a route the empty path redirects to in place of the cards, never itself
 	banner: x=>typeof x=="string",//a line above every page
 	login: x=>typeof x=="boolean",//false hides the sign-in
-	closed: x=>Array.isArray(x) && x.every( path=>typeof path=="string" && /^[^/]+$/.test(path) )//the sections this origin does not offer, by their path:  access, apps (app.routes.ts `offered`)
+	closed: x=>Array.isArray(x) && x.every( path=>typeof path=="string" && /^[^/]+$/.test(path) ),//the sections this origin does not offer, by their path:  access, apps (app.routes.ts `offered`)
+	chat: x=>typeof x=="string" && /^(?:\/[\w.~-]+)+$/.test( x )//the chat service's path on the page's own origin, which puts the Assistant button in the navbar (docs/chat/spec.md):  segments after one slash each, so never another origin's address
 };
 
 @Injectable()

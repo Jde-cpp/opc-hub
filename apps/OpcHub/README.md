@@ -103,7 +103,9 @@ The site reads an optional `config.json` beside its `index.html` before it start
 - `login`, false for a site with no sign-in;
 - `closed`, the sections the site does not offer, by their path, `[ "access", "apps" ]`:  neither a tile, a navbar
   entry nor a search result, and the url is Page not found.  A page under one at a path of its own stays, a gateway's
-  under `apps`.
+  under `apps`;
+- `chat`, the path of a chat service on the page's own origin, `/chat`, which puts the Assistant button in the navbar
+  ([`docs/chat/spec.md`](../../docs/chat/spec.md)).  Nothing in an install answers at one:  the service is the demo's.
 
 No install ships one, and without it the site is as built.  [`setup/linux/nginx-demo.conf`](setup/linux/nginx-demo.conf)
 is the demo's front, which serves one, and [`setup/demo/README.md`](setup/demo/README.md) the demo box's runbook.

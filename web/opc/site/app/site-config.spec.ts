@@ -2,7 +2,8 @@
 //environment before any service starts.  Absent, or a page answered in its place, the site is as the build made it - the hub on
 //1967, the cards at home, the sign-in shown.  Present, the hub is called on the page's own port, as is every instance of its
 //process, the empty path goes to `home`, `banner` heads every page, `login` false leaves no sign-in and a section among `closed`
-//has no page, tile or search result.
+//has no page, tile or search result.  `chat` (docs/chat/spec.md *The panel*, #701) names the chat service's path, which puts the
+//Assistant button in the navbar.
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Routes } from '@angular/router';
@@ -50,6 +51,7 @@ describe( 'config.json', ()=>{
 		expect( environment.get('banner') ).toBeUndefined();
 		expect( environment.get('login') ).toBeUndefined();
 		expect( environment.get('closed') ).toBeUndefined();
+		expect( environment.get('chat') ).toBeUndefined();
 		expect( info ).toHaveBeenCalledTimes( 1 );
 		expect( warn ).not.toHaveBeenCalled();
 	} );
@@ -96,6 +98,24 @@ describe( 'config.json', ()=>{
 		const home = await load( json({home: '/', applicationServer: {port: 8443}}) );//the empty path is no home for itself;  a port of the front's own is one
 		expect( home.environment.get('home') ).toBeUndefined();
 		expect( home.environment.get('applicationServer') ).toEqual( {...build, port: 8443} );
+	} );
+
+	it( 'takes chat as a path on the page\'s own origin, and as nothing else', async ()=>{
+		for( const chat of ['/chat', '/demo/chat-1.2', '/~chat'] ){
+			const { environment, warn } = await load( json({...demo, chat}) );
+			expect( environment.get('chat'), chat ).toBe( chat );
+			expect( environment.get('home') ).toBe( floor );//beside the other keys
+			expect( warn ).not.toHaveBeenCalled();
+			vi.restoreAllMocks();
+		}
+		//a number, a full URL, a path of two slashes, which is another origin's address, and what a browser reads as one
+		for( const chat of [7, true, null, {path: '/chat'}, 'https://elsewhere.example/chat', '//elsewhere.example/chat', '/\\elsewhere.example/chat', '/chat//status', 'chat', '/', '', '/chat/', '/chat?x=1', '/chat status'] ){
+			const { environment, warn } = await load( json({...demo, chat}) );
+			expect( environment.get('chat'), JSON.stringify(chat) ).toBeUndefined();
+			expect( environment.get('home') ).toBe( floor );
+			expect( warn ).toHaveBeenCalledTimes( 1 );
+			vi.restoreAllMocks();
+		}
 	} );
 
 	it( 'takes no home that its login false closes', async ()=>{

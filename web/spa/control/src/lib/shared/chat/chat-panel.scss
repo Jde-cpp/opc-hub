@@ -1,0 +1,95 @@
+@use '../../../styles/constants';
+
+// Not encapsulated, so every rule sits under chat-panel.  The host is the overlay pane's size:  at the window's right edge, the
+// routed page's height, from under the navbar (--jde-chat-top, which ChatButton sets on the pane) to the window's foot.
+chat-panel {
+	display: block;
+	box-sizing: border-box;
+	width: min(26rem, 100vw);
+	height: calc(100dvh - var(--jde-chat-top, 0px));
+	border-left: 1px solid var(--mat-sys-outline-variant);
+	box-shadow: var(--mat-sys-level3);
+	background: var(--mat-sys-surface-container-low);
+	color: var(--mat-sys-on-surface);
+	font: var(--mat-sys-body-medium);
+
+	aside { display: flex; flex-direction: column; height: 100%; }
+	header { display: flex; align-items: center; padding: 4px 4px 4px 16px; }
+	h2 { flex: 1; margin: 0; font: var(--mat-sys-title-medium); }
+	p { margin: 0; }
+	.notice {
+		padding: 0 16px 8px;
+		border-bottom: 1px solid var(--mat-sys-outline-variant);
+		font: var(--mat-sys-body-small);
+		color: var(--mat-sys-on-surface-variant);
+	}
+	.log {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+		flex: 1 1 0;
+		min-height: 0;
+		padding: 12px 16px;
+		overflow-y: auto;
+		overflow-wrap: anywhere;
+		&:focus-visible { outline: 2px solid var(--mat-sys-primary); outline-offset: -2px; }
+	}
+	.question {
+		align-self: flex-end;
+		max-width: 85%;
+		padding: 8px 12px;
+		border-radius: 16px 16px 4px 16px;
+		background: var(--mat-sys-primary-container);
+		color: var(--mat-sys-on-primary-container);
+		white-space: pre-wrap;
+	}
+	.answer { display: flex; flex-direction: column; gap: 4px; }
+	.plain { white-space: pre-wrap; }
+	.text {
+		> :first-child { margin-top: 0; }
+		> :last-child { margin-bottom: 0; }
+		p, ul, ol, pre, table { margin: 0 0 8px; }
+		ul, ol { padding-left: 20px; }
+		h1, h2, h3, h4, h5, h6 { margin: 12px 0 4px; font: var(--mat-sys-title-small); }
+		// a table or a block of code wider than the panel scrolls by itself
+		table { display: block; overflow-x: auto; border-collapse: collapse; }
+		th, td { padding: 2px 8px; border: 1px solid var(--mat-sys-outline-variant); text-align: left; }
+		pre { overflow-x: auto; padding: 8px; border: 1px solid var(--mat-sys-outline-variant); border-radius: 8px; }
+	}
+	.reading, .remark { font: var(--mat-sys-body-small); color: var(--mat-sys-on-surface-variant); }
+	.reading::after { content: '\2026'; }
+	.failure { color: var(--mat-sys-error); }
+	.suggestions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 12px; }
+	.compose {
+		display: flex;
+		align-items: flex-end;
+		gap: 4px;
+		padding: 8px 4px 8px 16px;
+		border-top: 1px solid var(--mat-sys-outline-variant);
+	}
+	// grows with what is typed, where the browser can, up to ten lines
+	textarea {
+		flex: 1;
+		min-width: 0;
+		box-sizing: border-box;
+		field-sizing: content;
+		max-height: 10lh;
+		padding: 8px 12px;
+		resize: none;
+		border: 1px solid var(--mat-sys-outline);
+		border-radius: 12px;
+		background: var(--mat-sys-surface);
+		color: inherit;
+		font: inherit;
+		&:focus-visible { outline: 2px solid var(--mat-sys-primary); outline-offset: -1px; }
+		&::placeholder { color: var(--mat-sys-on-surface-variant); opacity: 1; }// the browser's own grey is under 4.5:1 here
+	}
+}
+// Below the small breakpoint the panel is the whole window, the navbar under it.
+@media (max-width: constants.$small-breakpoint-width) {
+	chat-panel {
+		width: 100vw;
+		height: 100dvh;
+		border-left: 0;
+	}
+}

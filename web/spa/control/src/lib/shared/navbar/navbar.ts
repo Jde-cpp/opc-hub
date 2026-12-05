@@ -16,6 +16,7 @@ import { debounceTime, distinctUntilChanged, filter, map, of, switchMap } from '
 import {ThemePicker} from '../theme-picker/theme-picker';
 import { Authorization } from '../authorization/authorization';
 import { Breadcrumbs } from './breadcrumbs/breadcrumbs';
+import { ChatButton } from '../chat/chat-button';
 import { Favorites } from './favorites/favorites-dialog';
 import { LocalPrefs } from '../../services/profile/local-prefs';
 import { ProfileStore } from '../../services/profile/profile-store';
@@ -49,6 +50,7 @@ export type Folder = { folderName:string, items:LinkedFavorite[] };
   imports: [
     Authorization,
 		Breadcrumbs,
+		ChatButton,
     Favorites,
 		MatAutocompleteModule,
     MatButtonModule,
