@@ -1,4 +1,4 @@
-<aside aria-label="Assistant" (keydown.escape)="close()">
+<aside aria-label="Assistant" [cdkTrapFocus]="small()" (keydown.escape)="close()">
 	<header>
 		<h2>Assistant</h2>
 		<button matIconButton type="button" aria-label="New conversation" matTooltip="New conversation" [disabled]="!session.entries().length" disabledInteractive (click)="onNew()"><mat-icon>add_comment</mat-icon></button>
@@ -47,7 +47,8 @@
 		@if( session.off(); as off ){
 			<p class="failure">{{sentences[off]}}</p>
 		}
-		@else if( session.ended() ){
+		@else if( session.ended() && session.entries().at(-1)?.error!='turns' ){
+			<!--where the answer was a turns error, its sentence is said in its place-->
 			<p class="remark">{{sentences.turns}}</p>
 		}
 	</div>

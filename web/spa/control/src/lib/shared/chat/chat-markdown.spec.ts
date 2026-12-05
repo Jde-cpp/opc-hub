@@ -26,6 +26,13 @@ describe( 'chatMarkdown', ()=>{
 		expect( html ).not.toContain( '<script' );
 		expect( body.textContent ).toContain( 'Before' );
 		expect( body.textContent ).toContain( 'After' );
+		expect( body.textContent ).not.toContain( 'alert(1)' );
+	} );
+
+	it( 'keeps the words of a block of HTML, its tags dropped', async ()=>{
+		const { html, body } = await rendered( 'Before\n\n<details><summary>Stops</summary>Filler: jam 5m</details>\n\n<table><tr><td>Filler</td><td>5m</td></tr></table>\n\n<style>p{ color: red }</style>\n\n<!-- a note -->\n\nAfter' );
+		expect( [...body.querySelectorAll('p')].map( p=>p.textContent ) ).toEqual( ['Before', 'Stops Filler: jam 5m', 'Filler 5m', 'After'] );
+		expect( html ).not.toMatch( /<(details|table|style)|color|note/ );
 	} );
 
 	it( "drops an image, markdown's or HTML's", async ()=>{
@@ -86,7 +93,7 @@ describe( 'chatLink', ()=>{
 	it( 'reads a path as the browser would', ()=>{
 		expect( chatLink('/a/../b?x=1&y=2#z', repository) ).toBe( '/b?x=1&y=2#z' );
 		expect( chatLink('/', repository) ).toBe( '/' );
-		for( const disguised of ['//elsewhere.example', '/\\elsewhere.example', '\\\\elsewhere.example', '/\t/elsewhere.example', '/\n/elsewhere.example', ' //elsewhere.example', 'https:/\\elsewhere.example'] )
+		for( const disguised of ['//elsewhere.example', '/\\elsewhere.example', '\\\\elsewhere.example', '/\t/elsewhere.example', '/\n/elsewhere.example', ' //elsewhere.example', 'https:/\\elsewhere.example', '/.//elsewhere.example', '/..//elsewhere.example', '/a/..//elsewhere.example', '/%2e//elsewhere.example', '/%2E%2E//elsewhere.example'] )
 			expect( chatLink(disguised, repository), JSON.stringify(disguised) ).toBeUndefined();
 	} );
 

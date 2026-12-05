@@ -1,9 +1,11 @@
+import { WritableSignal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import axe from 'axe-core';
 import { IENVIRONMENT } from '../../services/environment/environment';
+import { ScreenSize } from '../../services/screen-size';
 import { ChatButton } from './chat-button';
-import { Blank, silence, stable } from 'jde-spa/testing';
+import { Blank, screenSize, silence, stable } from 'jde-spa/testing';
 
 const id = '0123456789abcdef0123456789abcdef';
 const repository = 'https://github.com/Jde-cpp/opc-hub';
@@ -39,8 +41,8 @@ const answer = ( signal:AbortSignal )=>{
 };
 
 //The navbar's button over a chat service behind `fetch`, pressed:  the panel in its overlay, with its status asked.  `status` is
-//what the service answers each time it is asked, and `refuse` an answer of the front's own to the messages.
-const open = async ( {status=()=>json( on ), refuse}:{ status?:()=>Response, refuse?:()=>Response }={} )=>{
+//what the service answers each time it is asked, `refuse` an answer of the front's own to the messages, and `width` the window's.
+const open = async ( {status=()=>json( on ), refuse, width='wide'}:{ status?:()=>Response, refuse?:()=>Response, width?:'wide'|'small' }={} )=>{
 	const answers:ReturnType<typeof answer>[] = [];
 	const fetch = vi.fn( async ( url:string, init:RequestInit={} )=>{
 		if( url=='/chat/status' )
@@ -56,6 +58,7 @@ const open = async ( {status=()=>json( on ), refuse}:{ status?:()=>Response, ref
 	await import( './chat-panel' );//loaded, so a press waits a turn for the panel and not a read of the disk
 	TestBed.configureTestingModule( {providers: [
 		provideRouter( [{path: '**', component: Blank}] ),
+		screenSize( width ),
 		{ provide: IENVIRONMENT, useValue: {get: ( key:string )=>( {chat: '/chat', repository} as Record<string,unknown> )[key]} }
 	]} );
 	const fixture = TestBed.createComponent( ChatButton );
@@ -261,6 +264,14 @@ describe( 'ChatPanel', ()=>{
 		expect( send().getAttribute('aria-disabled') ).toBe( 'true' );
 	} );
 
+	it( "says turns' sentence once, in the answer's place, where the answer is turns", async ()=>{
+		const { texts, ask, settle, box } = await open();
+		( await ask('Which machines are running?') ).event( 'error', {kind: 'turns'} );
+		await settle();
+		expect( texts('.failure, .remark') ).toEqual( [sentences.turns] );
+		expect( box().readOnly ).toBe( true );
+	} );
+
 	it.each( [
 		['budget', ()=>json( {...on, on: false, why: 'budget'} ), sentences.budget, notice],
 		['off', ()=>json( {...on, on: false, why: 'off'} ), sentences.off, notice],
@@ -303,6 +314,7 @@ describe( 'ChatPanel', ()=>{
 		type( 'Which machines' );
 		expect( key('Enter', {shiftKey: true}).defaultPrevented ).toBe( false );//the browser's, which breaks the line
 		expect( key('Enter', {isComposing: true}).defaultPrevented ).toBe( false );//an input method's
+		expect( key('Enter', {keyCode: 229}).defaultPrevented ).toBe( false );//Safari's, once the composition has ended
 		await settle();
 		expect( posted() ).toEqual( [] );
 		expect( key('Enter').defaultPrevented ).toBe( true );
@@ -401,6 +413,26 @@ describe( 'ChatPanel', ()=>{
 		expect( document.activeElement ).toBe( button );
 	} );
 
+	it( 'keeps a message typed and not sent while it is closed', async ()=>{
+		const { box, type, key, settle, press, panel } = await open();
+		type( 'Which machine has lost the most' );
+		key( 'Escape' );
+		await settle();
+		expect( panel() ).toBeNull();
+		await press();
+		expect( box().value ).toBe( 'Which machine has lost the most' );
+	} );
+
+	it( 'keeps the focus in the panel where it is the whole window alone', async ()=>{
+		const { panel, settle } = await open();
+		const trapping = ()=>[...panel()!.querySelectorAll( '.cdk-focus-trap-anchor' )].map( anchor=>anchor.getAttribute('tabindex') );//the anchors the trap's Tab lands on
+		expect( trapping() ).not.toContain( '0' );//beside the page, which is in use
+		( TestBed.inject(ScreenSize).isSmall as WritableSignal<boolean> ).set( true );
+		await settle();
+		expect( trapping() ).toEqual( ['0', '0'] );
+		expect( ( await axe.run( panel()!, {rules: {'color-contrast': {enabled: false}}} ) ).violations ).toEqual( [] );//the anchors are hidden from a screen reader
+	} );
+
 	it( "follows an answer's link to a route through the router, the panel staying open, and opens the repository's beside the site", async ()=>{
 		const { panel, find, ask, settle } = await open();
 		const navigate = vi.spyOn( TestBed.inject(Router), 'navigateByUrl' );
@@ -435,6 +467,19 @@ describe( 'ChatPanel', ()=>{
 		expect( opened ).toHaveBeenCalledExactlyOnceWith( `${repository}/releases`, '_blank', 'noopener' );
 		expect( click(links[0], {ctrlKey: true}) ).toBe( false );//a modified click is the browser's
 		expect( navigate ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	it( "closes after a link to a route where it is the whole window, the page being under it", async ()=>{
+		const { panel, button, ask, settle } = await open( {width: 'small'} );
+		const stream = await ask( 'Where is the Filler?' );
+		stream.event( 'delta', {text: 'On [its page](/apps/gateways/OpcHub/machines/filler).'} );
+		stream.event( 'end', {left: 19} );
+		await settle();
+		panel()!.querySelector<HTMLAnchorElement>( '.answer a' )!.click();
+		await settle();
+		expect( TestBed.inject(Router).url ).toBe( '/apps/gateways/OpcHub/machines/filler' );
+		expect( panel() ).toBeNull();
+		expect( document.activeElement ).toBe( button );
 	} );
 
 	it( "renders an answer's markup inert", async ()=>{
@@ -478,16 +523,21 @@ describe( 'ChatButton', ()=>{
 		vi.restoreAllMocks();
 	} );
 
+	//The button with the panel's chunk refused, as a tab from before an upgrade finds it:  `restore` gives it the import back.
+	const configure = async ()=>{
+		vi.stubGlobal( 'fetch', vi.fn( async ()=>json(on) ) );
+		TestBed.configureTestingModule( {providers: [provideRouter( [] ), screenSize(), { provide: IENVIRONMENT, useValue: {get: ( key:string )=>key=='chat' ? '/chat' : undefined} }]} );
+		const fixture = TestBed.createComponent( ChatButton );
+		const chat = fixture.componentInstance as any, load = chat.load;
+		await load();
+		chat.load = ()=>Promise.reject( new TypeError('Failed to fetch dynamically imported module') );
+		await stable( fixture );
+		return { fixture, button: fixture.nativeElement.querySelector( 'button' ) as HTMLButtonElement, restore: ()=>{ chat.load = load; } };
+	};
+
 	it( 'says so where the panel could not be loaded, and loads it at the next press', async ()=>{
 		const error = silence( 'error' );
-		vi.stubGlobal( 'fetch', vi.fn( async ()=>json(on) ) );
-		TestBed.configureTestingModule( {providers: [provideRouter( [] ), { provide: IENVIRONMENT, useValue: {get: ( key:string )=>key=='chat' ? '/chat' : undefined} }]} );
-		const fixture = TestBed.createComponent( ChatButton );
-		const load = ( fixture.componentInstance as any ).load;
-		await load();
-		( fixture.componentInstance as any ).load = ()=>Promise.reject( new TypeError('Failed to fetch dynamically imported module') );
-		await stable( fixture );
-		const button = fixture.nativeElement.querySelector( 'button' ) as HTMLButtonElement;
+		const { fixture, button, restore } = await configure();
 		expect( button.getAttribute('aria-label') ).toBe( 'Assistant' );
 		button.click();
 		await stable( fixture );
@@ -496,7 +546,7 @@ describe( 'ChatButton', ()=>{
 		expect( button.getAttribute('aria-expanded') ).toBe( 'false' );
 		expect( error ).toHaveBeenCalledTimes( 1 );
 
-		( fixture.componentInstance as any ).load = load;
+		restore();
 		button.click();
 		await stable( fixture );
 		expect( document.querySelector('chat-panel') ).not.toBeNull();

@@ -19,6 +19,7 @@ export class ChatSession{
 	readonly entries = signal<readonly ChatEntry[]>( [] );
 	readonly writing = signal( false );//an answer is being written
 	readonly left = signal<number|undefined>( undefined );//the messages the conversation has left, once an answer has said
+	readonly draft = signal( {text: ''} );//the text box's, which outlives the panel as the transcript does
 	//why the assistant takes no message, where the service said it is not on or did not answer
 	readonly off = computed<ChatErrorKind|undefined>( ()=>{
 		const status = this.status();

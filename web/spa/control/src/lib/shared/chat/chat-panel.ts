@@ -1,24 +1,27 @@
 import { Component, ElementRef, OnDestroy, ViewEncapsulation, afterNextRender, afterRenderEffect, computed, inject, output, signal, viewChild } from '@angular/core';
+import { CdkTrapFocus } from '@angular/cdk/a11y';
 import { form, FormField, readonly } from '@angular/forms/signals';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { Router } from '@angular/router';
 import { IENVIRONMENT } from '../../services/environment/environment';
+import { ScreenSize } from '../../services/screen-size';
 import { ChatErrorKind } from './chat-events';
 import { ChatMarkdown, chatMarkdown } from './chat-markdown';
 import { ChatEntry, ChatSession } from './chat-session';
 
 //The assistant's panel (docs/chat/spec.md *The panel*):  the service's notice, the transcript, its suggestions while that is
 //empty, and the text box.  ChatButton imports this file on its first press and creates the panel in an overlay beside the page,
-//which stays in use:  no backdrop, no focus trap, and Escape closes only from inside.  Nothing else may import it, or
+//which stays in use:  no backdrop, no focus trap, and Escape closes only from inside.  Below the small breakpoint the panel is
+//the whole window, with nothing beside it, and the focus is kept in it.  Nothing else may import it, or
 //chat-session, chat-client, chat-events or chat-markdown, statically (web/CLAUDE.md, "The assistant's panel").
 @Component({
 	selector: 'chat-panel',
 	templateUrl: './chat-panel.html',
 	styleUrl: './chat-panel.scss',
 	encapsulation: ViewEncapsulation.None,//an answer's elements are marked's own, so every rule sits under chat-panel
-	imports: [FormField, MatButtonModule, MatIconModule, MatTooltipModule]
+	imports: [CdkTrapFocus, FormField, MatButtonModule, MatIconModule, MatTooltipModule]
 })
 export class ChatPanel implements OnDestroy{
 	constructor(){
@@ -59,13 +62,14 @@ export class ChatPanel implements OnDestroy{
 
 	//Enter sends;  Shift+Enter, which never reaches here, breaks the line.
 	onEnter( event:Event ):void{
-		if( (event as KeyboardEvent).isComposing )//an input method's own Enter
+		const key = event as KeyboardEvent;
+		if( key.isComposing || key.keyCode==229 )//an input method's own Enter, which Safari sends once the composition has ended
 			return;
 		event.preventDefault();
 		this.send();
 	}
 	send():void{
-		const text = this.#draft().text;
+		const text = this.session.draft().text;
 		if( !text.trim() || !this.session.canSend() )
 			return;
 		this.draft().reset( {text: ''} );//the box with it, which a set alone leaves as typed where nothing was drawn since the last key
@@ -87,16 +91,19 @@ export class ChatPanel implements OnDestroy{
 		this.#pinned = log.scrollHeight-log.scrollTop-log.clientHeight<32;
 	}
 	//A link in an answer, which is a route of the site or the repository's address alone (chat-markdown):  a route goes through
-	//the router, the page staying loaded and the panel open, and the repository's opens beside the site.  A modified click is
-	//the browser's.
+	//the router, the page staying loaded and the panel open where the page is beside it, and the repository's opens beside the
+	//site.  A modified click is the browser's.
 	onClick( event:MouseEvent ):void{
 		const anchor = ( event.target as HTMLElement ).closest?.( 'a[href]' ) as HTMLAnchorElement|null;
 		if( !anchor || event.button!=0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey )
 			return;
 		const href = anchor.getAttribute( 'href' ) ?? '';
 		event.preventDefault();
-		if( href.startsWith('/') )
+		if( href.startsWith('/') ){
 			this.#router.navigateByUrl( href );
+			if( this.small() )//the page is under the panel
+				this.close();
+		}
 		else
 			window.open( href, '_blank', 'noopener' );
 	}
@@ -107,9 +114,9 @@ export class ChatPanel implements OnDestroy{
 	box = viewChild.required<ElementRef<HTMLTextAreaElement>>( 'box' );
 	log = viewChild.required<ElementRef<HTMLElement>>( 'log' );
 	readonly sendLabel = computed( ()=>this.session.writing() ? 'Stop' : 'Send' );
-	#draft = signal( {text: ''} );
+	small = inject( ScreenSize ).isSmall;//the panel is the whole window
 	//readonly, not disabled, while no message may be typed:  the box takes the focus on open, before the status has answered
-	draft = form( this.#draft, path=>readonly(path.text, {when: ()=>!this.session.ready()}) );
+	draft = form( this.session.draft, path=>readonly(path.text, {when: ()=>!this.session.ready()}) );
 	#html = new WeakMap<ChatEntry,string>();
 	#pinned = true;
 	#router = inject( Router );

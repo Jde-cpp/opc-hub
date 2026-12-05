@@ -72,12 +72,12 @@ An answer arrives as a stream, and the panel shows it as it grows:
 
 - While the model reads the plant the panel shows a line for it, such as "Reading the Filler's stops".
 - The answer is markdown. The panel renders it with `marked`, bound through Angular's sanitizer. The help page bypasses the sanitizer for its own files ([`help-page.ts:59`](../../web/spa/control/src/lib/pages/help/help-page.ts#L59)); a model's text is not the site's own, so the panel never does.
-- A link to a route of the site navigates in place, as a help page's link does ([`help-page.ts:85`](../../web/spa/control/src/lib/pages/help/help-page.ts#L85)). A link to the product's repository, the address the site's build names as `repository`, opens in a new tab. Any other link is shown as its text, and images are dropped.
+- A link to a route of the site navigates in place, as a help page's link does ([`help-page.ts:85`](../../web/spa/control/src/lib/pages/help/help-page.ts#L85)), and where the panel is the whole window, on a phone, closes the panel, the page being under it. A link to the product's repository, the address the site's build names as `repository`, opens in a new tab. Any other link is shown as its text, and images are dropped.
 - Closing the panel or pressing Stop ends the request, and the service then ends its call to the model, so nothing more is spent on an answer nobody reads. What was written before a Stop stays in the transcript, marked as stopped. An error's sentence takes the place of what was written before it.
 
-The transcript is an ARIA log. It announces a finished answer, not each word. Opening the panel moves focus to the text box, Escape closes it, and closing returns focus to the button.
+The transcript is an ARIA log. It announces a finished answer, not each word. Opening the panel moves focus to the text box, Escape closes it, and closing returns focus to the button. Where the panel is the whole window the focus stays in it.
 
-The panel keeps its transcript in memory while the page lives. A reload starts it empty, and nothing is written to the visitor's device.
+The panel keeps its transcript, and a message typed and not sent, in memory while the page lives. A reload starts it empty, and nothing is written to the visitor's device.
 
 **The wire.** Three routes under `chat`'s path, all the service's:
 
