@@ -22,8 +22,6 @@ Saving a new calendar makes its first pattern, ready for its shifts.
 
 Shift times are wall-clock times in the zone, so a shift that starts at 06:00 starts at 06:00 on both sides of a clock change. The shift that spans the change is an hour short or long, as the crew's night was.
 
-When the server refuses a value, such as a zone it does not know, the reason shows under the form.
-
 ### The production day
 
 With a day start of 06:00, Monday's production day runs from 06:00 Monday to 06:00 Tuesday.
@@ -96,7 +94,7 @@ A rotation counts in dates, not in hours, so a clock change does not shift it.
 
 A shift keeps its days by number. Turning a week into a rotation whose day 1 is a Monday leaves each shift on the days it was on.
 
-A cycle cannot be made shorter than a day some shift runs on. The server refuses it and the form says so.
+A cycle cannot be made shorter than a day some shift runs on.
 
 ### Pattern changes
 
@@ -126,6 +124,8 @@ An **exception** is a dated range that changes planned time:
 - **Open** - an extra day, an extra Saturday. The range is planned time with no shift, under the exception's name.
 
 Where a closed and an open exception meet, closed wins.
+
+The **Exceptions** tab lists them, with each one's **From**, **To** and **Planned time**, *Open* or *Closed*. Its times are on the calendar's wall clock.
 
 **Add exception** and the edit button open its form. The **Whole days** box picks how the range is entered:
 
