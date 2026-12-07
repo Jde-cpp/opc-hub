@@ -5,7 +5,7 @@ import {environment} from '../../environments/environment'
 //config.json's keys (docs/demo/spec.md *The public origin*), each taken as its own type alone.
 const keys:Record<string,( x:any )=>boolean> = {
 	applicationServer: x=>typeof x=="object" && !!x && ( x.port===null || Number.isInteger(x.port) && x.port>0 ),//port null:  the page's own port
-	home: x=>typeof x=="string" && /^\/[^/]/.test( x ),//a route the empty path redirects to in place of the cards, never itself
+	home: x=>typeof x=="string" && /^\/[^/]/.test( x ) && !/^\/no-access(?:[/?#]|$)/.test( x ),//a route the empty path redirects to in place of the cards, never itself, nor the page that says a visitor may not open one
 	banner: x=>typeof x=="string",//a line above every page
 	login: x=>typeof x=="boolean",//false hides the sign-in
 	closed: x=>Array.isArray(x) && x.every( path=>typeof path=="string" && /^[^/]+$/.test(path) ),//the sections this origin does not offer, by their path:  access, apps (app.routes.ts `offered`)

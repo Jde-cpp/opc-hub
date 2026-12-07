@@ -50,9 +50,9 @@ namespace Jde::Access::Server{
 		jarray y;
 		try{
 			let isGroup = _query.JsonName=="groupRights";
-			let id = _query.AsNumber<IdentityPK::Type>( "id", _sl );
+			Authorizer().TestUser( _executer, _sl );//the acl check passes anyone, the anonymous included, while acl is unenforced.  Ahead of the id:  a caller who never signed in is Unauthorized whatever it sent.
+			const IdentityPK::Type id = isGroup || _query.FindPtr( "id" ) ? _query.AsNumber<IdentityPK::Type>( "id", _sl ) : _executer.Value;//userRights with no id:  the caller's own - the web's RightsStore has no user id to send (#232).
 			THROW_IFX( !id, Exception(_sl, ELogLevel::Debug, "{} needs a {} id.", _query.JsonName, isGroup ? "group" : "user") );
-			Authorizer().TestUser( _executer, _sl );//the acl check passes anyone, the anonymous included, while acl is unenforced.
 			if( isGroup || _executer.Value!=id )//one's own rights are always readable - "why am I denied" should not itself need a grant.
 				GetTable( "acl" ).Authorize( ERights::Read, _executer, _sl );
 			y = RightsJson( isGroup ? Authorizer().GroupRights(GroupPK{id}) : Authorizer().UserRights(UserPK{id}) );

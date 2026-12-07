@@ -23,7 +23,7 @@ import { ProfileStore } from '../../services/profile/profile-store';
 import { RouteStore } from '../../services/route-store';
 import { Latest } from '../../services/latest';
 import { RouteItem } from '../../pages/component-sidenav/route-item';
-import { isNotFound, matchConfig, segmentDisplay } from '../../services/route-utils';
+import { isNotFound, isUnlisted, matchConfig, segmentDisplay } from '../../services/route-utils';
 import { SearchService } from '../../services/search/search-service';
 import { SearchResult } from '../../services/search/search-provider';
 import { HELP_TOPICS, HelpAnchor, helpTopicFor, helpTopicRoute, helpTopics } from '../../services/help/help-topic';
@@ -69,11 +69,10 @@ export type Folder = { folderName:string, items:LinkedFavorite[] };
 export class NavBar implements OnInit {
   constructor() {
     this.defaultFavorites = this.router.config.filter( x=>
-			x.path!="login"
+			!isUnlisted( x )
 			&& x.path!.indexOf(':slug')==-1
 			&& !x.path!.includes('/')
 			&& ( !x.children || x.children.find( y=>!y.path!.length) )
-			&& !isNotFound( x )
 		).map( x=>({ name: x.title as string, route: '/'+x.path } ));
 		//Favorites are the signed-in user's, and the bar outlives a sign-in:  it loaded them once per document, so a sign-in, a
 		//re-login or another user on the same browser kept the list it had, and the next star saved that list over theirs

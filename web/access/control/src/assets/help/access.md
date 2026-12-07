@@ -125,6 +125,12 @@ One exception: the bundled OPC server refuses history edits and deletes on its n
 
 Once a resource is enforced, only a user holding a grant gets through - you as well. So grant first and enforce second: enforcing a resource you hold no permission on shuts you out of it as surely as anyone else, which is why the toggle asks before it changes either way.
 
+A page whose table you may not read does not open. If you have not signed in, the sign-in page opens in its place and takes you on to the page once you have.
+
+If you have signed in, or the site offers no sign-in, a **No access** page names the resources the page takes **Read** on. Its **Try again** reads your rights afresh, so it opens the page as soon as an administrator has granted them.
+
+A page that gathers several tables in tabs or tiles, such as a gateway's, still opens, and says each table's refusal in place.
+
 Granting on an enforced resource takes **Administer** on it, as do editing the resource and a service's claim to answer for its grants. Once the resources table is itself enforced, **Delete** on that table, which the **Enforced** toggle takes, counts as Administer on every resource: whoever may stop enforcing a resource may administer it as it stands, rather than open it to everyone to do so. A denied Administer on the resource still refuses.
 
 ### A resource's page

@@ -1,9 +1,9 @@
 import { inject, Injectable } from '@angular/core';
 import { Route, Router, Routes } from '@angular/router';
-import { RouteService, isNotFound } from 'jde-spa';
+import { RouteService, isUnlisted } from 'jde-spa';
 
 //A top-level section of the site:  a tile on the home page, and what config.json's `closed` may name (the site's app.routes.ts).
-export const isSection = ( route:Route ):boolean=>!!route.title && !!route.path?.length && route.path!="login" && !route.path.includes( '/' ) && !isNotFound( route );
+export const isSection = ( route:Route ):boolean=>!!route.title && !!route.path?.length && !route.path.includes( '/' ) && !isUnlisted( route );
 
 //The home page's tiles, one per top-level section.
 @Injectable( {providedIn: 'root'} )

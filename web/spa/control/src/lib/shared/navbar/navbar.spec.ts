@@ -154,6 +154,7 @@ describe( 'NavBar and the not-found route', ()=>{
 		configure( [
 			{path: 'x', title: 'X', children: [{path: 'y', component: Blank}]},
 			{path: 'z', title: 'Z', component: Blank},
+			{path: 'no-access', title: 'No access', component: Blank, data: {noAccess: true}},//#232:  a page, and no place to go either
 			{path: '**', title: 'Page not found', component: Blank, data: {notFound: true}}
 		], { provide: RecentVisits, useValue: {visit} } );
 		return { navbar: TestBed.runInInjectionContext( ()=>new NavBar() ), visit };

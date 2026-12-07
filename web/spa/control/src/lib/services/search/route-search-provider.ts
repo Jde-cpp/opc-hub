@@ -1,7 +1,7 @@
 import { inject, Injectable } from '@angular/core';
 import { Router, Routes } from '@angular/router';
 import { RouteStore } from '../route-store';
-import { matchLiterals } from '../route-utils';
+import { isUnlisted, matchLiterals } from '../route-utils';
 import { capitalize } from '../text';
 import { ISearchProvider, searchRank, SearchResult } from './search-provider';
 
@@ -36,7 +36,7 @@ export class RouteSearchProvider implements ISearchProvider{
 	#walk( routes:Routes, parentUrl:string, out:Map<string,SearchResult> ):void{
 		for( const route of routes ){
 			const path = route.path ?? '';
-			if( path=='**' || path=='login' )
+			if( path=='**' || isUnlisted(route) )
 				continue;
 			const segments = path.split('/').filter( s=>s.length );
 			const url = parentUrl+(segments.length ? '/'+segments.join('/') : '') || '/';

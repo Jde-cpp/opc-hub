@@ -44,6 +44,7 @@ describe( 'RecentVisits', ()=>{
 		await recent.visit( '/', crumbs() );
 		await recent.visit( '/gateways', crumbs('Gateways') );
 		await recent.visit( '/login', crumbs('Login') );
+		await recent.visit( '/no-access', crumbs('No access') );
 		for( let i=1; i<=7; ++i )
 			await recent.visit( `/gateways/gw${i}`, crumbs('Gateways', `gw${i}`) );
 		await recent.visit( '/gateways/gw5', crumbs('Gateways', 'gw5') );
