@@ -10,6 +10,7 @@ namespace Jde::Web::Client{
 		ClientHttpException( const ClientHttpException& e )ι=default;
 
 		α SslStreamTruncated()ι{ return _errorCode.category()==ssl::error::get_stream_category() && _errorCode.value()==ssl::error::stream_truncated; }
+		α BodyTooLarge()Ι{ return _errorCode.value()==(int)http::error::body_limit && sv{_errorCode.category().name()}=="beast.http"; }//the answer is past beast's limit as it was sent:  the same again, however often it is asked for.  The category by its name:  a DLL boundary gives beast's two std::error_category objects, unequal by address.
 		α Move()ι->up<Exception> override{ return mu<ClientHttpException>(move(*this)); }
 		[[noreturn]] α Throw()->void override;//out of line, as Exception::Throw is.
 		const string Host;

@@ -21,6 +21,11 @@ input {
 	color-scheme: light;
 }
 
+//Empty where the server has no Google sign-in, and a flex item would still take a gap.
+#google-button:empty {
+	display: none;
+}
+
 .login-form {
 	display: flex;
 	flex-direction: column;
