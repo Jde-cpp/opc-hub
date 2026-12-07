@@ -32,7 +32,6 @@ namespace Jde{
 		_formatId{ from._formatId },
 		_args{ from._args },
 		_sl{ from._sl }{
-		BREAK;//should only be called by rethrow_exception
 	};
 	Exception::Exception( Exception&& from )ι:
 		runtime_error{ from },

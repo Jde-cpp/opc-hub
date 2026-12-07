@@ -5,14 +5,21 @@ input {
 .form-actions {
 	margin-top: 20px;
 	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
 	justify-content: flex-end;
+	gap: 10px;
 }
 
 .form-actions button {
 	text-transform: uppercase;
-	margin-right: 10px;
 }
 
+//Google's button is a frame of a light page:  under a dark theme's color-scheme the browser paints that frame an opaque
+//white backdrop, wider than the button.
+#google-button {
+	color-scheme: light;
+}
 
 .login-form {
 	display: flex;

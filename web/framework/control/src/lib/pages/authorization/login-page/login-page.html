@@ -31,13 +31,12 @@
 		@else if( notice() ){
 			<p role="alert">{{ notice() }}</p>
 		}
-	</div>
-	<div class="form-actions">
-		<button mat-raised-button routerLink="/">Home</button>
-		<div class="g-signin2" id="google-button"></div>
-		@if( password ){
-			<button mat-raised-button color="primary" (click)=onLogin()>Login</button>
-		}
-		<!-- clicking on picture will logout -->
+		<div class="form-actions">
+			<button mat-raised-button routerLink="/">Home</button>
+			<div id="google-button"></div>
+			@if( password ){
+				<button mat-raised-button color="primary" (click)=onLogin()>Login</button>
+			}
+		</div>
 	</div>
 </div>

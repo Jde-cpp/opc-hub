@@ -121,12 +121,46 @@ your PC" interstitial fades as the certificate accrues download reputation, whic
 | firewall | inbound TCP 1967 and 4841 (the hub's OPC UA endpoint) allowed, and 4840 with the OPC UA Server component, on every profile (`netsh advfirewall`, rules named `Jde OpcHub (TCP 1967)` / `Jde OpcHub (TCP 4841)` / `Jde OpcServer (TCP 4840)`; removed on uninstall) - a browser or an OPC client on another machine reaches the products.  Every profile because a new network lands in Public unless someone says otherwise, and 1967 is plain http with a login on it, by ruling | none needed: this mode's `-include=args/install-user` binds the listeners to loopback (`listenAddress: "127.0.0.1"`), so Windows raises no firewall prompt (one a standard user could only answer with an administrator's credentials) and the products answer this machine only.  For another machine: install for all users, or `listenAddress: null` there and an administrator's inbound rule |
 | VC++ v14 x64 runtime, 14.50 or later | installed, or upgraded when older; when its installer wants a restart (its files were in use) the finish page says so and offers it - the services start with Windows after it, and "Start now" is not offered | when missing or older, Setup offers to run the bundled redistributable - it is machine-wide, so Windows asks for an administrator - and installs the products either way; while the runtime is still old, the finish page says they may fail to start and where the redistributable is.  (They ran on 14.40 through a whole walk; the gate is Microsoft's rule, not a measured floor.) |
 | Add/Remove Programs | HKLM | HKCU (`Jde OpcHub (current user)`) |
-| data | `C:\ProgramData\Jde-Cpp\<Product>` in both modes - the apps hardcode it (`Process::ProgramDataFolder()`, `libs/db/config/paths-common.libsonnet`).  Setup makes the tree SYSTEM's, the Administrators' and the services' alone: owner Administrators, nothing inherited from `%ProgramData%`, no entry for Users; Local Service reads it and may change `OpcHub\` and `OpcServer\` (the `.db`, `ssl\`, the logs).  The services' settings, keys and databases are no other account's to read or change, so read the logs or edit the settings from an elevated editor.  When another account already has files there - a current-user install of theirs, found by an owner or by its `.current-user` mark - Setup names the first one and asks before taking them over (a silent install stops instead), and it refuses a link another account made. | The tree must be this install's to write:  Setup opens a file it is about to overwrite - the hub's config, else its `.db` - for writing, and refuses the current-user mode when it cannot, since the tree then belongs to another account's install.  An all-users install leaves a mark, `C:\ProgramData\Jde-Cpp\.all-users`, and Setup refuses this mode on it whoever runs Setup, an administrator included: the two modes do not share a data root.  After uninstalling the all-users install, delete the folder (as an administrator) before a current-user install.  A current-user install leaves one too, `.current-user`, holding the installing account's SID, and Setup refuses another account's current-user install on it - an administrator's included, whose elevated Setup would pass the write test; a tree with no mark (from an earlier release) is refused when anything in it is owned by another account, SYSTEM or Local Service.  The uninstaller keeps the mark while the `.db`, `ssl\` and logs stay; delete the folder to hand the machine to another account's current-user install (`reviews/install-issues.md` #43). |
+| data | `C:\ProgramData\Jde-Cpp\<Product>` - see [Data root](#data-root), below | the same tree - see [Data root](#data-root), below |
 
 Silent: `OpcHubSetup-<v>.exe /S /AllUsers` or `/CurrentUser`, `/Start` to start the products at the end (the finish
 page's box, which `/S` never shows), `/OpcServer` to add the OPC UA Server component (there is no components page to
 pick it on), `/D=<dir>` for the program dir.  Exit code 3010 (msiexec's) means the runtime's installer needs a restart:
 the products were not started and the services come up with Windows after it; nothing restarts the machine by itself.
+
+### Data root
+
+Both modes keep their data in `C:\ProgramData\Jde-Cpp\<Product>`. The apps hardcode it
+(`Process::ProgramDataFolder()`, `libs/db/config/paths-common.libsonnet`).
+
+The two modes do not share a data root. Each install leaves a mark in it:
+
+- `.all-users`: an all-users install. Setup refuses the current-user mode on it, whoever runs Setup, an administrator
+  included.
+- `.current-user`: a current-user install, holding the installing account's SID. Setup refuses another account's
+  current-user install on it, an administrator's included, whose elevated Setup would pass the write test below.
+
+A current-user install refuses a tree with no mark, from an earlier release, when anything in it is owned by another
+account, SYSTEM or Local Service.
+
+In all users mode Setup makes the tree SYSTEM's, the Administrators' and the services' alone. The owner is
+Administrators, nothing is inherited from `%ProgramData%`, and Users have no entry. Local Service reads the tree and
+may change `OpcHub\` and `OpcServer\` (the `.db`, `ssl\`, the logs).
+
+The services' settings, keys and databases are no other account's to read or change. Read the logs or edit the
+settings from an elevated editor.
+
+When another account already has files there, such as a current-user install of theirs found by an owner or by its
+`.current-user` mark, an all-users Setup names the first one and asks before taking them over. A silent install stops
+instead. Setup refuses a link another account made.
+
+In current user mode the tree must be this install's to write. Setup opens the file it is about to overwrite (the
+hub's config, else its `.db`) for writing, and refuses the mode when it cannot, since the tree then belongs to another
+account's install.
+
+The uninstaller keeps the mark while the `.db`, `ssl\` and logs stay (`reviews/install-issues.md` #43). Delete the
+folder, as an administrator, before a current-user install follows an all-users one, or before another account's
+current-user install follows yours.
 
 ## Components
 
@@ -176,8 +210,10 @@ C:\ProgramData\Jde-Cpp
     nodesets\ Opc.Ua.Di.NodeSet2.xml Opc.Ua.IA.NodeSet2.xml Opc.Ua.IA.NodeSet2.examples.xml pumps.NodeSet2.xml
 ```
 
-The settings are edited in place under `config\`; the meta/sql files are what `args/install` points at.  The service
-command lines (composed by the exe's `-install`, `libs/fwk/src/process/process.cpp` - `sc qc Jde.OpcHub` shows them):
+The settings are edited in place under `config\`; the meta/sql files are what `args/install` points at.  The exe's
+`-install` registers the service with these command lines (`Process::ServiceCommandLine` in
+`libs/fwk/src/process/args.cpp`, `Process::Install` in `libs/fwk/src/process/os/windows/WindowsApp.cpp`), and
+`sc qc Jde.OpcHub` shows them:
 
 ```
 "C:\Program Files\Jde-Cpp\OpcHub\Jde.Opc.Hub.exe" -settings=C:\ProgramData\Jde-Cpp\config\apps\OpcHub\config\Opc.Hub.jsonnet -include=args/install -sync
@@ -268,7 +304,7 @@ three together.
   brings (`<schema>*.mutation`, `*.roles`) are applied by a `-sync` start, so a hub that keeps running through the
   install shows none of them: no Google provider, no `OpcServer` connection, no *OPC Server Instance* role, and pages
   that look exactly as they did before (`reviews/install-issues.md` #37).  In **all users** mode Setup stops the
-  services before it copies anything and `-Services` re-registers them, so the next start has them.  In **current user**
+  services before it copies anything and re-registers them after, so the next start has them.  In **current user**
   mode there is no service to stop, so Setup closes a running `Jde.OpcHub` / `Jde.OpcServer` of yours first - it asks
   before it does, since these are console windows you opened (a silent install closes them without asking) - and the
   finish page's *Start now* box, or the Start Menu shortcut, brings the product back on the new files and the new seeds.
@@ -322,24 +358,29 @@ three together.
   `privateKey:{ path:…, passcode:… }` in the same args file use that pair as found and never issue or replace it (both
   files must exist; the public key file the hub's identity reads is derived from the private key).  The Web UI uses
   plain HTTP on 1967 by ruling and needs none of this.
-- Connecting the hub to another OPC UA server (`/apps` > the OpcHub card > Connections > Add): set the connection's
-  Certificate URI to that server's application URI and the gateway opens a Sign & Encrypt session -
-  Aes256_Sha256_RsaPss, Aes128_Sha256_RsaOaep or Basic256Sha256, the strongest the server shares - with a certificate it
-  issues for the connection (`C:\ProgramData\Jde-Cpp\OpcHub\ssl\certs\OpcHub.<slug>.pem` - labelled with the hub's own
-  application URI, `urn:<machine>:Jde-Cpp:OpcHub`, which is how it introduces itself to every server; the Certificate
-  URI is the server's and only selects its endpoints); an empty URI is an unsecured session - the data in the clear, the
-  credential still encrypted to the server's certificate - for a server that publishes an unsecured endpoint at that
-  URL.  Trust is two-way and manual: copy the server's certificate into `C:\ProgramData\Jde-Cpp\OpcHub\ssl\servers`
-  (created on the first start; `gateway.trustedCertDirs` in `config\apps\OpcGateway\config\Opc.Gateway.jsonnet` - the
-  servers the gateway talks to, a list apart from the certificates that may log in to the hub), and trust the hub's
-  certificate above in the server's own trust list.  The Web UI's Gateways help topic (`?`) has the details.
+- Connecting the hub to another OPC UA server: `/apps` > the OpcHub card > Connections > Add.
+  - Set the connection's Certificate URI to that server's application URI, and the gateway opens a Sign & Encrypt
+    session. It picks the strongest policy the server shares: `Aes256_Sha256_RsaPss`, `Aes128_Sha256_RsaOaep` or
+    `Basic256Sha256`.
+  - The gateway issues a certificate for the connection, `C:\ProgramData\Jde-Cpp\OpcHub\ssl\certs\OpcHub.<slug>.pem`.
+    It carries the hub's own application URI, `urn:<machine>:Jde-Cpp:OpcHub`, which is how the hub introduces itself
+    to every server. The Certificate URI is the server's and only selects its endpoints.
+  - An empty Certificate URI opens an unsecured session, for a server that publishes an unsecured endpoint at that
+    URL. The data crosses in the clear; the credential is still encrypted to the server's certificate.
+  - Trust is two-way and manual. Copy the server's certificate into `C:\ProgramData\Jde-Cpp\OpcHub\ssl\servers`,
+    created on the first start. That folder is in `gateway.trustedCertDirs` in
+    `config\apps\OpcGateway\config\Opc.Gateway.jsonnet`, the servers the gateway talks to, a list apart from the
+    certificates that may log in to the hub. Then trust the hub's certificate above in the server's own trust list.
+  - The Web UI's Gateways help topic (`?`) has the details.
 - `release.mutation` seeds the access schema without the Google provider rows `access.mutation` (the dev seed) carries;
   the OPC UA Server component adds them (`access_google.mutation` - First login, above).  The roles grant on
   `opc.install`, the schema the installed OpcServer registers its nodes under (`Opc.Server.Install.jsonnet`'s `resource:
   "install"`).
 - SQL Server instead of sqlite, by hand: `apps/OpcHub/config/args/install-sqlServer/args.libsonnet` is the equivalent
-  profile. Its driver, `Jde.DB.Odbc.dll`, is installed beside the exe. The profile imports `args/install` and replaces
-  only the database, so the Web UI, its Google client id and the host names are that file's.
+  profile. Its driver, `Jde.DB.Odbc.dll`, is installed beside the exe. Setup installs only the driver, so take the
+  profile and the scripts below from the repository at the installed version's tag (*Installed apps* shows the
+  version). The profile imports `args/install` and replaces only the database, so the Web UI, its Google client id
+  and the host names are that file's.
   1. Copy the profile to `config\apps\OpcHub\config\args\install-sqlServer\`.
   2. Create a 64-bit System DSN `jde` ("ODBC Driver 17 for SQL Server", `Trusted_Connection=Yes`) and a database
      `jde` in which `NT AUTHORITY\LOCAL SERVICE` is `db_owner`.
@@ -356,9 +397,13 @@ three together.
      "C:\Program Files\Jde-Cpp\OpcHub\Jde.Opc.Hub.exe" -uninstall -settings=C:\ProgramData\Jde-Cpp\config\apps\OpcHub\config\Opc.Hub.jsonnet -include=args/install
      "C:\Program Files\Jde-Cpp\OpcHub\Jde.Opc.Hub.exe" -install -settings=C:\ProgramData\Jde-Cpp\config\apps\OpcHub\config\Opc.Hub.jsonnet -include=args/install-sqlServer -sync
      sc config Jde.OpcHub start= auto
+     net start Jde.OpcHub
+     net start Jde.OpcServer
      ~~~
 
      The exe's `-install` registers it to start on demand; Setup's own `sc config` is what makes it automatic.
+     Neither starts it, and `net stop /y` also stopped `Jde.OpcServer`, which depends on the hub. The two `net start`
+     lines bring both back; skip the second when the OPC UA Server component is not installed.
   6. For a SQL Server on this machine, `sc config Jde.OpcHub depend= MSSQL$SQLEXPRESS` starts the hub after it
      (`MSSQLSERVER` for a default instance). Express installs as *Automatic (Delayed Start)*, two minutes after the
      hub, and a delayed service that an automatic one depends on is started with it.
@@ -386,7 +431,7 @@ three together.
      ON` (every 8.x, but deprecated since 8.0.34 and it warns when set).
   4. Copy the `config/sql/mysql/*.sql` scripts of `libs/access`, `apps/AppServer` and `apps/OpcGateway` into the
      product's `sql-mysql\` - not `sql\`, for the reason above.
-  5. Re-register the service with `-include=args/install-mysql` and `sc config Jde.OpcHub start= auto`, as for SQL
+  5. Re-register the service with `-include=args/install-mysql`, make it automatic and start it again, as for SQL
      Server.
   6. For a MySQL on this machine, `sc config Jde.OpcHub depend= <MySQL's service>` starts the hub after it.  MySQL's
      installer names the service after the release series - `MySQL84` for 8.4 LTS, `MySQL80` for 8.0 - and

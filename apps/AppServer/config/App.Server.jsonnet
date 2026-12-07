@@ -120,7 +120,7 @@ function( sync=false )
 				externalLogger: "None"
 			}
 		},
-		breakLevel: "Warning"
+		breakLevel: "Error"
 	},
 	workers:{
 		drive:{threads: 1},
