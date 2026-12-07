@@ -1,6 +1,6 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink, UrlSerializer } from '@angular/router';
 import { MatButton } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
 import { IAUTH } from '../../services/authorization/auth';
@@ -35,11 +35,12 @@ import { inAppUrl, loginPath, noAccessPath } from '../../services/route-utils';
 })
 export class NoAccess{
 	#router = inject( Router );
+	#urls = inject( UrlSerializer );
 	#auth = inject( IAUTH );
 	#params = toSignal( inject(ActivatedRoute).queryParamMap );//signals:  a second refusal reuses the page
 	#next = computed( ()=>this.#params()?.get( 'next' ) );
 	//the url asked for, shown and retried only where it is a path of this site's:  the query is anyone's to write
-	readonly url = computed<string|undefined>( ()=>inAppUrl( this.#router, this.#next() ) ? this.#next()! : undefined );
+	readonly url = computed<string|undefined>( ()=>inAppUrl( this.#urls, this.#next() ) ? this.#next()! : undefined );
 	readonly needs = computed<string[]>( ()=>this.#params()?.get( 'needs' )?.split( ',' ).filter( n=>n.length ) ?? [] );
 	readonly any = computed<boolean>( ()=>this.#params()?.has( 'any' ) ?? false );
 	//config.json's `login` false:  a site that offers no sign-in shows no way to one, as the navbar's link.
@@ -51,7 +52,7 @@ export class NoAccess{
 	//The guard asks the rights again for a navigation that starts here.  A second refusal comes back to the url already shown,
 	//which the router skips, so nothing would say the press was heard.
 	async retry():Promise<void>{
-		const url = this.url(), tree = inAppUrl( this.#router, url );
+		const url = this.url(), tree = inAppUrl( this.#urls, url );
 		if( !tree )
 			return;
 		this.#refused.set( undefined );

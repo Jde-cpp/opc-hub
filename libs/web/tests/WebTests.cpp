@@ -661,7 +661,7 @@ namespace Jde::Web{
 	}
 
 	//A caller's User-Agent goes out in place of the client's own, and on the hop a redirect makes too, without its control
-	//characters and cut at 1024.
+	//characters and cut at 1024 bytes, short of a character the cut would split.
 	TEST_F( WebTests, UserAgentIsTheCallers ){
 		let own = BlockAwait<ClientHttpAwait,ClientHttpRes>( ClientHttpAwait{Host, "/userAgent", Port} );
 		EXPECT_EQ( Client::UserAgent(true), Json::AsString(own.Json(), "userAgent") );
@@ -678,6 +678,12 @@ namespace Jde::Web{
 
 		let longest = BlockAwait<ClientHttpAwait,ClientHttpRes>( ClientHttpAwait{Host, "/userAgent", Port, {.UserAgent=string(70'000, 'a')}} );
 		EXPECT_EQ( string(1024, 'a'), Json::AsString(longest.Json(), "userAgent") );
+
+		const string twoBytes{ "\xC3\xA9" };//é
+		let split = BlockAwait<ClientHttpAwait,ClientHttpRes>( ClientHttpAwait{Host, "/userAgent", Port, {.UserAgent=string(1023, 'a')+twoBytes+"b"}} );
+		EXPECT_EQ( string(1023, 'a'), Json::AsString(split.Json(), "userAgent") ) << "the character the cut splits goes whole";
+		let whole = BlockAwait<ClientHttpAwait,ClientHttpRes>( ClientHttpAwait{Host, "/userAgent", Port, {.UserAgent=string(1022, 'a')+twoBytes+"b"}} );
+		EXPECT_EQ( string(1022, 'a')+twoBytes, Json::AsString(whole.Json(), "userAgent") ) << "one the cut ends on stays";
 	}
 
 	TEST_F( WebTests, BodyLimit ){

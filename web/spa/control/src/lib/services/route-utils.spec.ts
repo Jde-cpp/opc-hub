@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { provideRouter, Router } from '@angular/router';
+import { provideRouter, Router, UrlSerializer } from '@angular/router';
 import { inAppUrl, isNotFound, isUnlisted, matchConfig, matchLiterals, segmentDisplay } from './route-utils';
 
 //The breadcrumb fallback for a segment nothing names.  "gateways" sat lowercase between "Applications" and the instance.
@@ -66,8 +66,8 @@ describe( 'isUnlisted', ()=>{
 describe( 'inAppUrl', ()=>{
 	const create = ()=>{
 		TestBed.configureTestingModule( {providers: [provideRouter( [] )]} );
-		const router = TestBed.inject( Router );
-		return ( next:string|null|undefined )=>{ const tree = inAppUrl( router, next ); return tree && router.serializeUrl( tree ); };
+		const router = TestBed.inject( Router ), urls = TestBed.inject( UrlSerializer );
+		return ( next:string|null|undefined )=>{ const tree = inAppUrl( urls, next ); return tree && router.serializeUrl( tree ); };
 	};
 	it( 'parses a path of the site, its query and its encoding kept', ()=>{
 		const url = create();
@@ -75,7 +75,7 @@ describe( 'inAppUrl', ()=>{
 		expect( url('/gateways/gw/cn/5~pump%201?tab=history') ).toBe( '/gateways/gw/cn/5~pump%201?tab=history' );
 		expect( url('/') ).toBe( '/' );
 	} );
-	it.each( [undefined, null, '', 'access/users', '//evil.example/x', '/\\evil.example', 'https://evil.example', 'javascript:alert(1)'] )( 'refuses %s', next=>{
+	it.each( [undefined, null, '', 'access/users', '//evil.example/x', '/\\evil.example', 'https://evil.example', 'javascript:alert(1)', '/%E0%A4%A'] )( 'refuses %s', next=>{
 		expect( create()(next) ).toBeUndefined();
 	} );
 	it.each( ['/login', '/login?next=/apps', '/no-access', '/no-access?next=/apps'] )( 'refuses %s, which would only come back', next=>{

@@ -1,5 +1,5 @@
 import { Component, computed, effect, inject, OnDestroy, resource } from '@angular/core';
-import {ActivatedRoute, Router, RouterLink} from "@angular/router";
+import {ActivatedRoute, Router, RouterLink, UrlSerializer} from "@angular/router";
 import { MatButtonModule } from '@angular/material/button'
 import { MatInputModule } from '@angular/material/input';
 import {MatFormFieldModule} from '@angular/material/form-field';
@@ -17,6 +17,7 @@ export class LoginPage implements OnDestroy{
 	#authService = inject( IAUTH );
 	#envService = inject( IENVIRONMENT );
 	#route = inject( ActivatedRoute );
+	#urls = inject( UrlSerializer );
 	constructor(){
 		effect( async ()=>{
 			if( this.providers.hasValue() && this.providers.value().includes(EProvider.Google) && !this.showedGoogleLogin ){
@@ -63,7 +64,7 @@ export class LoginPage implements OnDestroy{
 	//Where a sign-in goes on to:  the url jde-access' AuthGuard carried here as `next` (#232), else the home.  It takes this
 	//page's place in the history - Back from there would land on the login page signed in.
 	#proceed():void{
-		const next = inAppUrl( this.router, this.#route.snapshot.queryParamMap.get('next') );
+		const next = inAppUrl( this.#urls, this.#route.snapshot.queryParamMap.get('next') );
 		if( next )
 			this.router.navigateByUrl( next, {replaceUrl: true} );
 		else

@@ -145,3 +145,20 @@ describe( 'AppService.instancePKs', ()=>{
 		expect( await service.instancePK( 'Other', 'OpcGateway' ) ).toBe( 4 );
 	} );
 } );
+//#232:  AccessService is an AppService of its own, and the historian and node Access tabs grant through the plain one, so
+//jde-access' RightsStore reads one count of them all.
+describe( 'AppService.changes', ()=>{
+	const answering = ( service:AppService, post:()=>Promise<unknown> )=>{ (service as any).postQL = vi.fn( post ); return service; };
+	it( 'counts a mutation landed through any instance', async ()=>{
+		const service = answering( create(), async ()=>({}) ), other = answering( TestBed.runInInjectionContext( ()=>new AppService() ), async ()=>({}) );
+		await other.mutate( 'restoreResource( id:1 )' );
+		expect( [service.changes(), other.changes()] ).toEqual( [1, 1] );
+		await service.mutate( 'deleteResource( id:1 )' );
+		expect( other.changes() ).toBe( 2 );
+	} );
+	it( 'counts none that failed', async ()=>{
+		const service = answering( create(), async ()=>{ throw new Error( 'refused' ); } );
+		await expect( service.mutate( 'deleteResource( id:1 )' ) ).rejects.toThrow( 'refused' );
+		expect( service.changes() ).toBe( 0 );
+	} );
+} );

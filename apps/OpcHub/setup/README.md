@@ -386,9 +386,19 @@ three together.
   1. Copy the profile to `config\apps\OpcHub\config\args\install-sqlServer\`.
   2. Create a 64-bit System DSN `jde` ("ODBC Driver 17 for SQL Server", `Trusted_Connection=Yes`) and a database
      `jde` in which `NT AUTHORITY\LOCAL SERVICE` is `db_owner`.
-  3. A SQL Server on another machine sees Local Service as ANONYMOUS LOGON. Run the service there as a domain account
-     or as `NT AUTHORITY\NetworkService`, and grant that account Modify on `C:\ProgramData\Jde-Cpp\OpcHub`. Step 5
-     sets the account.
+  3. A SQL Server on another machine sees Local Service as ANONYMOUS LOGON. Run the services there as a domain account
+     or as `NT AUTHORITY\NetworkService`, both of them: the hub stops the OPC UA Server and each reads the other's
+     certificates. Setup grants the data root to Local Service, not to this account, so grant it read on the root and
+     Modify on the two product folders, from an elevated prompt:
+
+     ~~~
+     icacls "C:\ProgramData\Jde-Cpp" /grant *S-1-5-20:(OI)(CI)RX
+     icacls "C:\ProgramData\Jde-Cpp\OpcHub" /grant *S-1-5-20:(OI)(CI)M
+     icacls "C:\ProgramData\Jde-Cpp\OpcServer" /grant *S-1-5-20:(OI)(CI)M
+     ~~~
+
+     `*S-1-5-20` is NetworkService; a domain account goes by its name. Skip the last line when the OPC UA Server
+     component is not installed. Step 5 sets the account.
   4. Copy the `config/sql/sqlServer/*.sql` scripts of `libs/access`, `apps/AppServer` and `apps/OpcGateway` into the
      product's `sql-sqlServer\`, the profile's `scriptPaths`. Not `sql\`: the installer recreates it with the sqlite
      scripts on every reinstall. The profile still reads the seeds there.
@@ -400,6 +410,7 @@ three together.
      "C:\Program Files\Jde-Cpp\OpcHub\Jde.Opc.Hub.exe" -install -settings=C:\ProgramData\Jde-Cpp\config\apps\OpcHub\config\Opc.Hub.jsonnet -include=args/install-sqlServer -sync
      sc config Jde.OpcHub start= auto
      sc config Jde.OpcHub obj= "NT AUTHORITY\NetworkService"
+     sc config Jde.OpcServer obj= "NT AUTHORITY\NetworkService"
      net start Jde.OpcHub
      net start Jde.OpcServer
      ~~~
@@ -408,17 +419,19 @@ three together.
      Neither starts it, and `net stop /y` also stopped `Jde.OpcServer`, which depends on the hub. The two `net start`
      lines bring both back; skip the second when the OPC UA Server component is not installed.
 
-     `-install` also registers it as Local Service, so the `obj=` line sets step 3's account again, before the hub
-     starts. Skip it for a SQL Server on this machine. A domain account takes `obj= <domain>\<account> password=
-     <password>`.
+     `-install` also registers the hub as Local Service, so the `obj=` lines set step 3's account before either
+     service starts. Skip both for a SQL Server on this machine, and the second when the OPC UA Server component is
+     not installed. A domain account takes `obj= <domain>\<account> password= <password>`.
   6. For a SQL Server on this machine, `sc config Jde.OpcHub depend= MSSQL$SQLEXPRESS` starts the hub after it
      (`MSSQLSERVER` for a default instance). Express installs as *Automatic (Delayed Start)*, two minutes after the
      hub, and a delayed service that an automatic one depends on is started with it.
   7. For a SQL Server on another machine, whose network may not be up at boot either,
      `sc failure Jde.OpcHub reset= 86400 actions= restart/60000` and `sc failureflag Jde.OpcHub 1` restart the hub a
      minute after a start that could not connect. The flag counts an exit with an error, not only a crash.
-  - A reinstall re-registers `Jde.OpcHub` with `-include=args/install`, sqlite again, so redo steps 5-7 after it, and
-    step 3's `sc config` when the service ran as another account.
+  - A reinstall re-registers `Jde.OpcHub` with `-include=args/install`, sqlite again, so redo steps 5-7 after it.
+    Step 3's grants stay. A domain account's files in the data root are another account's to Setup, which asks to
+    take the root over: **Yes** resets every permission under it, so redo step 3 first; **No**, and a silent
+    install, stop Setup. NetworkService's are the services', as Local Service's are.
   - The profile, the DSN and `sql-sqlServer\` survive when Setup's *"Uninstall it first?"* is answered **No**.
     **Yes** runs the uninstaller, which removes `config\` and the profile with it, so copy it again.
 - MySQL instead of sqlite, by hand: `apps/OpcHub/config/args/install-mysql/args.libsonnet` is the profile, and its

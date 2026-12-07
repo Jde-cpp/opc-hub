@@ -1,4 +1,4 @@
-import { Injectable, InjectionToken, signal } from '@angular/core';
+import { Injectable, InjectionToken } from '@angular/core';
 import { AppService, StringUtils, TableSchema } from 'jde-framework';
 import { Resource } from '../model/resource';
 import { EffectiveRight, Names, PathLists, RightsAnswer, UserRightsRow } from '../model/effective-right';
@@ -23,12 +23,8 @@ export class AccessService extends AppService{
 	override async mutate<Y>( ql:Parameters<AppService["mutate"]>[0] ):Promise<Y>{
 		const y = await super.mutate<Y>( ql );
 		this.#resources = undefined;
-		this.changes.update( n=>n+1 );
 		return y;
 	}
-	//Counts the mutations landed through this service, any of which may change who reads what:  RightsStore reads the rights
-	//again once it has moved.
-	readonly changes = signal( 0 );
 	//The caller's own rights:  userRights with no id, which the server answers for whoever asks, with no grant on acl - the
 	//client holds no user id to send (#232).  Only the resources a grant reaches;  RightsStore joins them to loadResources'
 	//enforcement.  An anonymous session's is a 401, so it is not asked for one.

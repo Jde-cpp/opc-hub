@@ -1,4 +1,4 @@
-import { PRIMARY_OUTLET, Route, Router, Routes, UrlTree } from '@angular/router';
+import { PRIMARY_OUTLET, Route, Routes, UrlSerializer, UrlTree } from '@angular/router';
 
 //The site's catch-all page for a url no route matches (data.notFound, reviews/m3-closing.md #38).  It matches everything, so
 //whatever reads the route table for what exists - the crumbs, the home tiles, the default favorites, the search, a card's
@@ -15,13 +15,14 @@ export function isUnlisted( route:Route ):boolean{ return route.path==loginPath 
 
 //The `next` a sign-in or a retry goes on to, as the tree to navigate by - never a string routerLink, which encodes its `%`
 //again.  Undefined for anything but a path of this site's:  another origin's (`//host`, `/\host`, a scheme), one that does
-//not parse, and the two pages that hand it on, which would only come back.
-export function inAppUrl( router:Router, next:string|null|undefined ):UrlTree|undefined{
+//not parse, and the two pages that hand it on, which would only come back.  Parsed by the serializer, not Router.parseUrl,
+//which answers `/` for a url that does not parse.
+export function inAppUrl( urls:UrlSerializer, next:string|null|undefined ):UrlTree|undefined{
 	if( !next || !/^\/(?![/\\])/.test(next) )
 		return undefined;
 	let tree:UrlTree;
 	try{
-		tree = router.parseUrl( next );
+		tree = urls.parse( next );
 	}
 	catch{
 		return undefined;

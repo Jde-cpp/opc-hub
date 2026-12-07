@@ -363,8 +363,9 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 	//A session minted for a call that sent none - after a 401 dropped a stale one, or a sign-out - is the guest's where the install has
 	//one (#483), which only /serverSettings' `active` says:  asked again, so isGuest follows the session, not the page load's.
 	//Public for a reader that must know whose the stored session is now (jde-access' RightsStore, #232):  `sessionActive` is this
-	//instance's last answer, and a sign-in or a sign-out made through another service leaves it as it was.
-	async readActive():Promise<boolean>{
+	//instance's last answer, and a sign-in or a sign-out made through another service leaves it as it was.  Undefined where no
+	//answer came, which is not a session nobody signed in to.
+	async readActive():Promise<boolean|undefined>{
 		const authorization = this.user()?.authorization;
 		if( !authorization ){
 			this.sessionActive.set( false );
@@ -377,6 +378,7 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 		catch( e ){
 			console.warn( "serverSettings did not say whose the session is.", e );
 			this.sessionActive.set( false );
+			return undefined;
 		}
 		return this.sessionActive();
 	}

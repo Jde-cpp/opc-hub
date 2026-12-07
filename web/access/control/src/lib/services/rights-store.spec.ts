@@ -2,6 +2,7 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
 import { User as SignedIn } from 'jde-spa';
+import { flush } from 'jde-spa/testing';
 import { UserRightsRow } from '../model/effective-right';
 import { Rights } from '../model/permission';
 import { Resource } from '../model/resource';
@@ -111,6 +112,12 @@ describe( 'RightsStore', ()=>{
 		expect( await store.missing({all: [groups]}) ).toEqual( [] );
 		expect( access.ownRights ).toHaveBeenCalledTimes( 1 );
 	} );
+	it( 'passes where /serverSettings did not answer, which is no session nobody signed in to', async ()=>{
+		const { store, access } = create( {active: true} );
+		access.readActive.mockResolvedValueOnce( undefined );
+		expect( await store.missing({all: [groups]}) ).toEqual( [] );
+		expect( access.ownRights ).not.toHaveBeenCalled();
+	} );
 
 	it( 'reads again for another user', async ()=>{
 		const { store, server, access, stored } = create();
@@ -171,6 +178,17 @@ describe( 'RightsStore', ()=>{
 		server.resources = refusal( 401 );
 		expect( await store.missing({all: ['access/resources', groups]}) ).toEqual( ['access/resources'] );
 	} );
+	it( 'asks a session nobody signed in to for the tables once they are refused, again only where it is asked to', ()=>within( {refusalAge: -1, passAge: -1}, async ()=>{
+		const { store, server, access } = create();
+		server.resources = refusal( 401 );//which signs the session out
+		expect( await store.missing({all: ['access/resources']}) ).toEqual( ['access/resources'] );
+		expect( await store.missing({all: [groups]}) ).toEqual( [] );
+		await flush();
+		expect( access.loadResources ).toHaveBeenCalledTimes( 1 );
+		server.resources = [table('access/resources', true)];
+		expect( await store.missing({all: ['access/resources']}, true) ).toEqual( ['access/resources'] );
+		expect( access.loadResources ).toHaveBeenCalledTimes( 2 );
+	} ) );
 	it( 'passes everything where nothing loaded', async ()=>{
 		const { store, server } = create( {user: {id: 'opc\\alice'}} );
 		server.resources = refusal( 0 );

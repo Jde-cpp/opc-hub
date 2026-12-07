@@ -14,9 +14,10 @@ $ErrorActionPreference = 'Stop'
 try{
 	$u = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 	# Owners that are no other account's:  the Administrators - what an elevated Setup or first start creates, whoever ran it -
-	# and this account.  An all-users root's also SYSTEM's and Local Service's, which only its services create;  in a current-user
-	# root those mean an all-users install's services.
-	$k = if( $Mode -eq 'AllUsers' ){ 'S-1-5-18','S-1-5-19','S-1-5-32-544',$u }else{ 'S-1-5-32-544',$u }
+	# and this account.  An all-users root's also SYSTEM's, Local Service's and Network Service's, which only its services
+	# create, Network Service's where the README's SQL Server switch runs them as it;  in a current-user root those mean an
+	# all-users install's services.
+	$k = if( $Mode -eq 'AllUsers' ){ 'S-1-5-18','S-1-5-19','S-1-5-20','S-1-5-32-544',$u }else{ 'S-1-5-32-544',$u }
 	$d = Join-Path $env:ProgramData $Company
 	# The mark:  the SID of the account whose current-user install this is.  An owner cannot tell two administrators apart (#43).
 	$m = Join-Path $d '.current-user'

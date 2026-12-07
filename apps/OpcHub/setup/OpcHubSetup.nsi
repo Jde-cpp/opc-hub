@@ -245,7 +245,8 @@ FunctionEnd
 ;  - the mark, .current-user, the SID of the account that installed there (SEC_HUB).  An owner cannot tell two
 ;    administrators apart:  what an elevated run creates is the Administrators', whoever ran it.
 ;  - the owners, for a root no mark names - one from before it:  every object the Administrators' (an elevated Setup's)
-;    or this account's.  Another account's is theirs;  SYSTEM's or Local Service's is an all-users install's services'.
+;    or this account's.  Another account's is theirs;  SYSTEM's, Local Service's or Network Service's is an all-users
+;    install's services'.
 ; A probe that cannot run (a policy, say) leaves the write probe, which is enough unelevated:  a standard account cannot write
 ; another's files.  Elevated it is not - an administrator can write anyone's - so there Setup asks, and a silent install
 ; answers No (#60).  $DataDirOwner "*" tells the callers the user has been told already.  The SID for the mark comes from the
@@ -1127,7 +1128,8 @@ SectionEnd
 ; control and Local Service read, which everything under it inherits, and Local Service's Modify on the product dirs it writes
 ; (the .db, ssl\, the logs); then every object under it owned by Administrators.  SIDs, not names, which Windows translates.
 ; Before that, whose is what is already there.  powershell, the one thing here that can read an owner, lists the first
-; object that is not SYSTEM's, Local Service's, the Administrators' or this account's:  11 - another account's files, usually a current-user
+; object that is not SYSTEM's, Local Service's, Network Service's (the README's SQL Server switch), the Administrators' or
+; this account's:  11 - another account's files, usually a current-user
 ; install of theirs (its .db, keys and settings), or a .current-user mark naming another account - an administrator's
 ; current-user install is the Administrators' by owner, whoever ran it (install-issues #43) - asked about, since taking them over hands them to the services, and a Yes
 ; also resets every object's own ACL, which that account may have written;  12 - a link another account made, refused:

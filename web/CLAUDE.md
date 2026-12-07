@@ -193,7 +193,9 @@ The rights are `RightsStore`'s:  the `resources` list for what is enforced and `
 joined by `canRead`, which answers false only where the server would refuse, and undefined - open - for what it can not know.
 It reads when a guard asks, never from an effect on the user:  a password sign-in signs out and then posts, and a request
 between the two opens a session whose late answer replaces the sign-in. It asks `userRights` only of a session the server knows
-a user for (`isLoggedIn()`, or `readActive()` for the guest's):  an anonymous one's 401 signs it out through `handle401`.
+a user for (`isLoggedIn()`, or `readActive()` for the guest's):  an anonymous one's 401 signs it out through `handle401`.  An
+anonymous session refused the `resources` list, the same 401, is not asked it again until No access' Try again.  A mutation
+through any `AppService` reads the rights again, one `MutationCount` for them all, not `AccessService`'s alone.
 
 ## Shared styles
 
