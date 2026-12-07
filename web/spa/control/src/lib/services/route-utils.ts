@@ -1,9 +1,35 @@
-import { Route, Routes } from '@angular/router';
+import { PRIMARY_OUTLET, Route, Routes, UrlSerializer, UrlTree } from '@angular/router';
 
 //The site's catch-all page for a url no route matches (data.notFound, reviews/m3-closing.md #38).  It matches everything, so
 //whatever reads the route table for what exists - the crumbs, the home tiles, the default favorites, the search, a card's
 //link - skips it.
 export function isNotFound( route:Route ):boolean{ return !!route.data?.['notFound']; }
+
+//The page a visitor is shown in place of one they hold no right to read (data.noAccess, #232):  jde-access' AuthGuard sends
+//them to it, as it sends who has not signed in to the login page.
+export const loginPath = 'login', noAccessPath = 'no-access';
+export function isNoAccess( route:Route ):boolean{ return !!route.data?.['noAccess']; }
+//A route that is a page and no place to go:  the sign-in, the catch-all and No access.  What lists the route table - the home's
+//tiles and config.json's `closed` (isSection), the navbar's default favorites, the search - reads it through this.
+export function isUnlisted( route:Route ):boolean{ return route.path==loginPath || isNotFound( route ) || isNoAccess( route ); }
+
+//The `next` a sign-in or a retry goes on to, as the tree to navigate by - never a string routerLink, which encodes its `%`
+//again.  Undefined for anything but a path of this site's:  another origin's (`//host`, `/\host`, a scheme), one that does
+//not parse, and the two pages that hand it on, which would only come back.  Parsed by the serializer, not Router.parseUrl,
+//which answers `/` for a url that does not parse.
+export function inAppUrl( urls:UrlSerializer, next:string|null|undefined ):UrlTree|undefined{
+	if( !next || !/^\/(?![/\\])/.test(next) )
+		return undefined;
+	let tree:UrlTree;
+	try{
+		tree = urls.parse( next );
+	}
+	catch{
+		return undefined;
+	}
+	const first = tree.root.children[PRIMARY_OUTLET]?.segments[0]?.path;
+	return first==loginPath || first==noAccessPath ? undefined : tree;
+}
 
 //First match wins, so the duplicated 'access' path resolves like Angular's own matcher.  ':param' segments match anything;
 //'**' consumes any remainder, so every prefix inside a node browse path is routable - but not the not-found catch-all.

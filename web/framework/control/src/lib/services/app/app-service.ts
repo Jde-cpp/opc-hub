@@ -1,6 +1,7 @@
 import { Injectable, InjectionToken, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import {AppServerEnvironment, Instance, pagePort, resolveInstance, setFront} from './app-service-types'
+import { MutationCount } from './mutation-count';
 
 import { pageTransport, ProtoService } from '../proto-service';
 import * as FromServer from 'jde-proto/App.FromServer';
@@ -32,6 +33,15 @@ export class AppService extends ProtoService<FromClient.Transmission,FromServer.
 		super.instances = [{ ...instance, port: listener }];//the setter resolves an empty or loopback host to the page's, and behind a front the port
 	}
 	protected override get product(){ return "The application server"; }
+	#mutations = inject( MutationCount ).count;
+	//Counts the mutations landed through any AppService, any of which may change who reads what:  jde-access' RightsStore reads
+	//the rights again once it has moved.
+	readonly changes = this.#mutations.asReadonly();
+	override async mutate<Y>( ql:Parameters<ProtoService<FromClient.Transmission,FromServer.Message>["mutate"]>[0] ):Promise<Y>{
+		const y = await super.mutate<Y>( ql );
+		this.#mutations.update( n=>n+1 );
+		return y;
+	}
 	// ping():Promise<string>{
 	// 	return this.sendSingularRequest( FromClient.ERequest.Ping );
 	// }

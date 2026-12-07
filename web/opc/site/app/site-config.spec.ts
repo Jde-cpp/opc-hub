@@ -130,6 +130,17 @@ describe( 'config.json', ()=>{
 		expect( (await load( json({home: '/logins', login: false}) )).environment.get('home') ).toBe( '/logins' );
 	} );
 
+	//#232:  a visitor refused the home is sent to the No access page, and one whose home it is would stay on it
+	it( 'takes no home that is the No access page', async ()=>{
+		for( const home of ['/no-access', '/no-access?next=/apps', '/no-access/'] ){
+			const { environment, warn } = await load( json({home}) );
+			expect( environment.get('home'), home ).toBeUndefined();
+			expect( warn ).toHaveBeenCalledTimes( 1 );
+			vi.restoreAllMocks();
+		}
+		expect( (await load( json({home: '/no-accessories'}) )).environment.get('home') ).toBe( '/no-accessories' );
+	} );
+
 	it( 'is absent when it is not answered in time, the site waiting on it to start', async ()=>{
 		const timeout = EnvironmentService.timeoutMs;
 		EnvironmentService.timeoutMs = 10;
@@ -215,9 +226,10 @@ describe( 'the site under a config.json', ()=>{
 	} );
 
 	it( 'offers every section with none closed, and none that a name which is no section would close', async ()=>{
-		const { open, warn, notFound, tiles } = await site( json({closed: ['login', 'nowhere', '**']}), '/access/users' );//the sign-in is `login`'s to close
+		const { open, warn, notFound, tiles, found } = await site( json({closed: ['login', 'no-access', 'nowhere', '**']}), '/access/users' );//the sign-in is `login`'s to close, and No access nobody's (#232)
 		expect( open ).toBe( routes );
-		expect( warn ).toHaveBeenCalledTimes( 3 );
+		expect( warn ).toHaveBeenCalledTimes( 4 );
+		expect( found ).not.toContain( '/no-access' );
 		expect( await notFound() ).toBeUndefined();
 		expect( await notFound('/apps') ).toBeUndefined();
 		expect( tiles ).toEqual( ['gateways', 'access', 'apps', 'help'] );

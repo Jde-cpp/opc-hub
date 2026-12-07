@@ -8,6 +8,7 @@ import { Blank } from 'jde-spa/testing';
 const routes:Routes = [
 	{ path: '', title: 'Home', component: Blank },
 	{ path: 'login', component: Blank, data: {name: 'Login'} },
+	{ path: 'no-access', title: 'No access', component: Blank, data: {noAccess: true} },
 	{ path: 'gateways', title: 'Gateways', component: Blank, data: {summary: 'Available Gateways', icon: 'hub'} },
 	{ path: 'gateways/:gateway', title: ':gateway', component: Blank },
 	{ path: 'gateways/:gateway/:connection', component: Blank, children: [ { path: '**', component: Blank } ] },
@@ -27,7 +28,7 @@ describe( 'RouteSearchProvider', ()=>{
 		return { provider: TestBed.inject( RouteSearchProvider ), stored };
 	};
 
-	it( 'walks the static tree: titles, data, the collections behind :collectionDisplay; skips login, params, ** and duplicates', ()=>{
+	it( 'walks the static tree: titles, data, the collections behind :collectionDisplay; skips login, No access, params, ** and duplicates', ()=>{
 		const items = create().provider.items();
 		const byRoute = new Map( items.map( i=>[i.route as string, i] ) );
 		expect( [...byRoute.keys()].sort() ).toEqual( ['/', '/access', '/access/roles', '/access/users', '/apps', '/gateways'] );

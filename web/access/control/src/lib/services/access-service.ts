@@ -25,6 +25,12 @@ export class AccessService extends AppService{
 		this.#resources = undefined;
 		return y;
 	}
+	//The caller's own rights:  userRights with no id, which the server answers for whoever asks, with no grant on acl - the
+	//client holds no user id to send (#232).  Only the resources a grant reaches;  RightsStore joins them to loadResources'
+	//enforcement.  An anonymous session's is a 401, so it is not asked for one.
+	async ownRights():Promise<UserRightsRow[]>{
+		return this.queryArray<UserRightsRow>( `userRights{ resource{ id schemaName slug criteria deleted } allowed denied effective sources{ permissionId allowed denied path{ id type } } }` );
+	}
 	//Every resource, the node-scoped rows included:  a node a role is granted on is enforced for everyone, and a user holding
 	//nothing on it is locked out of its subtree - Effective rights has to see it (reviews/m3-closing.md #14).  Not the cached
 	//list:  PermissionTable wants the tables alone, and the tab wants the server's state now.

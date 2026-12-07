@@ -175,6 +175,28 @@ must be an input of a lazy output, not of `main` or of a chunk `main` imports st
 "import-statement"`). A build that fails the budget writes no metafile - raise `maximumError` in the generated `angular.json`
 from a backup and restore it afterwards.
 
+## Route rights
+
+`AuthGuard` (jde-access, #232) refuses a page whose table the visitor may not read, before its resolver runs. A route names what
+it takes Read on in its own `data`:  `view: ['gateway/histGroups']`, every one of them, or `viewAny`, one of them, each
+`schema/slug`, a `:param` in one filled from the url. Name the table the page is there to show, and whatever else its resolver
+leaves the page without (`access/acl` for the access detail pages);  a page that gathers tables in tiles or tabs names none and
+says each refusal in place. A new key joins the list in the site's `route-rights.spec.ts`, which holds every key against the
+server's resources:  one no table has is open to the guard, silently.
+
+Refused, a visitor who has not signed in goes to `/login?next=<url>`, and the login page goes on to `next`;  one who has, or a
+site with `login` false, to `/no-access`, jde-spa's `NoAccess` page. `next` is read through `inAppUrl` (`route-utils.ts`) and
+navigated as its tree, never as a string. A route that is a page and no place to list - `login`, the catch-all, `no-access` - is
+`isUnlisted`, which the home's tiles (`isSection`), the navbar's default favorites and the search read.
+
+The rights are `RightsStore`'s:  the `resources` list for what is enforced and `userRights` with no id for the caller's own,
+joined by `canRead`, which answers false only where the server would refuse, and undefined - open - for what it can not know.
+It reads when a guard asks, never from an effect on the user:  a password sign-in signs out and then posts, and a request
+between the two opens a session whose late answer replaces the sign-in. It asks `userRights` only of a session the server knows
+a user for (`isLoggedIn()`, or `readActive()` for the guest's):  an anonymous one's 401 signs it out through `handle401`.  An
+anonymous session refused the `resources` list, the same 401, is not asked it again until No access' Try again.  A mutation
+through any `AppService` reads the rights again, one `MutationCount` for them all, not `AccessService`'s alone.
+
 ## Shared styles
 
 A component sheet cannot `@use` another library's partial, so a rule two libraries share is a global class in

@@ -12,6 +12,7 @@ namespace Jde::Access::Server{
 	//numeric flags, as acl( identityId: ){ permissionRight{allowed} } returns them.  Group and role names are not cached - the
 	//path carries pks and a `type` naming the list to resolve them against.
 	//Gate:  Read on `acl`, the gate acl( identityId: ) has - but a user reads their own row freely;  a group has no "own row".
+	//userRights with no id is the caller's own.
 	struct IdentityRightsAwait final : TAwait<jvalue>, noncopyable{
 		IdentityRightsAwait( const QL::TableQL& query, UserPK executer, SRCE )ι:
 			TAwait<jvalue>{ sl },

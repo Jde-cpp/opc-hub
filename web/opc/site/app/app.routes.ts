@@ -3,7 +3,7 @@ import { CanActivateFn, Router, Routes } from '@angular/router';
 import type { EnvironmentService } from './services/environment-service';
 
 import{ CalendarResolver, DetailResolver, IGRAPHQL, QLListResolver, QLListRouteService, HomeRouteService, isSection, AppResolver, loadApps, loadAppServerDetail, loadCalendarDetail, loadCards, loadLoginPage, loadQLList } from 'jde-framework';
-import { HelpRouteService, helpTopicResolver, IENVIRONMENT, IROUTE_SERVICE, loadComponentSidenav, loadHelpPage, loadNotFound } from 'jde-spa';
+import { HelpRouteService, helpTopicResolver, IENVIRONMENT, IROUTE_SERVICE, loadComponentSidenav, loadHelpPage, loadNoAccess, loadNotFound } from 'jde-spa';
 import { AccessService, AuthGuard, Group, groupTableSettings, loadGroupDetail, loadResourceDetail, loadRoleDetail, loadUserDetail, ResourceResolver, resourceTableSettings, Role, roleTableSettings, User, userTableSettings } from 'jde-access';
 import{ ClientResolver, GatewayRouteService, gatewayTableSettings, GatewayCnnctnRouteService, HistAdminResolver, loadClientDetail, loadFlowDetail, loadGatewayDetail, loadGatewayWatch, loadHistGroupDetail, loadHistTemplateDetail, loadNodeDetail, loadOeeDashboard, loadOeeFloorPage, loadOeeLineDetail, loadOeeMachineDetail, loadOeeMachinePage, loadOeeReasonDetail, loadOpcServerDetail, NodeResolver, OeeFloorResolver, GatewayResolver, WatchResolver } from 'jde-opc';
 
@@ -20,7 +20,7 @@ const calendarRoutes:Routes = [
 		loadComponent: loadCalendarDetail,
 		providers: [ CalendarResolver ],
 		canActivate: [AuthGuard],
-		data: { summary: "Shift calendar" },
+		data: { summary: "Shift calendar", view: ['app/calendars'] },
 		resolve: { pageData: CalendarResolver },
 		runGuardsAndResolvers: "paramsChange"
 	}
@@ -57,6 +57,10 @@ export async function applyConfig( environment:EnvironmentService, router:Router
 //Pages load through each library's <lib>-pages.ts loaders, never `import('jde-…')`:  this file imports every barrel statically,
 //so a dynamic import of one splits nothing off.  What else keeps a page in main:  web/CLAUDE.md, "Routed pages are loaders".
 
+//data.view (#232, AuthGuard):  the resources a visitor takes Read on to open the page, each `schema/slug` - the table the
+//page is there to show, and whatever else its resolver leaves the page without.  viewAny:  where one of several does.  A
+//page that gathers tables in tiles or tabs names none, and says each one's refusal in place:  the home, a gateway's page.
+
 export const routes: Routes = [
 	{ path: '', title: "Home", loadComponent: loadCards,
 		data: {summary: "Welcome to OPC Hub", hero: {lead: "Welcome to", name: "OPC Hub", tagline: "Browse OPC UA servers, manage who can reach them, and monitor the services behind them.", tilesHeading: "Where do you want to begin?"} },
@@ -69,7 +73,7 @@ export const routes: Routes = [
 	},
 	{ path: 'gateways/:gateway', title: ":gateway", canActivate: [AuthGuard], loadComponent: loadCards,
 		providers: [{provide: IROUTE_SERVICE, useClass: GatewayCnnctnRouteService}],
-		data: {summary: "Available Connections",}
+		data: {summary: "Available Connections", view: ['gateway/serverConnections']}
 	},
 	{
 		path: 'gateways/:gateway/:connection', loadComponent: loadComponentSidenav, canActivate: [AuthGuard],
@@ -79,14 +83,14 @@ export const routes: Routes = [
 				loadComponent: loadNodeDetail,
 				providers: [ NodeResolver ],
 				canActivate: [AuthGuard],
-				data: { summary: "Opc Gateway Detail", collectionName: "serverConnections" },
+				data: { summary: "Opc Gateway Detail", collectionName: "serverConnections", view: ['gateway/serverConnections'] },
 				resolve: { pageData: NodeResolver },
 				runGuardsAndResolvers: "pathParamsOrQueryParamsChange"
 			}
 		]
 	},
 	{ path: 'access', title: "Access", loadComponent: loadCards, providers: [qlListProvider], canActivate: [AuthGuard], data: {
-		summary: "Configure User Access", icon: "admin_panel_settings"
+		summary: "Configure User Access", icon: "admin_panel_settings", viewAny: ['access/users', 'access/groups', 'access/roles', 'access/resources']
 	} },
 	{ path: 'access', loadComponent: loadComponentSidenav, canActivate: [AuthGuard], providers: [qlListProvider],
 			children :[
@@ -95,6 +99,7 @@ export const routes: Routes = [
 					providers: [ DetailResolver<User>, accessProvider ],
 					resolve: { pageData: DetailResolver<User> },
 					canActivate: [AuthGuard],
+					data: { view: ['access/users', 'access/acl'] },//acl:  the resolver's sub-queries, refused, leave the page
 					runGuardsAndResolvers: "paramsChange"
 				},
 				{ path: 'groups/:slug',
@@ -102,12 +107,13 @@ export const routes: Routes = [
 					providers: [ DetailResolver<Group>, accessProvider ],
 					resolve: { pageData: DetailResolver<Group> },
 					canActivate: [AuthGuard],
+					data: { view: ['access/groups', 'access/acl'] },
 					runGuardsAndResolvers: "paramsChange",
 				},
 				{ path: 'roles/:slug',
 					loadComponent: loadRoleDetail,
 					providers: [ DetailResolver<Role>, accessProvider ],
-					data: { summary: "Role Detail" },
+					data: { summary: "Role Detail", view: ['access/roles', 'access/acl'] },
 					resolve: { pageData: DetailResolver<Role> },
 					canActivate: [AuthGuard],
 					runGuardsAndResolvers: "paramsChange"
@@ -115,7 +121,7 @@ export const routes: Routes = [
 				{ path: 'resources/:schema/:slug',//a slug repeats across schemas (`logs`) - ResourceResolver
 					loadComponent: loadResourceDetail,
 					providers: [ ResourceResolver, accessProvider ],
-					data: { summary: "Resource Detail" },
+					data: { summary: "Resource Detail", view: ['access/resources'] },
 					resolve: { pageData: ResourceResolver },
 					canActivate: [AuthGuard],
 					runGuardsAndResolvers: "paramsChange"
@@ -126,7 +132,7 @@ export const routes: Routes = [
 					providers: [ QLListResolver, accessProvider ],
 					resolve: { data: QLListResolver },
 					canActivate: [AuthGuard],
-					data: { collections: [
+					data: { view: ['access/:collectionDisplay'], collections: [
 						//summary:  the line under each card on /access (and its search result) - what the list is for
 						{ path:"users", data:{tableSettings: userTableSettings, icon: "person", summary: "People and service identities"} },
 						{ path:"groups", data:{tableSettings: groupTableSettings, icon: "group", summary: "Users gathered to grant roles once"} },
@@ -143,7 +149,7 @@ export const routes: Routes = [
 		loadComponent: loadApps,
 		providers: [ AppResolver, accessProvider ],
 		resolve: { connections: AppResolver },
-		data: { summary: "Running Services", icon: "apps" },
+		data: { summary: "Running Services", icon: "apps", view: ['app/instances'] },
 	},
 	{
 		path: 'apps/gateways/:instance', loadComponent: loadComponentSidenav, canActivate: [AuthGuard],
@@ -168,7 +174,7 @@ export const routes: Routes = [
 				loadComponent: loadHistTemplateDetail,
 				providers: [ HistAdminResolver ],
 				canActivate: [AuthGuard],
-				data: { summary: "History template", kind: "templates" },
+				data: { summary: "History template", kind: "templates", view: ['gateway/histTemplates'] },
 				resolve: { pageData: HistAdminResolver },
 				runGuardsAndResolvers: "paramsChange"
 			},
@@ -177,7 +183,7 @@ export const routes: Routes = [
 				loadComponent: loadHistGroupDetail,
 				providers: [ HistAdminResolver ],
 				canActivate: [AuthGuard],
-				data: { summary: "History group", kind: "groups" },
+				data: { summary: "History group", kind: "groups", view: ['gateway/histGroups'] },
 				resolve: { pageData: HistAdminResolver },
 				runGuardsAndResolvers: "paramsChange"
 			},
@@ -189,7 +195,7 @@ export const routes: Routes = [
 				loadComponent: loadOeeMachineDetail,
 				providers: [ HistAdminResolver ],
 				canActivate: [AuthGuard],
-				data: { summary: "OEE machine", kind: "machines" },
+				data: { summary: "OEE machine", kind: "machines", view: ['gateway/oeeMachines'] },
 				resolve: { pageData: HistAdminResolver },
 				runGuardsAndResolvers: "paramsChange"
 			},
@@ -198,7 +204,7 @@ export const routes: Routes = [
 				loadComponent: loadOeeMachinePage,
 				providers: [ HistAdminResolver ],
 				canActivate: [AuthGuard],
-				data: { summary: "OEE", kind: "machines", suffix: "oee" },
+				data: { summary: "OEE", kind: "machines", suffix: "oee", view: ['gateway/oeeMachines'] },
 				resolve: { pageData: HistAdminResolver },
 				runGuardsAndResolvers: "paramsChange"
 			},
@@ -209,7 +215,7 @@ export const routes: Routes = [
 				loadComponent: loadOeeLineDetail,
 				providers: [ HistAdminResolver ],
 				canActivate: [AuthGuard],
-				data: { summary: "OEE line", kind: "lines" },
+				data: { summary: "OEE line", kind: "lines", view: ['gateway/oeeLines'] },
 				resolve: { pageData: HistAdminResolver },
 				runGuardsAndResolvers: "paramsChange"
 			},
@@ -218,7 +224,7 @@ export const routes: Routes = [
 				loadComponent: loadOeeMachinePage,
 				providers: [ HistAdminResolver ],
 				canActivate: [AuthGuard],
-				data: { summary: "OEE", kind: "lines", suffix: "oee" },
+				data: { summary: "OEE", kind: "lines", suffix: "oee", view: ['gateway/oeeLines'] },
 				resolve: { pageData: HistAdminResolver },
 				runGuardsAndResolvers: "paramsChange"
 			},
@@ -227,7 +233,7 @@ export const routes: Routes = [
 				loadComponent: loadOeeFloorPage,
 				providers: [ OeeFloorResolver ],
 				canActivate: [AuthGuard],
-				data: { summary: "Floor" },
+				data: { summary: "Floor", view: ['gateway/oeeLines', 'gateway/oeeFloors', 'gateway/oeeMachines'] },
 				resolve: { pageData: OeeFloorResolver },
 				runGuardsAndResolvers: "paramsChange"
 			},
@@ -236,7 +242,7 @@ export const routes: Routes = [
 				loadComponent: loadOeeReasonDetail,
 				providers: [ HistAdminResolver ],
 				canActivate: [AuthGuard],
-				data: { summary: "OEE stop reason", kind: "reasons" },
+				data: { summary: "OEE stop reason", kind: "reasons", view: ['gateway/oeeReasons'] },
 				resolve: { pageData: HistAdminResolver },
 				runGuardsAndResolvers: "paramsChange"
 			},
@@ -246,7 +252,7 @@ export const routes: Routes = [
 				loadComponent: loadFlowDetail,
 				providers: [ HistAdminResolver ],
 				canActivate: [AuthGuard],
-				data: { summary: "Flow", kind: "flows" },
+				data: { summary: "Flow", kind: "flows", view: ['gateway/flows'] },
 				resolve: { pageData: HistAdminResolver },
 				runGuardsAndResolvers: "paramsChange"
 			},
@@ -255,7 +261,7 @@ export const routes: Routes = [
 				loadComponent: loadOeeDashboard,
 				providers: [ WatchResolver ],
 				canActivate: [AuthGuard],
-				data: { summary: "OEE dashboard" },
+				data: { summary: "OEE dashboard", view: ['gateway/oeeMachines'] },
 				resolve: { pageData: WatchResolver }
 			},
 			...calendarRoutes,//ahead of ':connection' too
@@ -272,7 +278,7 @@ export const routes: Routes = [
 				loadComponent: loadClientDetail,
 				providers: [ ClientResolver ],
 				canActivate: [AuthGuard],
-				data: { summary: "Opc Connection", collectionName: "serverConnections" },
+				data: { summary: "Opc Connection", collectionName: "serverConnections", view: ['gateway/serverConnections'] },
 				resolve: { pageData: ClientResolver }
 			}
 		]
@@ -311,6 +317,9 @@ export const routes: Routes = [
 			{ path: ':topic/:subtopic', loadComponent: loadHelpPage, resolve: { topic: helpTopicResolver }, runGuardsAndResolvers: "paramsChange" }//a page split out of another's (HelpTopic.id)
 		]
 	},
+	//Where AuthGuard sends who it refuses and can not send to sign in (#232).  data.noAccess keeps it out of the tiles, the
+	//favorites, the search and config.json's `closed` (jde-spa isUnlisted).  No AuthGuard, like help.
+	{ path: 'no-access', title: "No access", loadComponent: loadNoAccess, data: {noAccess: true} },
 	//last:  a url nothing above matches (a mistyped or stale bookmark) was a blank page (reviews/m3-closing.md #38).  data.notFound
 	//keeps it out of the crumbs, tiles, favorites, search and Recently visited (jde-spa isNotFound).  No AuthGuard, like help.
 	{ path: '**', title: "Page not found", loadComponent: loadNotFound, data: {notFound: true} }

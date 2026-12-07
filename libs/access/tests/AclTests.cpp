@@ -457,6 +457,11 @@ namespace Jde::Access::Tests{
 		let q = "userRights( id:$id ){ resource{id} allowed denied effective sources{ permissionId allowed denied path{id type} } }";
 		return BlockAwait( Server::IdentityRightsAwait{QL::ParseQuery(q, vars, Schemas()), executer} ).as_array();
 	}
+	//userRights with no id - the caller's own, as the web's RightsStore asks (#232).
+	Ω ownRights( UserPK executer )ε->jarray{
+		let q = "userRights{ resource{id} allowed denied effective sources{ permissionId allowed denied path{id type} } }";
+		return BlockAwait( Server::IdentityRightsAwait{QL::ParseQuery(q, {}, Schemas()), executer} ).as_array();
+	}
 	Ω findResourceRights( const jarray& rows, ResourcePK resourcePK )ε->jobject{
 		auto p = find_if( rows, [=](const jvalue& row){ return ResourcePK{AsNumber<ResourcePK::Type>(Json::AsObject(row), "resource/id")}==resourcePK; } );
 		return p==rows.end() ? jobject{} : p->as_object();
@@ -551,6 +556,11 @@ namespace Jde::Access::Tests{
 		EXPECT_THROW( userRights(reader, intruder), Exception );
 		EXPECT_NO_THROW( userRights(reader, GetRoot()) );
 		EXPECT_NO_THROW( userRights(intruder, intruder) );
+		EXPECT_NO_THROW( ownRights(intruder) ) << "no id is the caller's own row, so it needs no grant either";
+		EXPECT_FALSE( findResourceRights(ownRights(GetRoot()), ResourcePK{GetId(resource)}).empty() );
+		EXPECT_EQ( jvalue{ownRights(GetRoot())}, jvalue{userRights(GetRoot(), GetRoot())} );
+		let status = []( UserPK executer )->EHttpStatus{ try{ ownRights(executer); } catch( const Exception& e ){ return e.HttpStatus(); } return EHttpStatus::None; };
+		EXPECT_EQ( status(UserPK{}), EHttpStatus::Unauthorized ) << "a caller who never signed in has no row to read";
 		Delete( "resources", GetId(resource), GetRoot() );
 		EXPECT_NO_THROW( userRights(reader, intruder) );//fail-open when disabled, as the acl read is.
 		EXPECT_THROW( userRights(reader, UserPK{}), Exception ) << "but not to a caller who never signed in";//reviews-issue/251-resource-page.md #3

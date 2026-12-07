@@ -1,0 +1,208 @@
+import { signal } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { HttpErrorResponse } from '@angular/common/http';
+import { User as SignedIn } from 'jde-spa';
+import { flush } from 'jde-spa/testing';
+import { UserRightsRow } from '../model/effective-right';
+import { Rights } from '../model/permission';
+import { Resource } from '../model/resource';
+import { AccessService } from './access-service';
+import { canRead, OwnRights, RightsStore } from './rights-store';
+
+//a table's resource row:  enforced, or as the install leaves it
+const table = ( key:string, enforced:boolean ):Resource=>{
+	const [schemaName, slug] = key.split( '/' );
+	return new Resource( {id: 1, schemaName, slug, allowed: 255, deleted: enforced ? null : '2026-09-21T00:00:00Z'} );
+};
+//a row of the caller's own rights, on the table or on one row of it
+const own = ( key:string, effective:Rights, {criteria, enforced=true}:{criteria?:string; enforced?:boolean}={} ):UserRightsRow=>{
+	const [schemaName, slug] = key.split( '/' );
+	return { resource: {id: 1, schemaName, slug, criteria, deleted: enforced ? null : '2026-09-21T00:00:00Z'}, allowed: effective, denied: 0, effective, sources: [] };
+};
+const refusal = ( status:number )=>new HttpErrorResponse( {status} );
+
+//#232:  what AuthGuard refuses a page on.  It may only say no where the server would.
+describe( 'canRead', ()=>{
+	const groups = 'gateway/histGroups';
+	it.each<[string, OwnRights['resources'], OwnRights['rows'], boolean|undefined]>( [
+		['a table with no row is open', [], [], true],
+		['a table nothing enforces is open, to a session nobody signed in to as well', [table(groups, false)], [], true],
+		['an enforced table takes a row', [table(groups, true)], [], false],
+		['Read on it opens it', [table(groups, true)], [own(groups, Rights.Read)], true],
+		['another right does not', [table(groups, true)], [own(groups, Rights.Update)], false],
+		['a denied Read does not', [table(groups, true)], [{...own(groups, Rights.None), allowed: Rights.Read, denied: Rights.Read}], false],
+		['Read on one row of it opens the pages under it', [table(groups, true)], [own(groups, Rights.Read, {criteria: 'a1b2'})], true],
+		["the same slug in another schema is another table", [table(groups, true)], [own('app/histGroups', Rights.Read)], false],
+		['an enforced table is not known without the rights', [table(groups, true)], undefined, undefined],
+		['nothing is known without the tables', undefined, [], undefined],
+		['nor where the list is refused', 'refused', [], undefined],
+		['but a row of the caller\'s says its table is enforced', 'refused', [own(groups, Rights.Update)], false],
+		['or that it is not', 'refused', [own(groups, Rights.None, {enforced: false})], true],
+		['and Read on it is Read', undefined, [own(groups, Rights.Read)], true]
+	] )( '%s', ( _, resources, rows, expected )=>{
+		expect( canRead(groups, {resources, rows}) ).toBe( expected );
+	} );
+	it( 'knows the list of tables is enforced, and unread, where it is refused', ()=>{
+		expect( canRead('access/resources', {resources: 'refused', rows: []}) ).toBe( false );
+		expect( canRead('access/resources', {resources: undefined, rows: []}) ).toBeUndefined();
+	} );
+} );
+
+describe( 'RightsStore.missing', ()=>{
+	const answer = { resources: [table('access/users', true), table('access/acl', true), table('access/roles', true)], rows: [own('access/users', Rights.Read)] };
+	it( 'names each of `all` the caller may not read', ()=>{
+		expect( RightsStore.missing({all: ['access/users', 'access/acl']}, answer) ).toEqual( ['access/acl'] );
+		expect( RightsStore.missing({all: ['access/users', 'access/groups']}, answer) ).toEqual( [] );
+	} );
+	it( 'names `any` only where none of them is read', ()=>{
+		expect( RightsStore.missing({any: ['access/users', 'access/roles']}, answer) ).toEqual( [] );
+		expect( RightsStore.missing({any: ['access/acl', 'access/roles']}, answer) ).toEqual( ['access/acl', 'access/roles'] );
+	} );
+	it( 'passes what it does not know', ()=>{
+		expect( RightsStore.missing({all: ['access/acl']}, {resources: answer.resources, rows: undefined}) ).toEqual( [] );
+	} );
+} );
+
+describe( 'RightsStore', ()=>{
+	const groups = 'gateway/histGroups';
+	//`server`:  what it answers now - the tables, the caller's rights, and whether it knows a user for the session
+	const create = ( {user, active=false}:{user?:Partial<SignedIn>; active?:boolean}={} )=>{
+		const server = { resources: [table(groups, true)] as Resource[]|HttpErrorResponse, rows: [] as UserRightsRow[]|HttpErrorResponse, active };
+		const stored = signal<SignedIn|undefined>( user as SignedIn|undefined );
+		const signedIn = ()=>!!( stored()?.jwt || stored()?.id );
+		const answer = <T>( x:T|HttpErrorResponse )=>x instanceof HttpErrorResponse ? Promise.reject( x ) : Promise.resolve( x );
+		const access = {
+			user: stored, isLoggedIn: signedIn, isGuest: ()=>guest && !signedIn(), changes: signal( 0 ),
+			loadResources: vi.fn( ( _refresh?:boolean )=>answer( server.resources ) ),
+			readActive: vi.fn( async ()=>guest = server.active ),
+			ownRights: vi.fn( ()=>answer( server.rows ) )
+		};
+		let guest = false;
+		TestBed.configureTestingModule( {providers: [{ provide: AccessService, useValue: access }]} );
+		return { store: TestBed.inject( RightsStore ), server, access, stored };
+	};
+	//the windows the store holds an answer for, for one test
+	const within = async ( ages:{refusalAge?:number; passAge?:number}, test:()=>Promise<void> )=>{
+		const kept = { refusalAge: RightsStore.refusalAge, passAge: RightsStore.passAge };
+		Object.assign( RightsStore, ages );
+		try{ await test(); }
+		finally{ Object.assign( RightsStore, kept ); }
+	};
+
+	it( 'reads the tables, then the rights of who is signed in, once for everyone asking', async ()=>{
+		const { store, server, access } = create( {user: {id: 'opc\\alice'}} );
+		server.rows = [own(groups, Rights.Read)];
+		const answers = await Promise.all( [store.missing({all: [groups]}), store.missing({all: [groups]})] );
+		expect( answers ).toEqual( [[], []] );
+		expect( await store.missing({all: ['access/users']}) ).toEqual( [] );
+		expect( access.loadResources ).toHaveBeenCalledTimes( 1 );
+		expect( access.loadResources ).toHaveBeenCalledWith( true );//the page's own list may be from before an Enforced toggle
+		expect( access.ownRights ).toHaveBeenCalledTimes( 1 );
+		expect( access.readActive ).not.toHaveBeenCalled();
+	} );
+	it( 'asks no rights of a session nobody signed in to, and refuses it what is enforced', async ()=>{
+		const { store, access } = create();
+		expect( await store.missing({all: [groups, 'gateway/flows']}) ).toEqual( [groups] );
+		expect( access.readActive ).toHaveBeenCalledTimes( 1 );
+		expect( access.ownRights ).not.toHaveBeenCalled();//a 401, which would sign the session out
+	} );
+	it( "asks the guest's, whose session the server knows a user for", async ()=>{
+		const { store, server, access } = create( {active: true} );
+		server.rows = [own(groups, Rights.Read)];
+		expect( await store.missing({all: [groups]}) ).toEqual( [] );
+		expect( access.ownRights ).toHaveBeenCalledTimes( 1 );
+	} );
+	it( 'passes where /serverSettings did not answer, which is no session nobody signed in to', async ()=>{
+		const { store, access } = create( {active: true} );
+		access.readActive.mockResolvedValueOnce( undefined );
+		expect( await store.missing({all: [groups]}) ).toEqual( [] );
+		expect( access.ownRights ).not.toHaveBeenCalled();
+	} );
+
+	it( 'reads again for another user', async ()=>{
+		const { store, server, access, stored } = create();
+		expect( await store.missing({all: [groups]}) ).toEqual( [groups] );
+		server.rows = [own(groups, Rights.Read)];
+		stored.set( {id: 'opc\\alice'} as SignedIn );
+		expect( await store.missing({all: [groups]}) ).toEqual( [] );
+		stored.set( undefined );
+		expect( await store.missing({all: [groups]}) ).toEqual( [groups] );
+		expect( access.loadResources ).toHaveBeenCalledTimes( 3 );
+	} );
+	it( 'reads again after a mutation made here', async ()=>{
+		const { store, server, access } = create( {user: {id: 'opc\\alice'}} );
+		server.rows = [own(groups, Rights.Read)];
+		await store.missing( {all: [groups]} );
+		server.rows = [];
+		access.changes.set( 1 );
+		expect( await store.missing({all: [groups]}) ).toEqual( [groups] );
+	} );
+	it( 'reads once more where the read itself found the session dead', async ()=>{
+		const { store, server, access, stored } = create( {user: {id: 'opc\\alice'}} );
+		server.rows = [own(groups, Rights.Read)];
+		access.loadResources.mockImplementationOnce( async ()=>{ stored.set( undefined ); return [table(groups, true)]; } );
+		expect( await store.missing({all: [groups]}) ).toEqual( [groups] );
+		expect( access.loadResources ).toHaveBeenCalledTimes( 2 );
+		expect( access.ownRights ).not.toHaveBeenCalled();
+	} );
+
+	it( 'lets a refusal stand from an answer just read', async ()=>{
+		const { store, access } = create();
+		await store.missing( {all: [groups]} );
+		expect( await store.missing({all: [groups]}) ).toEqual( [groups] );
+		expect( access.loadResources ).toHaveBeenCalledTimes( 1 );
+	} );
+	it( 'reads an old answer again before it refuses, for a right granted since', ()=>within( {refusalAge: -1}, async ()=>{
+		const { store, server, access } = create( {user: {id: 'opc\\alice'}} );
+		expect( await store.missing({all: [groups]}) ).toEqual( [groups] );
+		expect( access.loadResources ).toHaveBeenCalledTimes( 2 );//the first answer was old already, and the second said the same
+		server.rows = [own(groups, Rights.Read)];
+		expect( await store.missing({all: [groups]}) ).toEqual( [] );
+	} ) );
+	it( 'reads an old answer again behind the page it let open', ()=>within( {passAge: -1}, async ()=>{
+		const { store, server, access } = create( {user: {id: 'opc\\alice'}} );
+		server.rows = [own(groups, Rights.Read)];
+		expect( await store.missing({all: [groups]}) ).toEqual( [] );
+		expect( access.loadResources ).toHaveBeenCalledTimes( 2 );
+	} ) );
+	it( 'reads now where it is asked to', async ()=>{
+		const { store, server, access } = create( {user: {id: 'opc\\alice'}} );
+		await store.missing( {all: [groups]} );
+		server.rows = [own(groups, Rights.Read)];
+		expect( await store.missing({all: [groups]}, true) ).toEqual( [] );
+		expect( access.loadResources ).toHaveBeenCalledTimes( 2 );
+	} );
+
+	it( 'refuses only the list itself where the tables are refused', async ()=>{
+		const { store, server } = create();
+		server.resources = refusal( 401 );
+		expect( await store.missing({all: ['access/resources', groups]}) ).toEqual( ['access/resources'] );
+	} );
+	it( 'asks a session nobody signed in to for the tables once they are refused, again only where it is asked to', ()=>within( {refusalAge: -1, passAge: -1}, async ()=>{
+		const { store, server, access } = create();
+		server.resources = refusal( 401 );//which signs the session out
+		expect( await store.missing({all: ['access/resources']}) ).toEqual( ['access/resources'] );
+		expect( await store.missing({all: [groups]}) ).toEqual( [] );
+		await flush();
+		expect( access.loadResources ).toHaveBeenCalledTimes( 1 );
+		server.resources = [table('access/resources', true)];
+		expect( await store.missing({all: ['access/resources']}, true) ).toEqual( ['access/resources'] );
+		expect( access.loadResources ).toHaveBeenCalledTimes( 2 );
+	} ) );
+	it( 'passes everything where nothing loaded', async ()=>{
+		const { store, server } = create( {user: {id: 'opc\\alice'}} );
+		server.resources = refusal( 0 );
+		server.rows = refusal( 500 );
+		expect( await store.missing({all: ['access/resources', groups]}) ).toEqual( [] );
+	} );
+	it( 'passes an enforced table where the rights did not load', async ()=>{
+		const { store, server } = create( {user: {id: 'opc\\alice'}} );
+		server.rows = refusal( 500 );//a hub from before userRights answered without an id
+		expect( await store.missing({all: [groups]}) ).toEqual( [] );
+	} );
+	it( 'takes a 401 for the rights as holding none', async ()=>{
+		const { store, server } = create( {user: {id: 'opc\\alice'}} );
+		server.rows = refusal( 401 );
+		expect( await store.missing({all: [groups]}) ).toEqual( [groups] );
+	} );
+} );

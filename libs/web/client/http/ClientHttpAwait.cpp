@@ -176,11 +176,20 @@ namespace Jde::Web{
 	}
 
 namespace Client{
-	//What a header can carry:  a control character would end it and start another, and past beast's limit set() throws.
+	//What a header can carry:  a control character would end it and start another, and past beast's limit set() throws.  The
+	//cut is in bytes, so a UTF-8 character it would split goes whole.
 	Ω cleanUserAgent( string& userAgent )ι->void{
 		std::erase_if( userAgent, []( char c ){ return (uint8)c<0x20 || c==0x7f; } );
-		if( userAgent.size()>1024 )
-			userAgent.resize( 1024 );
+		if( userAgent.size()<=1024 )
+			return;
+		userAgent.resize( 1024 );
+		uint lead = userAgent.size()-1;
+		while( lead && ((uint8)userAgent[lead] & 0xC0)==0x80 )
+			--lead;
+		const uint8 c = userAgent[lead];
+		const uint length = c>=0xF0 ? 4 : c>=0xE0 ? 3 : c>=0xC0 ? 2 : 1;
+		if( userAgent.size()-lead<length )
+			userAgent.resize( lead );
 	}
 
 	ClientHttpAwait::ClientHttpAwait( string host, string target, PortType port, HttpAwaitArgs args, SL sl )ι:

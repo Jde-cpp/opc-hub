@@ -62,6 +62,7 @@ describe( 'the site routes for a url that names no page', ()=>{
 		await setup();
 		const tiles = await TestBed.inject( HomeRouteService ).children();
 		expect( tiles.map(t=>t.title) ).not.toContain( 'Page not found' );
+		expect( tiles.map(t=>t.title) ).not.toContain( 'No access' );//#232:  a titled top-level route too, and as little a section
 		expect( matchConfig(routes, ['apps', 'gateways']) ).toBeUndefined();//the crumb between Applications and an instance, and AppResolver's link test
 		expect( matchConfig(routes, ['no', 'such']) ).toBeUndefined();
 	} );

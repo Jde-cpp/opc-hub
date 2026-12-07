@@ -292,7 +292,7 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 				if( newAuth ){
 					this.authStore.append( {sessionId:newAuth} );
 					if( !authorization )
-						await this.#readActive();
+						await this.readActive();
 				}
 				y = response.body as Y;
 			}
@@ -362,20 +362,25 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 
 	//A session minted for a call that sent none - after a 401 dropped a stale one, or a sign-out - is the guest's where the install has
 	//one (#483), which only /serverSettings' `active` says:  asked again, so isGuest follows the session, not the page load's.
-	async #readActive():Promise<void>{
+	//Public for a reader that must know whose the stored session is now (jde-access' RightsStore, #232):  `sessionActive` is this
+	//instance's last answer, and a sign-in or a sign-out made through another service leaves it as it was.  Undefined where no
+	//answer came, which is not a session nobody signed in to.
+	async readActive():Promise<boolean|undefined>{
 		const authorization = this.user()?.authorization;
 		if( !authorization ){
 			this.sessionActive.set( false );
-			return;
+			return false;
 		}
 		try{
 			const settings:any = await firstValueFrom( this.http.get<any>(this.urlWithTarget("serverSettings"), {headers:{"Authorization":authorization}}) );
 			this.sessionActive.set( !!settings?.["active"] );
 		}
 		catch( e ){
-			console.warn( "serverSettings did not say whose the new session is.", e );
+			console.warn( "serverSettings did not say whose the session is.", e );
 			this.sessionActive.set( false );
+			return undefined;
 		}
+		return this.sessionActive();
 	}
 
 	//Silent Google re-login (reviews/todo.md §7): renew the lapsed session in place instead of degrading to anonymous.
@@ -463,7 +468,7 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 				if( authorization ){
 					this.authStore.append( {sessionId:authorization} );
 					if( minting )
-						await this.#readActive();
+						await this.readActive();
 				}
 			}
 			y = <Y>response?.body;
