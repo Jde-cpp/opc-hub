@@ -30,9 +30,9 @@ The endpoint presents the hub's own certificate.  It trusts the client certifica
 `<ProgramData>/Jde-Cpp/OpcHub/ssl/servers/clients`.  It writes a certificate it refuses to `ssl/servers/rejected`, for
 you to move over.
 
-Its `users` list holds the user-name logins, in plain text at rest, as the collector's `hist.credentials` are.  Put a
-secret through the `$(ENV)` expansion the key passcodes use (`"$(OPERATOR_PASSWORD)"`), set in the service's
-environment.
+The endpoint's user-name logins are `gateway.server.users`, in plain text at rest, as the collector's
+`gateway.hist.credentials` are.  Put a secret through the `$(ENV)` expansion the key passcodes use
+(`"$(OPERATOR_PASSWORD)"`), set in the service's environment.
 
 ## Run
 
@@ -81,18 +81,24 @@ The installed args (`config/args/install`, and the OpcServer's) trust only what 
 To run the emulator or a split gateway against an installed product, add its dir to that args file (see the
 comment there) and restart the service.  A listed dir that is never created logs a warning.
 
-`access.guest`, off by default, names a user by slug:  a session nobody signed in to acts as that user, with its roles'
-rights - a public site's visitor ([`docs/demo/spec.md`](../../docs/demo/spec.md) *Guests*).  The hub resolves it at start and follows the user as it
-is created, restored, deleted or purged;  a slug naming no live user is a start-up warning and anonymous sessions until
-one appears.
+`access.guest`, off by default, names a user by slug.  A session nobody signed in to acts as that user, with its roles'
+rights.  It is a public site's visitor ([`docs/demo/spec.md`](../../docs/demo/spec.md) *Guests*).
 
-`http.trustedProxies`, empty by default, lists the addresses of the fronts before the listener;  an nginx on the same machine
-is `127.0.0.1`.  A request or a socket from one is its caller's, the last address of its `X-Forwarded-For`, or past it
-where that is a listed front too, so a session is tied to the visitor's address and the sessions pages show it.  A peer
-not listed is the caller itself, whatever the header says.  Addresses only, no names or ranges, and a listed address is
-believed:  list a front that appends the address it accepted, as nginx's `$proxy_add_x_forwarded_for` does.  A value
-that is no list is a start-up warning, and so, once, is a front on the same machine forwarding while none is listed;  an
-overlay over the hidden key shows it only with `:::`.
+The hub resolves it at start and follows the user as it is created, restored, deleted or purged.  A slug naming no live
+user is a start-up warning, and sessions stay anonymous until one appears.
+
+`http.trustedProxies`, empty by default, lists the addresses of the fronts before the listener.  An nginx on the same
+machine is `127.0.0.1`.
+
+A request or a socket from a listed front is its caller's:  the last address of its `X-Forwarded-For` that is not a
+listed front too.  So a session is tied to the visitor's address, and the sessions pages show it.  A peer not listed is
+the caller itself, whatever the header says.
+
+List addresses only, no names or ranges.  A listed address is believed, so list a front that appends the address it
+accepted, as nginx's `$proxy_add_x_forwarded_for` does.
+
+A value that is not a list is a start-up warning.  So, once, is a front on the same machine forwarding while none is
+listed.  An overlay over the hidden key shows it only with `:::`.
 
 The site reads an optional `config.json` beside its `index.html` before it starts
 ([`docs/demo/spec.md`](../../docs/demo/spec.md) *The public origin*):
@@ -115,7 +121,7 @@ is the demo's front, which serves one, and [`setup/demo/README.md`](setup/demo/R
 `Jde.Opc.Hub.Tests` (`tests/`) embeds the hub and an OpcServer on ports nothing else binds, so it runs beside a live
 hub:
 
-- the hub: http 1973, and its OPC UA endpoint on opc.tcp 4976;
+- the hub: http 1973, its OPC UA endpoint on opc.tcp 4976, and its flow server on opc.tcp 4977 (`FlowServerTests`);
 - the OpcServer: http 1975, and opc.tcp 4975;
 - a driver row's server: opc.tcp 5170 plus the row's id, against a test Open Protocol controller on 4745
   (`DriverTests`).
@@ -146,7 +152,10 @@ What each installer lays down, the service command lines and what an uninstall l
 
 The settings they ship:
 
-- `config/args/install` - sqlite.  `args/install-sqlServer` is the by-hand SQL Server variant.
+- `config/args/install` - sqlite.  `args/install-sqlServer` and `args/install-mysql` are the by-hand SQL Server and
+  MySQL variants.
+- `config/args/install-user` - the Windows current-user install and the Linux tarball:  `args/install` with a loopback
+  listen address.
 - `apps/OpcServer/config/Opc.Server.Install.jsonnet`.
 
 ### Windows
@@ -191,8 +200,6 @@ The settings they ship:
 
      The Web UI's *Overview* help walks it as *First steps*.
 
-     Walked against a KEPServerEX 6.12 on 2026-09-20: signed in 11 minutes from the start of the install, a value
-     streaming at 13.
 4) Uninstall: Settings > Apps (a current-user install also has an Uninstall shortcut in its Start Menu folder).  The
    database, certificates and logs under `C:\ProgramData\Jde-Cpp` are left in place.
 
@@ -233,10 +240,12 @@ under the hub's gateway.  Browse to a node to see its value:
 
 - The Snapshot column shows its value.  The toolbar's Refresh button re-reads it.
 - The checkbox beside it streams it.
-- A typed value writes it, where the server reports the node writable for you.  A lock beside a cell means it is not.
+- A value has a **Write** button beside it where the server reports the node writable for you.  It opens a dialog that
+  writes the value.  A lock beside a cell says why it has no Write.
 
 Every value in the shipped address space is static.  To see the stream, open the node in two browser windows, tick the
-box in one and type a value in the other.  The untouched window takes the new value through the subscription.
+box in one and write a value in the other with its **Write** button.  The untouched window takes the new value through
+the subscription.
 
 `Jde.Opc.PlcEmulator` ([`apps/OpcServer/emulator/README.md`](../OpcServer/emulator/README.md)) moves values by
 itself.  Neither installer packages it; build it from the repo and point it at the server.
