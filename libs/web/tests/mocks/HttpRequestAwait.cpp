@@ -71,6 +71,8 @@ namespace Jde::Web::Mock{
 		}
 		else if( _request.IsGet("/authHeader") )//echoes the credential as received, so a test can see whether a redirect carried it.
 			result = jobject{ {"authorization", _request.Header("authorization")} };
+		else if( _request.IsGet("/userAgent") )
+			result = jobject{ {"userAgent", _request.Header("user-agent")} };
 		else if( _request.IsGet("/timeout") ){
 			jobject j;
 			let expiration = Chrono::ToClock<Clock,steady_clock>( _request.SessionInfo->Expiration );
@@ -126,16 +128,18 @@ namespace Jde::Web::Mock{
 				DBGT( ELogTags::HttpServerWrite, "~/BadAwaitable handler" );
 			});
 		}
-		else if( _request.Target()=="/redirectLoop" || _request.Target()=="/redirectHost" || _request.Target()=="/redirectBadPort" || _request.Target()=="/redirectPlain" ){
+		else if( _request.Target()=="/redirectLoop" || _request.Target()=="/redirectHost" || _request.Target()=="/redirectBadPort" || _request.Target()=="/redirectPlain" || _request.Target()=="/redirectUserAgent" ){
 			//302 straight back at the client: /redirectLoop points at itself so the hop budget is the only thing that stops it,
 			///redirectHost sends it to the same server under a different host name so the Authorization drop can be observed.
 			//L3: /redirectBadPort's port is all digits but far past unsigned long, so RedirectVariables' parse fails - the client
 			//must fail the request rather than strand it.
 			//L4: /redirectPlain names http:// on the same server (it answers both schemes on one port), so the scheme is the only
 			//thing that changes - the client must follow it rather than retry over its original transport.
+			///redirectUserAgent sends it to /userAgent, which says what User-Agent the second hop carried.
 			let location = _request.Target()=="/redirectLoop" ? string{"/redirectLoop"}
 				: _request.Target()=="/redirectBadPort" ? string{"https://127.0.0.1:99999999999999999999/authHeader"}
 				: _request.Target()=="/redirectPlain" ? Ƒ( "http://127.0.0.1:{}/authHeader", Port )
+				: _request.Target()=="/redirectUserAgent" ? string{"/userAgent"}
 				: Ƒ( "https://localhost:{}/authHeader", Port );
 			_request.ResponseHeaders.emplace( "Location", location );//set before the move - RestException::Response() emits these.
 			ResumeExp( RestException(EHttpStatus::Found, SRCE_CUR, move(_request), "redirecting") );

@@ -18,7 +18,7 @@ Prerequisites on the build machine:
 |---|---|
 | NSIS 3.x | `C:\Program Files (x86)\NSIS` (`-MakeNsis` otherwise) |
 | the release build tree | `$env:JDE_RBUILD_DIR\clang++\<repo dir>\release` (`-BuildDir`): `bin\Jde.Opc.Hub\`, `bin\Jde.Opc.Server\` and, in `bin\`, `Jde.DB.Sqlite.dll`, `sqlite3.dll`, `Jde.DB.Sqlite.AppServer.dll`, `Jde.DB.Sqlite.OpcGateway.dll`, `Jde.DB.Odbc.dll`, `Jde.DB.MySql.dll`, and `Jde.CheckCpu.exe`, the CPU check Setup runs before it installs anything |
-| the Angular site | `web\opc\my-workspace\dist\my-workspace\browser` - `web/opc/scripts/setup.sh` runs `ng build` (`-WebDist`, or `-SkipWeb`); its `*.map` files are not packed.  `setup.sh --release` (the workflows' tag runs) hashes the output names, which the hub then serves as immutable; a plain `setup.sh` keeps `main.js` |
+| the Angular site | `web\opc\my-workspace\dist\my-workspace\browser` - [`setup.sh`](../../../web/opc/scripts/setup.sh) runs `ng build` (`-WebDist`, or `-SkipWeb`); its `*.map` files are not packed.  `setup.sh --release` (the workflows' tag runs) hashes the output names, which the hub then serves as immutable; a plain [`setup.sh`](../../../web/opc/scripts/setup.sh) keeps `main.js` |
 | [OPCFoundation/UA-Nodeset](https://github.com/OPCFoundation/UA-Nodeset) | `$env:UA_NODE_SETS` (`-UaNodeSets`) - DI/IA nodesets for the OpcServer |
 | `vc_redist.x64.exe` | the VS 2026 install's `VC\Redist\MSVC\v145\` (`-VcRedist`), or https://aka.ms/vs/18/release/vc_redist.x64.exe - 14.50 or later, the installer's gate: the exes are built with the 14.51 toolset and Microsoft's rule is a redistributable at least as new as the toolset (the VS 2022 line's 14.44 happens to export every symbol they import, checked 09-12, but only by luck); bundled for both modes (all users installs it, current user offers it), skipped with a warning if missing |
 
@@ -29,22 +29,22 @@ Prerequisites on the build machine:
 ```
 
 Without `-Version`, the version is `git describe --tags --match '20*'`: the tag on a tag, `<tag>-N-g<sha>` past one.
-`JDE_VERSION` in `CMakePresets.common.json` is the fallback when no tag is reachable. A version that does not carry
+`JDE_VERSION` in [`CMakePresets.common.json`](../../../CMakePresets.common.json) is the fallback when no tag is reachable. A version that does not carry
 `JDE_VERSION` gets a warning, not a refusal.
 
 Every input is a `/D` define of the script, so `makensis /DBUILD_DIR=… OpcHubSetup.nsi` works without the wrapper.
 
-Most of what the components install is `files.txt`, beside the script: a line per file, the list `linux/build-deb.sh`
+Most of what the components install is `files.txt`, beside the script: a line per file, the list [`build-deb.sh`](../../../apps/OpcHub/setup/linux/build-deb.sh)
 reads too. The nsi runs `files.ps1` over it as it compiles, and `build-setup.ps1` checks and, with `-Sign`, signs what
 its `build:` lines name. A file added there reaches both installers.
 
 Each installer keeps its own packaging files out of the list. On Windows those are the Web UI, `web.config`, the
 Visual C++ runtime, `Jde.CheckCpu.exe` and the licence files.
 
-CI: the Win2025 workflow (`.github/workflows/win2025-build.yml`) runs `build-setup.ps1` after its release build.
+CI: the Win2025 workflow ([`win2025-build.yml`](../../../.github/workflows/win2025-build.yml)) runs `build-setup.ps1` after its release build.
 
 - The nodesets and `vc_redist.x64.exe` are downloaded.
-- The Web UI comes from the workflow's `web` job, an `ubuntu-latest` run of `web/opc/scripts/setup.sh`.
+- The Web UI comes from the workflow's `web` job, an `ubuntu-latest` run of [`setup.sh`](../../../web/opc/scripts/setup.sh).
 - An install smoke test then installs it silently, checks the services and the Web UI, and uninstalls it.
 
 A dispatched run uploads `OpcHubSetup-<version>.exe` as an artifact. A push of a release tag (`20*`) publishes it as
@@ -130,15 +130,17 @@ the products were not started and the services come up with Windows after it; no
 
 ### Data root
 
-Both modes keep their data in `C:\ProgramData\Jde-Cpp\<Product>`. The apps hardcode it
-(`Process::ProgramDataFolder()`, `libs/db/config/paths-common.libsonnet`).
+Both modes keep their data under `C:\ProgramData\Jde-Cpp`, the data root: each product's in a folder of its own,
+`OpcHub\` and `OpcServer\`, and the settings in `config\`. The apps hardcode it (`Process::ProgramDataFolder()`,
+[`paths-common.libsonnet`](../../../libs/db/config/paths-common.libsonnet)).
 
-The two modes do not share a data root. Each install leaves a mark in it:
+The two modes do not share a data root. Each install leaves a mark at its top, not in a product's folder:
 
-- `.all-users`: an all-users install. Setup refuses the current-user mode on it, whoever runs Setup, an administrator
-  included.
-- `.current-user`: a current-user install, holding the installing account's SID. Setup refuses another account's
-  current-user install on it, an administrator's included, whose elevated Setup would pass the write test below.
+- `C:\ProgramData\Jde-Cpp\.all-users`: an all-users install. Setup refuses the current-user mode on it, whoever runs
+  Setup, an administrator included.
+- `C:\ProgramData\Jde-Cpp\.current-user`: a current-user install, holding the installing account's SID. Setup refuses
+  another account's current-user install on it, an administrator's included, whose elevated Setup would pass the write
+  test below.
 
 A current-user install refuses a tree with no mark, from an earlier release, when anything in it is owned by another
 account, SYSTEM or Local Service.
@@ -158,17 +160,17 @@ In current user mode the tree must be this install's to write. Setup opens the f
 hub's config, else its `.db`) for writing, and refuses the mode when it cannot, since the tree then belongs to another
 account's install.
 
-The uninstaller keeps the mark while the `.db`, `ssl\` and logs stay (`reviews/install-issues.md` #43). Delete the
-folder, as an administrator, before a current-user install follows an all-users one, or before another account's
-current-user install follows yours.
+The uninstaller keeps the mark while the `.db`, `ssl\` and logs stay (`reviews/install-issues.md` #43). Delete
+`C:\ProgramData\Jde-Cpp`, as an administrator, before a current-user install follows an all-users one, or before
+another account's current-user install follows yours. Deleting `OpcHub\` alone leaves the mark.
 
 ## Components
 
 | component | section | ships |
 |---|---|---|
-| OPC Hub (`Jde.OpcHub`) | required | `Jde.Opc.Hub.exe` - the AppServer and the OpcGateway in one process, port 1967, and the gateway's own OPC UA endpoint, opc.tcp 4841 (`Opc.Gateway.jsonnet` `gateway.server`; `docs/servers/spec.md`) |
+| OPC Hub (`Jde.OpcHub`) | required | `Jde.Opc.Hub.exe` - the AppServer and the OpcGateway in one process, port 1967, and the gateway's own OPC UA endpoint, opc.tcp 4841 ([`Opc.Gateway.jsonnet`](../../../apps/OpcGateway/config/Opc.Gateway.jsonnet) `gateway.server`; [`servers/spec.md`](../../../docs/servers/spec.md)) |
 | OPC UA Server (`Jde.OpcServer`) | optional, off | `Jde.Opc.Server.exe` - opc.tcp 4840, http 1970, DI/IA nodesets + the pumps demo address space; logs in to the hub with its certificate.  With it, the hub's seeds for it - the server as the default connection, its provider row, the Web UI's Google provider (First login, below) |
-| Web UI | optional, on | the Angular site under `<program dir>\Web`, served by the hub itself at `http://<host>:1967/` (`Opc.Hub.jsonnet` `http.site`, `$(ExeDir)/../web` from the install args - the page and its api on one origin, no IIS). `web.config` is included for anyone who prefers the site behind IIS (`apps/OpcHub/README.md`, its IIS paragraph - deep links there need the URL Rewrite module). The page reaches the hub by the host it was browsed from |
+| Web UI | optional, on | the Angular site under `<program dir>\Web`, served by the hub itself at `http://<host>:1967/` ([`Opc.Hub.jsonnet`](../../../apps/OpcHub/config/Opc.Hub.jsonnet) `http.site`, `$(ExeDir)/../web` from the install args - the page and its api on one origin, no IIS). `web.config` is included for anyone who prefers the site behind IIS ([`OpcHub/README.md`](../../../apps/OpcHub/README.md), its IIS paragraph - deep links there need the URL Rewrite module). The page reaches the hub by the host it was browsed from |
 | Start at logon | current-user only | HKCU Run entries for the selected products |
 
 ## Installed layout
@@ -212,7 +214,7 @@ C:\ProgramData\Jde-Cpp
 
 The settings are edited in place under `config\`; the meta/sql files are what `args/install` points at.  The exe's
 `-install` registers the service with these command lines (`Process::ServiceCommandLine` in
-`libs/fwk/src/process/args.cpp`, `Process::Install` in `libs/fwk/src/process/os/windows/WindowsApp.cpp`), and
+[`args.cpp`](../../../libs/fwk/src/process/args.cpp), `Process::Install` in [`WindowsApp.cpp`](../../../libs/fwk/src/process/os/windows/WindowsApp.cpp)), and
 `sc qc Jde.OpcHub` shows them:
 
 ```
@@ -374,7 +376,7 @@ three together.
   - The Web UI's Gateways help topic (`?`) has the details.
 - `release.mutation` seeds the access schema without the Google provider rows `access.mutation` (the dev seed) carries;
   the OPC UA Server component adds them (`access_google.mutation` - First login, above).  The roles grant on
-  `opc.install`, the schema the installed OpcServer registers its nodes under (`Opc.Server.Install.jsonnet`'s `resource:
+  `opc.install`, the schema the installed OpcServer registers its nodes under ([`Opc.Server.Install.jsonnet`](../../../apps/OpcServer/config/Opc.Server.Install.jsonnet)'s `resource:
   "install"`).
 - SQL Server instead of sqlite, by hand: `apps/OpcHub/config/args/install-sqlServer/args.libsonnet` is the equivalent
   profile. Its driver, `Jde.DB.Odbc.dll`, is installed beside the exe. Setup installs only the driver, so take the
@@ -385,8 +387,8 @@ three together.
   2. Create a 64-bit System DSN `jde` ("ODBC Driver 17 for SQL Server", `Trusted_Connection=Yes`) and a database
      `jde` in which `NT AUTHORITY\LOCAL SERVICE` is `db_owner`.
   3. A SQL Server on another machine sees Local Service as ANONYMOUS LOGON. Run the service there as a domain account
-     or as `NT AUTHORITY\NetworkService` (`sc config Jde.OpcHub obj= "NT AUTHORITY\NetworkService"`), and grant that
-     account Modify on `C:\ProgramData\Jde-Cpp\OpcHub`.
+     or as `NT AUTHORITY\NetworkService`, and grant that account Modify on `C:\ProgramData\Jde-Cpp\OpcHub`. Step 5
+     sets the account.
   4. Copy the `config/sql/sqlServer/*.sql` scripts of `libs/access`, `apps/AppServer` and `apps/OpcGateway` into the
      product's `sql-sqlServer\`, the profile's `scriptPaths`. Not `sql\`: the installer recreates it with the sqlite
      scripts on every reinstall. The profile still reads the seeds there.
@@ -397,6 +399,7 @@ three together.
      "C:\Program Files\Jde-Cpp\OpcHub\Jde.Opc.Hub.exe" -uninstall -settings=C:\ProgramData\Jde-Cpp\config\apps\OpcHub\config\Opc.Hub.jsonnet -include=args/install
      "C:\Program Files\Jde-Cpp\OpcHub\Jde.Opc.Hub.exe" -install -settings=C:\ProgramData\Jde-Cpp\config\apps\OpcHub\config\Opc.Hub.jsonnet -include=args/install-sqlServer -sync
      sc config Jde.OpcHub start= auto
+     sc config Jde.OpcHub obj= "NT AUTHORITY\NetworkService"
      net start Jde.OpcHub
      net start Jde.OpcServer
      ~~~
@@ -404,6 +407,10 @@ three together.
      The exe's `-install` registers it to start on demand; Setup's own `sc config` is what makes it automatic.
      Neither starts it, and `net stop /y` also stopped `Jde.OpcServer`, which depends on the hub. The two `net start`
      lines bring both back; skip the second when the OPC UA Server component is not installed.
+
+     `-install` also registers it as Local Service, so the `obj=` line sets step 3's account again, before the hub
+     starts. Skip it for a SQL Server on this machine. A domain account takes `obj= <domain>\<account> password=
+     <password>`.
   6. For a SQL Server on this machine, `sc config Jde.OpcHub depend= MSSQL$SQLEXPRESS` starts the hub after it
      (`MSSQLSERVER` for a default instance). Express installs as *Automatic (Delayed Start)*, two minutes after the
      hub, and a delayed service that an automatic one depends on is started with it.

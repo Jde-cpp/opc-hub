@@ -50,7 +50,7 @@ namespace Jde::Web{
 		constexpr int version{ 11 };
 		http::request<http::string_body> req{ *args.Verb, target, version };
 		req.set( http::field::host, host );
-		req.set( http::field::user_agent, Client::UserAgent(args.IsSsl) );
+		req.set( http::field::user_agent, args.UserAgent.empty() ? Client::UserAgent(args.IsSsl) : args.UserAgent );
 		if( args.ContentType.size() )
 			req.set( http::field::content_type, args.ContentType );
 		req.set( http::field::accept_encoding, "gzip" );
@@ -176,12 +176,20 @@ namespace Jde::Web{
 	}
 
 namespace Client{
+	//What a header can carry:  a control character would end it and start another, and past beast's limit set() throws.
+	Ω cleanUserAgent( string& userAgent )ι->void{
+		std::erase_if( userAgent, []( char c ){ return (uint8)c<0x20 || c==0x7f; } );
+		if( userAgent.size()>1024 )
+			userAgent.resize( 1024 );
+	}
+
 	ClientHttpAwait::ClientHttpAwait( string host, string target, PortType port, HttpAwaitArgs args, SL sl )ι:
 		base{ sl },
 		_host{ move(host) }, _target{ move(target) }, _port{ port }, _args{ move(args) },
 		_ioContext{ Executor() }{
 		if( _args.Verb==http::verb::unknown )
 			_args.Verb=http::verb::get;
+		cleanUserAgent( _args.UserAgent );
 	}
 	ClientHttpAwait::ClientHttpAwait( string host, string target, string body, PortType port, HttpAwaitArgs args, SL sl )ι:
 		base{ sl },
@@ -189,6 +197,7 @@ namespace Client{
 		_ioContext{ Executor() }{
 		if( _args.Verb==http::verb::unknown )
 			_args.Verb=http::verb::post;
+		cleanUserAgent( _args.UserAgent );
 	}
 
 	α ClientHttpAwait::Suspend()ι->void{

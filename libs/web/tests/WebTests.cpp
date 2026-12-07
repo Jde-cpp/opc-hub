@@ -660,6 +660,26 @@ namespace Jde::Web{
 		EXPECT_EQ( authorization, Json::AsString(direct.Json(), "authorization") );
 	}
 
+	//A caller's User-Agent goes out in place of the client's own, and on the hop a redirect makes too, without its control
+	//characters and cut at 1024.
+	TEST_F( WebTests, UserAgentIsTheCallers ){
+		let own = BlockAwait<ClientHttpAwait,ClientHttpRes>( ClientHttpAwait{Host, "/userAgent", Port} );
+		EXPECT_EQ( Client::UserAgent(true), Json::AsString(own.Json(), "userAgent") );
+
+		const string callers{ "Jde.Web.Tests admin@example.com" };
+		let set = BlockAwait<ClientHttpAwait,ClientHttpRes>( ClientHttpAwait{Host, "/userAgent", Port, {.UserAgent=callers}} );
+		EXPECT_EQ( callers, Json::AsString(set.Json(), "userAgent") );
+
+		let redirected = BlockAwait<ClientHttpAwait,ClientHttpRes>( ClientHttpAwait{Host, "/redirectUserAgent", Port, {.UserAgent=callers}} );
+		EXPECT_EQ( callers, Json::AsString(redirected.Json(), "userAgent") );
+
+		let injected = BlockAwait<ClientHttpAwait,ClientHttpRes>( ClientHttpAwait{Host, "/userAgent", Port, {.UserAgent=callers+"\r\nX-Injected: 1"}} );
+		EXPECT_EQ( callers+"X-Injected: 1", Json::AsString(injected.Json(), "userAgent") );
+
+		let longest = BlockAwait<ClientHttpAwait,ClientHttpRes>( ClientHttpAwait{Host, "/userAgent", Port, {.UserAgent=string(70'000, 'a')}} );
+		EXPECT_EQ( string(1024, 'a'), Json::AsString(longest.Json(), "userAgent") );
+	}
+
 	TEST_F( WebTests, BodyLimit ){
 		let limit = Settings::FindNumber<uint>( "/http/bodyLimit" ).value_or( 0 );
 		ASSERT_TRUE( limit && limit<10000 ) << "the configured limit has to sit below the old hard-coded 10000 or the over-limit case proves nothing";

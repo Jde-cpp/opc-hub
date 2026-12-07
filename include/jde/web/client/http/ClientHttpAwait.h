@@ -12,6 +12,7 @@ namespace Jde::Web::Client{
 		bool IsSsl{ true };
 		bool AllowRedirects{ true };
 		uint8 Redirects{ 5 };//hop budget: each redirect forwards a copy with one fewer, and running out is an error.
+		string UserAgent;//the caller's own, for a server that asks who reads it, as the SEC's do:  the client's where empty.
 	};
 	//One http request and the redirects that follow it, each hop on a connection of its own.  An error status throws ClientHttpResException.
 	struct ClientHttpAwait : TAwait<ClientHttpRes>{
