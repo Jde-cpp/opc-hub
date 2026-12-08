@@ -47,5 +47,6 @@ protobuf_generate(
 suppressProtoWarnings( "${protos}" ${protoOutDir} )
 #The root for `<jde/app/proto/X.pb.h>`; ${protoOutDir} because the hand-written proto/*.cpp and protoc's own siblings include
 #by bare name ("Log.pb.h"); the web/client proto dir because the generated App.*.pb.h import Web.FromServer.proto and so
-#include its header by bare name too.  All PUBLIC: consumers include the generated headers, and the PCH above is PUBLIC.
+#include its header by bare name too.  Their "Common.pb.h" resolves through Jde's own PUBLIC jde/fwk/proto.  All PUBLIC:
+#consumers include the generated headers, and the PCH above is PUBLIC.
 target_include_directories( ${targetName} PUBLIC ${jdeGeneratedIncludeDir} ${protoOutDir} ${jdeGeneratedIncludeDir}/jde/web/client/proto )
