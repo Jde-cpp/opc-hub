@@ -4,7 +4,7 @@
 #include <jde/ql/LocalSubscriptions.h>
 #include "ServerImpl.h"
 #include <jde/web/server/SubscribeLog.h>
-#include <jde/app/proto/Common.pb.h>
+#include <jde/fwk/proto/Common.pb.h>
 
 #define let const auto
 

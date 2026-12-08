@@ -35,7 +35,7 @@ endif()
 get_filename_component(thread_cpp ${CMAKE_CURRENT_SOURCE_DIR}/process/thread.cpp ABSOLUTE)
 list(REMOVE_ITEM sources "${thread_cpp}")
 
-file( GLOB protos CONFIGURE_DEPENDS io/records/proto/*.proto )
+file( GLOB protos CONFIGURE_DEPENDS io/records/proto/*.proto proto/*.proto )
 target_sources( ${targetName} PRIVATE ${sources} ${headers} ${protos} )
 
 target_link_libraries( ${targetName} PUBLIC fmt::fmt )
@@ -60,7 +60,7 @@ else()
 endif()
 protobuf_generate(
 	TARGET ${targetName}
-	IMPORT_DIRS io/records/proto
+	IMPORT_DIRS io/records/proto proto
 	PROTOC_OUT_DIR ${protoOutDir}
 	EXPORT_MACRO JDE_PROTO_EXPORT
 )

@@ -102,7 +102,7 @@ grep -qF "highcharts@$charts " "$repo/web/framework/scripts/jde-framework.sh" ||
 #smoke.py's modules:  the gateway socket's two proto files and what they import, Opc.Common.proto, Common.proto and
 #protobuf's own timestamp and duration, whose modules the runtime has.  A file's dots are its module's packages:  proto/Opc/.
 protos=( "$repo/apps/OpcGateway/src/types/proto/Opc.FromClient.proto" "$repo/apps/OpcGateway/src/types/proto/Opc.FromServer.proto"
-	"$repo/libs/opc/shared/src/proto/Opc.Common.proto" "$repo/libs/app/shared/proto/Common.proto" )
+	"$repo/libs/opc/shared/src/proto/Opc.Common.proto" "$repo/libs/fwk/src/proto/Common.proto" )
 includes=( -I "$protoInclude" ); for f in "${protos[@]}"; do includes+=( -I "${f%/*}" ); done
 install -d "$optDir/proto"
 "$protoc" "${includes[@]}" --python_out="$optDir/proto" "${protos[@]##*/}" \

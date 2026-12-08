@@ -8,7 +8,7 @@
 #include <jde/opc/uatypes/NodeId.h>
 #include "Opc.FromClient.pb.h"
 #include "Opc.FromServer.pb.h"
-#include <jde/app/proto/Common.pb.h>
+#include <jde/fwk/proto/Common.pb.h>
 #include "../../src/uatypes/MonitoringParameters.h"
 
 namespace Jde::Opc::Gateway::Tests{

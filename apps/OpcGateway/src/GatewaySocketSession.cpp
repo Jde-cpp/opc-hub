@@ -1,6 +1,6 @@
 #include "GatewaySocketSession.h"
 #include <jde/fwk/utils/collections.h>
-#include <jde/app/proto/Common.pb.h>
+#include <jde/fwk/proto/Common.pb.h>
 #include <jde/app/client/IAppClient.h>
 #include "GatewayAppClient.h"
 #include "UAClient.h"
