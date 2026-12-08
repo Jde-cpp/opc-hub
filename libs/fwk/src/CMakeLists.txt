@@ -35,7 +35,7 @@ endif()
 get_filename_component(thread_cpp ${CMAKE_CURRENT_SOURCE_DIR}/process/thread.cpp ABSOLUTE)
 list(REMOVE_ITEM sources "${thread_cpp}")
 
-file( GLOB protos CONFIGURE_DEPENDS io/records/proto/*.proto )
+file( GLOB protos CONFIGURE_DEPENDS io/records/proto/*.proto proto/*.proto )
 target_sources( ${targetName} PRIVATE ${sources} ${headers} ${protos} )
 
 target_link_libraries( ${targetName} PUBLIC fmt::fmt )
@@ -44,11 +44,13 @@ target_link_libraries( ${targetName} PUBLIC Boost::json )
 #io/crc.h's inline Calc32c calls absl.  It also hands every target abseil_dll's ABSL_CONSUME_DLL - the ones that only reach
 #absl through protobuf's headers included.
 target_link_libraries( ${targetName} PUBLIC absl::abseil_dll )
-#PUBLIC too:  the record layer's headers (io/records) include its generated proto, and the imported target carries
-#PROTOBUF_USE_DLLS and the absl/utf8_range chain protobuf 35's generated code needs, as libs/opc links it.
+#PUBLIC too:  the record layer's headers (io/records) include its generated proto, as consumers do Common.pb.h, and the
+#imported target carries PROTOBUF_USE_DLLS and the absl/utf8_range chain protobuf 35's generated code needs, as libs/opc
+#links it.
 target_link_libraries( ${targetName} PUBLIC protobuf::libprotobuf )
 #Out-of-source, as libs/opc does:  <jde/fwk/proto/X.pb.h> resolves through the exported root, and ${protoOutDir} too, so a
-#proto importing Jde.IO.Records.proto finds its header by bare name.
+#proto importing Jde.IO.Records.proto or Common.proto finds its header by bare name - App.From*, Opc.From* and tws-hub's
+#Tws.FromServer.pb.h `#include "Common.pb.h"`.
 set( protoOutDir ${jdeGeneratedIncludeDir}/jde/fwk/proto )
 file( MAKE_DIRECTORY ${protoOutDir} )
 #Jde.dll is the one shared library holding generated protos:  protoc marks their classes and globals with JDE_PROTO_EXPORT,
@@ -60,7 +62,7 @@ else()
 endif()
 protobuf_generate(
 	TARGET ${targetName}
-	IMPORT_DIRS io/records/proto
+	IMPORT_DIRS io/records/proto proto
 	PROTOC_OUT_DIR ${protoOutDir}
 	EXPORT_MACRO JDE_PROTO_EXPORT
 )

@@ -36,13 +36,17 @@ target_precompile_headers(${targetName}
 #include layout, so `<jde/app/proto/X.pb.h>` resolves through the exported root - no source-tree symlinks.
 set( protoOutDir ${jdeGeneratedIncludeDir}/jde/app/proto )
 file( MAKE_DIRECTORY ${protoOutDir} )
+#Stale-output purge:  Common.proto moved to libs/fwk/src/proto, and a build dir configured before it still holds this
+#dir's generated copy, which App.From*.pb.h's `#include "Common.pb.h"` finds first, in its own directory.  Remove after 2027-01-31.
+file( REMOVE ${protoOutDir}/Common.pb.h ${protoOutDir}/Common.pb.cc )
 protobuf_generate(
 	TARGET ${targetName}
-	IMPORT_DIRS proto ../../web/client/proto ${jdeRoot}/libs/fwk/src/io/records/proto
+	IMPORT_DIRS proto ../../web/client/proto ${jdeRoot}/libs/fwk/src/io/records/proto ${jdeRoot}/libs/fwk/src/proto
 	PROTOC_OUT_DIR ${protoOutDir}
 )
 suppressProtoWarnings( "${protos}" ${protoOutDir} )
 #The root for `<jde/app/proto/X.pb.h>`; ${protoOutDir} because the hand-written proto/*.cpp and protoc's own siblings include
 #by bare name ("Log.pb.h"); the web/client proto dir because the generated App.*.pb.h import Web.FromServer.proto and so
-#include its header by bare name too.  All PUBLIC: consumers include the generated headers, and the PCH above is PUBLIC.
+#include its header by bare name too.  Their "Common.pb.h" resolves through Jde's own PUBLIC jde/fwk/proto.  All PUBLIC:
+#consumers include the generated headers, and the PCH above is PUBLIC.
 target_include_directories( ${targetName} PUBLIC ${jdeGeneratedIncludeDir} ${protoOutDir} ${jdeGeneratedIncludeDir}/jde/web/client/proto )

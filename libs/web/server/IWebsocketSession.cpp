@@ -1,10 +1,10 @@
 #include <jde/web/server/IWebsocketSession.h>
 #include <jde/fwk/log/log.h>
+#include <jde/fwk/proto/Common.pb.h>
 #include <jde/ql/ql.h>
 #include <jde/ql/LocalSubscriptions.h>
 #include "ServerImpl.h"
 #include <jde/web/server/SubscribeLog.h>
-#include <jde/app/proto/Common.pb.h>
 
 #define let const auto
 

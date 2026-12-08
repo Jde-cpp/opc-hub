@@ -28,7 +28,7 @@ set( PROTO_BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR} )
 #IMPORT_DIRS entry, i.e. where the hand-written .proto files live, not where generated output goes.
 set( protoOutDir ${CMAKE_CURRENT_BINARY_DIR}/types/proto )
 file( MAKE_DIRECTORY ${protoOutDir} )#protoc will not create it and Unix Makefiles does not either - see libs/app/shared.
-set( protoIncludeDir "${jdeRoot}/libs/app/shared/proto" )
+set( protoIncludeDir "${jdeRoot}/libs/fwk/src/proto" ) #Common.proto, which Opc.From*.proto import.
 #Stale-output purge which moved Opc.Common.proto to libs/opc:  a build dir configured before it still holds this
 #dir's generated copy, and Opc.From*.pb.h's `#include "Opc.Common.pb.h"` finds its own directory first.  Remove after 2026-12-31.
 file( REMOVE ${protoOutDir}/Opc.Common.pb.h ${protoOutDir}/Opc.Common.pb.cc )
