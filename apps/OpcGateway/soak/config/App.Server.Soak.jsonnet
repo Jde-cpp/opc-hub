@@ -1,5 +1,5 @@
 // Soak overlay: production AppServer config with sync=true baked in (fresh per-run sqlite file gets schema+seed)
-// and log tags flattened - the production tag map has many Trace/Debug tags, unbounded over 24h (no log rotation).
+// and log tags pinned at Information (soak-logging.libsonnet), whatever the production map sets.
 // Launch with -include=../../../AppServer/config/args/sqlite (relative to this file), -arg path=<run>/db/app.db and
 // -arg sessionTimeout=<duration> (soak.sh --session-timeout; P1D is the production value).
 local base = (import '../../../AppServer/config/App.Server.jsonnet')(sync=true);

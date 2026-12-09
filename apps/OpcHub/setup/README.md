@@ -341,9 +341,9 @@ three together.
   shares port 1967 with the hub; the installer stops them and says so.  Deregister them with each exe's `-uninstall`.
 - Logs: `C:\ProgramData\Jde-Cpp\OpcHub\Opc.Hub.log` and `OpcServer\Opc.Server.log` are the text logs (a start rolls the
   previous run aside as `Opc.Hub.1.log` … `.3.log` rather than erasing it, and a file rolls at 10 MB - `logFile` in the
-  args; the tags' levels and `flushOn` under each config's `logging.spd` - the shipped `flushOn: "Trace"` writes every
-  line through at once), and `OpcHub\opc-hub\log.binpb` / `OpcServer\opc-server\log.binpb` the binary ones the Web UI's
-  Logs page reads.  A service has no console, so a failure before logging is up shows only in the Windows event log.  A
+  args; the tags' levels and `flushOn` under each config's `logging.spd` - the shipped `flushOn: "Information"` writes
+  a line at Information or above through at once, so lower it along with a tag raised to Debug or Trace), and
+  `OpcHub\opc-hub\log.binpb` / `OpcServer\opc-server\log.binpb` the binary ones the Web UI's Logs page reads.  A service has no console, so a failure before logging is up shows only in the Windows event log.  A
   running service's log lists as 0 bytes in `dir` and Explorer until it is opened - read it, do not trust the listing.
 - The OpcServer waits for the hub: started before the hub listens, or before a first start of the hub has written the
   certificate it anchors, it logs a warning and retries every 5 seconds (`/server/reconnectWait`) until the hub answers.

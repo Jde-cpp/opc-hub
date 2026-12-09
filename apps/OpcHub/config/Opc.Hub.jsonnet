@@ -32,7 +32,7 @@ function( sync=false )
 	dbServers: app.dbServers, //args-driven: the hub args mount access + app + gateway and list all three script dirs.
 	calendars:: { retryWait: "PT30S" }, //Calendars.cpp:  how soon a subscribe or read of the shift calendars that failed is tried again.
 	logging:{
-		breakLevel:: "Warning", // Debugging variable
+		breakLevel: "Error", // Debugging variable
 		stack:: gw.logging.stack,
 		//args.logFile (args/install: keep the previous starts' logs beside the file) merges into the file sink, and args.logConsole
 		//(args/install: no source locations) into the console's; the dev args set neither.
