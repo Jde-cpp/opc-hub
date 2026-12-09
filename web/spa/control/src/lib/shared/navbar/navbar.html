@@ -1,6 +1,6 @@
 <!-- TODO: figure out if the <nav> should go inside of a <header> element. -->
-<nav class="docs-navbar-header" aria-label="Top Toolbar">
-	<div class="nav-left">
+<nav #row class="docs-navbar-header" aria-label="Top Toolbar">
+	<div #left class="nav-left">
 		@if( appName ){
 			<a class="brand" routerLink="/" [attr.aria-label]="appName + ' home'">
 				@if( appLogo ){
@@ -9,19 +9,20 @@
 				<span class="brand-name">{{appName}}</span>
 			</a>
 		}
-		@for( fav of favoriteMenus(); track fav) {
+		<!--one the row has no room for stays here unseen, for its width, and is the rail's to show (.overflowed, NavBar.shown)-->
+		@for( fav of favoriteMenus(); track fav; let i = $index ){
 			@if( fav["folderName"] ) {
 				<mat-menu #favMenu="matMenu">
 					@for( item of asFolder(fav).items; track item) {
 						<a mat-menu-item [routerLink]=item.link routerLinkActive="folder-item-selected">{{item.name}}</a>
 					}
 				</mat-menu>
-				<button mat-button [matMenuTriggerFor]="favMenu" class="docs-navbar-hide-small">
+				<button #pin mat-button [matMenuTriggerFor]="favMenu" class="pin docs-navbar-hide-small" [class.overflowed]="i>=shown()">
 					{{fav["folderName"]}}
 					<mat-icon>arrow_drop_down</mat-icon>
 				</button>
 			} @else {
-				<a mat-button class="docs-navbar-hide-small"
+				<a #pin mat-button class="pin docs-navbar-hide-small" [class.overflowed]="i>=shown()"
 					[routerLink]='$any(fav).link'
 					[routerLinkActiveOptions]="{exact: true}"
 					routerLinkActive="docs-navbar-header-item-selected">{{$any(fav).name}}</a>
@@ -31,10 +32,12 @@
 	@if( !isSmall() ){
 		<ng-container [ngTemplateOutlet]="search"/>
 	}
-	<div class="nav-right">
+	<div #right class="nav-right">
 		<authorization></authorization>
 		<theme-picker></theme-picker>
-		<favorites [favorites]="favorites() ?? []" [existing]=existing() [name]=name() (onChange)="onFavoriteChange($event)"></favorites>
+		@if( starred() ){<!--no star where a favorite would repeat the rail's section or the home link, and so would not be drawn-->
+			<favorites [favorites]="favorites() ?? []" [existing]=existing() [name]=name() (onChange)="onFavoriteChange($event)"></favorites>
+		}
 		<chat-button></chat-button>
 		<a matIconButton [routerLink]="helpRoute()" [fragment]="helpFragment()" aria-label="Help" matTooltip="Help"><mat-icon>help_outline</mat-icon></a>
 		<button matIconButton aria-label="Toggle breadcrumb bar" [attr.aria-pressed]="showBreadcrumbs()"

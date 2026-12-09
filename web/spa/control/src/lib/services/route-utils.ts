@@ -10,8 +10,11 @@ export function isNotFound( route:Route ):boolean{ return !!route.data?.['notFou
 export const loginPath = 'login', noAccessPath = 'no-access';
 export function isNoAccess( route:Route ):boolean{ return !!route.data?.['noAccess']; }
 //A route that is a page and no place to go:  the sign-in, the catch-all and No access.  What lists the route table - the home's
-//tiles and config.json's `closed` (isSection), the navbar's default favorites, the search - reads it through this.
+//tiles, the rail and config.json's `closed` (isSection), the navbar's default favorites, the search - reads it through this.
 export function isUnlisted( route:Route ):boolean{ return route.path==loginPath || isNotFound( route ) || isNoAccess( route ); }
+//A top-level section of the site:  an item of the rail (NavRail), a tile on the home page, and what config.json's `closed` may
+//name (the site's app.routes.ts).
+export function isSection( route:Route ):boolean{ return !!route.title && !!route.path?.length && !route.path.includes( '/' ) && !isUnlisted( route ); }
 
 //The `next` a sign-in or a retry goes on to, as the tree to navigate by - never a string routerLink, which encodes its `%`
 //again.  Undefined for anything but a path of this site's:  another origin's (`//host`, `/\host`, a scheme), one that does

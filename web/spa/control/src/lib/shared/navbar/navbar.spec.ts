@@ -13,6 +13,8 @@ import { IENVIRONMENT } from '../../services/environment/environment';
 import { Authorization } from '../authorization/authorization';
 import { ThemePicker } from '../theme-picker/theme-picker';
 import { Favorites } from './favorites/favorites-dialog';
+import { NavOverflow } from '../nav-rail/nav-overflow';
+import { APP_NAME } from '../../services/document-title';
 import { Blank, flush, screenSize, stable } from 'jde-spa/testing';
 
 //The bar over the router `routes` builds, with no search and nothing to focus.
@@ -278,5 +280,152 @@ describe( 'NavBar assistant', ()=>{
 		await stable( fixture );
 		expect( document.querySelector('chat-panel') ).not.toBeNull();
 		expect( fetch ).toHaveBeenCalledExactlyOnceWith( '/chat/status', {cache: 'no-store'} );
+	} );
+} );
+
+//#331:  beside a rail the sections are the rail's, and so is each favorite the bar's row has no room for, the last first.
+describe( 'NavBar beside a rail', ()=>{
+	afterEach( ()=>{ vi.unstubAllGlobals(); vi.restoreAllMocks(); } );
+
+	const sections:Routes = [{path: '', title: 'Home', component: Blank}, {path: 'gateways', title: 'Gateways', component: Blank, data: {icon: 'hub'}}, {path: 'gateways/:slug', component: Blank, data: {icon: 'lan'}}, {path: 'access', title: 'Access', component: Blank}];
+	const favorites:Favorite[] = ['a', 'b', 'c', 'd', 'e', 'f'].map( name=>({ name, route: '/gateways/'+name }) );
+
+	//the bar as a new object, as the specs above make it, with a rail there or not
+	const create = ( rail:boolean, ...providers:Provider[] )=>{
+		configure( sections, ...providers );
+		const overflow = TestBed.inject( NavOverflow );
+		overflow.hasRail.set( rail );
+		return { navbar: TestBed.runInInjectionContext( ()=>new NavBar() ), overflow };
+	};
+	const settle = async ()=>{ TestBed.tick(); await flush(); };
+
+	it.each( [[true, []], [false, ['/', '/gateways', '/access']]] as const )( "starts a new profile with no favorites, the sections being the rail's (rail %s)", async ( rail, routes )=>{
+		const { navbar } = create( rail );
+		navbar.ngOnInit();
+		await settle();
+		expect( navbar.favorites().map(f=>f.route) ).toEqual( routes );
+	} );
+
+	it.each( [[true, ['Users', 'Plant']], [false, ['Home', 'Gateways', 'Users', 'Plant']]] as const )( 'leaves out a favorite that repeats one of its sections, or home (rail %s)', ( rail, names )=>{
+		const { navbar } = create( rail );
+		navbar.favorites.set( [{name: 'Home', route: '/'}, {name: 'Gateways', route: '/gateways'}, {name: 'Users', route: '/access/users'}, {name: 'Access', folderName: 'Plant', route: '/access'}] );
+		expect( navbar.favoriteMenus().map( (x:any)=>x.folderName ?? x.name ) ).toEqual( names );
+	} );
+
+	it( "saves a new favorite with its page's icon, for the rail to draw it by", async ()=>{
+		const save = vi.fn( async ()=>{} );
+		const { navbar } = create( true, { provide: IPROFILE_SERVICE, useValue: {userKey: signal( 'alice' ), save, load: async ()=>null} } );
+		navbar.ngOnInit();
+		await settle();
+		navbar.route.set( '/gateways/gw' );
+		await navbar.onFavoriteChange( {name: 'Lamp', route: '/gateways/gw'} );
+		navbar.route.set( '/access/users' );
+		await navbar.onFavoriteChange( {name: 'Users', route: '/access/users'} );
+		const saved = save.mock.calls.at( -1 ) as unknown as [string, string];
+		expect( JSON.parse(saved[1]) ).toEqual( [{name: 'Lamp', route: '/gateways/gw', icon: 'lan'}, {name: 'Users', route: '/access/users'}] );
+	} );
+
+	//a favorite there would be saved, its star gold, and drawn nowhere (reviews-issue/331-navigation-rail.md #1)
+	it.each( [[true, [false, false, false, true]], [false, [true, true, true, true]]] as const )( "has no star on a section's page or home (rail %s)", ( rail, starred )=>{
+		const { navbar } = create( rail );
+		expect( ['/', '/gateways', '/access', '/gateways/gw'].map( route=>{ navbar.route.set( route ); return navbar.starred(); } ) ).toEqual( starred );
+	} );
+
+	//The bar drawn in a row `width` wide with 16 of padding at each end:  the brand's 8 of margin, the favorites at 100 each, the
+	//search's 360 and the icons' 200, so `width`-600 for the favorites.  jsdom lays nothing out and reads a sheet as its version
+	//does, so every size and style the bar reads is given here.
+	const draw = async ( {rail=true, width=1010, screen='wide'}:{ rail?:boolean, width?:number, screen?:'wide'|'small'|'extra-small' }={} )=>{
+		const row = { width };
+		const resized:ResizeObserverCallback[] = [];
+		vi.stubGlobal( 'ResizeObserver', class{
+			constructor( callback:ResizeObserverCallback ){ resized.push( callback ); }
+			observe(){}
+			disconnect(){}
+		} );
+		const computed = globalThis.getComputedStyle;
+		vi.spyOn( globalThis, 'getComputedStyle' ).mockImplementation( ( element:Element, pseudo?:string|null )=>
+			element.classList.contains( 'docs-navbar-header' ) ? { paddingLeft: '16px', paddingRight: '16px', getPropertyValue: ( name:string )=>name=='--jde-navbar-search-min' ? '360px' : '' } as CSSStyleDeclaration
+			: element.classList.contains( 'brand' ) ? { marginRight: '8px' } as CSSStyleDeclaration
+			: computed( element, pseudo ) );
+		vi.spyOn( Element.prototype, 'clientWidth', 'get' ).mockImplementation( function( this:Element ){ return this.classList.contains( 'docs-navbar-header' ) ? row.width : 0; } );
+		vi.spyOn( Element.prototype, 'getBoundingClientRect' ).mockImplementation( function( this:Element ){
+			const width = this.classList.contains( 'pin' ) ? 100 : 0;
+			const left = this.parentElement?.classList.contains( 'nav-right' ) && !this.nextElementSibling ? 200 : 0;//the icons run from 0 to their last one's right edge
+			return { left, right: left+width, width, top: 0, bottom: 0, height: 0, x: left, y: 0, toJSON: ()=>({}) };
+		} );
+		TestBed.configureTestingModule( {providers: [
+			screenSize( screen ),
+			provideRouter( sections ),
+			{ provide: NavigationFocusService, useValue: {} },
+			{ provide: SearchService, useValue: {search: ()=>Promise.resolve([])} },
+			{ provide: RecentVisits, useValue: {visit: vi.fn( async ()=>{} )} },
+			{ provide: APP_NAME, useValue: 'OPC Hub' }
+		]} );
+		TestBed.overrideComponent( NavBar, {remove: {imports: [Authorization, ThemePicker, Favorites]}, add: {schemas: [NO_ERRORS_SCHEMA]}} );
+		const overflow = TestBed.inject( NavOverflow );
+		overflow.hasRail.set( rail );
+		const fixture = TestBed.createComponent( NavBar );
+		await stable( fixture );
+		fixture.componentInstance.favorites.set( favorites );
+		await stable( fixture );
+		const bar = fixture.nativeElement as HTMLElement;
+		const text = ( selector:string )=>[...bar.querySelectorAll( selector )].map( x=>x.textContent!.trim() );
+		return {
+			fixture, overflow,
+			shown: ()=>text( '.pin:not(.overflowed)' ),
+			kept: ()=>text( '.pin.overflowed' ),
+			handed: ()=>overflow.items().map( (x:any)=>x.name ),
+			resize: async ( width:number )=>{
+				row.width = width;
+				resized.forEach( callback=>callback( [], null as any ) );
+				await stable( fixture );
+			}
+		};
+	};
+
+	it( 'hands the rail the favorites its row has no room for, the last first', async ()=>{
+		const { shown, kept, handed } = await draw( {width: 1010} );//410 for the favorites
+		expect( shown() ).toEqual( ['a', 'b', 'c', 'd'] );
+		expect( handed() ).toEqual( ['e', 'f'] );
+		expect( kept() ).toEqual( ['e', 'f'] );//still in the bar, unseen, for their width
+	} );
+
+	it( 'takes them back, and hands over more, as the row changes size', async ()=>{
+		const { shown, handed, resize } = await draw( {width: 1010} );
+		await resize( 1201 );
+		expect( shown() ).toEqual( ['a', 'b', 'c', 'd', 'e', 'f'] );
+		expect( handed() ).toEqual( [] );
+		await resize( 1200 );//a hair too full wraps the search:  the last pixel is not counted
+		expect( handed() ).toEqual( ['f'] );
+		await resize( 700 );
+		expect( shown() ).toEqual( [] );
+		expect( handed() ).toEqual( ['a', 'b', 'c', 'd', 'e', 'f'] );
+	} );
+
+	it( 'leaves the search no room below the small breakpoint, where it has a row of its own', async ()=>{
+		const { shown, handed } = await draw( {width: 650, screen: 'small'} );//650 less the padding, the brand's margin and the icons:  410
+		expect( shown() ).toEqual( ['a', 'b', 'c', 'd'] );
+		expect( handed() ).toEqual( ['e', 'f'] );
+	} );
+
+	it( "hands it every one on a phone, whose bar hides them", async ()=>{
+		const { shown, handed } = await draw( {width: 2000, screen: 'extra-small'} );
+		expect( shown() ).toEqual( [] );
+		expect( handed() ).toEqual( ['a', 'b', 'c', 'd', 'e', 'f'] );
+	} );
+
+	it( 'keeps every favorite in the bar of a site with no rail', async ()=>{
+		const { shown, handed, resize } = await draw( {rail: false, width: 700} );
+		expect( shown() ).toEqual( ['a', 'b', 'c', 'd', 'e', 'f'] );
+		await resize( 100 );
+		expect( shown() ).toEqual( ['a', 'b', 'c', 'd', 'e', 'f'] );
+		expect( handed() ).toEqual( [] );
+	} );
+
+	it( 'takes its favorites back from the rail when it goes', async ()=>{
+		const { fixture, overflow, handed } = await draw( {width: 700} );
+		expect( handed() ).toHaveLength( 6 );
+		fixture.destroy();
+		expect( overflow.items() ).toEqual( [] );
 	} );
 } );

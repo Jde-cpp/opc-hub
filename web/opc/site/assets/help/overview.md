@@ -80,8 +80,11 @@ It lets you:
 
 The [home page](/) has a tile for each section and a row of the pages you visited recently.
 
+The rail down the left edge opens each section from any page.
+
 [Navigation](/help/navigation) describes:
 
+- the rail
 - search
 - favorites
 - breadcrumbs

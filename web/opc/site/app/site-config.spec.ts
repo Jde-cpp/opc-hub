@@ -10,7 +10,7 @@ import { Routes } from '@angular/router';
 import { provideHttpClient } from '@angular/common/http';
 import { AuthGuard } from 'jde-access';
 import { AppService, AUTH_STORE, HomeRouteService } from 'jde-framework';
-import { IENVIRONMENT, NavBar, RouteSearchProvider } from 'jde-spa';
+import { IENVIRONMENT, NavBar, NavRail, RouteSearchProvider } from 'jde-spa';
 import { App } from './app';
 import { applyConfig, offered, routes } from './app.routes';
 import { EnvironmentService } from './services/environment-service';
@@ -274,7 +274,7 @@ describe( 'the site under a config.json', ()=>{
 	const banner = async ( answer:Response )=>{
 		const { environment } = await load( answer );
 		TestBed.configureTestingModule( {providers: [{ provide: IENVIRONMENT, useValue: environment }]} );
-		TestBed.overrideComponent( App, {remove: {imports: [NavBar]}, add: {schemas: [CUSTOM_ELEMENTS_SCHEMA]}} );//the banner's own row, not the navbar under it
+		TestBed.overrideComponent( App, {remove: {imports: [NavBar, NavRail]}, add: {schemas: [CUSTOM_ELEMENTS_SCHEMA]}} );//the banner's own row, not the navbar and the rail under it
 		const fixture = TestBed.createComponent( App );
 		fixture.detectChanges();
 		const element = fixture.nativeElement as HTMLElement;

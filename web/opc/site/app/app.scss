@@ -24,10 +24,17 @@ app-navbar {
 	z-index: 2;
 }
 
-//whatever the router puts here IS the scrolling pane - .main-content pages, app-component-sidenav, apps/home/cards
-app-root > router-outlet + * {
+//under the navbar, what is left of the column:  the rail (#331) at its own width, and beside it the pane
+.app-body {
+	display: flex;
 	flex: 1 1 auto;
 	min-height: 0;//a flex item's floor is its content height without this, so the pane would grow past the viewport instead of scrolling
+}
+
+//whatever the router puts here IS the scrolling pane - .main-content pages, app-component-sidenav, apps/home/cards
+.app-body > router-outlet + * {
+	flex: 1 1 auto;
+	min-width: 0;//the same floor across:  a table wider than the pane scrolls it sideways, and does not push it under the window's edge
 	overflow-y: auto;
 	-webkit-overflow-scrolling: touch;
 }

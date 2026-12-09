@@ -1,5 +1,5 @@
 //https://github.com/angular/components/blob/a55b19797f0bccf467d5602f526eef236737498b/docs/src/app/shared/navbar/navbar.ts
-import {Component, computed, effect, ElementRef, inject, OnInit, signal, untracked, viewChild} from '@angular/core';
+import {afterNextRender, afterRenderEffect, Component, computed, DestroyRef, effect, ElementRef, inject, OnInit, signal, untracked, viewChild, viewChildren} from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NgTemplateOutlet } from '@angular/common';
 import {FormControl, ReactiveFormsModule} from '@angular/forms';
@@ -23,7 +23,7 @@ import { ProfileStore } from '../../services/profile/profile-store';
 import { RouteStore } from '../../services/route-store';
 import { Latest } from '../../services/latest';
 import { RouteItem } from '../../pages/component-sidenav/route-item';
-import { isNotFound, isUnlisted, matchConfig, segmentDisplay } from '../../services/route-utils';
+import { isNotFound, isSection, isUnlisted, matchConfig, segmentDisplay } from '../../services/route-utils';
 import { SearchService } from '../../services/search/search-service';
 import { SearchResult } from '../../services/search/search-provider';
 import { HELP_TOPICS, HelpAnchor, helpTopicFor, helpTopicRoute, helpTopics } from '../../services/help/help-topic';
@@ -31,9 +31,11 @@ import { APP_LOGO, APP_NAME } from '../../services/document-title';
 import { RecentVisits, SEGMENT_NAME } from '../../services/recent-visits';
 import { IPROFILE_SERVICE } from '../../services/profile/profile-service';
 import { ScreenSize } from '../../services/screen-size';
+import { fitCount, NavOverflow } from '../nav-rail/nav-overflow';
 
 export type Favorite={
 	folderName?:string;
+	icon?:string;//the page's own, where it has one:  what the rail draws the favorite with (NavRail)
 	name:string;
 	route:string;
 	queryParams?:Record<string,unknown>;
@@ -81,6 +83,28 @@ export class NavBar implements OnInit {
 			const user = this.#profile?.userKey();
 			untracked( ()=>this.#loadFavorites(user) );
 		});
+		//The favorites the row has no room for are the rail's (#331), counted after each render that could change the answer - the
+		//list, the breakpoints - and whenever the row or either group beside the search changes size.
+		effect( ()=>this.#overflow.items.set( this.#measures() ? this.favoriteMenus().slice(this.#fits()) : [] ) );
+		afterRenderEffect( {read: ()=>{
+			this.pins();
+			this.isSmall();
+			if( this.#measures() )
+				this.#fit();
+		}} );
+		const destroyRef = inject( DestroyRef );
+		destroyRef.onDestroy( ()=>this.#overflow.items.set([]) );
+		afterNextRender( ()=>{
+			if( typeof ResizeObserver=='undefined' )
+				return;
+			const observer = new ResizeObserver( ()=>{
+				if( this.#measures() )
+					this.#fit();
+			});
+			for( const element of [this.row(), this.left(), this.right()] )
+				observer.observe( element!.nativeElement );
+			destroyRef.onDestroy( ()=>observer.disconnect() );
+		});
   }
 	async ngOnInit(){
 		this.router.events.pipe(//subscribe before the await:  the load defers the rest of ngOnInit past the initial NavigationEnd.
@@ -103,7 +127,8 @@ export class NavBar implements OnInit {
 		this.#loadingFor = user;
 		const generation = this.#favoritesLoad.next();
 		this.favorites.set( null as any );//not the previous user's list while the next one loads
-		this.#favoritesLoading = this.#profileStore.load<Favorite[]>( "favorites", this.defaultFavorites ).then( list=>{
+		//beside a rail a new profile's bar has no favorites:  the sections it would start with are the rail's
+		this.#favoritesLoading = this.#profileStore.load<Favorite[]>( "favorites", this.#overflow.hasRail() ? [] : this.defaultFavorites ).then( list=>{
 			if( this.#favoritesLoad.is(generation) )
 				this.favorites.set( list );
 		});
@@ -127,13 +152,32 @@ export class NavBar implements OnInit {
 		else{
 			favs = [ ...this.favorites() ];
 			const index = favs.findIndex( fav=>fav.route==route );
-			if( index==-1 ) //add
-				favs.push( { ...change, route } );
+			if( index==-1 ){ //add
+				const icon = this.crumbs().at( -1 )?.icon ?? matchConfig( this.router.config, route.split('/').filter( s=>s.length ) )?.data?.['icon'];
+				favs.push( { ...change, route, ...(icon ? {icon} : {}) } );
+			}
 			else //edit
 				favs[index] = { ...favs[index], name: change.name, folderName: change.folderName };
 		}
 		this.favorites.set( favs );
 		this.#profileStore.save( "favorites", favs ).catch( e=>console.warn("Could not save favorites.", e) );
+	}
+	//How many favorites the row holds beside the brand, the icons and the search at its narrowest, on its own row below the small
+	//breakpoint.  The widths are the laid out ones:  a favorite the bar does not show is out of the row, not gone (.overflowed).
+	#fit():void{
+		if( this.#isExtraSmall() ){//a phone's bar hides them all
+			this.#fits.set( 0 );
+			return;
+		}
+		const row = this.row()!.nativeElement, style = getComputedStyle( row );
+		const width = ( element:Element )=>element.getBoundingClientRect().width;
+		const px = ( length:string )=>parseFloat( length ) || 0;
+		const brand = row.querySelector( '.brand' ), icons = this.right()!.nativeElement;
+		const room = row.clientWidth - px( style.paddingLeft ) - px( style.paddingRight )
+			- ( brand ? width( brand )+px( getComputedStyle(brand).marginRight ) : 0 )
+			- ( icons.lastElementChild!.getBoundingClientRect().right-icons.firstElementChild!.getBoundingClientRect().left )
+			- ( this.isSmall() ? 0 : px( style.getPropertyValue('--jde-navbar-search-min') ) );
+		this.#fits.set( fitCount( this.pins().map( pin=>width(pin.nativeElement) ), room-1 ) );//a pixel short of the room:  the widths are fractions, and a row a hair too full wraps the search under it
 	}
 	onToggleBreadcrumbs(){
 		const show = !this.showBreadcrumbs();
@@ -213,8 +257,9 @@ export class NavBar implements OnInit {
 		let items:Array<LinkedFavorite|Folder> = [];
 		if( !this.favorites() )
 			return [];
+		const carried = this.#carried();
 		for( let stored of this.favorites() ){
-			if( this.appName && !stored.folderName && stored.route=='/' )//the brand is the home link, so a top-level Home favorite would repeat it
+			if( !stored.folderName && carried.has(stored.route) )
 				continue;
 			const fav:LinkedFavorite = { ...stored, link: this.router.parseUrl(stored.route) };
 			if( !fav.folderName )
@@ -230,6 +275,16 @@ export class NavBar implements OnInit {
 		return items;
 	});
 	appName = inject( APP_NAME, {optional: true} );//a site that names itself gets a brand link in place of the Home favorite
+	#overflow = inject( NavOverflow );
+	//what a top-level favorite would repeat:  home, which the brand or the rail links, and beside a rail its sections
+	#carried = computed( ()=>new Set( [...( this.appName || this.#overflow.hasRail() ? ['/'] : [] ), ...( this.#overflow.hasRail() ? this.#sections : [] )] ) );
+	#measures = computed( ()=>this.#overflow.hasRail() && typeof ResizeObserver!='undefined' );//without either, every favorite stays in the bar
+	#fits = signal( 0 );
+	shown = computed( ()=>this.#measures() ? this.#fits() : Infinity );//how many of favoriteMenus the bar shows, from the first
+	private row = viewChild<ElementRef<HTMLElement>>( 'row' );
+	private left = viewChild<ElementRef<HTMLElement>>( 'left' );
+	private right = viewChild<ElementRef<HTMLElement>>( 'right' );
+	private pins = viewChildren( 'pin', {read: ElementRef<HTMLElement>} );
 	appLogo = inject( APP_LOGO, {optional: true} );
 	#profileStore = inject(ProfileStore);
 	#profile = inject( IPROFILE_SERVICE, {optional: true} );//whose favorites:  the signed-in user's key, undefined signed out
@@ -257,8 +312,11 @@ export class NavBar implements OnInit {
 	#helpAnchor = inject( HelpAnchor );
 	helpFragment = computed<string|undefined>( ()=>this.helpRoute().length>1 ? this.#helpAnchor.fragment() : undefined );//a section of the topic only - the index has none
 	existing = computed<Favorite|undefined>( ()=>this.favorites()?.find( fav=>fav.route==this.route() ) );// the favorite corresponding to the current route, if any
+	starred = computed( ()=>!this.#carried().has(this.route()) );//a page whose favorite favoriteMenus would leave out has no star
 	router = inject(Router);
+	#sections = this.router.config.filter( isSection ).map( x=>'/'+x.path );
 	isSmall = inject( ScreenSize ).isSmall;//below the small breakpoint the search is a row of its own, after the icons
+	#isExtraSmall = inject( ScreenSize ).isExtraSmall;
 	searchForm = new FormControl<string|SearchResult>( '', {nonNullable: true} );//the selected option lands here as the object;  displayWith renders it.
 	searchInput = viewChild<ElementRef<HTMLInputElement>>( 'searchInput' );
 	searchTrigger = viewChild( MatAutocompleteTrigger );
