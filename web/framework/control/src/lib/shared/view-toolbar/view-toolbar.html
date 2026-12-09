@@ -11,9 +11,9 @@
 			}
 		</nav>
 		@if( renamed(); as view ){<!--over its tab, not in it:  a tab's content is presentational, and a field there a second nested control-->
-			<input #renameInput class="rename" type="text" aria-label="View name" [value]="view.name" [attr.aria-invalid]="renameError() ? 'true' : null" [attr.aria-describedby]="renameError() ? renameErrorId : null" [style.left.px]="renameAt().left" [style.width.px]="renameAt().width" (input)="renameError.set(undefined)" (keydown)="onRenameKey($event)" (blur)="commitRename($any($event.target).value, false)">
+			<input #renameInput class="rename" type="text" aria-label="View name" [value]="view.name" [attr.aria-invalid]="renameError() ? 'true' : null" [attr.aria-describedby]="renameError() ? renameErrorId : null" [style.left.px]="renameAt().left" [style.width.px]="renameAt().width" (input)="renameError.set(undefined)" (keydown)="onRenameKey($event)" (blur)="commitRename($any($event.target).value, false, $any($event).relatedTarget)">
 			@if( renameError(); as why ){
-				<span class="rename-error" role="alert" [id]="renameErrorId" [style.left.px]="renameAt().left">{{ why }}</span>
+				<span class="rename-error" role="alert" [id]="renameErrorId" [style.--at]="renameAt().left+'px'">{{ why }}</span>
 			}
 		}
 		<button matButton type="button" class="new-view" (click)="add()"><mat-icon aria-hidden="true">add</mat-icon>New view</button>

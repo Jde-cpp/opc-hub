@@ -198,7 +198,7 @@ export class View{
 		this.sums = [...view.sums];
 	}
 	private fromConfig( config:ViewConfigArgs, schema:TableSchema ):void{
-		this.name = config.name ?? View.defaultName;
+		this.name = View.#named( config.name );
 		this.sort = config.sort;
 		this.queried = config.queried ?? [];
 		this.collectionName = schema.collectionName;
@@ -221,7 +221,7 @@ export class View{
 		this.sums = [...config.sums ?? []];
 	}
 	private fromJson( config:ViewSerializedArgs, schema:TableSchema, defaultView:View|undefined ):void{
-		this.name = config.name ?? View.defaultName;
+		this.name = View.#named( config.name );
 		this.collectionName = config.collectionName;
 		if( config.limit )
 			this.limit = config.limit;
@@ -575,6 +575,8 @@ export class View{
 	fixedFilter = "";//the host's own terms, anded with the view's and never shown or saved - a pick list's (QLListData.fixedFilter)
 	protected schema:TableSchema|undefined;
 	static readonly defaultName = "Default";//a route's default view that declares no name
+	//a name a route or a saved row gives:  the default where it is none, blank or no string, which a ViewSet could know no view by
+	static #named( name:unknown ):string{ return typeof name=="string" && name.trim() ? name : View.defaultName; }
 	static readonly maxName = 64;
 	//What a ViewSet knows a view by (views spec *Names*):  its name folded, so that names compare without case and the three
 	//databases, which compare a profile row's key each their own way, agree on it - lowercase ASCII, a lone surrogate, which

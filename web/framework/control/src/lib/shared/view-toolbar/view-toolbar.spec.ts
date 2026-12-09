@@ -259,6 +259,21 @@ describe( 'ViewToolbar', ()=>{
 			expect( document.activeElement ).toBe( refresh );
 		} );
 
+		//reviews-issue/views-by-name.md #8:  a click on the tab's own strip left the box for a tab the rename made again, and the focus
+		//fell to the page
+		it( 'puts the focus on the renamed tab where leaving the box sent it to the tab', async ()=>{
+			const { fixture, element, set } = await create();
+			openMenu( fixture, chevron( activeTab( element ) )! );
+			await pick( fixture, "Rename" );
+			renameBox( element )!.value = "Folk";
+			const old = activeTab( element );
+			old.focus();
+			await settle( fixture );
+			expect( set.current().name ).toBe( "Folk" );
+			expect( old.isConnected ).toBe( false );
+			expect( document.activeElement ).toBe( activeTab( element ) );
+		} );
+
 		//#588 review #1:  the box opened on Default, which an unnamed view's undefined never equalled, so the set was saved
 		it( "commits nothing for the name the box opened on, a route's Default among them", async ()=>{
 			const { fixture, element, set, service, host } = await create();
@@ -287,6 +302,7 @@ describe( 'ViewToolbar', ()=>{
 			expect( renameBox( element ) ).toBe( box );
 			expect( text( why ) ).toBe( 'A view named "Default" is already here.' );
 			expect( [why.getAttribute( 'role' ), box.getAttribute( 'aria-invalid' ), box.getAttribute( 'aria-describedby' )] ).toEqual( ["alert", "true", why.id] );
+			expect( why.style.getPropertyValue( '--at' ) ).toMatch( /^\d+(\.\d+)?px$/ );//its tab's left edge, which its sheet keeps within the row
 			expect( document.activeElement ).toBe( box );
 			expect( set.current().name ).toBe( "Users" );
 			box.value = "People";

@@ -205,7 +205,7 @@ local defaultOps = ["Create", "Read", "Update", "Delete", "Purge", "Administer"]
 			columns: {
 				identityId: types.uint+{ pkTable: "users", sk: 0, i:0 },
 				url: slugColumns.slug+{ sk: 1, i:1, comment: "profile key, e.g. 'favorites', 'logs/views'" },
-				value: types.varchar+{ length: 4096, i:2 }
+				value: types.text+{ i:2 }
 			},
 			ops: ["None"] //scoped to the executer in Server::CustomQuery/CustomMutation.
 		}

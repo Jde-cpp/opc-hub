@@ -87,12 +87,21 @@ describe( 'ViewSet', ()=>{
 			expect( remembered() ).toBe( "gone" );
 		} );
 
-		it( 'ignores a row the index does not name and an index entry that is no key, repeats one or has no row, and leaves the rows as they are', async ()=>{
+		//reviews-issue/views-by-name.md #9:  a rename in another tab left the old key's row, which nothing deleted
+		it( 'ignores a row the index does not name and an index entry that is no key, repeats one or has no row, and deletes the row with the next change', async ()=>{
 			const { set, writes, held } = await load( {...stored([make("A"), make("C"), make("Orphan")], ["a", 7, "gone", "a", "c"])} );
 			expect( names(set) ).toEqual( ["A", "C"] );
 			expect( writes() ).toEqual( [] );
 			await set.move( set.views()[1], 0 );//the next change writes the index as the set has it
-			expect( held() ).toEqual( {index: ["c", "a"], rows: ["a", "c", "orphan"]} );
+			expect( held() ).toEqual( {index: ["c", "a"], rows: ["a", "c"]} );
+		} );
+
+		it( "leaves a row the index did not name where the index names it by the next change:  another tab's, its index written since", async ()=>{
+			const { set, service, held } = await load( {...stored([make("A")]), "things/views/b": make("B").toJson(undefined)} );
+			service.rows.set( "things/views", JSON.stringify(["a", "b"]) );
+			set.sort( {active: "kind", direction: "asc"} );
+			await set.saveDraft( set.current() );//the index as this tab holds it, which the store has and does not write
+			expect( held() ).toEqual( {index: ["a", "b"], rows: ["a", "b"]} );
 		} );
 
 		it( "shows the route's views where the index names no row that is there", async ()=>{
@@ -163,6 +172,23 @@ describe( 'ViewSet', ()=>{
 			expect( set.refusal( view, "x".repeat(65) ) ).toBe( "A view's name is at most 64 characters." );
 			expect( set.refusal( view, "x".repeat(64) ) ).toBeUndefined();
 			expect( set.refusal( view, "\u00e9".repeat(64) ) ).toBe( "That name is too long to save." );//six characters each in the row's key
+		} );
+
+		//reviews-issue/views-by-name.md #4:  the length was counted in UTF-16 units, two an emoji
+		it( "counts a name's length in characters", async ()=>{
+			const { set } = await load( stored([make("A")]) );
+			const view = set.current();
+			expect( set.refusal( view, `${"x".repeat(60)}${"\u{1F600}".repeat(4)}` ) ).toBeUndefined();
+			expect( set.refusal( view, "\u{1F600}".repeat(33) ) ).toBe( "That name is too long to save." );//twelve characters each in the row's key
+		} );
+
+		//reviews-issue/views-by-name.md #3:  a name that was no string threw at every read, and a blank one was the fallback's key
+		it( 'reads a name that is blank or no string as Default', async ()=>{
+			expect( [make( "" ).name, make( "  " ).name] ).toEqual( ["Default", "Default"] );
+			const { set, held } = await load( {...stored([make("B")], ["x", "b"]), "things/views/x": {...make("A").toJson(undefined), name: 5}} );
+			expect( names(set) ).toEqual( ["Default", "B"] );
+			await set.add();
+			expect( held() ).toEqual( {index: ["default", "b", "view%203"], rows: ["b", "default", "view%203"]} );
 		} );
 
 		it( "takes a rename that changes the name's case alone, and writes its one row", async ()=>{
@@ -843,6 +869,27 @@ describe( 'ViewSet', ()=>{
 			await set.saveDraft( set.current() );
 			const row = JSON.parse( service.rows.get("things/views/z")! );
 			expect( [row.name, row.sort[0].active] ).toEqual( ["Z", "kind"] );
+		} );
+
+		//reviews-issue/views-by-name.md #2:  the browser moved them only once the whole write landed, so a rename whose old row was
+		//not deleted left them under a key the profile no longer named
+		it( "keeps a renamed view's under whichever key the profile holds after a write that fails part way", async ()=>{
+			const reload = async ( service:MockProfileService )=>load( Object.fromEntries( [...service.rows].map( ([key, value])=>[key, JSON.parse(value)] ) ) );
+			const first = await load( two() );
+			first.set.sort( kind );
+			const save = first.service.save.getMockImplementation()!;
+			first.service.save.mockImplementation( async ( key:string, value:string|null )=>{
+				if( value==null )
+					throw new Error( 'offline' );
+				return save( key, value );
+			} );
+			await expect( first.set.rename( first.set.current(), "Z" ) ).rejects.toThrow( 'offline' );//the row and the index, not the deletion
+			expect( names( (await reload( first.service )).set ) ).toEqual( ["Z*", "B"] );
+			const second = await load( two() );
+			second.set.sort( kind );
+			second.service.save.mockRejectedValueOnce( new Error('offline') );
+			await expect( second.set.rename( second.set.current(), "Y" ) ).rejects.toThrow( 'offline' );//none of it
+			expect( names( (await reload( second.service )).set ) ).toEqual( ["A*", "B"] );
 		} );
 
 		it( "keeps a second user's apart", async ()=>{

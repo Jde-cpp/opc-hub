@@ -35,6 +35,7 @@ const isSliceValue = ( value:unknown ):boolean=>value===null || ["string", "numb
 const isKeys = ( value:unknown ):boolean=>Array.isArray( value ) && value.every( k=>typeof k=="string" );
 const noKeys:ReadonlySet<string> = new Set();
 const lone = "";//what the fallback's draft is kept under, here alone:  no view's key, which is never empty
+const lengthOf = ( name:string ):number=>[...name].length;//a name's length in characters, not UTF-16 units:  an emoji is one
 
 export type ViewSetOptions<V extends View> = {
 	type:ViewClass<V>;//every view is re-made as this, so a subclass keeps its query()/apply() whatever class it is handed
@@ -62,8 +63,10 @@ export type ViewSetOptions<V extends View> = {
 //were made for:  another user's are off screen from the moment that user signs in, and go with the next change.
 //The profile holds a row per view, `<viewsKey>/<its key>`, and the index, the keys in tab order, at `<viewsKey>`.  A change
 //writes the rows it changed, then the index, then deletes the rows it removed, so the index never names a row that is not there:
-//a rename to another key is a row written and a row deleted, and one that changes the name's case alone its one row written;
-//its writes wait for the last change's, and say what the set is by then, so two changes made together leave the two agreeing.
+//a rename to another key is a row written and a row deleted, and one that changes the name's case alone its one row written.
+//A row the read found the index did not name, which another tab's rename or deletion left, is deleted after the next change's
+//writes, once a fresh read of the index names it no more.  A change's writes wait for the last change's, and say what the set
+//is by then, so two changes made together leave the two agreeing.
 //Where the profile could not be read the route's views show, and every change is refused with the read's error until a read
 //succeeds, which the next change tries first:  a first save writes every row, and must not write them over a set it has not seen.
 //So too for a read made for another:  someone signed in since, the next change reads for them first.  Signed out, a change is made
@@ -77,7 +80,8 @@ export type ViewSetOptions<V extends View> = {
 //never in a view's row.  It holds while the view is sliced by that column, and goes with its view.
 //The groups (views spec *Group by*):  the group column and the sums are the view's, and the groups collapsed are the browser's, kept
 //as the slice's value is, by the view's key with the column they are values of.  A rename moves a view's draft and what is kept
-//beside it to its new key, in the browser once the profile holds the change.
+//beside it to its new key:  in the browser under the new key at once, and out from under the old once the profile holds the
+//change, so a reload finds them under whichever key the profile holds.
 export class ViewSet<V extends View>{
 	constructor( options:ViewSetOptions<V> ){
 		this.#type = options.type;
@@ -289,7 +293,7 @@ export class ViewSet<V extends View>{
 		name = name.trim();
 		if( !name )
 			return "A view needs a name.";
-		if( name.length>View.maxName )
+		if( lengthOf(name)>View.maxName )
 			return `A view's name is at most ${View.maxName} characters.`;
 		if( this.#tooLong(name) )
 			return "That name is too long to save.";
@@ -297,7 +301,8 @@ export class ViewSet<V extends View>{
 		return other && other.key!=view.key ? `A view named "${other.name}" is already here.` : undefined;
 	}
 	//The view and its draft, which has no name of its own, as `name`:  THROWS where it is refused.  Under another key, what the
-	//browser keeps of the view moves to it once the profile holds the change, so a failed write leaves it for a reload.
+	//browser keeps of the view is written under it at once and taken from the old once the profile holds the change:  a write
+	//that fails part way may have left the profile holding either.
 	rename( view:View, name:string, shown?:()=>void ):Promise<void>{
 		const from = this.#id( view );
 		name = name.trim();
@@ -323,6 +328,10 @@ export class ViewSet<V extends View>{
 					this.#selected = to;
 			}
 			this.#set( views );
+			if( to!=from ){
+				this.#store( [to] );
+				this.#storeBesides( [to] );
+			}
 		}, ()=>{
 			if( to!=from ){
 				this.#store( [from, to] );
@@ -403,8 +412,8 @@ export class ViewSet<V extends View>{
 	async #read():Promise<void>{
 		this.#take( await this.#profileStore.loadRows( this.#viewsKey ) );
 	}
-	//The profile's rows:  the views the index names that have a row, in its order.  A row the index does not name is left alone, and
-	//one whose name is an earlier row's, which only a hand wrote, is left out:  the next change deletes it.
+	//The profile's rows:  the views the index names that have a row, in its order.  A row the index does not name is a stray, and
+	//one whose name is an earlier row's, which only a hand wrote, is left out:  the next change deletes both.
 	#take( rows:Map<string,string> ):void{
 		const index = rows.get( this.#viewsKey );
 		const keys:unknown = index ? JSON.parse( index ) : [];
@@ -427,6 +436,8 @@ export class ViewSet<V extends View>{
 		this.#known = true;
 		this.#reader = reader;
 		this.#written = read;
+		const under = `${this.#viewsKey}/`;
+		this.#strays = new Set( [...rows.keys()].filter( url=>url.startsWith(under) ).map( url=>url.slice(under.length) ).filter( key=>!read.has(key) ) );
 		if( replaced ){
 			++this.#generation;
 			this.#saved = saved.length>0;
@@ -571,13 +582,30 @@ export class ViewSet<V extends View>{
 			await this.#profileStore.save( this.#rowKey(key), null );
 			this.#written.delete( key );
 		} ) );
+		await this.#sweep( rows );
+	}
+	//The strays, but those the set has a row for now:  deleted where a fresh read of the index does not name them, so a row another
+	//tab has written and whose index it has written since stays.  With no index the rows may be another tab's first save's.
+	async #sweep( rows:Map<string,string> ):Promise<void>{
+		for( const key of rows.keys() )
+			this.#strays.delete( key );
+		if( !this.#strays.size )
+			return;
+		const index = await this.#profileStore.load<unknown>( this.#viewsKey, undefined, true );
+		if( !Array.isArray(index) )
+			return;
+		await Promise.all( [...this.#strays].map( async key=>{
+			if( !index.includes(key) )
+				await this.#profileStore.save( this.#rowKey(key), null );
+			this.#strays.delete( key );
+		} ) );
 	}
 	#rowKey( key:string ):string{ return `${this.#viewsKey}/${key}`; }
 	#json( view:V ):string{ return JSON.stringify( view.toJson(this.#settings) ); }
 	//what the set knows `view` by:  its key, or - the fallback, which is no view of the set - none
 	#id( view:View ):string{ return this.#lone ? lone : view.key; }
 	#has( key:string ):boolean{ return this.#members.some( v=>v.key==key ); }
-	#tooLong( name:string ):boolean{ return name.length>View.maxName || this.#rowKey( View.key(name) ).length>ViewSet.#maxRowKey; }
+	#tooLong( name:string ):boolean{ return lengthOf(name)>View.maxName || this.#rowKey( View.key(name) ).length>ViewSet.#maxRowKey; }
 	//a name less the number that ends it:  what a copy of its view is numbered from
 	static #stem( name:string ):string{ return name.replace( /\s+\d+$/, "" ) || name; }
 	//`stem` and the lowest number from `from` that make a name no view of the set has, the stem cut where the name would be too long
@@ -658,6 +686,7 @@ export class ViewSet<V extends View>{
 	#reader:string|undefined;//for whom:  undefined signed out
 	#generation = 0;//of the set a read put in the route's place
 	#written = new Set<string>();//the keys whose rows the profile may hold, which a removal deletes.  A row the read found no index entry for is not among them.
+	#strays = new Set<string>();//the keys of the rows under the index that the read found it did not name, which #sweep deletes
 	static readonly #maxRowKey = 256;//`profiles.url`'s length
 	#queue:Promise<void> = Promise.resolve();
 	readonly #type:ViewSetOptions<V>["type"];

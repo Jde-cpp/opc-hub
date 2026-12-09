@@ -262,9 +262,11 @@ export class ViewToolbar{
 	//Enter, or leaving the box, the focus back on the tab only for Enter:  a blur has sent it somewhere.  A blank name is no name,
 	//and the name the box opened on no change.  A name the set refuses, another view's or one too long, keeps the box open on
 	//Enter and says why under it;  left, the box closes on the old name and the snackbar says why.  A name of another key makes the
-	//tab again (the template's `track`), so the focus is put back on it once it is drawn.
-	commitRename( value:string, refocus:boolean ){
+	//tab again (the template's `track`), so the focus is put back on it once it is drawn:  after Enter, or after a blur to the tab
+	//itself (`to`), whose element goes.
+	commitRename( value:string, refocus:boolean, to:EventTarget|null=null ){
 		const view = this.renamed(), name = value.trim();
+		const back = refocus || ( !!view && to instanceof Node && !!this.#tabOf( view )?.contains( to ) );
 		const changed = !!view && !!name && name!=view.name;
 		const why = changed ? this.views().refusal( view, name ) : undefined;
 		if( why && refocus ){
@@ -277,7 +279,7 @@ export class ViewToolbar{
 		else if( changed )
 			this.#change( (set, shown)=>set.rename( view, name, ()=>{
 				shown();
-				if( refocus )
+				if( back )
 					afterNextRender( ()=>this.links()[this.views().index()]?.focus(), {injector: this.#injector} );
 			} ), "Could not rename view." );
 	}
@@ -293,6 +295,7 @@ export class ViewToolbar{
 	}
 	//the tab of the view:  the hosts with a tabs row offer every view, so it is the view's place in the set
 	#place( view:View ):number{ return this.views().views().findIndex( v=>v.key==view.key ); }
+	#tabOf( view:View ):HTMLElement|undefined{ return this.links()[this.#place( view )]?.elementRef.nativeElement; }
 	//A change through the set, which says when it puts another view on screen (ViewSet), its writes awaited and a failure said
 	async #change( change:( set:ViewSet<View>, shown:()=>void )=>Promise<void>, failed:string ){
 		try{
