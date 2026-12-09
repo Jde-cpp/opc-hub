@@ -35,7 +35,9 @@
 	<div #right class="nav-right">
 		<authorization></authorization>
 		<theme-picker></theme-picker>
-		<favorites [favorites]="favorites() ?? []" [existing]=existing() [name]=name() (onChange)="onFavoriteChange($event)"></favorites>
+		@if( starred() ){<!--no star where a favorite would repeat the rail's section or the home link, and so would not be drawn-->
+			<favorites [favorites]="favorites() ?? []" [existing]=existing() [name]=name() (onChange)="onFavoriteChange($event)"></favorites>
+		}
 		<chat-button></chat-button>
 		<a matIconButton [routerLink]="helpRoute()" [fragment]="helpFragment()" aria-label="Help" matTooltip="Help"><mat-icon>help_outline</mat-icon></a>
 		<button matIconButton aria-label="Toggle breadcrumb bar" [attr.aria-pressed]="showBreadcrumbs()"

@@ -52,7 +52,7 @@
 	border-radius: var(--mat-sys-corner-full);
 	transition: background-color 150ms;
 }
-// a favorite's name is the user's own and as long as they made it:  it clips, and the tooltip has it whole
+// a name clips, and the tooltip has it whole:  a favorite's is the user's own and as long as they made it, and a section's the site's
 .rail-label {
 	box-sizing: border-box;
 	max-width: 100%;
@@ -61,6 +61,10 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+// a folder's menu marks the open page, as the bar's does (navbar.scss .folder-item-selected)
+.mat-mdc-menu-item[aria-current] {
+	background: color-mix(in srgb, var(--mat-sys-primary) 10%, transparent);
+}
 .rail-divider {
 	width: 56px;
 	margin: 4px 0;
@@ -68,7 +72,7 @@
 	border-top: 1px solid var(--mat-sys-outline-variant);
 }
 
-// A phone:  56px of icons, each 48px to the touch, its name the tooltip (NavRail.iconsOnly) and the link's label.
+// A phone:  56px of icons, each 48px to the touch, its name the tooltip and the link's label.
 @media (max-width: constants.$extra-small-breakpoint-width) {
 	.rail { width: 56px; }
 	.rail-label { display: none; }

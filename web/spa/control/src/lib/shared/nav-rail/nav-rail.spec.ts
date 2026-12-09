@@ -7,7 +7,7 @@ import axe from 'axe-core';
 import { APP_NAME } from '../../services/document-title';
 import { NavOverflow } from './nav-overflow';
 import { NavRail } from './nav-rail';
-import { Blank, screenSize, stable } from 'jde-spa/testing';
+import { Blank, stable } from 'jde-spa/testing';
 
 //#331:  the sections down the left edge of every page, one click from any of them, and under them the favorites the navbar's row
 //has no room for.
@@ -23,8 +23,8 @@ describe( 'NavRail', ()=>{
 		{path: 'no-access', title: 'No access', component: Blank, data: {noAccess: true}},
 		{path: '**', title: 'Page not found', component: Blank, data: {notFound: true}}
 	];
-	const create = async ( {url='/', width='wide', providers=[]}:{ url?:string, width?:'wide'|'extra-small', providers?:Provider[] }={} )=>{
-		TestBed.configureTestingModule( {providers: [provideRouter( routes ), screenSize( width ), ...providers]} );
+	const create = async ( {url='/', providers=[]}:{ url?:string, providers?:Provider[] }={} )=>{
+		TestBed.configureTestingModule( {providers: [provideRouter( routes ), ...providers]} );
 		const router = TestBed.inject( Router );
 		await router.navigateByUrl( url );
 		const fixture = TestBed.createComponent( NavRail );
@@ -77,7 +77,7 @@ describe( 'NavRail', ()=>{
 	} );
 
 	it( "draws the favorites the navbar has no room for under the sections, a folder as a menu", async ()=>{
-		const { fixture, rail, router, items, item, overflow } = await create( {url: '/access/users'} );
+		const { fixture, rail, router, items, item, overflow } = await create( {url: '/gateways/gw'} );
 		expect( rail.querySelector('hr') ).toBeNull();
 		const link = ( name:string, route:string, icon?:string )=>({ name, route, icon, link: router.parseUrl( route ) });
 		overflow.items.set( [link( 'Users', '/access/users', 'person' ), {folderName: 'Plant', items: [link( 'Lamp', '/gateways/gw' )]}, link( 'Access', '/access' )] );
@@ -86,19 +86,22 @@ describe( 'NavRail', ()=>{
 		expect( rail.querySelector('hr')!.compareDocumentPosition(item('Users')) & Node.DOCUMENT_POSITION_FOLLOWING ).toBeTruthy();
 		const [users, plant, access] = items().slice( 4 );
 		expect( [icon(users), icon(plant), icon(access)] ).toEqual( ['person', 'folder', 'star'] );
-		expect( users.getAttribute('aria-current') ).toBe( 'page' );
-		expect( access.getAttribute('aria-current') ).toBeNull();//a favorite is marked on its own page alone
 		plant.click();
 		await stable( fixture );
-		expect( [...document.querySelectorAll('.mat-mdc-menu-panel a')].map( a=>[a.textContent!.trim(), a.getAttribute('href')] ) ).toEqual( [['Lamp', '/gateways/gw']] );
+		expect( [...document.querySelectorAll('.mat-mdc-menu-panel a')].map( a=>[a.textContent!.trim(), a.getAttribute('href'), a.getAttribute('aria-current')] ) ).toEqual( [['Lamp', '/gateways/gw', 'page']] );//the open page, marked as in the bar's menu
+		await router.navigateByUrl( '/access/users' );
+		await stable( fixture );
+		expect( users.getAttribute('aria-current') ).toBe( 'page' );
+		expect( access.getAttribute('aria-current') ).toBeNull();//a favorite is marked on its own page alone
 	} );
 
-	it.each( [['wide', true], ['extra-small', false]] as const )( "keeps a section's tooltip for a phone, where its name is not drawn (%s)", async ( width, disabled )=>{
-		const { fixture, overflow, router } = await create( {width} );
+	//a phone draws no names, and a long one clips at any width:  a section's title is the site's, and a favorite's the user's
+	it( 'gives each item its name as a tooltip', async ()=>{
+		const { fixture, overflow, router } = await create();
 		overflow.items.set( [{name: 'Users', route: '/access/users', link: router.parseUrl( '/access/users' )}] );
 		await stable( fixture );
 		const tips = fixture.debugElement.queryAll( By.directive(MatTooltip) ).map( x=>x.injector.get( MatTooltip ) );
-		expect( tips.map( x=>[x.message, x.disabled] ) ).toEqual( [['Home', disabled], ['Gateways', disabled], ['Access', disabled], ['Plain', disabled], ['Users', false]] );//a favorite's name clips at any width
+		expect( tips.map( x=>[x.message, x.disabled] ) ).toEqual( [['Home', false], ['Gateways', false], ['Access', false], ['Plain', false], ['Users', false]] );
 	} );
 
 	it( 'passes axe with favorites and a folder in it', async ()=>{

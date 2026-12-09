@@ -7,7 +7,6 @@ import { NavigationEnd, Router, RouterLink } from '@angular/router';
 import { filter, map } from 'rxjs';
 import { APP_NAME } from '../../services/document-title';
 import { isSection } from '../../services/route-utils';
-import { ScreenSize } from '../../services/screen-size';
 import type { Folder, LinkedFavorite } from '../navbar/navbar';
 import { NavOverflow } from './nav-overflow';
 
@@ -49,5 +48,4 @@ export class NavRail implements OnDestroy{
 		...this.#router.config.filter( isSection ).map( r=>({ title: r.title as string, path: '/'+r.path, icon: r.data?.['icon'] ?? 'link' }) )
 	];
 	pins = this.#overflow.items;
-	iconsOnly = inject( ScreenSize ).isExtraSmall;//the names are tooltips there
 }

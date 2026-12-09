@@ -29,7 +29,8 @@ $brand-mark: 6px + 26px + 8px + 12px + 8px;// the brand's padding, mark, gap and
 	flex: 1 1 0;
 }
 // a favorite the rail shows:  out of the row and unseen, to a pointer, the keyboard and a screen reader alike, but still as
-// wide as it would be in it, which is what NavBar measures
+// wide as it would be in it, which is what NavBar measures.  No wider than the bar, and clipped:  an unseen box still widens the
+// page, and one wider than the bar is still wider than the room NavBar counts it against.
 .pin{
 	flex: none;
 	white-space: nowrap;
@@ -37,6 +38,8 @@ $brand-mark: 6px + 26px + 8px + 12px + 8px;// the brand's padding, mark, gap and
 		position: absolute;
 		top: 0;
 		left: 0;
+		max-width: 100%;
+		overflow: hidden;
 		visibility: hidden;
 	}
 }

@@ -287,7 +287,7 @@ describe( 'NavBar assistant', ()=>{
 describe( 'NavBar beside a rail', ()=>{
 	afterEach( ()=>{ vi.unstubAllGlobals(); vi.restoreAllMocks(); } );
 
-	const sections:Routes = [{path: '', title: 'Home', component: Blank}, {path: 'gateways', title: 'Gateways', component: Blank, data: {icon: 'hub'}}, {path: 'access', title: 'Access', component: Blank}];
+	const sections:Routes = [{path: '', title: 'Home', component: Blank}, {path: 'gateways', title: 'Gateways', component: Blank, data: {icon: 'hub'}}, {path: 'gateways/:slug', component: Blank, data: {icon: 'lan'}}, {path: 'access', title: 'Access', component: Blank}];
 	const favorites:Favorite[] = ['a', 'b', 'c', 'd', 'e', 'f'].map( name=>({ name, route: '/gateways/'+name }) );
 
 	//the bar as a new object, as the specs above make it, with a rail there or not
@@ -317,12 +317,18 @@ describe( 'NavBar beside a rail', ()=>{
 		const { navbar } = create( true, { provide: IPROFILE_SERVICE, useValue: {userKey: signal( 'alice' ), save, load: async ()=>null} } );
 		navbar.ngOnInit();
 		await settle();
-		navbar.route.set( '/gateways' );
-		await navbar.onFavoriteChange( {name: 'Hubs', route: '/gateways'} );
-		navbar.route.set( '/access' );
-		await navbar.onFavoriteChange( {name: 'Rights', route: '/access'} );
+		navbar.route.set( '/gateways/gw' );
+		await navbar.onFavoriteChange( {name: 'Lamp', route: '/gateways/gw'} );
+		navbar.route.set( '/access/users' );
+		await navbar.onFavoriteChange( {name: 'Users', route: '/access/users'} );
 		const saved = save.mock.calls.at( -1 ) as unknown as [string, string];
-		expect( JSON.parse(saved[1]) ).toEqual( [{name: 'Hubs', route: '/gateways', icon: 'hub'}, {name: 'Rights', route: '/access'}] );
+		expect( JSON.parse(saved[1]) ).toEqual( [{name: 'Lamp', route: '/gateways/gw', icon: 'lan'}, {name: 'Users', route: '/access/users'}] );
+	} );
+
+	//a favorite there would be saved, its star gold, and drawn nowhere (reviews-issue/331-navigation-rail.md #1)
+	it.each( [[true, [false, false, false, true]], [false, [true, true, true, true]]] as const )( "has no star on a section's page or home (rail %s)", ( rail, starred )=>{
+		const { navbar } = create( rail );
+		expect( ['/', '/gateways', '/access', '/gateways/gw'].map( route=>{ navbar.route.set( route ); return navbar.starred(); } ) ).toEqual( starred );
 	} );
 
 	//The bar drawn in a row `width` wide with 16 of padding at each end:  the brand's 8 of margin, the favorites at 100 each, the

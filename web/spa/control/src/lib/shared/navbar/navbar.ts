@@ -312,6 +312,7 @@ export class NavBar implements OnInit {
 	#helpAnchor = inject( HelpAnchor );
 	helpFragment = computed<string|undefined>( ()=>this.helpRoute().length>1 ? this.#helpAnchor.fragment() : undefined );//a section of the topic only - the index has none
 	existing = computed<Favorite|undefined>( ()=>this.favorites()?.find( fav=>fav.route==this.route() ) );// the favorite corresponding to the current route, if any
+	starred = computed( ()=>!this.#carried().has(this.route()) );//a page whose favorite favoriteMenus would leave out has no star
 	router = inject(Router);
 	#sections = this.router.config.filter( isSection ).map( x=>'/'+x.path );
 	isSmall = inject( ScreenSize ).isSmall;//below the small breakpoint the search is a row of its own, after the icons

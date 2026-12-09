@@ -2,7 +2,7 @@
 	@for( section of sections; track section.path ){
 		@let current = this.current( section.path );
 		<a class="rail-item" [routerLink]="section.path" [class.active]="current" [attr.aria-current]="current" [attr.aria-label]="section.title"
-				[matTooltip]="section.title" matTooltipPosition="right" [matTooltipDisabled]="!iconsOnly()">
+				[matTooltip]="section.title" matTooltipPosition="right">
 			<span class="rail-indicator"><mat-icon>{{section.icon}}</mat-icon></span>
 			<span class="rail-label">{{section.title}}</span>
 		</a>
