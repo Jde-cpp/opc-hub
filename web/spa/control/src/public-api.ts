@@ -19,6 +19,8 @@ export * from './lib/services/search/search-provider';
 export * from './lib/services/search/search-service';
 export * from './lib/services/search/route-search-provider';
 export * from './lib/shared/navbar/navbar';
+export * from './lib/shared/nav-rail/nav-overflow';
+export * from './lib/shared/nav-rail/nav-rail';
 export * from './lib/shared/navigation-focus/navigation-focus';
 export * from './lib/shared/navigation-focus/navigation-focus-service';
 export * from './lib/shared/style-manager/style-manager';

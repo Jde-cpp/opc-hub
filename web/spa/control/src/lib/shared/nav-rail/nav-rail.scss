@@ -1,0 +1,77 @@
+@use '../../../styles/constants';
+
+// Material's navigation rail by its tokens:  80px, each item an icon in a 56x32 pill with its name under it, the open
+// section's pill filled.  The shell gives it the pane's height (the site's app.scss), and it scrolls where its items outgrow it.
+:host {
+	display: block;
+	flex: none;
+	overflow-y: auto;
+	scrollbar-width: thin;
+	background: var(--mat-sys-surface);
+	border-right: 1px solid var(--mat-sys-outline-variant);
+}
+.rail {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 4px;
+	box-sizing: border-box;
+	width: 80px;
+	padding: 12px 0;
+}
+// a link, or a folder's button:  the button's own border, fill and face are reset
+.rail-item {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 4px;
+	box-sizing: border-box;
+	width: 100%;
+	padding: 4px 0;
+	border: 0;
+	border-radius: var(--mat-sys-corner-small);
+	background: none;
+	font: var(--mat-sys-label-medium);
+	cursor: pointer;
+	-webkit-tap-highlight-color: transparent;
+	&, &:visited { color: var(--mat-sys-on-surface-variant); text-decoration: none; }
+	&:hover .rail-indicator { background: color-mix(in srgb, var(--mat-sys-on-surface) 8%, transparent); }
+	&:focus-visible { outline: 2px solid var(--mat-sys-primary); outline-offset: -2px; }
+	&.active {
+		&, &:visited { color: var(--mat-sys-on-surface); }
+		.rail-indicator { background: var(--mat-sys-secondary-container); color: var(--mat-sys-on-secondary-container); }
+		.rail-label { font-weight: 700; }
+	}
+}
+.rail-indicator {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 56px;
+	height: 32px;
+	border-radius: var(--mat-sys-corner-full);
+	transition: background-color 150ms;
+}
+// a favorite's name is the user's own and as long as they made it:  it clips, and the tooltip has it whole
+.rail-label {
+	box-sizing: border-box;
+	max-width: 100%;
+	padding: 0 2px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.rail-divider {
+	width: 56px;
+	margin: 4px 0;
+	border: 0;
+	border-top: 1px solid var(--mat-sys-outline-variant);
+}
+
+// A phone:  56px of icons, each 48px to the touch, its name the tooltip (NavRail.iconsOnly) and the link's label.
+@media (max-width: constants.$extra-small-breakpoint-width) {
+	.rail { width: 56px; }
+	.rail-label { display: none; }
+	.rail-indicator { width: 40px; height: 40px; }
+	.rail-divider { width: 32px; }
+}

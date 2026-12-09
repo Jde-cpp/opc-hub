@@ -1,0 +1,34 @@
+<nav class="rail" aria-label="Sections">
+	@for( section of sections; track section.path ){
+		@let current = this.current( section.path );
+		<a class="rail-item" [routerLink]="section.path" [class.active]="current" [attr.aria-current]="current" [attr.aria-label]="section.title"
+				[matTooltip]="section.title" matTooltipPosition="right" [matTooltipDisabled]="!iconsOnly()">
+			<span class="rail-indicator"><mat-icon>{{section.icon}}</mat-icon></span>
+			<span class="rail-label">{{section.title}}</span>
+		</a>
+	}
+	@if( pins().length ){
+		<hr class="rail-divider"/>
+		@for( pin of pins(); track pin ){
+			@if( asFolder(pin).folderName; as folderName ){
+				<mat-menu #folder="matMenu">
+					@for( item of asFolder(pin).items; track item ){
+						<a mat-menu-item [routerLink]="item.link" [attr.aria-current]="this.current( item.route, true )">{{item.name}}</a>
+					}
+				</mat-menu>
+				<button type="button" class="rail-item" [matMenuTriggerFor]="folder" [attr.aria-label]="folderName" [matTooltip]="folderName" matTooltipPosition="right">
+					<span class="rail-indicator"><mat-icon>folder</mat-icon></span>
+					<span class="rail-label">{{folderName}}</span>
+				</button>
+			} @else {
+				@let link = asLink( pin );
+				@let current = this.current( link.route, true );
+				<a class="rail-item" [routerLink]="link.link" [class.active]="current" [attr.aria-current]="current" [attr.aria-label]="link.name"
+						[matTooltip]="link.name" matTooltipPosition="right">
+					<span class="rail-indicator"><mat-icon>{{link.icon ?? 'star'}}</mat-icon></span>
+					<span class="rail-label">{{link.name}}</span>
+				</a>
+			}
+		}
+	}
+</nav>
