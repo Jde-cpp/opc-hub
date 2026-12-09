@@ -82,26 +82,26 @@ function( sync=false )
 	},
 	logging:{
 		spd:{
-			flushOn: "Trace",
+			flushOn: "Information",
 			tags:{
-				default: "Information",
-				sql: "Information",
-				exception: "Debug",
-				parsing: "Trace",
-				test: "Trace",
-				sessions: "Trace",
-				"http.client.write": "Information",
-				"http.client.read": "Information",
-				"http.server.write": "Information",
-				"http.server.read": "Information",
-				"socket.client.write": "Information",
-				"socket.client.read": "Information",
-				"socket.server.write": "Information",
-				"socket.server.read": "Information",
-				"socket.client.read.subscription": "Information",
-				"socket.client.write.subscription": "Information",
-				ql: "Information",
-				settings: "Information"
+				default:: "Information",
+				sql:: "Information",
+				exception:: "Information",
+				parsing:: "Information",
+				test:: "Information",
+				sessions:: "Information",
+				"http.client.write":: "Information",
+				"http.client.read":: "Information",
+				"http.server.write":: "Information",
+				"http.server.read":: "Information",
+				"socket.client.write":: "Information",
+				"socket.client.read":: "Information",
+				"socket.server.write":: "Information",
+				"socket.server.read":: "Information",
+				"socket.client.read.subscription":: "Information",
+				"socket.client.write.subscription":: "Information",
+				ql:: "Information",
+				settings:: "Information"
 			},
 			sinks:{
 				console:{},
@@ -116,7 +116,8 @@ function( sync=false )
 			file:: { default: "Warning", exception: "Trace" },//which entries keep their file and line in the log files, a logger's `tags` shape:  warnings, errors and exceptions.
 			"function":: { default: "None", exception: "Trace" },//...and their function:  exceptions.
 			tags: {
-				default: "Debug",
+				default:: "Information",
+				exception: "Debug",
 				externalLogger: "None"
 			}
 		},

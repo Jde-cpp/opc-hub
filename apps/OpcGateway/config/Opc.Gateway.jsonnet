@@ -165,38 +165,38 @@ function( sync=false )
 		stack:: { default: "Warning" },//open62541's lines (LogStack):  which walk the stack for their file, line and function.
 		spd:{
 			tags: {
-				default: "Information",
-				app: "Information",
-				browse: "Information",
-				ql: "Information",
-				access: "Information",
-				"opc.access": "Information",
-				test: "Information",
-				externalLogger: "Information",
-				"http.client.write": "Information",
-				"http.client.read": "Information",
-				"http.server.write": "Information",
-				"http.server.read": "Information",
-				"socket.client.write": "Information",
-				"socket.client.write.subscription": "Information",
-				"socket.client.read": "Information",
-				"socket.client.read.subscription": "Information",
-				"socket.server.write": "Information",
-				"socket.server.read": "Information",
-				settings: "Information",
-				uaEvent: "Debug",
-				monitoring: "Information",
-				processingLoop: "Information",
-				opc: "Trace",
-				uaNet: "Information",
-				uaClient: "Information",
-				uaSecure: "Information",
-				uaSession: "Information",
-				uaServer: "Information",
-				uaUser: "Information",
-				uaSecurity: "Information",
-				uaPubSub: "Information",
-				uaDiscovery: "Information"
+				default:: "Information",
+				app:: "Information",
+				browse:: "Information",
+				ql:: "Information",
+				access:: "Information",
+				"opc.access":: "Information",
+				test:: "Information",
+				externalLogger:: "Information",
+				"http.client.write":: "Information",
+				"http.client.read":: "Information",
+				"http.server.write":: "Information",
+				"http.server.read":: "Information",
+				"socket.client.write":: "Information",
+				"socket.client.write.subscription":: "Information",
+				"socket.client.read":: "Information",
+				"socket.client.read.subscription":: "Information",
+				"socket.server.write":: "Information",
+				"socket.server.read":: "Information",
+				settings:: "Information",
+				uaEvent:: "Information",
+				monitoring:: "Information",
+				processingLoop:: "Information",
+				opc:: "Information",
+				uaNet:: "Information",
+				uaClient:: "Information",
+				uaSecure:: "Information",
+				uaSession:: "Information",
+				uaServer:: "Information",
+				uaUser:: "Information",
+				uaSecurity:: "Information",
+				uaPubSub:: "Information",
+				uaDiscovery:: "Information"
 			},
 			sinks:{
 				console:{},
@@ -207,10 +207,11 @@ function( sync=false )
 			path: logsDir + "/opc-gateway",
 			//no timeZone:  the archive's day directories (<path>/<yyyy>/<m>/<d>) follow the machine's zone, ProtoLog's default - a developer's "America/New_York" here shipped to every install (reviews/m4-closing.md #14).  An IANA name pins them.
 			delay: "PT1M",
-			file:: { default: "Warning", exception: "Trace" },//which entries keep their file and line in the log files, a logger's `tags` shape:  warnings, errors and exceptions.
-			"function":: { default: "None", exception: "Trace" },//...and their function:  exceptions.
+			file: { default: "Warning", exception: "Warning" },//which entries keep their file and line in the log files, a logger's `tags` shape:  warnings, errors and exceptions.
+			"function": { default: "None", exception: "Warning" },//...and their function:  exceptions.
 			tags: {
-				default: "Debug",
+				default:: "Information",
+				exception: "Debug",
 				externalLogger: "None"
 			}
 		}

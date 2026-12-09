@@ -1,5 +1,5 @@
-// Soak overlay: production gateway config with sync=true baked in and log tags flattened - the production map has
-// http/socket read+write at Debug and app/browse/ql at Trace, unbounded over 24h (the text sink never rotates).
+// Soak overlay: production gateway config with sync=true baked in and log tags pinned (soak-logging.libsonnet):  Information,
+// and open62541's categories at Warning, whatever the production map sets.
 // gateway.pingInterval/ttl stay at production values - the idle-teardown path is under test.
 // Launch with -include=../../config/args/sqlite (relative to this file) and -arg path=<run>/db/gateway.db.
 local base = (import '../../config/Opc.Gateway.jsonnet')(sync=true);

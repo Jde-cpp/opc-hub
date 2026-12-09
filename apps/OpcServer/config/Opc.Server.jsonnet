@@ -23,29 +23,29 @@ function( sync=false )
 	logging:{
 		stack:: { default: "Warning" },//open62541's lines (LogStack):  which walk the stack for their file, line and function.
 		spd:{
-			flushOn: "Trace",
+			flushOn: "Information",
 			tags: {
-				default: "Information",
-				test: "Trace",
-				app: "Debug",
+				default:: "Information",
+				test:: "Information",
+				app:: "Information",
 				io: "Warning",
-				ql: "Debug",
-				settings: "Debug",
-				"http.client.read": "Debug",
-				"http.client.write": "Debug",
-				"socket.client.read": "Debug",
-				"socket.client.write": "Debug",
-				sql: "Information",
-				threads: "Warning",
-				"opc.access": "Trace",
-				uaEvent: "Information",
-				uaNet: "Information",
-				uaSession: "Information",
-				uaServer: "Information",
-				uaUser: "Information",
-				uaSecurity: "Information",
-				uaClient: "Information",
-				uaSecure: "Information"
+				ql:: "Information",
+				settings:: "Information",
+				"http.client.read":: "Information",
+				"http.client.write":: "Information",
+				"socket.client.read":: "Information",
+				"socket.client.write":: "Information",
+				sql:: "Information",
+				threads:: "Information",
+				"opc.access":: "Information",
+				uaEvent:: "Information",
+				uaNet:: "Information",
+				uaSession:: "Information",
+				uaServer:: "Information",
+				uaUser:: "Information",
+				uaSecurity:: "Information",
+				uaClient:: "Information",
+				uaSecure:: "Information"
 			},
 			sinks:{
 				console:{},
@@ -59,7 +59,8 @@ function( sync=false )
 			file:: { default: "Warning", exception: "Trace" },//which entries keep their file and line in the log files, a logger's `tags` shape:  warnings, errors and exceptions.
 			"function":: { default: "None", exception: "Trace" },//...and their function:  exceptions.
 			tags: {
-				default: "Debug",
+				default:: "Information",
+				exception: "Debug",
 				externalLogger: "None"
 			}
 		}
