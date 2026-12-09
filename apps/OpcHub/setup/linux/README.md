@@ -16,9 +16,12 @@ Both use sqlite for the database.
 
 ## Building the package
 
-Prerequisites on the build machine (Ubuntu 24.04 - the binaries need glibc 2.38, and both the `Depends:` names and
-the `GLIBC_x.y` floor are resolved against the machine that builds it, so **build on the oldest release the package
-claims**; the CI runner's container is `ubuntu-noble` for that reason):
+Build on Ubuntu 24.04, the oldest release the package claims. The binaries need glibc 2.38.
+
+Both the `Depends:` names and the `GLIBC_x.y` floor are resolved against the build machine. The CI runner's container
+is `ubuntu-noble` for that reason.
+
+Prerequisites on the build machine:
 
 | what | where |
 |---|---|
@@ -88,10 +91,14 @@ The version is `git describe --tags` unless `--version` names one (the release w
 - with no tag reachable, it is `CMakePresets.common.json`'s `JDE_VERSION`, the string the C++ targets and the Web UI
   carry. `--version` is expected to agree with it.
 
-CI: the Linux Release workflow (`.github/workflows/linux-release.yml`) builds the release tree on the self-hosted runner
-(`.github/docker/`), the Web UI on a GitHub-hosted `web` job as the Windows workflow does, runs `build-deb.sh` and
-`build-demo.sh`, and uploads the `.deb` and the two tarballs as an artifact; a push of a `yyyy.MM.dd` tag runs it too and
-publishes them on that tag's GitHub release, beside the Windows installer.
+CI: the Linux Release workflow (`.github/workflows/linux-release.yml`):
+
+- builds the release tree on the self-hosted runner (`.github/docker/`);
+- builds the Web UI on a GitHub-hosted `web` job, as the Windows workflow does;
+- runs `build-deb.sh` and `build-demo.sh`.
+
+A run dispatched by hand uploads the `.deb` and the two tarballs as an artifact. A push of a `yyyy.MM.dd` tag
+publishes them on that tag's GitHub release instead, beside the Windows installer.
 
 ## Installing the `.deb`
 
@@ -114,9 +121,10 @@ sudo apt install ./jde-opchub_<version>_amd64.deb
   `depend=` does;
 - opens no firewall port (the Windows installer does). With ufw or firewalld on, allow 1967/tcp and 4841/tcp yourself,
   and 4840/tcp for the OPC UA server;
-- the Web UI: the site file is installed, not enabled - `sudo ln -s /etc/jde-cpp/nginx-opchub.conf
-  /etc/nginx/sites-enabled/jde-opchub && sudo systemctl reload nginx`, then http://127.0.0.1:8071 - optional: the hub
-  serves the site itself at http://<host>:1967/ (`http.site` = `$(ExeDir)/../web`, the package's `/opt/jde-cpp/web`);
+- installs the Web UI's nginx site file but does not enable it. To enable it, run
+  `sudo ln -s /etc/jde-cpp/nginx-opchub.conf /etc/nginx/sites-enabled/jde-opchub && sudo systemctl reload nginx`,
+  then browse to http://127.0.0.1:8071. The nginx site is optional. The hub serves the site itself at
+  http://<host>:1967/ (`http.site`, from `siteDir` = `$(ExeDir)/../web`, the package's `/opt/jde-cpp/web`);
 - `JDE_PASSCODE` is the private keys' passphrase (`$(JDE_PASSCODE)` in the configs). Unset, the keys are written in the
   clear, the documented behaviour of an empty passcode.
 
@@ -134,8 +142,9 @@ The log is the journal - `journalctl -u jde-opchub -f` - and the files under the
 
 ## Installed layout
 
-Each file the products install is a line of the source's `apps/OpcHub/setup/files.txt`; this is the tree they make,
-with what the services create:
+The products' own files are the lines of the source's `apps/OpcHub/setup/files.txt`. `build-deb.sh` adds the rest:
+the bundled `.so`s, the Web UI, the units, `env` and `nginx-opchub.conf`. This is the tree they make, with what the
+services create:
 
 ```
 /opt/jde-cpp
@@ -143,7 +152,8 @@ with what the services create:
               libJde.DB.Sqlite.OpcGateway.so libJde.DB.MySql.so libfmt.so.12 libboost_json.so.1.92.0
               libboost_container.so.1.92.0 libboost_charconv.so.1.92.0 libjsonnet.so.0 libjsonnet++.so.0
               libabseil_dll.so.2605.0.0 libc++.so.1 libc++abi.so.1
-  opcserver/  Jde.Opc.Server + the same, without the proc modules or the MySQL driver
+  opcserver/  Jde.Opc.Server + the same, without the proc modules or the MySQL driver, plus libxml2.so.2
+              libicuuc.so.74 libicudata.so.74
   web/        the Angular site;  web/addons/ is a site's own - the History trend's Highcharts, never packed
               (the help's "Trend chart")
 /etc/jde-cpp                                             settings mirror - repo layout, so the configs' relative
@@ -249,10 +259,15 @@ distro without dpkg: copy `opt`, `etc` and `var` to `/`, the units beside them, 
 enabled), removes the program dirs, the units and the meta/sql/nodesets the package put in the product dirs; `apt purge`
 removes `/etc/jde-cpp` as well - but for an `env` that sets `JDE_PASSCODE`.
 
-Left in place, deliberately - on purge too, as the Windows uninstaller leaves `%ProgramData%\Jde-Cpp`: `OpcHub.db`,
-`OpcServer.db`, `ssl/` (certificates and keys - the OPC servers trust them), the logs, and the `jde-cpp` account that
-owns them - with the passcode in `/etc/jde-cpp/env` that opens those keys.  Delete `/var/lib/Jde-Cpp` and `/etc/jde-cpp`
-by hand for a clean slate.
+Some files stay, deliberately, on purge too. The Windows uninstaller leaves `%ProgramData%\Jde-Cpp` the same way.
+
+- `OpcHub.db` and `OpcServer.db`;
+- `ssl/`, the certificates and keys the OPC servers trust;
+- the logs;
+- the `jde-cpp` account that owns them;
+- `/etc/jde-cpp/env`, when it holds the passcode that opens those keys.
+
+Delete `/var/lib/Jde-Cpp` and `/etc/jde-cpp` by hand for a clean slate.
 
 After the *MySQL instead of sqlite* switch (Notes), its `systemctl edit` drop-in,
 `/etc/systemd/system/jde-opchub.service.d/`, stays too:  delete it by hand as well, then `sudo systemctl daemon-reload`.
@@ -284,9 +299,9 @@ by hand to drop the 8071 site.
   listens on 1967, the hub's port, and its gateway on 1968, so stop the hub before running the pair on this machine.
 - The hub's web certificate (self-signed, issued on the first start) names `localhost`, the machine's name and
   `127.0.0.1`; `hostNames` in `/etc/jde-cpp/apps/OpcHub/config/args/install/args.libsonnet` adds the others a browser
-  reaches the hub by, and `certificate:{ managed:false, path:… }` + `privateKey:{ path:…, passcode:… }` there use your
-  own CA-issued pair as found - the Windows README's Notes have the details.  The Web UI uses plain HTTP on 1967 by
-  ruling.
+  reaches the hub by, and `certificate:{ managed:false, path:… }` + `privateKey:{ path:…, passcode:… }` there use
+  your own CA-issued pair as found. The Windows README's Notes have the details. The Web UI uses plain HTTP on 1967
+  by ruling.
 - First login: the package seeds the OPC UA server as the hub's default connection (with its provider row) and the Web
   UI's Google provider - the fresh install's login; by ruling no username or password is seeded.  `systemctl enable
   --now jde-opcserver`, then log in with Google: the site's origin must be registered under the OAuth client id the hub

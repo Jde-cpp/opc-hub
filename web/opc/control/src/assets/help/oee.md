@@ -6,7 +6,11 @@ Overall equipment effectiveness is the share of its planned time a machine spent
 - **Performance** - the parts it made at the ideal cycle time over the time it ran
 - **Quality** - the good parts over all parts
 
-The gateway works it out from what its historian already keeps. A **machine** is a [historian group](/help/gateways/groups) whose members are given roles: its run state, its counts, its stop reason. The gateway turns the group's records into stops and per-interval rows, and computes the figures when they are read.
+The gateway works OEE out from what its historian already keeps.
+
+A **machine** is a [historian group](/help/gateways/groups) whose members are given roles: its run state, its counts, its stop reason.
+
+The gateway turns the group's records into stops and per-interval rows. It computes the figures when they are read.
 
 Machines, lines and reasons are edited from the gateway's page under [Applications](/apps), on its **Machines**, **Lines** and **Reasons** tabs.
 
@@ -113,6 +117,8 @@ Each line that is in no line has a **tile**, the site or the areas first:
 
 A line's tile opens the [line's OEE page](#the-line-s-oee-page). A line with a machine whose group you may not read has no tile. Its machines you may read are then shown as machines in no line, each with a tile of its own.
 
+A line with a floor map has **Floor** beside its dashboard tile.
+
 Each machine that is in no line has a **tile**:
 
 - its state - Running, Stopped or Unknown - since when, and for how long
@@ -131,7 +137,9 @@ The dashboard shows the machines whose group you may read, and the lines whose e
 
 ## The machine's OEE page
 
-A saved machine's Properties tab links to its OEE page, `machines/<slug>/oee` under the gateway's page. **Dashboard** at its top goes back to the dashboard.
+A saved machine's Properties tab links to its OEE page, `machines/<slug>/oee` under the gateway's page.
+
+At its top, **Dashboard** goes back to the dashboard, and **Machine** opens the machine's properties and signals. On a line's page that button is **Line**, which opens its properties and members.
 
 Pick a **period** at the top:
 
@@ -214,6 +222,8 @@ A saved line's Properties tab links to its OEE page, `lines/<slug>/oee` under th
 - **Trend** - the line's OEE by shift or day. Its hover leaves out the counts, which are in each machine's own unit.
 
 **This shift** is the line's own calendar's. Reading a line needs Read on the group of every machine it reaches.
+
+A line with a [floor map](/help/gateways/floor) has **Floor** at the top of its OEE page, which opens the map. A line with none offers **New floor** there to a user who may make one.
 
 ## Access
 
