@@ -13,9 +13,9 @@ const displayed = ( v:View )=>v.fields.filter( f=>f.displayed ).map( f=>f.name )
 //A route declares its list page's system views in TableSettings:  the default one from columns/sort under `viewName`, and
 //`views` beside it - each a named, optionally filtered variant that inherits whatever it leaves unset.
 describe( 'QLListResolver.systemViews', ()=>{
-	it( 'is just the unnamed default view when the route declares none', ()=>{
+	it( 'is just the default view, named Default, when the route declares none', ()=>{
 		const views = QLListResolver.systemViews( schema, {columns: ["name", "description"]} );
-		expect( views.map(v=>v.name) ).toEqual( [undefined] );
+		expect( views.map(v=>v.name) ).toEqual( ["Default"] );
 		expect( views[0].isSystem ).toBe( true );
 	} );
 
@@ -56,7 +56,7 @@ describe( 'QLListResolver.systemViews', ()=>{
 	//The way to deleted rows, now there is no Show deleted:  a last system view, the default's columns and filters plus deleted.
 	it( 'ends with a Deleted view where the collection has a deleted column', ()=>{
 		const views = QLListResolver.systemViews( deletable, { columns: ["name"], filter: "kind:a", views: [{name: "Kinds"}] } );
-		expect( views.map(v=>v.name) ).toEqual( [undefined, "Kinds", "Deleted"] );
+		expect( views.map(v=>v.name) ).toEqual( ["Default", "Kinds", "Deleted"] );
 		const deleted = views[2];
 		expect( deleted.isSystem ).toBe( true );
 		expect( QLListResolver.isDeletedView(deleted) ).toBe( true );
@@ -70,8 +70,8 @@ describe( 'QLListResolver.systemViews', ()=>{
 
 	it( 'adds no Deleted view where deleted is a live toggle, or missing', ()=>{
 		const toggle = {name:"deleted", displayName:"Enforced", liveToggle:{enable:"Enforce", disable:"Stop enforcing"}};
-		expect( QLListResolver.systemViews(deletable, { columns: ["name", toggle] }).map(v=>v.name) ).toEqual( [undefined] );
-		expect( QLListResolver.systemViews(schema, { columns: ["name"] }).map(v=>v.name) ).toEqual( [undefined] );
+		expect( QLListResolver.systemViews(deletable, { columns: ["name", toggle] }).map(v=>v.name) ).toEqual( ["Default"] );
+		expect( QLListResolver.systemViews(schema, { columns: ["name"] }).map(v=>v.name) ).toEqual( ["Default"] );
 	} );
 
 	//reviews-issue/251-resource-page.md #1:  the resources link reads schemaName, and with its column hidden the query left it

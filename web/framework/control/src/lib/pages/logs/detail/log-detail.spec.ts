@@ -314,8 +314,9 @@ describe( 'LogDetail sort', ()=>{
 	const create = async ( saved:object[]=[] )=>{
 		const ql = { ql: vi.fn( async ()=>({logs: {entries: [logEntry(1), logEntry(2)], strings: []}}) ) };
 		const snackbar = snackbarStub();
-		//the saved views as the profile holds them:  a row each, numbered from 1, and the index
-		const rows:[string,string][] = saved.length ? [["logs/views", JSON.stringify( saved.map( (_, i)=>i+1 ) )], ...saved.map( (view, i):[string,string]=>[`logs/views/${i+1}`, JSON.stringify( view )] )] : [];
+		//the saved views as the profile holds them:  a row each, by its name's key, and the index
+		const keys = saved.map( view=>LogView.key( (view as {name:string}).name ) );
+		const rows:[string,string][] = saved.length ? [["logs/views", JSON.stringify( keys )], ...saved.map( (view, i):[string,string]=>[`logs/views/${keys[i]}`, JSON.stringify( view )] )] : [];
 		const profileStore = { ...profileStoreStub(), loadRows: async ()=>new Map( rows ) };
 		TestBed.configureTestingModule({ providers: [
 			screenSize(),
@@ -392,7 +393,7 @@ describe( 'LogDetail sort', ()=>{
 		page.viewSet.edit( view=>{ view.sort = []; view.limit = 50; } );//`No sorting`, and a change to save
 		await page.viewSet.saveDraft( page.view() );
 		expect( ()=>fixture.detectChanges() ).not.toThrow();
-		expect( JSON.parse(profileStore.save.mock.calls.find( ([key])=>key=='logs/views/1' )![1]).sort ).toEqual( [time] );
+		expect( JSON.parse(profileStore.save.mock.calls.find( ([key])=>key=='logs/views/default' )![1]).sort ).toEqual( [time] );
 	} );
 	it( 'repairs a view saved with no sort as it loads', async ()=>{
 		const { fixture, page, snackbar } = await create( [{...LogView.default().toJson( undefined ), name: 'mine', sort: []}] );

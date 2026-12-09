@@ -63,6 +63,22 @@
 	font: inherit;
 	color: var(--mat-sys-on-surface);
 	background: var(--mat-sys-surface);
+	&[aria-invalid=true]{
+		border-color: var(--mat-sys-error);
+	}
+}
+//why the name typed is refused, under the box and over the toolbar's row
+.rename-error{
+	position: absolute;
+	top: 100%;
+	z-index: 2;
+	margin-top: 2px;
+	padding: 4px 8px;
+	border-radius: 4px;
+	font: var(--mat-sys-body-small);
+	white-space: nowrap;
+	color: var(--mat-sys-on-error-container);
+	background: var(--mat-sys-error-container);
 }
 .new-view{
 	flex: none;

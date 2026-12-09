@@ -17,9 +17,9 @@ import { LogEntries, LogView } from '../../pages/logs/log-entry';
 //#588:  the views are tabs, the view menu on the active one's chevron and `+ New view` after them;  a pick list has a menu button.
 //#589:  a view with a draft shows it under a dot, with Save and Discard;  the page size is the menu's.
 const schema = schemaOf( "Thing" );
-const view = ( name:string|undefined )=>{ const v = View.fromConfig( {configColumns: [], sort: []}, schema ); v.name = name; return v; };
-//the profile rows of a saved set:  the views by number, and the index in their order
-const stored = ( views:[number, View][] )=>Object.fromEntries( [["things/views", views.map( ([number])=>number )], ...views.map( ([number, v])=>[`things/views/${number}`, v.toJson(undefined)] )] );
+const view = ( name:string|undefined )=>View.fromConfig( {name, configColumns: [], sort: []}, schema );
+//the profile rows of a saved set:  the views by key, and the index in their order
+const stored = ( views:View[] )=>Object.fromEntries( [["things/views", views.map( v=>v.key )], ...views.map( v=>[`things/views/${v.key}`, v.toJson(undefined)] )] );
 
 @Component({
 	imports: [MatTabNavPanel, ViewToolbar],
@@ -112,7 +112,7 @@ describe( 'ViewToolbar', ()=>{
 			const { fixture, element, set, host } = await create();
 			tabs( element )[0].click();
 			fixture.detectChanges();
-			expect( set.current().name ).toBeUndefined();
+			expect( set.current().name ).toBe( "Default" );
 			expect( host.changes ).toBe( 1 );
 			expect( labels( element ) ).toEqual( ["Default", "Users"] );
 			expect( activeTab( element ) ).toBe( tabs( element )[0] );
@@ -151,12 +151,12 @@ describe( 'ViewToolbar', ()=>{
 			expect( host.changes ).toBe( 0 );//the view on screen is the one it was
 		} );
 
-		it( 'adds a copy of the current view named for its number, after the last, and shows it', async ()=>{
+		it( 'adds a copy of the current view named for the tabs and one more, after the last, and shows it', async ()=>{
 			const { fixture, element, set, host } = await create();
 			element.querySelector<HTMLButtonElement>( '.new-view' )!.click();
 			await settle( fixture );
 			expect( labels( element ) ).toEqual( ["Default", "Users", "View 3"] );
-			expect( set.current().number ).toBe( 3 );
+			expect( set.current().key ).toBe( "view%203" );
 			expect( activeTab( element ) ).toBe( tabs( element )[2] );
 			expect( host.changes ).toBe( 1 );
 		} );
@@ -189,7 +189,7 @@ describe( 'ViewToolbar', ()=>{
 			await pick( fixture, "Save changes" );
 			expect( labels( element ) ).toEqual( ["Default", "Users"] );
 			expect( [set.current().isUser, set.current().sort[0].active] ).toEqual( [true, "name"] );
-			expect( JSON.parse( service.rows.get("things/views/2")! ).sort ).toEqual( [{active: "name", direction: "asc"}] );
+			expect( JSON.parse( service.rows.get("things/views/users")! ).sort ).toEqual( [{active: "name", direction: "asc"}] );
 			expect( host.changes ).toBe( 1 );
 			set.sort( {active: "kind", direction: "asc"} );
 			fixture.detectChanges();
@@ -259,8 +259,8 @@ describe( 'ViewToolbar', ()=>{
 			expect( document.activeElement ).toBe( refresh );
 		} );
 
-		//#588 review #1:  the box opens on Default, which an unnamed view's undefined never equalled, so the set was saved
-		it( "commits nothing for the name the box opened on, an unnamed view's Default among them", async ()=>{
+		//#588 review #1:  the box opened on Default, which an unnamed view's undefined never equalled, so the set was saved
+		it( "commits nothing for the name the box opened on, a route's Default among them", async ()=>{
 			const { fixture, element, set, service, host } = await create();
 			tabs( element )[0].click();
 			fixture.detectChanges();
@@ -269,9 +269,60 @@ describe( 'ViewToolbar', ()=>{
 			expect( renameBox( element )!.value ).toBe( "Default" );
 			key( renameBox( element )!, "Enter" );
 			await settle( fixture );
-			expect( set.current().name ).toBeUndefined();
+			expect( set.current().name ).toBe( "Default" );
 			expect( service.save ).not.toHaveBeenCalled();
 			expect( host.changes ).toBe( 1 );//the tab click's
+		} );
+
+		//views spec *Names*:  a name is one view's within a list, whatever its case
+		it( "keeps the box open on a name another view has, and says why under it until the name changes", async ()=>{
+			const { fixture, element, set } = await create();
+			openMenu( fixture, chevron( activeTab( element ) )! );
+			await pick( fixture, "Rename" );
+			const box = renameBox( element )!;
+			box.value = "default";
+			key( box, "Enter" );
+			await settle( fixture );
+			const why = element.querySelector<HTMLElement>( '.rename-error' )!;
+			expect( renameBox( element ) ).toBe( box );
+			expect( text( why ) ).toBe( 'A view named "Default" is already here.' );
+			expect( [why.getAttribute( 'role' ), box.getAttribute( 'aria-invalid' ), box.getAttribute( 'aria-describedby' )] ).toEqual( ["alert", "true", why.id] );
+			expect( document.activeElement ).toBe( box );
+			expect( set.current().name ).toBe( "Users" );
+			box.value = "People";
+			box.dispatchEvent( new Event( 'input' ) );
+			fixture.detectChanges();
+			expect( element.querySelector( '.rename-error' ) ).toBeNull();
+			expect( box.getAttribute( 'aria-invalid' ) ).toBeNull();
+			key( box, "Enter" );
+			await settle( fixture );
+			expect( renameBox( element ) ).toBeNull();
+			expect( labels( element ) ).toEqual( ["Default", "People"] );
+		} );
+
+		it( 'leaves the old name on Escape from a refused one, and where the box is left on one, which the snackbar says', async ()=>{
+			const { fixture, element, set, service, snackbar } = await create();
+			const rename = async ()=>{
+				openMenu( fixture, chevron( activeTab( element ) )! );
+				await pick( fixture, "Rename" );
+				return renameBox( element )!;
+			};
+			let box = await rename();
+			box.value = "DEFAULT";
+			key( box, "Enter" );
+			await settle( fixture );
+			key( box, "Escape" );
+			await settle( fixture );
+			expect( [renameBox( element ), element.querySelector( '.rename-error' )] ).toEqual( [null, null] );
+			expect( document.activeElement ).toBe( activeTab( element ) );
+			box = await rename();
+			box.value = "DEFAULT";
+			box.dispatchEvent( new Event( 'blur' ) );
+			await settle( fixture );
+			expect( renameBox( element ) ).toBeNull();
+			expect( snackbar.warn ).toHaveBeenCalledWith( 'A view named "Default" is already here.' );
+			expect( set.current().name ).toBe( "Users" );
+			expect( service.save ).not.toHaveBeenCalled();
 		} );
 
 		//#588 review #9:  the box went with the view object it was opened on
@@ -296,8 +347,8 @@ describe( 'ViewToolbar', ()=>{
 			fixture.detectChanges();
 			openMenu( fixture, chevron( activeTab( element ) )! );
 			await pick( fixture, "Duplicate" );
-			expect( labels( element ) ).toEqual( ["Default", "Default", "Users"] );
-			expect( set.current().number ).toBe( 3 );
+			expect( labels( element ) ).toEqual( ["Default", "Default 2", "Users"] );
+			expect( set.current().key ).toBe( "default%202" );
 			expect( activeTab( element ) ).toBe( tabs( element )[1] );
 			expect( host.changes ).toBe( 2 );
 		} );
@@ -316,14 +367,14 @@ describe( 'ViewToolbar', ()=>{
 		} );
 
 		it( "deletes the view, the only one of a saved set bringing the route's back", async ()=>{
-			const { fixture, element, set, service, host } = await create( {rows: stored( [[1, view( "Mine" )]] )} );
+			const { fixture, element, set, service, host } = await create( {rows: stored( [view( "Mine" )] )} );
 			expect( labels( element ) ).toEqual( ["Mine"] );
 			openMenu( fixture, chevron( activeTab( element ) )! );
 			await pick( fixture, "Delete" );
 			expect( labels( element ) ).toEqual( ["Default", "Users"] );
 			expect( set.current().isSystem ).toBe( true );
 			expect( host.changes ).toBe( 1 );
-			expect( service.save.mock.calls.map( ([k, v])=>v==null ? `-${k}` : k ) ).toEqual( ["-things/views", "-things/views/1"] );
+			expect( service.save.mock.calls.map( ([k, v])=>v==null ? `-${k}` : k ) ).toEqual( ["-things/views", "-things/views/mine"] );
 		} );
 
 		it( "has no Delete for the route's only view", async ()=>{
@@ -360,7 +411,7 @@ describe( 'ViewToolbar', ()=>{
 			expect( views.map( text ) ).toEqual( ["Default", "Users"] );
 			expect( views.map( v=>v.getAttribute( "aria-checked" ) ) ).toEqual( ["false", "true"] );
 			await pick( fixture, "Default" );
-			expect( set.current().name ).toBeUndefined();
+			expect( set.current().name ).toBe( "Default" );
 			expect( host.changes ).toBe( 1 );
 			expect( text( element.querySelector( '.view-button' )! ) ).toBe( "Default" );
 		} );
@@ -384,7 +435,7 @@ describe( 'ViewToolbar', ()=>{
 			await settle( fixture );
 			expect( labels( element ) ).toEqual( ["Default", "Users"] );
 			expect( set.current().isUser ).toBe( true );
-			expect( service.save.mock.calls.map( ([k])=>k ) ).toEqual( ["things/views/1", "things/views/2", "things/views"] );//a built-in view:  the whole set
+			expect( service.save.mock.calls.map( ([k])=>k ) ).toEqual( ["things/views/default", "things/views/users", "things/views"] );//a built-in view:  the whole set
 			expect( host.changes ).toBe( 1 );
 			expect( centre( element ) ).toEqual( [] );
 		} );

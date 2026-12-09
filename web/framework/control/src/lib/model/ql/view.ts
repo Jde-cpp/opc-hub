@@ -181,7 +181,6 @@ export class View{
 		return y;
 	}
 	private copyFrom( view:View ):void{
-		this.number = view.number;
 		this.name = view.name;
 		this.collectionName = view.collectionName;
 		this.limit = view.limit;
@@ -199,7 +198,7 @@ export class View{
 		this.sums = [...view.sums];
 	}
 	private fromConfig( config:ViewConfigArgs, schema:TableSchema ):void{
-		this.name = config.name;
+		this.name = config.name ?? View.defaultName;
 		this.sort = config.sort;
 		this.queried = config.queried ?? [];
 		this.collectionName = schema.collectionName;
@@ -222,7 +221,7 @@ export class View{
 		this.sums = [...config.sums ?? []];
 	}
 	private fromJson( config:ViewSerializedArgs, schema:TableSchema, defaultView:View|undefined ):void{
-		this.name = config.name;
+		this.name = config.name ?? View.defaultName;
 		this.collectionName = config.collectionName;
 		if( config.limit )
 			this.limit = config.limit;
@@ -575,8 +574,14 @@ export class View{
 	slice:SliceValue|undefined;//The value the rows are narrowed to, on the copy a host reads its rows with (ViewSet.sliced):  the browser's, never saved, and no part of a view's draft.
 	fixedFilter = "";//the host's own terms, anded with the view's and never shown or saved - a pick list's (QLListData.fixedFilter)
 	protected schema:TableSchema|undefined;
-	number:number = 0;//what its ViewSet knows it by, since names repeat:  the key of its profile row, never in the row.  0 until it is one of a set's.
-	name:string|undefined;
+	static readonly defaultName = "Default";//a route's default view that declares no name
+	static readonly maxName = 64;
+	//What a ViewSet knows a view by (views spec *Names*):  its name folded, so that names compare without case and the three
+	//databases, which compare a profile row's key each their own way, agree on it - lowercase ASCII, a lone surrogate, which
+	//encodeURIComponent refuses, read as U+FFFD.
+	static key( name:string ):string{ return encodeURIComponent( name.trim().normalize( "NFC" ).toLowerCase().replace( /[\uD800-\uDFFF]/gu, "\uFFFD" ) ); }
+	get key():string{ return View.key( this.name ); }
+	name:string = View.defaultName;//one view's within its set
 	collectionName!:string;
 	fields:ViewField[]=[];
 	limit:number=25;
