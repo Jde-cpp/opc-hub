@@ -103,7 +103,7 @@ describe( 'QLList re-query failures reach the user', ()=>{
 		const { snackbar: {exception} } = configure();
 		const page = TestBed.createComponent( QLList ).componentInstance;
 		const view = View.fromTable( {columns: ["name"], sort: "name"}, schema );
-		page.resolvedData.set( {routing: new ListRoute({path:'users'}), schema, profile: viewSet( [view, View.fromTable( {columns: ["name"], sort: "slug"}, schema )] )} as unknown as QLListData );
+		page.resolvedData.set( {routing: new ListRoute({path:'users'}), schema, profile: viewSet( [view, View.fromConfig( {name: "By slug", configColumns: ["name"], sort: [{active: "slug", direction: "asc"}]}, schema )] )} as unknown as QLListData );
 		page.view.set( view );
 		//the shared failure: QLListResolver.load is where every re-query path ends up
 		vi.spyOn( QLListResolver, 'load' ).mockRejectedValue( new Error("gateway down") );
@@ -262,7 +262,7 @@ describe( 'QLList chip filters', ()=>{
 //reviews/m3-closing.md #24:  the empty state came from the route alone, so a view whose filters matched nothing, a selector
 //tab's excluded rows, and a selector tab (no Add) all read "No <things> yet … use Add".
 describe( 'QLList empty state on a narrowed list', ()=>{
-	const view = ( filter="" )=>View.fromConfig( {configColumns: [], sort: [], filter}, schemaOf("User", id(), scalar("provider"), scalar("criteria")) );
+	const view = ( filter="" )=>View.fromConfig( {name: filter || undefined, configColumns: [], sort: [], filter}, schemaOf("User", id(), scalar("provider"), scalar("criteria")) );
 	const create = ( routing:ListRoute, options:{views?:View[], current?:View, fixedFilter?:string, selector?:boolean} = {} )=>{
 		configure( '/access/users' );
 		const fixture = TestBed.createComponent( QLList );
@@ -363,7 +363,7 @@ describe( 'QLList paging', ()=>{
 	//another view, sorted otherwise, picked as the toolbar picks it before it says the view changed
 	const another = ( page:QLList )=>{
 		const profile = page.profile();
-		profile.reset( [...profile.views(), View.fromTable( {columns: ["name"], sort: "slug"}, schema )], schema );
+		profile.reset( [...profile.views(), View.fromConfig( {name: "By slug", configColumns: ["name"], sort: [{active: "slug", direction: "asc"}]}, schema )], schema );
 		profile.select( 1 );
 	};
 

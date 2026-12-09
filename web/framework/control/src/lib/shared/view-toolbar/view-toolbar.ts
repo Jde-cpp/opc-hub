@@ -64,20 +64,22 @@ export class ViewToolbar{
 		this.viewChange.emit();
 	}
 
-	//The view being renamed, by its number, which its draft shares:  the set may republish its views meanwhile.  The box lies over
+	//The view being renamed, by its key, which its draft shares:  the set may republish its views meanwhile.  The box lies over
 	//the tab, where it was.
-	renaming = signal<number|undefined>( undefined );
+	renaming = signal<string|undefined>( undefined );
 	renamed = computed<View|undefined>( ()=>{
-		const number = this.renaming();
-		return number===undefined ? undefined : this.views().views().find( v=>v.number==number );
+		const key = this.renaming();
+		return key===undefined ? undefined : this.views().views().find( v=>v.key==key );
 	} );
+	renameError = signal<string|undefined>( undefined );//why the set refuses the name typed (ViewSet.refusal), under the box
+	private static boxes = 0;//`static #boxes` is refused on a decorated class
+	readonly renameErrorId = `view-rename-error-${++ViewToolbar.boxes}`;
 	renameAt = signal<{left:number, width:number}>( {left: 0, width: 0} );
 	renameInput = viewChild<ElementRef<HTMLInputElement>>( 'renameInput' );
 	tabsRow = viewChild<ElementRef<HTMLElement>>( 'tabsRow' );
 	links = viewChildren( MatTabLink );
 	viewButton = viewChild( 'viewButton', {read: ElementRef<HTMLButtonElement>} );//its element:  the reference alone is the MatButton
 
-	label( view:View ):string{ return view.name ?? "Default"; }
 	//The `Fields` checklist:  the host's columns, by name with what the header reads - those the view shows first, in its order -
 	//and, where the host lets its rows be ticked, *Select* ahead of them.  A tick is a change to the draft, which leaves the list
 	//in the order it opened in:  an item moved under the focus or the pointer would lose the one and mislead the other.  The last
@@ -248,7 +250,8 @@ export class ViewToolbar{
 			const at = tab.getBoundingClientRect();
 			this.renameAt.set( {left: at.left-row.getBoundingClientRect().left, width: at.width} );
 		}
-		this.renaming.set( this.views().current().number );
+		this.renameError.set( undefined );
+		this.renaming.set( this.views().current().key );
 	}
 	onRenameKey( event:KeyboardEvent ){
 		if( event.key=="Enter" )
@@ -257,13 +260,28 @@ export class ViewToolbar{
 			this.cancelRename();
 	}
 	//Enter, or leaving the box, the focus back on the tab only for Enter:  a blur has sent it somewhere.  A blank name is no name,
-	//and the name the box opened on no change, the unnamed view's *Default* among them.
-	commitRename( value:string, refocus:boolean ){
-		const view = this.renamed();
+	//and the name the box opened on no change.  A name the set refuses, another view's or one too long, keeps the box open on
+	//Enter and says why under it;  left, the box closes on the old name and the snackbar says why.  A name of another key makes the
+	//tab again (the template's `track`), so the focus is put back on it once it is drawn:  after Enter, or after a blur to the tab
+	//itself (`to`), whose element goes.
+	commitRename( value:string, refocus:boolean, to:EventTarget|null=null ){
+		const view = this.renamed(), name = value.trim();
+		const back = refocus || ( !!view && to instanceof Node && !!this.#tabOf( view )?.contains( to ) );
+		const changed = !!view && !!name && name!=view.name;
+		const why = changed ? this.views().refusal( view, name ) : undefined;
+		if( why && refocus ){
+			this.renameError.set( why );
+			return;
+		}
 		this.#endRename( refocus );
-		const name = value.trim();
-		if( view && name && name!=this.label(view) )
-			this.#change( (set, shown)=>set.rename(view, name, shown), "Could not rename view." );
+		if( why )
+			this.#snackbar.warn( why );
+		else if( changed )
+			this.#change( (set, shown)=>set.rename( view, name, ()=>{
+				shown();
+				if( back )
+					afterNextRender( ()=>this.links()[this.views().index()]?.focus(), {injector: this.#injector} );
+			} ), "Could not rename view." );
 	}
 	cancelRename(){
 		if( this.renaming()!==undefined )
@@ -271,11 +289,13 @@ export class ViewToolbar{
 	}
 	#endRename( refocus:boolean ){
 		this.renaming.set( undefined );
+		this.renameError.set( undefined );
 		if( refocus )
 			this.links()[this.views().index()]?.focus();
 	}
 	//the tab of the view:  the hosts with a tabs row offer every view, so it is the view's place in the set
-	#place( view:View ):number{ return this.views().views().findIndex( v=>v.number==view.number ); }
+	#place( view:View ):number{ return this.views().views().findIndex( v=>v.key==view.key ); }
+	#tabOf( view:View ):HTMLElement|undefined{ return this.links()[this.#place( view )]?.elementRef.nativeElement; }
 	//A change through the set, which says when it puts another view on screen (ViewSet), its writes awaited and a failure said
 	async #change( change:( set:ViewSet<View>, shown:()=>void )=>Promise<void>, failed:string ){
 		try{

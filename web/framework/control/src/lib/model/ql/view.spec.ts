@@ -229,7 +229,6 @@ describe( "View statics", ()=>{
 	it( "take a view renamed, or a copy, as alike, and one sorted, filtered or re-columned as not", ()=>{
 		const copy = View.copy( base );
 		copy.name = "Mine";
-		copy.number = 7;
 		expect( View.alike( copy, base ) ).toBe( true );
 		const sorted = View.copy( base );
 		sorted.sort = [{active: "url", direction: "asc"}];
@@ -237,6 +236,17 @@ describe( "View statics", ()=>{
 		const fewer = View.fromTable( {columns: ["name"], sort: "name"}, schema );
 		expect( [sorted, filtered, fewer].map( v=>View.alike( v, base ) ) ).toEqual( [false, false, false] );
 		expect( View.alike( base, undefined ) ).toBe( false );
+	} );
+
+	//views spec *Names*:  what a ViewSet knows a view by, and a profile row's key ends in - lowercase ASCII, which MySQL, SQL Server
+	//and sqlite compare alike
+	it( "key a view by its name folded:  trimmed, composed, lowercased and percent-encoded", ()=>{
+		expect( View.key( "  Night Shift " ) ).toBe( "night%20shift" );
+		expect( View.key( "CAFE\u0301" ) ).toBe( "caf%C3%A9" );//e and a combining acute, as the one letter
+		expect( View.key( "a/b*" ) ).toBe( "a%2Fb*" );
+		expect( View.key( "\ud83d" ) ).toBe( "%EF%BF%BD" );//half a pair, which encodeURIComponent throws on
+		const unnamed = View.fromConfig( {configColumns: ["name"], sort: []}, schema );
+		expect( [unnamed.name, unnamed.key] ).toEqual( ["Default", "default"] );//a route's default view that declares no name
 	} );
 } );
 

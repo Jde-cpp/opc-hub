@@ -177,11 +177,13 @@ The tabs of a list's [views](#views) are one stop too: the arrow keys move betwe
 
 A **view** is the [filter](#filtering) on the rows, which columns are shown and in what order, how the rows are sorted, the column they are [grouped](#grouping) by with the sums in its headers, and the column the list is [sliced](#slicing) by.
 
-The tabs above the bar are a list's views; click one to switch. Every list comes with a *Default* view and some with more. They are a starting set: the first change you make to them - a save, a rename, a new view, a duplicate, a move or a deletion - keeps the whole set as your own. From then the tabs are your views alone, to change, add to and delete as you like. Two views may share a name.
+The tabs above the bar are a list's views; click one to switch. Every list comes with a *Default* view and some with more. They are a starting set: the first change you make to them - a save, a rename, a new view, a duplicate, a move or a deletion - keeps the whole set as your own. From then the tabs are your views alone, to change, add to and delete as you like.
+
+A name is one view's within a list, whatever its case: *users* and *Users* are the same name.
 
 The view you were last on is remembered in this browser.
 
-**New view**, after the last tab, adds a copy of the view you are on, named *View* and its number, and switches to it.
+**New view**, after the last tab, adds a copy of the view you are on, named *View* and the next free number, and switches to it.
 
 The active tab carries a chevron, which opens the view's menu:
 
@@ -191,8 +193,8 @@ The active tab carries a chevron, which opens the view's menu:
 - **Slice by** picks the column the list is [sliced](#slicing) by.
 - **Field sum** ticks the number columns a group's header adds up.
 - **Page size** is how many rows a page holds: 10, 25, 50, 100, 250 or 500. A list starts at 25 and **Logs** at 21. A node's **Children** and the **Watch list** are not read a page at a time, so their menu has none.
-- **Rename** turns the tab's name into a box. Enter keeps the new name, Escape or a blank box leaves the old one.
-- **Duplicate** adds a copy of the view, as it was last saved, after it under the same name.
+- **Rename** turns the tab's name into a box. Enter keeps the new name, Escape or a blank box leaves the old one. A name another view of the list has is refused, as is one longer than 64 characters: the box stays open and says why, until you change the name or press Escape.
+- **Duplicate** adds a copy of the view, as it was last saved, after it, under its name and the next free number: *Users 2* for *Users*.
 - **Move left** and **Move right** change the order of the tabs. Dragging a tab does the same.
 - **Save changes** and **Discard changes** do what **Save** and **Discard** in the bar do.
 - **Delete** removes the view, its unsaved changes with it. Deleting the last one brings the list's own views back. It is greyed out on a list's own view when that is the only one.

@@ -9,7 +9,7 @@ import { valueString } from './value';
 //A browsed node list has no GraphQL collection behind it, so - as LogView does for the log stream - the view runs over a
 //hand-built schema and applies its filters and sort in the browser rather than through query().
 export class NodeView extends View{
-	static readonly collectionName = "opcNodes";//the profile rows under `opcNodes/views` and the browser's `opcNodes/viewNumber`:  one set of views for every node on every connection, the way a ql-list collection has one
+	static readonly collectionName = "opcNodes";//the profile rows under `opcNodes/views` and the browser's `opcNodes/view`:  one set of views for every node on every connection, the way a ql-list collection has one
 	static columns:Record<string,string> = { id: "ID", name: "Name", class: "Class", dataType: "Data Type", snapshot: "Snapshot", status: "Status", sourceTime: "Source Time", serverTime: "Server Time", access: "Access", refType: "Reference Type", typeDef: "Type Definition", description: "Description" };
 	//The columns by what they hold (views spec *The filter box*):  an enum where the values are a small set, which the box suggests
 	//from the rows;  a time;  and String for the rest - an id, a snapshot - since an OPC value's type varies by row.  The page

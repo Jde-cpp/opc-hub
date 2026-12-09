@@ -63,6 +63,27 @@
 	font: inherit;
 	color: var(--mat-sys-on-surface);
 	background: var(--mat-sys-surface);
+	&[aria-invalid=true]{
+		border-color: var(--mat-sys-error);
+	}
+}
+//why the name typed is refused, under the box and over the toolbar's row:  at the tab's left edge, moved left where it would
+//pass the row's end, and wrapped where the row is narrower than it, so it never widens the page
+.rename-error{
+	--width: 30em;
+	position: absolute;
+	top: 100%;
+	left: max( 0px, min( var(--at, 0px), 100% - var(--width) ) );
+	z-index: 2;
+	box-sizing: border-box;
+	max-width: min( var(--width), 100% );
+	margin-top: 2px;
+	padding: 4px 8px;
+	border-radius: 4px;
+	font: var(--mat-sys-body-small);
+	overflow-wrap: anywhere;
+	color: var(--mat-sys-on-error-container);
+	background: var(--mat-sys-error-container);
 }
 .new-view{
 	flex: none;

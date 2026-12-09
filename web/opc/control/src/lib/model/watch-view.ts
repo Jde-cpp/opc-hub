@@ -9,7 +9,7 @@ import { valueString } from './value';
 //and sort applied in the browser.  Its columns are the spec's:  the connection, the node, the reading and its status and times,
 //what the row asks and what the server revised it to, and the discard rule and filter.
 export class WatchView extends View{
-	static readonly collectionName = "opcWatch";//the profile rows under `opcWatch/views` and the browser's `opcWatch/viewNumber`:  one set of views for every gateway's list
+	static readonly collectionName = "opcWatch";//the profile rows under `opcWatch/views` and the browser's `opcWatch/view`:  one set of views for every gateway's list
 	static columns:Record<string,string> = { connection: "Connection", node: "Node", value: "Value", status: "Status", sourceTime: "Source Time", serverTime: "Server Time", sampling: "Sampling", revisedSampling: "Revised", queue: "Queue", revisedQueue: "Revised Queue", discard: "Discard", filter: "Filter" };
 	//the columns by what they hold, as NodeView's:  numbers for what a row asks and is revised to, enums for the small sets, the two times
 	static types:Record<string,{kind:FieldKind, name:string}> = { connection: {kind: FieldKind.ENUM, name: "Connection"}, status: {kind: FieldKind.ENUM, name: "StatusCode"}, discard: {kind: FieldKind.ENUM, name: "Discard"}, sourceTime: {kind: FieldKind.SCALAR, name: "DateTime"}, serverTime: {kind: FieldKind.SCALAR, name: "DateTime"}, sampling: {kind: FieldKind.SCALAR, name: "Float"}, revisedSampling: {kind: FieldKind.SCALAR, name: "Float"}, queue: {kind: FieldKind.SCALAR, name: "UInt"}, revisedQueue: {kind: FieldKind.SCALAR, name: "UInt"} };

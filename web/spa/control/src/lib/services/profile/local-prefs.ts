@@ -27,9 +27,12 @@ export class LocalPrefs{
 	}
 	tabIndex( owner:string ):number{ return this.get( owner, "tabIndex", 0 ); }
 	setTabIndex( owner:string, index:number ):void{ this.set( owner, "tabIndex", index || null ); }
-	//the view a list was left on, by its number:  tabs reorder and names repeat.  0, and no entry, for none.
-	viewNumber( owner:string ):number{ return this.get( owner, "viewNumber", 0 ); }
-	setViewNumber( owner:string, number:number ):void{ this.set( owner, "viewNumber", number || null ); }
+	//the view a list was left on, by its key (View.key), since tabs reorder.  "", and no entry, for none.
+	view( owner:string ):string{
+		const key = this.get<unknown>( owner, "view", "" );
+		return typeof key=="string" ? key : "";
+	}
+	setView( owner:string, key:string ):void{ this.set( owner, "view", key || null ); }
 
 	#key( owner:string, name:string ):string{ return `${owner}/${name}`; }
 }
