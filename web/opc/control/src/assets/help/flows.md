@@ -305,7 +305,7 @@ Two settings bound it, across every flow of the gateway:
 - `retention` - 30 days
 - `maxSize` - 10 GiB
 
-Each midnight, the oldest days past either bound are removed.
+At the gateway's start and each midnight, in the historian's time zone, the oldest days past either bound are removed.
 
 Set a busy flow to `counts` or `errors`.
 

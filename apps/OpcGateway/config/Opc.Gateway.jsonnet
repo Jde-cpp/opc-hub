@@ -103,7 +103,7 @@ function( sync=false )
 			path: logsDir + "/flows/opc-gateway", //the trace's, a directory per flow by its slug, beside hist's, its days in hist's timeZone:  a flow's purge removes its own.  Set here, under this layout's logsDir:  the code's own fallback is <AppDataFolder>/logs/flows/opc-gateway.
 			delay:: "PT1M", //how long a trace record waits in its flow's buffer before its flush, the historian's rule:  a crash loses at most this much.
 			trace:: "hops", //the level a flow takes when its row names none:  off, counts, errors or hops (spec *Trace*).
-			retention:: "P30D", maxSize:: "10GiB", //trace days older than this, or past this size over every flow, oldest first, go at the daily roll, on the host's clock at midnight.
+			retention:: "P30D", maxSize:: "10GiB", //trace days older than this, or past this size over every flow, oldest first, go at the start and at each midnight of hist.timeZone, UTC without one.
 			valueLimit:: 4096, readLimit:: 10000, //bytes of a message's json a hop record keeps, past it the record is cut and says so;  and the most records one trace read returns, a page, the historian's rule, here since the hist block may be absent, which is also the most a replay reads of a source's group at a time.  0 lifts either, a replay's page then the historian's own.
 			queue:: 1000, //messages a node's input holds;  past it the oldest is dropped and counted.
 			live:: "PT0.2S", //how often at most a client of FlowSubscribe hears a flow's activity, its counts, wires' messages, status changes and, where it asked, its hops.
