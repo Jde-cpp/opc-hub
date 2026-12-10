@@ -76,8 +76,8 @@ namespace Jde::Opc::Server{
 		UA_UInt16 _inputSeverity{};
 	};
 
-	//A server's conditions, kept on its UAServer:  Add takes a host's object over and, the first time, binds the type's methods -
-	//Acknowledge i=9111, Confirm i=9113, AddComment i=9029, Enable i=9027 and Disable i=9028, which answer Bad_ConditionAlreadyEnabled and
+	//A server's conditions, kept on its UAServer, which binds the type's methods as it is made, so a server that adds none - a driver's -
+	//answers ConditionRefresh with the bracket alone and not open62541's Bad_InternalError for a method with no callback:  Acknowledge i=9111, Confirm i=9113, AddComment i=9029, Enable i=9027 and Disable i=9028, which answer Bad_ConditionAlreadyEnabled and
 	//Bad_NotSupported since a condition here is never disabled, and ConditionRefresh i=3875 on ConditionType, open to every session
 	//(UAAccess), which replays every retained condition to the calling session's subscription its argument names, RefreshStart and
 	//RefreshEnd from the Server object around it as open62541's own alarms do, so a subscription's items on the Server object see the
@@ -92,9 +92,9 @@ namespace Jde::Opc::Server{
 		α FindByInput( const UA_NodeId& input )ι->Condition*;
 		α OnLimit( const UA_NodeId& limit )ι->void;//`limit` was written:  each condition held to it (Condition::OnLimit).
 		α Refresh( UA_Server& server, const UA_NodeId& session, UA_UInt32 subscription )ι->UA_StatusCode;
-		Ω Of( UA_Server& server )ι->Conditions*;//the server's, null before its first Add.
+		Ω Of( UA_Server& server )ι->Conditions*;//the server's, null for one no UAServer made.
+		α Bind( UA_Server& server )ε->void;//UAServer's, as it is made;  again a no-op.
 	private:
-		α Bind( UA_Server& server )ε->void;
 		vector<up<Condition>> _conditions;
 		bool _bound{};
 	};

@@ -350,6 +350,27 @@ namespace Jde::Opc::Emulator::Tests{
 		EXPECT_EQ( refusedWith(bench.Client.Ask(Mid0050{.Vin="VIN0050"})), 8 ) << "the VIN is the station's own";
 	}
 
+	//A piece a result carried is under way, OK or NOK:  a selection after a batch's NOK alone, or after a NOK of a set with no
+	//batch, leaves it for the next (reviews-issue/721-torque-tool-demo.md #5).
+	TEST( TighteningTests, ASelectionAfterANokTakesANewPiece ){
+		Bench bench{ station(Ƒ(R"("vin":"JDE1T", "reject":1, {})", twoSets)) };
+		ASSERT_TRUE( bench.Start() );
+		bench.Station.Sample( cycle );
+		ASSERT_TRUE( bench.Client.Ask(Mid0018{.Pset=2}) );
+		bench.Station.Sample( cycle*2 );
+		ASSERT_TRUE( bench.Client.Ask(Mid0018{.Pset=1}) );
+		bench.Station.Sample( cycle );
+		let results = bench.Results( 4 );
+		ASSERT_EQ( results.size(), 4u );
+		let number = []( str vin ){ return Str::TryTo<uint>( vin.substr(5) ).value_or( 0 ); };
+		let first = number( results[0].Vin );
+		EXPECT_EQ( results[0].Status, 0 ) << "every rundown a reject";
+		EXPECT_EQ( results[0].BatchCounter, 0 );
+		EXPECT_EQ( number(results[1].Vin), first+1 ) << "the batch's NOK left";
+		EXPECT_EQ( number(results[2].Vin), first+1 ) << "a NOK of a set with no batch is its piece's to do again";
+		EXPECT_EQ( number(results[3].Vin), first+2 ) << "and a selection after it leaves it";
+	}
+
 	//The plan's second:  a disabled tool makes no results, and an enabled one makes them again.
 	TEST( TighteningTests, ADisabledToolMakesNoResults ){
 		Bench bench;

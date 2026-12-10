@@ -1,8 +1,9 @@
 # A demo PLC (docs/demo/spec.md "The PLCs"):  jde-plc@1 to jde-plc@5, each a Jde.Opc.PlcEmulator on -transport=server with its
-# overlay, plc<N>.jsonnet - opc.tcp 4841+N on loopback, for the hub's gateway alone.  Laid by the demo tarball's install-demo.sh,
-# not the jde-opchub package.  `seed.sh certs` makes each PLC's certificates before its first start.
+# overlay, plc<N>.jsonnet - opc.tcp 4841+N on loopback, for the hub's gateway alone, and PLC 1 to 4's torque tool on Open Protocol
+# 4544+N, loopback too ("The tools").  Laid by the demo tarball's install-demo.sh, not the jde-opchub package.  `seed.sh certs`
+# makes each PLC's certificates before its first start.
 [Unit]
-Description=Jde demo PLC %i - PLC emulator (opc.tcp 484x, loopback)
+Description=Jde demo PLC %i - PLC emulator (opc.tcp 484x, Open Protocol 4544+N on 1 to 4, loopback)
 Documentation=https://github.com/Jde-cpp/opc-hub
 # It logs in to the hub, and its sessions log in through it.
 After=jde-opchub.service

@@ -60,7 +60,7 @@ SHIFT, BREAKS = 480, [ { 'start': 240, 'minutes': 30 } ]
 TOOLS = [ ( f'tool{n}', f'Torque tool {n}', 4544+n ) for n in range( 1, 5 ) ]
 #What a tool's group keeps, the driver's variables by their string ids (docs/open-protocol/spec.md *Address space*), in the
 #connection's own namespace, urn:jde:<slug>:open-protocol:  no template's paths serve two connections, so each is a member made
-#by its node.  A member with no interval is stored at every result.
+#by its node.  A member with no interval is stored when it changes:  TighteningId and Counters.Total at every result.
 RESULTS = [ 'Result.TighteningId', 'Result.Torque', 'Result.Angle', 'Result.Status', 'Result.TorqueStatus', 'Result.AngleStatus', 'Result.Pset', 'Result.BatchCounter', 'Result.Vin',
 	'Counters.Total', 'Counters.Ok', 'Counters.Nok' ]
 

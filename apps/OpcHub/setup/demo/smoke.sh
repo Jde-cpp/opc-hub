@@ -222,9 +222,10 @@ if [ -n "$guest" ]; then
 		done
 		check "$tool's group holds its results ($held)" json results "$results"
 	done
-	#a command, which a call's status refuses and no http status:  Execute on an enforced group's row, which the seed makes none of
-	status=$(ql command "$guest" 'mutation call( opc:"tool1", object:{ns:2,s:"Commands"}, method:{ns:2,s:"Commands.DisableTool"}, args:[] ){ statusCode }')
-	check "the guest's DisableTool is refused by the tool's server, BadUserAccessDenied ($status)" json command 'd["data"]["call"]["statusCode"]==0x801F0000'
+	#a command, which a call's status refuses and no http status:  Execute on an enforced group's row, which the seed makes none of.
+	#EnableTool, which changes nothing on an enabled tool, so a refusal that regressed leaves the tool running.
+	status=$(ql command "$guest" 'mutation call( opc:"tool1", object:{ns:2,s:"Commands"}, method:{ns:2,s:"Commands.EnableTool"}, args:[] ){ statusCode }')
+	check "the guest's EnableTool is refused by the tool's server, BadUserAccessDenied ($status)" json command 'd["data"]["call"]["statusCode"]==0x801F0000'
 fi
 
 #--- the socket, as the floor page uses it -----------------------------------------------------------------------------

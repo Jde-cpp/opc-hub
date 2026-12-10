@@ -25,7 +25,8 @@ namespace Jde::Opc::Emulator{
 		string ToolSerialNumber;//each result's from MID 0061's revision 2, 14 characters at most;  none where empty.
 		//`vin`, the prefix of the work piece's number, VinPrefix characters at most, and no VIN where empty:  the prefix and
 		//ten digits, the station's start in seconds at first and one more for each work piece after it, so a restart repeats
-		//none.  A work piece is a batch, an OK rundown where the set has none, and a selection leaves a batch under way for another.
+		//none while pieces come no faster than one a second.  A work piece is a batch, an OK rundown where the set has none, and
+		//a selection leaves a piece a result carried, OK or NOK, for another.
 		string Vin;
 		static constexpr uint VinPrefix{ 15 };//MID 0052's twenty-five less the number's ten.
 		uint Keep{ 10'000 };//the results kept for MID 0064, the oldest let go past it;  at least 1.
@@ -57,6 +58,7 @@ namespace Jde::Opc::Emulator{
 		OpenProtocol::Mid0015 _pset;//the set the last period saw selected:  the first, until the controller says another.
 		uint _made{}, _rejects{};
 		uint16_t _batch{};//the OK rundowns of the batch under way.
+		bool _underWay{};//a result carried the work piece's VIN.
 		bool _enabled{ true };
 		OpenProtocol::Controller _controller;//last:  its strand is running when its constructor returns.
 	};

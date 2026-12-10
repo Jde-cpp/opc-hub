@@ -177,7 +177,7 @@ Each check is a line, `ok` or `FAILED`, and the exit is 0 when none failed. It n
   every write tried.
 - **The plant.** Each line's figures by shift, each machine's engine live and its count's history, and the floor
   offering the guest no Edit.
-- **The tools.** Each tool's group holding a result, a tightening id, and the guest's `DisableTool` refused by the
+- **The tools.** Each tool's group holding a result, a tightening id, and the guest's `EnableTool` refused by the
   tool's own server, `BadUserAccessDenied`: a command takes Execute on an enforced group's row, and the seed
   enforces none, so nobody on the box sends one.
 - **The socket**, `smoke.py`: what the floor page does. A guest's socket on `/opc` takes its session and subscribes

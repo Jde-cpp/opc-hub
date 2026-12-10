@@ -114,6 +114,7 @@ namespace Jde::Opc::Emulator{
 	}
 
 	α TighteningStation::NextVin()ι->void{
+		_underWay = false;
 		if( _vinPrefix.empty() )
 			return;
 		_vin = Ƒ( "{}{:010}", _vinPrefix, ++_piece%10'000'000'000 );
@@ -128,7 +129,7 @@ namespace Jde::Opc::Emulator{
 		//None until the controller's strand has run the start's selection, which is _pset's own.
 		if( let selected = _controller.Selected(); selected && (selected->Pset!=_pset.Pset || selected->PsetChangeTime!=_pset.PsetChangeTime) ){
 			_pset = *selected;
-			if( _batch )//a work piece under way is left for another.
+			if( _underWay )//a work piece under way is left for another.
 				NextVin();
 			_batch = 0;
 			INFO( "[tightening]parameter set <- {} (external)", *_pset.Pset );
@@ -144,6 +145,7 @@ namespace Jde::Opc::Emulator{
 			//A batch filled, or an OK rundown of a set with none, is its work piece's last:  a NOK there is the piece's to do again.
 			let last = result.BatchStatus==1 || ( result.BatchStatus==2 && !reject );
 			_controller.Push( move(result) );
+			_underWay = true;
 			if( last )
 				NextVin();
 		}

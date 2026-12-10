@@ -215,7 +215,8 @@ and not the overlays', which the box's owner tunes and an upgrade keeps.  PLC 5 
 connection, `open-protocol://127.0.0.1:454N`, and a group over its results; a tool is no machine.
 
 On a dev box, against a hub whose config lists the ten dirs (`$E` from *Run*; no `-tests`, the install chain binds no
-ext var):
+ext var).  Stop the stock emulator first (`driver.sh stop opcserver-emulator`):  its station holds 4545, PLC 1's tool's
+port, and PLC 1 refuses to start beside it:
 
 ```bash
 D=$JDE_DIR/apps/OpcServer/emulator/config/demo
@@ -252,9 +253,10 @@ speaks the driver's own codec: it shows the product at work and says nothing of 
   target and inside the limits, with the limits beside it.  A reject of such a set is NOK by its torque or by its angle,
   an even toss, the other inside its limits.  A set without one sends no angle, as blanks.
 - **VIN.**  With a `vin`, a prefix, each work piece has a number: the prefix and ten digits, the station's start in
-  seconds for the first and one more for each piece after it, so a restart repeats none.  A piece is a batch, or one OK
-  rundown of a set with no batch, and a selection leaves a batch under way for a new piece.  Every result of a piece
-  carries its VIN, and a new one goes to the VIN's subscribers as MID 0052.
+  seconds for the first and one more for each piece after it, so a restart repeats none while pieces come no faster than
+  one a second.  A piece is a batch, or one OK rundown of a set with no batch, and a selection leaves a piece a result
+  carried, OK or NOK, for a new piece.  Every result of a piece carries its VIN, and a new one goes to the VIN's
+  subscribers as MID 0052.
 - **Commands.**  `SelectPset` takes a set of `psets`: the next result names it, with its name and limits, and its batch
   starts over; a set the table lacks is refused with MID 0004 code 3, as a PF6000 refuses one.  `DisableTool` stops the
   rundowns and `EnableTool` starts them again.  `SelectJob` and `DownloadVin` are refused, codes 20 and 8: the station

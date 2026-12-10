@@ -39,6 +39,7 @@ namespace Jde::Opc::Server {
 	{
 		THROW_IF( !_ua, "UA_Server_newWithConfig failed." );//it has cleared or taken _config either way, so nothing is left to free.
 		_config.Trust().Install( *_ua );//must target the server-owned config - UA_Server_newWithConfig memset _config. Main thread, before Run() spawns the loop thread.
+		_conditions.Bind( *_ua );
 	}
 	UAServer::~UAServer(){
 		INFOT( ELogTags::App, "Stopping OPC UA server..." );

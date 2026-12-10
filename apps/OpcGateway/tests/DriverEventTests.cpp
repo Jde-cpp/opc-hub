@@ -268,4 +268,16 @@ namespace Jde::Opc::Gateway::Tests{
 		}
 		EXPECT_EQ( heard.Count(), 4u ) << "none for the other station's";
 	}
+
+	//The Alarms view on `Result`:  the row's server keeps no conditions, and `refreshConditions` there answers Good, the replay empty,
+	//where its ConditionRefresh, a method with no callback, was Bad_InternalError (reviews-issue/721-torque-tool-demo.md #2).
+	TEST_F( DriverEventTests, AConditionRefreshIsAnEmptyReplay ){
+		Controller station{ *Executor(), ControllerPort(), Station() };
+		const DriverRow row{ "driver-event-refresh" };
+		ASSERT_TRUE( WaitRevision(row, 7) );
+		const Subscription heard{ row, DriverNode("Result"), &ByName };
+		let result = Socket().QuerySync( "refreshConditions( opc: $opc, node: $node ){ statusCode }", {{"opc", row.Slug}, {"node", DriverNode("Result").ToJson()}} ).as_object();
+		EXPECT_EQ( result.at("statusCode").to_number<StatusCode>(), UA_STATUSCODE_GOOD ) << UAException::Message( result.at("statusCode").to_number<StatusCode>() );
+		EXPECT_EQ( heard.Count(), 0u ) << "no condition to replay, and the bracket is the Server object's";
+	}
 }

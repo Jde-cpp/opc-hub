@@ -330,7 +330,7 @@ Tests: the emulator's suite for the station's new keys and for the overlays; the
 Built 2026-12-10, where it differs from the text above, and what was not ruled.
 
 - **The row names no time zone.** The plan had the seed write one. The station stamps a result in its process's zone and a row with none reads it in the gateway's own, so on one box the two agree whatever the box's zone is. `_Op.Skew` read under a second.
-- **A work piece.** A VIN belongs to a batch. A set with no batch takes a new one at each OK rundown, a NOK there keeping the piece's to do again, and a selection leaves a batch under way for a new piece. The number starts at the station's start in seconds, so a restart repeats none.
+- **A work piece.** A VIN belongs to a batch. A set with no batch takes a new one at each OK rundown, a NOK there keeping the piece's to do again, and a selection leaves a piece a result carried, OK or NOK, for a new piece. The number starts at the station's start in seconds, so a restart repeats none while pieces come no faster than one a second.
 - **A reject with an angle** is NOK by its torque or by its angle on an even toss, the other inside its limits. A set with no angle rejects by torque alone, as before.
 - **The smoke's result is a number.** A tool's group holds a record before any result, the status its server starts on, so the check asks for a tightening id that is a number.
 - **A command's refusal is a status, not a 403.** `call` answers 200 with `BadUserAccessDenied`, the tool's own server's word, which the smoke reads.
