@@ -404,6 +404,15 @@ Run:
 - The assistant's unit tests, 94.
 - Not run: the container and the smoke whole; the box itself; Windows, no C++ having changed.
 
+**Trimming, [#723].** Ruled 2026-12-10:
+
+- **The level stays `hops`.** It is what the History tab shows a visitor of a message's path.
+- **Seven days and 1 GiB**, `retention` and `maxSize` in the overlay's `gateway.flows`, `:::` over the block's hidden thirty days and 10 GiB. At 82 MB a day that is some 0.6 GB, the cap near twelve days' worth.
+- **No code changed.** The gateway's roll trims at its start and at each midnight of `hist.timeZone` (flows spec *Trace*).
+- **The history keeps its 90 days**, the ten groups' some 10 MB a day being 0.9 GB, by the demo's script and timer as before, one figure for every group.
+- **A retention of the historian's own, and a group's,** a column beside its thresholds, is [#727], and none of the demo's.
+- **Open:** the box's own figures, `du -sh` of the two directories a day apart, once the flow is on it.
+
 ## Order and milestones
 
 6 and 7 any time; 8 after 6, 7, 0.3 and 0.4; 1 after #407; 2 after 0.1 and 1; 3 after #408; 9 after 2, 3, 8, #393 and #395; 4 after 3, #406 and #409; 5 after 4; 10 after 4 and 9. Three milestones, each merged end to end before the next starts:
@@ -453,3 +462,4 @@ Run:
 [#723]: https://github.com/Jde-cpp/opc-hub/issues/723
 [#724]: https://github.com/Jde-cpp/opc-hub/issues/724
 [#725]: https://github.com/Jde-cpp/opc-hub/issues/725
+[#727]: https://github.com/Jde-cpp/opc-hub/issues/727

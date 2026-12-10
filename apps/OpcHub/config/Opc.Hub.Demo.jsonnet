@@ -1,14 +1,17 @@
 // The public demo's hub (docs/demo/spec.md *Guests*, *The public origin*):  Opc.Hub.jsonnet under args/demo, plus what is no
 // args key.  apps/OpcHub/setup/demo lays it beside that file, where the introspection paths resolve, and its drop-in runs
-// `-settings=<this file> -include=args/demo -sync`.  The historian, OEE and the flows need nothing here:  the gateway's `hist`,
-// `oee` and `flows` blocks come with Opc.Hub.jsonnet, the last for the seed's flow (setup/demo/flow.json).
+// `-settings=<this file> -include=args/demo -sync`.  The historian and OEE need nothing here:  the gateway's `hist`, `oee` and
+// `flows` blocks come with Opc.Hub.jsonnet, the last for the seed's flow (setup/demo/flow.json), its trace's days and cap set below.
 local args = import 'args.libsonnet';
 function( sync=false ) (import 'Opc.Hub.jsonnet')( sync ) + {
 	access+:{ guest::: "guest" }, //a visitor's session acts as this user, which setup/demo/seed.sh makes, in the `visitor` role.
 	gateway+:{
 		//the five PLCs' channel certificates (apps/OpcServer/emulator/config/demo/demo.libsonnet), beside the base's:  no dir here is
 		//among access.trustedCertDirs, the logins'.
-		trustedCertDirs+: [ args.certsDir("PlcEmulator.plc"+n+".opc") for n in std.range(1, 5) ]
+		trustedCertDirs+: [ args.certsDir("PlcEmulator.plc"+n+".opc") for n in std.range(1, 5) ],
+		//the trace of the seed's flow, every hop, some 82 MB a day (spec *The flow*):  a week of it, some 0.6 GB, the cap behind that.
+		//The days kept are also the widest range a guest's trace read can decode.  `:::`, the base's keys being hidden.
+		flows+:{ retention::: "P7D", maxSize::: "1GiB" }
 	},
 	http+:{
 		trustedProxies::: [ "127.0.0.1" ], //nginx, on this box:  a session is the visitor's address, not the front's.  `:::`, the base's key being hidden.

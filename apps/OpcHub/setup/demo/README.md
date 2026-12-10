@@ -139,6 +139,8 @@ sudo /opt/jde-cpp/demo/smoke.sh --hub http://127.0.0.1:1967
 - From a release before the flow: an `Opc.Hub.Demo.jsonnet` edited on the box is kept, and still hides the gateway's
   `flows` block. `seed.sh plant` then stops at the flow, naming the `flow-server` connection it lacks. Take the
   release's `.new` for the file, restart the hub, and run `install-demo.sh` again.
+- An edited `Opc.Hub.Demo.jsonnet` is kept at every release, so it also lacks the trace's days and cap, and the trace
+  stays at thirty days and 10 GiB. Give its `gateway` block the `.new` file's `flows` line and restart the hub.
 - nginx stops first. The package's upgrade restarts the hub, and a table a release adds ships unenforced until the
   seed runs. `install-demo.sh` starts nginx on port 80 alone, runs the seed, and enables the 443 site last.
 - Until the first release, a release may change the database's tables or the historian's files with no conversion.
@@ -258,6 +260,8 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
 - **Retention.** The historian never deletes. The timer's script removes a day's directory, every group's files of
   that day, once it is 90 days old, and a month or a year it empties that is wholly older. The OEE rows are the
   database's, and kept.
+    - Ninety days is every group's, a day's directory holding them all. The ten write some 10 MB a day, so some
+      0.9 GB. A retention of the historian's own, and a group's, is [#727](https://github.com/Jde-cpp/opc-hub/issues/727).
     - A day holding a temp file is left and named: a rewrite of that day is at work, or a crash cut one short, which
       the hub removes at its next start.
     - `retention.sh --dry-run` says what it would remove. `--days <n>` keeps another number of days.
@@ -267,9 +271,13 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
     - History moved to a volume of its own and linked from `/var/lib/Jde-Cpp/OpcHub/hist/opc-gateway` is followed.
       The unit writes only under `/var/lib/Jde-Cpp/OpcHub/hist`, so add the volume's path to its `ReadWritePaths` the
       same way, or each removal fails read-only.
-- **The flow's trace** is not the timer's. The gateway trims it at each day's roll, at the `flows` block's shipped
-  figures: thirty days, and 10 GiB over every flow, oldest first. The demo's flow writes some 82 MB a day, every hop
-  of every message, so 2.4 GB at its thirty days. The box's own figures are [#723](https://github.com/Jde-cpp/opc-hub/issues/723).
+- **The flow's trace** is not the timer's. The gateway trims it, at its start and at each day's roll, midnight in
+  `hist.timeZone`: seven days, and 1 GiB over every flow, oldest first. The demo's flow writes some 82 MB a day, every
+  hop of every message, so some 0.6 GB at its seven days. The box's own figures are [#723](https://github.com/Jde-cpp/opc-hub/issues/723).
+    - The two figures are `retention` and `maxSize` of `gateway.flows` in `Opc.Hub.Demo.jsonnet`. A size is a whole
+      number of `KiB`, `MiB` or `GiB`. After an edit, restart the hub: the roll runs at its start.
+    - The roll writes a line at Information, in `Opc.Hub.log` and on the Logs page: the days it removed and the bytes
+      that stay.
 - **The log's archive**, the Logs page's, under `/var/lib/Jde-Cpp/OpcHub/opc-hub`, a directory a day, is trimmed by
   nothing ([#724](https://github.com/Jde-cpp/opc-hub/issues/724)). `Opc.Hub.log` rolls at a start and at 10 MB, and keeps three.
 - **nginx's access log** holds each visitor's address. The nginx package's logrotate file keeps it daily for 14 days:
