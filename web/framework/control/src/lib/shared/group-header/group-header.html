@@ -8,5 +8,5 @@
 }
 <span class="group-count">{{ group.count }}@if( group.of!==undefined ){ of {{ group.of }}}<span class="cdk-visually-hidden"> {{ (group.of ?? group.count)==1 ? "row" : "rows" }}</span></span>
 @for( sum of group.sums; track sum.name ){
-	<span class="group-sum">{{ sum.label }} <span class="sum">{{ sum.sum }}</span></span>
+	<span class="group-sum">{{ sum.label }} <span class="sum">{{ sum.sum | number:'1.0-6' }}</span></span>
 }
