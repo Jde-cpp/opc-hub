@@ -356,6 +356,17 @@ namespace HistQL{
 	α HistQL::ToJson( const QL::TableQL& ql, const vector<NodeId>& nodes, vector<ReadValue>&& values, sv continuation, const vector<StatusCode>& statuses, const ITypes* types )ι->jvalue{
 		return ToJson( ql, NodesJson(nodes), move(values), continuation, statuses, types );
 	}
+	α HistQL::WithoutUsers( jvalue& answer )ι->void{
+		let values = answer.is_object() ? answer.get_object().if_contains( "values" ) : nullptr;
+		if( !values || !values->is_array() )
+			return;
+		for( auto& v : values->get_array() ){
+			if( auto modification = v.is_object() ? v.get_object().if_contains("modification") : nullptr; modification && modification->is_object() ){
+				if( auto user = modification->get_object().if_contains("user"); user )
+					*user = nullptr;
+			}
+		}
+	}
 	α HistQL::EditRows( const EditArgs& args, const vector<std::span<const StatusCode>>& operations, const vector<StatusCode>& statuses )ι->vector<EditResult>{
 		let count = statuses.size();
 		vector<uint> expected( count, args.Times.size() );

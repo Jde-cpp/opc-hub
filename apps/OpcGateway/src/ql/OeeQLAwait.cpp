@@ -394,6 +394,21 @@ namespace Jde::Opc::Gateway{
 			.Range=range, .Now={}, .Limit=HistQL::ReadLimit(), .Rows={}, .Stops={}, .CodingRows={}, .Codings={}, .Reasons=move( reasons )
 		};
 	}
+	//A guest's answer (#725):  a coding's userName, the operator's, the one person's name a read holds, as the meta's `personal` has it.
+	Ω withoutNames( jvalue& v )ι->void{
+		if( auto list = v.if_array(); list ){
+			for( auto& item : *list )
+				withoutNames( item );
+		}
+		else if( auto o = v.if_object(); o ){
+			for( auto& [key, member] : *o ){
+				if( key=="userName" )
+					member = nullptr;
+				else
+					withoutNames( member );
+			}
+		}
+	}
 	α OeeQLAwait::Query()ι->TAwait<jvalue>::Task{
 		try{
 			let sl = _sl;
@@ -488,6 +503,8 @@ namespace Jde::Opc::Gateway{
 				let calendar = reached->Line.Calendar;
 				y = lineFigures( _query, OeeLineRead{move(*reached), OeeSchedule(calendar), range, limit, move(reads)}, sl );
 			}
+			if( _creds.IsGuest() )
+				withoutNames( y );
 			Resume( move(y) );
 		}
 		catch( runtime_error& e ){

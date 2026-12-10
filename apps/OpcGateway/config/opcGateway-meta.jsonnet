@@ -185,8 +185,8 @@ local attributes( i ) = {
 				finish: common.types.long+{ i:3, comment:"The spec's end, UA ticks, after start." },
 				oeeReasonId: tables.oeeReasons.columns.oeeReasonId+{ pkTable: "oee_reasons", sk:null, i:4 },
 				comment: common.types.varchar+{ length:2048, nullable:true, i:5 },
-				identityId: common.types.uint+{ i:6, comment:"The operator's identity as a value, the historian's identity rule:  never a key into the access schema, which a split gateway's database does not hold.  0 for an anonymous session." },
-				userName: common.types.varchar+{ length:256, i:7, comment:"The operator's name as it was then." },
+				identityId: common.types.uint+{ i:6, personal:true, comment:"The operator's identity as a value, the historian's identity rule:  never a key into the access schema, which a split gateway's database does not hold.  0 for an anonymous session." },
+				userName: common.types.varchar+{ length:256, i:7, personal:true, comment:"The operator's name as it was then." },
 				created: common.slugColumns.created+{ i:8 }
 			},
 			naturalKeys: [["oee_machine_id", "start"]]
@@ -271,8 +271,8 @@ local attributes( i ) = {
 				version: common.types.uint+{ updateable:false, i:2, comment:"Counting from one within the flow." },
 				graph: common.types.text+{ updateable:false, i:3, comment:'The graph as json text, Node-RED\'s shape:  {"nodes":[{"id":"n1","type":"inject","name":"","x":0,"y":0,"props":{},"wires":[["n2"]]}]}.' },
 				deployed: common.types.dateTime+{ updateable:false, i:4 },
-				identityId: common.types.uint+{ updateable:false, i:5, comment:"The deployer's identity as a value, the historian's identity rule:  never a key into the access schema, which a split gateway's database does not hold.  The flow runs under this identity's rights, checked again as they change." },
-				userName: common.types.varchar+{ length:256, updateable:false, i:6, comment:"The deployer's name as it was then." },
+				identityId: common.types.uint+{ updateable:false, i:5, personal:true, comment:"The deployer's identity as a value, the historian's identity rule:  never a key into the access schema, which a split gateway's database does not hold.  The flow runs under this identity's rights, checked again as they change." },
+				userName: common.types.varchar+{ length:256, updateable:false, i:6, personal:true, comment:"The deployer's name as it was then." },
 				comment: common.types.varchar+{ length:2048, nullable:true, updateable:false, i:7 }
 			},
 			naturalKeys: [["flow_id", "version"]]
@@ -299,8 +299,8 @@ local attributes( i ) = {
 				mode: common.types.varchar+{ length:8, updateable:false, i:5, comment:"dry or commit." },
 				started: common.types.dateTime+{ updateable:false, i:6 },
 				finished: common.types.dateTime+{ nullable:true, i:7, comment:"Null while the run is under way." },
-				identityId: common.types.uint+{ updateable:false, i:8, comment:"Who ran it, as a version's deployer is held." },
-				userName: common.types.varchar+{ length:256, updateable:false, i:9 },
+				identityId: common.types.uint+{ updateable:false, i:8, personal:true, comment:"Who ran it, as a version's deployer is held." },
+				userName: common.types.varchar+{ length:256, updateable:false, i:9, personal:true },
 				status: common.types.varchar+{ length:2048, nullable:true, i:10, comment:"How the run ended;  null while it is under way." }
 			}
 		}

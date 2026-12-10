@@ -106,7 +106,7 @@ hubUp || die "the hub does not answer on 127.0.0.1:1967 under the demo's config 
 systemctl enable --quiet jde-plc@{1,2,3,4,5}.service
 systemctl restart jde-plc@{1,2,3,4,5}.service #an upgrade's, onto the new files
 #the access half, each PLC's user enrolled by its first login and put in `demo-plc` to run enforced, waiting 60 s for the five;
-#then the connections, the machines, the lines and the floor, where there are none, and the four tools
+#then the connections, the machines, the lines and the floor, where there are none, the four tools, and the flow with its group
 /opt/jde-cpp/demo/seed.sh plant
 systemctl enable --quiet --now jde-demo-retention.timer #daily:  the historian's day directories older than 90 days
 
@@ -153,6 +153,7 @@ installed the demo at https://$name:
   the PLCs     jde-plc@1 to jde-plc@5 - journalctl -u 'jde-plc@*'
   the plant    plc1 to plc5 on opc.tcp 4842 to 4846, five machines, the site and its two lines - /opt/jde-cpp/demo/seed.sh plant
   the tools    tool1 to tool4 on Open Protocol 4545 to 4548, PLC 1 to 4's tightening stations, a connection and a group each
+  the flow     tool-quality over the tools, deployed where it had no version, its group of the same slug on flow-server
   retention    jde-demo-retention.timer, daily:  the history's days older than 90 - journalctl -u jde-demo-retention
   assistant    $assistant
   settings     /etc/jde-cpp/demo/config.json, the nginx sites beside it, /etc/jde-cpp/apps/OpcServer/emulator/config/demo/plc<N>.jsonnet

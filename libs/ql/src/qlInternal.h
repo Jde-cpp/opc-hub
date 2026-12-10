@@ -17,4 +17,14 @@ namespace Jde::QL{
 	α QuerySchema( const TableQL& schemaTable )ε->jobject;
 	//types/Parser.cpp - a command SetSystemMutations registered.
 	α IsSystemMutation( sv command )ι->bool;
+	//TableQL.cpp - a guest's generic select (#725):  what its answer holds of a person's, a column whose meta says `personal`, which
+	//Apply nulls in each row, a sub-table's by its name.  A filter, groupBy or orderBy on one is refused as it is made, 403.
+	struct GuestMask final{
+		α Apply( jvalue& answer )Ι->void;
+		α Empty()Ι->bool{ return Columns.empty() && Tables.empty(); }
+		string Name;
+		vector<string> Columns;
+		vector<GuestMask> Tables;
+	};
+	α ToGuestMask( const TableQL& table, SRCE )ε->GuestMask;
 }

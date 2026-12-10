@@ -355,6 +355,55 @@ Run:
 - The assistant's unit tests, 94, over the prompt's new paragraph.
 - Not run: Windows; the box itself, and its hub's memory with four more servers in it.
 
+## Phase 12 - the flow (piece 9)
+
+Issue [#725]. Asked 2026-12-10: a flow on the demo, which a visitor need only read.
+
+The flows plan built the engine, the flow server and the pages ([`../flows/plan.md`](../flows/plan.md)). The demo ran none: Phase 8 hid the gateway's `flows` block, a guest having met an empty `flow-server` connection and a table it could not read.
+
+Ruled the same day, of three ways put to the owner:
+
+- **A live flow, with its variables in the plant's pages:** a visitor reads the flow, and a group over its variables trends them. Not a picture of a graph in the help with no engine behind it, and not the flow without the group.
+- **What it computes:** the torque tools' quality, a NOK rate and a mean torque a tool. Not the Filler's bottles a shift, nor a watchdog a PLC.
+- **Trimming is two issues**, the log's [#724] and the history's [#723], and none of this phase's.
+
+The work:
+
+1. **The flow's file**, [`flow.json`](../../apps/OpcHub/setup/demo/flow.json), the editor's Export: 29 nodes (spec *The flow*).
+2. **The seed.** `visitor` reads the flows' four tables, and `access` no longer purges `flow-server`. `flow()`, the last step of `plant`, creates the flow, deploys it where it has no version and makes a group over its variables. `--flow <file>` reads another file.
+3. **The overlay** no longer hides the `flows` block.
+4. **The reset** removes the flows' traces, and **the tarball** ships the file.
+5. **The smoke:** ten connections, the flow server's of its own kind; the flow deployed and enabled, and its graph read; its group holding a mean torque; a visitor's inject refused; and `flows{ id }` off the refusals.
+
+An upgrade needs no step of its own where the box's overlay is the release's: `install-demo.sh` lays it and restarts the hub, which makes the `flow-server` row, and `seed.sh plant` makes the flow. An overlay edited on the box is kept, and still hides the block. The seed then stops at the flow and says why, and the runbook has the step.
+
+Tests: the seed's step and the smoke's half against a hub with the four stations; a visitor's walk of the flow's pages. Size S.
+
+Built 2026-12-10, where it differs from the text above, and what was not ruled.
+
+- **A result is a message by its timestamp.** A status equal to the last is no data change, so each `opc in` asks for `statusValueTimestamp`. The driver stamps every variable of a result with the result's time.
+- **The tools' groups store more.** A flow and the collector share one item a node, the stricter trigger winning (flows spec *Sources*). With the flow running, a tool's group holds `Result.Status` and `Result.Torque` at every result, where it held a status at each change.
+- **A rate waits for a full window.** The first cut wrote a rate from the first result, and one NOK in two read 50 percent. The Function node now sends nothing under 50 rundowns, some seven to thirteen minutes after a start.
+- **The smoke's refusal is an inject** on a node that is no inject node. Let through, it answers 400 and sends nothing, where a deploy let through would replace the graph.
+- **The figures**, measured over twenty minutes on a dev box. The trace grows by 82 MB a day at the block's defaults, every hop: 2.4 GB at its thirty days, of the box's 40. The flow's group grows by 0.75 MB a day and a tool's by 1.5, the ten groups by 10 together. The log's archive, at the dev levels, by 1.9.
+- **Found, not fixed:** a visitor is offered the editor's palette, Deploy and Disable, the Versions tab's Replay, the Context tab's Add and the Properties tab's Save and Delete. The server refuses each: the flow's pages ask no rights. The Access tab reads three tables a visitor may not, as a group's does.
+
+My calls, not ruled:
+
+- One flow for the four tools, each its topic, and not a flow a tool.
+- The names and the figures: `tool-quality`, the variables' names, windows of 50 and 20 rundowns, the limit of 12 percent.
+- The alert at Information, so the journal has none of it.
+- A flow with a version is kept, as a floor with shapes is, and the group's members are the file's.
+- No read-only editor: it is a web change of its own (spec *Later*).
+- The assistant's prompt names the flow. Its own reads do not reach it. The banner is as it was.
+
+Run:
+
+- A scratch sqlite hub on the release's seeds, with PLC 1 to 5 from `config/demo`: `seed.sh plant`'s half from an empty database made the flow, deployed it as version 1 and made its group of eight; a second run made nothing, and one over a flow at a later version kept it. Every rundown was a message: 23 from the four tools in the first minute, and no error. The eight variables read on the flow server, the rates once their windows had filled, and `history` held them. The smoke's flow half and its owner's passed there, the rest of it wanting nginx.
+- A visitor in headless Chrome on that hub, the site's production build under the demo's `config.json`: the flow's page with its 29 nodes; the Activity tab's hops as they came; the History, Versions and Context tabs; the flow's group; and the flow server's `tool-quality` folder with the eight variables' values and their trend drawn. The 403s were the Access tab's three reads, and the group page's of the endpoint and of `resources`, as on any group's page.
+- The assistant's unit tests, 94.
+- Not run: the container and the smoke whole; the box itself; Windows, no C++ having changed.
+
 ## Order and milestones
 
 6 and 7 any time; 8 after 6, 7, 0.3 and 0.4; 1 after #407; 2 after 0.1 and 1; 3 after #408; 9 after 2, 3, 8, #393 and #395; 4 after 3, #406 and #409; 5 after 4; 10 after 4 and 9. Three milestones, each merged end to end before the next starts:
@@ -401,3 +450,6 @@ Run:
 [#486]: https://github.com/Jde-cpp/opc-hub/issues/486
 [#487]: https://github.com/Jde-cpp/opc-hub/issues/487
 [#721]: https://github.com/Jde-cpp/opc-hub/issues/721
+[#723]: https://github.com/Jde-cpp/opc-hub/issues/723
+[#724]: https://github.com/Jde-cpp/opc-hub/issues/724
+[#725]: https://github.com/Jde-cpp/opc-hub/issues/725

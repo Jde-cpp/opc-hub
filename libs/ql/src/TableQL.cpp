@@ -236,3 +236,49 @@ namespace Jde::QL{
 		return y;
 	}
 }
+namespace Jde{
+	α QL::ToGuestMask( const TableQL& table, SL sl )ε->GuestMask{
+		GuestMask y{ .Name=table.JsonName };
+		if( let dbTable = table.DBTable(); dbTable ){
+			//by name, as the select resolves a column, which sets ColumnQL::DBColumn only as it runs.
+			auto personal = [&]( sv jsonName ){ let column = dbTable->FindColumn( DB::Names::FromJson(jsonName) ); return column && column->Personal; };
+			auto refuse = [&]( sv use, sv jsonName ){
+				if( personal(jsonName) )
+					throw Exception{ sl, {ELogTags::QL, 0, EHttpStatus::Forbidden}, "[{}]'{}' is a person's, which a guest may not {} by.", table.JsonName, jsonName, use };
+			};
+			for( let& [name,_] : table.Filter().ColumnFilters ){
+				if( !Input::IsStatementArg(name) )
+					refuse( "filter", name );
+			}
+			if( let groupBy = table.GroupBy(sl); groupBy )
+				refuse( "group", *groupBy );
+			for( let& [name,_] : table.OrderByJson() )
+				refuse( "sort", name );
+			for( let& c : table.Columns ){
+				if( personal(c.JsonName) )
+					y.Columns.push_back( c.JsonName );
+			}
+		}
+		for( let& t : table.Tables ){
+			if( auto child = ToGuestMask(t, sl); !child.Empty() )
+				y.Tables.push_back( move(child) );
+		}
+		return y;
+	}
+	α QL::GuestMask::Apply( jvalue& answer )Ι->void{
+		if( auto rows = answer.if_array(); rows ){
+			for( auto& row : *rows )
+				Apply( row );
+		}
+		else if( auto row = answer.if_object(); row ){
+			for( let& name : Columns ){
+				if( auto value = row->if_contains(name); value )
+					*value = nullptr;
+			}
+			for( let& t : Tables ){
+				if( auto sub = row->if_contains(t.Name); sub )
+					t.Apply( *sub );
+			}
+		}
+	}
+}

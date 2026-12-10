@@ -67,7 +67,7 @@ export class HistTable{
 		const y:string[] = [];
 		if( v.bound ) y.push( "bound" );
 		if( v.heartbeat ) y.push( "heartbeat" );
-		if( v.modification ) y.push( `${v.modification.type} by ${v.modification.user}` );
+		if( v.modification ) y.push( v.modification.user ? `${v.modification.type} by ${v.modification.user}` : v.modification.type );//a guest reads no user (#725)
 		return y;
 	}
 	//a stored value of a node this user may edit:  not a bound, which stands for a record outside the range, and not one

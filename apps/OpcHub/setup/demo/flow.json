@@ -1,0 +1,571 @@
+{
+	"name": "Torque tool quality",
+	"slug": "tool-quality",
+	"description": "The demo's flow:  each torque tool's NOK rate over its last 50 rundowns and its mean torque over its last 20, as variables of the flow server, with a line in the log where a rate passes 12 %.",
+	"graph": {
+		"nodes": [
+			{
+				"id": "aboutRate",
+				"type": "comment",
+				"name": "NOK rate",
+				"x": 40,
+				"y": 20,
+				"props": {},
+				"wires": []
+			},
+			{
+				"id": "status1",
+				"type": "opc in",
+				"name": "tool 1 status",
+				"x": 40,
+				"y": 100,
+				"props": {
+					"connection": "tool1",
+					"node": {
+						"nsu": "urn:jde:tool1:open-protocol",
+						"s": "Result.Status"
+					},
+					"filter": {
+						"trigger": "statusValueTimestamp"
+					}
+				},
+				"wires": [
+					[
+						"nok"
+					]
+				]
+			},
+			{
+				"id": "status2",
+				"type": "opc in",
+				"name": "tool 2 status",
+				"x": 40,
+				"y": 180,
+				"props": {
+					"connection": "tool2",
+					"node": {
+						"nsu": "urn:jde:tool2:open-protocol",
+						"s": "Result.Status"
+					},
+					"filter": {
+						"trigger": "statusValueTimestamp"
+					}
+				},
+				"wires": [
+					[
+						"nok"
+					]
+				]
+			},
+			{
+				"id": "status3",
+				"type": "opc in",
+				"name": "tool 3 status",
+				"x": 40,
+				"y": 260,
+				"props": {
+					"connection": "tool3",
+					"node": {
+						"nsu": "urn:jde:tool3:open-protocol",
+						"s": "Result.Status"
+					},
+					"filter": {
+						"trigger": "statusValueTimestamp"
+					}
+				},
+				"wires": [
+					[
+						"nok"
+					]
+				]
+			},
+			{
+				"id": "status4",
+				"type": "opc in",
+				"name": "tool 4 status",
+				"x": 40,
+				"y": 340,
+				"props": {
+					"connection": "tool4",
+					"node": {
+						"nsu": "urn:jde:tool4:open-protocol",
+						"s": "Result.Status"
+					},
+					"filter": {
+						"trigger": "statusValueTimestamp"
+					}
+				},
+				"wires": [
+					[
+						"nok"
+					]
+				]
+			},
+			{
+				"id": "nok",
+				"type": "function",
+				"name": "NOK is 1",
+				"x": 300,
+				"y": 220,
+				"props": {
+					"code": "if( msg.status )//no result yet\n\treturn null;\nmsg.topic = msg.node.connection;\nmsg.payload = msg.payload ? 0 : 1;\nreturn msg;"
+				},
+				"wires": [
+					[
+						"rundowns"
+					]
+				]
+			},
+			{
+				"id": "rundowns",
+				"type": "window",
+				"name": "last 50",
+				"x": 540,
+				"y": 220,
+				"props": {
+					"kind": "sliding",
+					"count": 50
+				},
+				"wires": [
+					[
+						"percent"
+					]
+				]
+			},
+			{
+				"id": "percent",
+				"type": "function",
+				"name": "percent",
+				"x": 780,
+				"y": 220,
+				"props": {
+					"code": "const { count, mean } = msg.payload;\nif( count<50 )//a full window first\n\treturn null;\nmsg.payload = Math.round( mean*1000 )/10;\nmsg.over = msg.payload>12;\nreturn msg;"
+				},
+				"wires": [
+					[
+						"rateByTool",
+						"crossed"
+					]
+				]
+			},
+			{
+				"id": "rateByTool",
+				"type": "switch",
+				"name": "by tool",
+				"x": 1020,
+				"y": 220,
+				"props": {
+					"property": "topic",
+					"rules": [
+						{
+							"t": "eq",
+							"v": "tool1"
+						},
+						{
+							"t": "eq",
+							"v": "tool2"
+						},
+						{
+							"t": "eq",
+							"v": "tool3"
+						},
+						{
+							"t": "eq",
+							"v": "tool4"
+						}
+					]
+				},
+				"wires": [
+					[
+						"rate1"
+					],
+					[
+						"rate2"
+					],
+					[
+						"rate3"
+					],
+					[
+						"rate4"
+					]
+				]
+			},
+			{
+				"id": "rate1",
+				"type": "variable",
+				"name": "tool1NokRate",
+				"x": 1260,
+				"y": 100,
+				"props": {
+					"name": "tool1NokRate",
+					"dataType": "Double",
+					"description": "Torque tool 1:  the share of its last 50 rundowns that were NOK",
+					"engineeringUnits": "%",
+					"euRange": {
+						"low": 0,
+						"high": 100
+					}
+				},
+				"wires": []
+			},
+			{
+				"id": "rate2",
+				"type": "variable",
+				"name": "tool2NokRate",
+				"x": 1260,
+				"y": 180,
+				"props": {
+					"name": "tool2NokRate",
+					"dataType": "Double",
+					"description": "Torque tool 2:  the share of its last 50 rundowns that were NOK",
+					"engineeringUnits": "%",
+					"euRange": {
+						"low": 0,
+						"high": 100
+					}
+				},
+				"wires": []
+			},
+			{
+				"id": "rate3",
+				"type": "variable",
+				"name": "tool3NokRate",
+				"x": 1260,
+				"y": 260,
+				"props": {
+					"name": "tool3NokRate",
+					"dataType": "Double",
+					"description": "Torque tool 3:  the share of its last 50 rundowns that were NOK",
+					"engineeringUnits": "%",
+					"euRange": {
+						"low": 0,
+						"high": 100
+					}
+				},
+				"wires": []
+			},
+			{
+				"id": "rate4",
+				"type": "variable",
+				"name": "tool4NokRate",
+				"x": 1260,
+				"y": 340,
+				"props": {
+					"name": "tool4NokRate",
+					"dataType": "Double",
+					"description": "Torque tool 4:  the share of its last 50 rundowns that were NOK",
+					"engineeringUnits": "%",
+					"euRange": {
+						"low": 0,
+						"high": 100
+					}
+				},
+				"wires": []
+			},
+			{
+				"id": "crossed",
+				"type": "filter",
+				"name": "crossed the limit",
+				"x": 1020,
+				"y": 440,
+				"props": {
+					"property": "over"
+				},
+				"wires": [
+					[
+						"over"
+					]
+				]
+			},
+			{
+				"id": "over",
+				"type": "switch",
+				"name": "over 12 %",
+				"x": 1260,
+				"y": 440,
+				"props": {
+					"property": "over",
+					"rules": [
+						{
+							"t": "true"
+						}
+					]
+				},
+				"wires": [
+					[
+						"alert"
+					]
+				]
+			},
+			{
+				"id": "alert",
+				"type": "log",
+				"name": "alert",
+				"x": 1500,
+				"y": 440,
+				"props": {
+					"template": "{{topic}}:  {{payload}} % of its last 50 rundowns were NOK, above 12 %",
+					"level": "Information"
+				},
+				"wires": []
+			},
+			{
+				"id": "aboutTorque",
+				"type": "comment",
+				"name": "Mean torque",
+				"x": 40,
+				"y": 540,
+				"props": {},
+				"wires": []
+			},
+			{
+				"id": "torque1",
+				"type": "opc in",
+				"name": "tool 1 torque",
+				"x": 40,
+				"y": 620,
+				"props": {
+					"connection": "tool1",
+					"node": {
+						"nsu": "urn:jde:tool1:open-protocol",
+						"s": "Result.Torque"
+					},
+					"filter": {
+						"trigger": "statusValueTimestamp"
+					}
+				},
+				"wires": [
+					[
+						"result"
+					]
+				]
+			},
+			{
+				"id": "torque2",
+				"type": "opc in",
+				"name": "tool 2 torque",
+				"x": 40,
+				"y": 700,
+				"props": {
+					"connection": "tool2",
+					"node": {
+						"nsu": "urn:jde:tool2:open-protocol",
+						"s": "Result.Torque"
+					},
+					"filter": {
+						"trigger": "statusValueTimestamp"
+					}
+				},
+				"wires": [
+					[
+						"result"
+					]
+				]
+			},
+			{
+				"id": "torque3",
+				"type": "opc in",
+				"name": "tool 3 torque",
+				"x": 40,
+				"y": 780,
+				"props": {
+					"connection": "tool3",
+					"node": {
+						"nsu": "urn:jde:tool3:open-protocol",
+						"s": "Result.Torque"
+					},
+					"filter": {
+						"trigger": "statusValueTimestamp"
+					}
+				},
+				"wires": [
+					[
+						"result"
+					]
+				]
+			},
+			{
+				"id": "torque4",
+				"type": "opc in",
+				"name": "tool 4 torque",
+				"x": 40,
+				"y": 860,
+				"props": {
+					"connection": "tool4",
+					"node": {
+						"nsu": "urn:jde:tool4:open-protocol",
+						"s": "Result.Torque"
+					},
+					"filter": {
+						"trigger": "statusValueTimestamp"
+					}
+				},
+				"wires": [
+					[
+						"result"
+					]
+				]
+			},
+			{
+				"id": "result",
+				"type": "function",
+				"name": "a result",
+				"x": 300,
+				"y": 740,
+				"props": {
+					"code": "if( msg.status )//no result yet\n\treturn null;\nmsg.topic = msg.node.connection;\nreturn msg;"
+				},
+				"wires": [
+					[
+						"torques"
+					]
+				]
+			},
+			{
+				"id": "torques",
+				"type": "window",
+				"name": "last 20",
+				"x": 540,
+				"y": 740,
+				"props": {
+					"kind": "sliding",
+					"count": 20
+				},
+				"wires": [
+					[
+						"mean"
+					]
+				]
+			},
+			{
+				"id": "mean",
+				"type": "function",
+				"name": "the mean",
+				"x": 780,
+				"y": 740,
+				"props": {
+					"code": "msg.payload = Math.round( msg.payload.mean*100 )/100;\nreturn msg;"
+				},
+				"wires": [
+					[
+						"torqueByTool"
+					]
+				]
+			},
+			{
+				"id": "torqueByTool",
+				"type": "switch",
+				"name": "by tool",
+				"x": 1020,
+				"y": 740,
+				"props": {
+					"property": "topic",
+					"rules": [
+						{
+							"t": "eq",
+							"v": "tool1"
+						},
+						{
+							"t": "eq",
+							"v": "tool2"
+						},
+						{
+							"t": "eq",
+							"v": "tool3"
+						},
+						{
+							"t": "eq",
+							"v": "tool4"
+						}
+					]
+				},
+				"wires": [
+					[
+						"mean1"
+					],
+					[
+						"mean2"
+					],
+					[
+						"mean3"
+					],
+					[
+						"mean4"
+					]
+				]
+			},
+			{
+				"id": "mean1",
+				"type": "variable",
+				"name": "tool1TorqueMean",
+				"x": 1260,
+				"y": 620,
+				"props": {
+					"name": "tool1TorqueMean",
+					"dataType": "Double",
+					"description": "Torque tool 1:  the mean torque of its last 20 rundowns",
+					"engineeringUnits": "Nm",
+					"euRange": {
+						"low": 9,
+						"high": 11
+					}
+				},
+				"wires": []
+			},
+			{
+				"id": "mean2",
+				"type": "variable",
+				"name": "tool2TorqueMean",
+				"x": 1260,
+				"y": 700,
+				"props": {
+					"name": "tool2TorqueMean",
+					"dataType": "Double",
+					"description": "Torque tool 2:  the mean torque of its last 20 rundowns",
+					"engineeringUnits": "Nm",
+					"euRange": {
+						"low": 23,
+						"high": 27
+					}
+				},
+				"wires": []
+			},
+			{
+				"id": "mean3",
+				"type": "variable",
+				"name": "tool3TorqueMean",
+				"x": 1260,
+				"y": 780,
+				"props": {
+					"name": "tool3TorqueMean",
+					"dataType": "Double",
+					"description": "Torque tool 3:  the mean torque of its last 20 rundowns",
+					"engineeringUnits": "Nm",
+					"euRange": {
+						"low": 45,
+						"high": 51
+					}
+				},
+				"wires": []
+			},
+			{
+				"id": "mean4",
+				"type": "variable",
+				"name": "tool4TorqueMean",
+				"x": 1260,
+				"y": 860,
+				"props": {
+					"name": "tool4TorqueMean",
+					"dataType": "Double",
+					"description": "Torque tool 4:  the mean torque of its last 20 rundowns",
+					"engineeringUnits": "Nm",
+					"euRange": {
+						"low": 80,
+						"high": 90
+					}
+				},
+				"wires": []
+			}
+		]
+	}
+}

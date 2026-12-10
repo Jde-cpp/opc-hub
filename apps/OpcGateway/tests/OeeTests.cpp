@@ -878,6 +878,21 @@ namespace Jde::Opc::Gateway::Tests{
 			EXPECT_TRUE( Json::AsBool(segments[4].as_object(), "uncoded") );
 			EXPECT_TRUE( segments[0].as_object().at("stop").is_null() );
 		}
+		{//a guest reads a coding's author as null (#725), in the timeline and the stops alike.
+			let guest = AsGuest( "oeeTimeline( machine:$id, start:$start, end:$end ){ segments{ coding{ comment userName } } }", {{"id", id}, {"start", Iso(t0)}, {"end", Iso(t0+8min)}} ).as_array();
+			let& coding = Json::AsObject( Json::AsArray(guest[0].as_object(), "segments")[1].as_object(), "coding" );
+			EXPECT_EQ( Json::AsSV(coding, "comment"), "a jam" );
+			EXPECT_TRUE( coding.at("userName").is_null() ) << serialize( guest );
+			let stops = AsGuest( "oeeStops( machine:$id, start:$start, end:$end ){ stops{ codings{ userName } } }", {{"id", id}, {"start", Iso(t0)}, {"end", Iso(t0+8min)}} ).as_object();
+			uint codings{};
+			for( let& stop : Json::AsArray(stops, "stops") ){
+				for( let& c : Json::AsArray(stop.as_object(), "codings") ){
+					EXPECT_TRUE( c.as_object().at("userName").is_null() ) << serialize( stops );
+					++codings;
+				}
+			}
+			EXPECT_GT( codings, 0u ) << serialize( stops );
+		}
 
 		EXPECT_EQ( uncodedStops(), 0u ) << "coded whole";
 		{

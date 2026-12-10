@@ -71,8 +71,7 @@ It ends by checking that nginx's own logrotate file keeps the access log 14 days
 `seed.sh access` logs in as `demo-seed`, a certificate user of its own whose key only root reads, and:
 
 - grants itself `owner`, the shipped role that holds every right on every resource;
-- purges the package's bundled `OpcServer` connection, which the demo never serves, and `flow-server`, which the
-  package's first start made for the flow server the demo's config runs none of;
+- purges the package's bundled `OpcServer` connection, which the demo never serves;
 - creates the `guest` user and the `visitor` role with the pages' reads, and puts the guest in it;
 - creates `demo-plc`, Read on `users`, and puts the PLCs in it;
 - enforces every resource, last.
@@ -91,7 +90,10 @@ has not logged in. Then it makes the plant as the same user, every resource enfo
 - the site's floor, from `floor.json` beside the script;
 - the four torque tools, `tool1` to `tool4`: a connection of kind Open Protocol each, on
   `open-protocol://127.0.0.1:4545` to `:4548`, the tightening station PLC 1 to 4's process holds, and a group of its
-  own over its results, with no template. A tool is no machine, so it is on no line and not on the floor.
+  own over its results, with no template. A tool is no machine, so it is on no line and not on the floor;
+- the flow, `tool-quality`, from `flow.json` beside the script, deployed as the seed's user: each tool's NOK rate
+  over its last 50 rundowns and its mean torque over its last 20, eight variables on the hub's own flow server, the
+  connection `flow-server`, and a group, `tool-quality`, over them.
 
 Every step is looked up by slug first, so a second run changes nothing and a partial one is finished by the next.
 
@@ -103,6 +105,12 @@ Every step is looked up by slug first, so a second run changes nothing and a par
     - A floor with no shape takes the file's.
     - A floor with any shape is kept as the editor left it, a shape deleted on the page included. A run that died
       part-way through the floor leaves it part-made: delete its shapes on the page and run `seed.sh plant` again.
+- **The flow.** `flow.json` is the flow editor's Export. To change the shipped flow, edit it on its page, deploy,
+  export it, and replace the file in the repository.
+    - A flow with no version takes the file's graph, deployed.
+    - A flow with a version is kept as its last deploy left it. For the file's again, purge the flow on its
+      Properties tab and run `seed.sh plant`: its trace goes with it.
+    - The group's members are the file's variables. One a later deploy no longer writes stays, and stores nothing.
 
 ## The first sign-in
 
@@ -128,6 +136,9 @@ sudo /opt/jde-cpp/demo/reset.sh --yes     # until the first release, where it ch
 sudo /opt/jde-cpp/demo/smoke.sh --hub http://127.0.0.1:1967
 ```
 
+- From a release before the flow: an `Opc.Hub.Demo.jsonnet` edited on the box is kept, and still hides the gateway's
+  `flows` block. `seed.sh plant` then stops at the flow, naming the `flow-server` connection it lacks. Take the
+  release's `.new` for the file, restart the hub, and run `install-demo.sh` again.
 - nginx stops first. The package's upgrade restarts the hub, and a table a release adds ships unenforced until the
   seed runs. `install-demo.sh` starts nginx on port 80 alone, runs the seed, and enables the 443 site last.
 - Until the first release, a release may change the database's tables or the historian's files with no conversion.
@@ -146,11 +157,12 @@ sudo /opt/jde-cpp/demo/smoke.sh --hub http://127.0.0.1:1967
 
 The plant from nothing. Until the first release no database or historian file has to survive a change.
 
-- It removes the hub's database, `/var/lib/Jde-Cpp/OpcHub/OpcHub.db`, and the historian's directory,
-  `/var/lib/Jde-Cpp/OpcHub/hist/opc-gateway`. Every machine's figures and history start again.
+- It removes the hub's database, `/var/lib/Jde-Cpp/OpcHub/OpcHub.db`, the historian's directory,
+  `/var/lib/Jde-Cpp/OpcHub/hist/opc-gateway`, and the flows' traces, `/var/lib/Jde-Cpp/OpcHub/flows/opc-gateway`.
+  Every machine's figures and history start again, and the flow's trace.
 - It keeps the certificates, the settings and the logs. Each PLC is enrolled again by its next login, and the admin by
   the next sign-in: run `seed.sh grant <the Google address>` after it.
-- The order is the install's: the 443 site out, the units stopped, the two removed, the hub and the PLCs started, the
+- The order is the install's: the 443 site out, the units stopped, the three removed, the hub and the PLCs started, the
   seed whole, and the 443 site back last.
 - Where the 443 site was on, a reset that fails part-way leaves `/var/lib/Jde-Cpp/OpcHub/reset-fronted`, so the run
   that finishes it puts the site back.
@@ -171,15 +183,18 @@ Each check is a line, `ok` or `FAILED`, and the exit is 0 when none failed. It n
 - **The front.** The certificate, port 80's redirect, the page with its three headers, and `config.json`: the page's
   own port, no sign-in, Access and Applications closed, and `home` the plant's floor under a gateway the hub has.
 - **The charts.** The site answers Highcharts' `highstock.js`, below. `--quick` does not ask for it.
-- **A visitor.** A call with no session is given the guest's. The guest reads the nine connections, the five PLCs'
-  and the four tools', each with whether it is up and with no sessions or clients, and the plant. It is refused
-  users, sessions, logs, a connection's last error and its client of one, the processes' details, the flows and
+- **A visitor.** A call with no session is given the guest's. The guest reads the ten connections, the five PLCs',
+  the four tools' and the flow server's, each with whether it is up and with no sessions or clients, and the plant.
+  It is refused users, sessions, logs, a connection's last error and its client of one, the processes' details and
   every write tried.
 - **The plant.** Each line's figures by shift, each machine's engine live and its count's history, and the floor
   offering the guest no Edit.
 - **The tools.** Each tool's group holding a result, a tightening id, and the guest's `EnableTool` refused by the
   tool's own server, `BadUserAccessDenied`: a command takes Execute on an enforced group's row, and the seed
   enforces none, so nobody on the box sends one.
+- **The flow.** The guest reading the flow, deployed and enabled, and its graph; its group holding a mean torque of
+  tool 1's; and the guest's inject refused. The inject names a node that is no inject node, so one let through
+  answers 400 and sends nothing.
 - **The socket**, `smoke.py`: what the floor page does. A guest's socket on `/opc` takes its session and subscribes
   each machine, each line and the site, eight subscriptions on the seeded plant.
     - A machine's state is read from its ack. Unknown fails: no engine runs it.
@@ -187,7 +202,7 @@ Each check is a line, `ok` or `FAILED`, and the exit is 0 when none failed. It n
       collector's session on it, is down: until the collector is back the machine reads as it last was.
     - The Filler, which counts every second, is given 11 s to push its figures. In a stop or a break it is not
       waited on.
-- **The owner**, with `--hub`: the hub answering the page with no `config.json`, `users` read, the nine connections
+- **The owner**, with `--hub`: the hub answering the page with no `config.json`, `users` read, the ten connections
   Connected, and the floor offering Edit.
 - **The assistant**, where `config.json` names it: its status, which costs nothing, on. In `--quick` too, so the watch
   sees an assistant that turned itself off. `--chat` asks it a question, which costs a few cents (The assistant).
@@ -231,8 +246,8 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
 | the hub's config | `/etc/jde-cpp/apps/OpcHub/config/Opc.Hub.Demo.jsonnet` and `args/demo/args.libsonnet`, run by the drop-in `/etc/systemd/system/jde-opchub.service.d/demo.conf` |
 | the logs | `journalctl -u jde-opchub`, Warning and above; every level in `/var/lib/Jde-Cpp/OpcHub/Opc.Hub.log` and on the Logs page. `journalctl -u 'jde-plc@*'`. `/var/log/nginx`, kept 14 days by the nginx package's `/etc/logrotate.d/nginx` |
 | the history's retention | `jde-demo-retention.timer`, daily: `/opt/jde-cpp/demo/retention.sh` removes the history's day directories older than 90 days. `journalctl -u jde-demo-retention` has its line; `sudo systemctl start jde-demo-retention` runs it now |
-| the data | `/var/lib/Jde-Cpp`: `OpcHub/OpcHub.db` the database, `OpcHub/hist/opc-gateway/` the machines' history, a directory a day, `PlcEmulator.plc<N>/` and `PlcEmulator.plc<N>.opc/` each PLC's certificates, `DemoSeed/` the seed's |
-| the plant | `/opt/jde-cpp/demo/seed.py`'s tables and `floor.json`. `sudo /opt/jde-cpp/demo/seed.sh plant` makes what is missing |
+| the data | `/var/lib/Jde-Cpp`: `OpcHub/OpcHub.db` the database, `OpcHub/hist/opc-gateway/` the machines' history, a directory a day, `OpcHub/flows/opc-gateway/` the flows' traces, a directory a flow, `PlcEmulator.plc<N>/` and `PlcEmulator.plc<N>.opc/` each PLC's certificates, `DemoSeed/` the seed's |
+| the plant | `/opt/jde-cpp/demo/seed.py`'s tables, `floor.json` and `flow.json`. `sudo /opt/jde-cpp/demo/seed.sh plant` makes what is missing |
 | the certificate | certbot's timer renews it over port 80, and `/etc/letsencrypt/renewal-hooks/deploy/jde-demo` reloads nginx. `sudo certbot renew --dry-run` checks it |
 
 - **Enforced resources.** A resource is enforced while its row is live, and unenforced means every right for every
@@ -252,6 +267,11 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
     - History moved to a volume of its own and linked from `/var/lib/Jde-Cpp/OpcHub/hist/opc-gateway` is followed.
       The unit writes only under `/var/lib/Jde-Cpp/OpcHub/hist`, so add the volume's path to its `ReadWritePaths` the
       same way, or each removal fails read-only.
+- **The flow's trace** is not the timer's. The gateway trims it at each day's roll, at the `flows` block's shipped
+  figures: thirty days, and 10 GiB over every flow, oldest first. The demo's flow writes some 82 MB a day, every hop
+  of every message, so 2.4 GB at its thirty days. The box's own figures are [#723](https://github.com/Jde-cpp/opc-hub/issues/723).
+- **The log's archive**, the Logs page's, under `/var/lib/Jde-Cpp/OpcHub/opc-hub`, a directory a day, is trimmed by
+  nothing ([#724](https://github.com/Jde-cpp/opc-hub/issues/724)). `Opc.Hub.log` rolls at a start and at 10 MB, and keeps three.
 - **nginx's access log** holds each visitor's address. The nginx package's logrotate file keeps it daily for 14 days:
   `install-demo.sh` checks that file and `logrotate.timer`, and replaces neither.
 - **The hub's files.** The drop-in gives the hub 65,536 open files. A visitor is two sockets, and one on a PLC's node

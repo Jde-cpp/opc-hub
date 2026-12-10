@@ -409,12 +409,12 @@ describe( 'GraphQLTable headers', ()=>{
 describe( 'GraphQLTable groups', ()=>{
 	const things = schemaOf( "Thing", required("name"), {name: "kind", type: {kind: "ENUM", name: "Kind"}}, scalar("size", "UInt") );
 	const rows = [{id: 1, name: "a", kind: "x", size: 1}, {id: 2, name: "b", kind: "x", size: 2}, {id: 3, name: "c", kind: null, size: 4}];
-	const open = async ( multiple=false )=>{
+	const open = async ( multiple=false, data=rows )=>{
 		TestBed.configureTestingModule({ providers: [{ provide: SnackbarService, useValue: snackbarStub() }] });
 		const set = new ViewSet( {type: View, key: "things", profileStore: TestBed.inject( ProfileStore ), prefs: new LocalPrefs()} );
 		set.reset( [View.fromTable({columns: ["name", {name: "kind", chip: {x: "ok"}}], sort: "name", groupBy: "kind", sums: ["size"]}, things)], things );
 		const fixture = TestBed.createComponent( GraphQLTable );
-		fixture.componentRef.setInput( 'dataSource', rows );
+		fixture.componentRef.setInput( 'dataSource', data );
 		fixture.componentRef.setInput( 'displayedFields', set.current().fields.filter( f=>f.displayed ) );
 		fixture.componentRef.setInput( 'selections', new SelectionModel<any>(multiple, []) );
 		fixture.componentRef.setInput( 'views', set );
@@ -432,6 +432,10 @@ describe( 'GraphQLTable groups', ()=>{
 		const headers = element.querySelectorAll( 'mat-row.jde-group-row' );
 		expect( [headers.length, headers[0].querySelector( 'mat-chip' )!.classList.contains( "chip-ok" ), headers[1].querySelector( 'mat-chip' )] ).toEqual( [2, true, null] );
 		expect( element.querySelector( 'mat-table' )!.classList.contains( "jde-grouped" ) ).toBe( true );
+	} );
+	it( "writes a sum as the locale writes a number, to the six places a sum keeps", async ()=>{
+		const { drawn } = await open( false, [{id: 1, name: "a", kind: "x", size: 1234567}, {id: 2, name: "b", kind: "x", size: .891234}, {id: 3, name: "c", kind: null, size: 999.5}] );
+		expect( [drawn()[0], drawn()[3]] ).toEqual( ["x, 2 of 5 rows, Size 1,234,567.891234", "No Kind, 1 row, Size 999.5"] );
 	} );
 	it( "collapses a group from its chevron, in the list's views, and opens it again", async ()=>{
 		const { fixture, set, element, drawn } = await open();
