@@ -165,8 +165,11 @@ namespace Jde::Opc::Gateway{
 				y = dataTypesJson( registry, nodeIds, _query );
 			}
 			else if( _query.JsonName=="history" ){//the server's own history, over the caller's session (spec *Pass-through*);  with `group` it never gets here (HistGroupReadQLAwait).
-				if( HistQL::Mode(_query)==HistQL::EMode::Raw )
+				if( HistQL::Mode(_query)==HistQL::EMode::Raw ){
 					y = co_await HistQLAwait{ move(_query), move(_client), _sl };
+					if( _creds.IsGuest() )
+						HistQL::WithoutUsers( y );
+				}
 				else//at times, or aggregated.
 					y = co_await HistComputedQLAwait{ move(_query), move(_client), _sl };
 			}

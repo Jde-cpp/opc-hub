@@ -103,6 +103,13 @@ namespace Jde::Opc::Gateway::Tests{
 		EXPECT_EQ( parse(Json::AsString(version, "graph")), graph );
 		EXPECT_EQ( version.at("identityId").to_number<uint>(), User().Value );
 		EXPECT_EQ( version.at("comment"), "the first" );
+		{//a guest reads who deployed it as null, and may not filter by it (#725).
+			let guest = AsGuest( "flowVersions( flowId:$flow ){ version identityId userName }", {{"flow", flow}} ).as_array();
+			ASSERT_EQ( guest.size(), 1u ) << serialize( guest );
+			EXPECT_TRUE( guest[0].as_object().at("userName").is_null() ) << serialize( guest );
+			EXPECT_TRUE( guest[0].as_object().at("identityId").is_null() );
+			EXPECT_EQ( Refused([&]{ AsGuest( "flowVersions( flowId:$flow, userName:$name ){ version }", {{"flow", flow}, {"name", first.at("userName")}} ); }).Status, EHttpStatus::Forbidden );
+		}
 		Inject( flow );
 		EXPECT_TRUE( Received(flow, "d", 1) ) << "the version runs";
 

@@ -1,6 +1,7 @@
 #include <jde/ql/ops/TablesAwait.h>
 #include <jde/ql/IQL.h>
 #include "SelectAwait.h"
+#include "../qlInternal.h"
 
 #define let const auto
 namespace Jde::QL{
@@ -36,10 +37,13 @@ namespace Jde::QL{
 						result = co_await *await;
 				}
 				if( !result ){
+					let mask = _creds.IsGuest() ? optional<GuestMask>{ ToGuestMask(table, _sl) } : nullopt;
 					if( _statement )
 						result = co_await SelectAwait{ move(table), *_statement, _creds.UserPK(), true, _sl };
 					else
 						result = co_await SelectAwait{ move(table), _creds.UserPK(), true, _sl };
+					if( mask && !mask->Empty() )
+						mask->Apply( *result );
 				}
 				if( returnRaw )
 					y = move( *result );

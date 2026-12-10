@@ -48,6 +48,11 @@ describe( 'HistTable', ()=>{
 		expect( t.cells( 0 )[5] ).toBe( 'bound' );
 		expect( t.fixture.nativeElement.querySelector( '.row-action' ) ).toBeNull();
 	} );
+	//a guest reads no edit's user (#725):  its flag names the edit alone
+	it( 'flags a modification with its user, and with its type alone where there is none', ()=>{
+		const t = render( [at(A, 1000, 1, {modification: {time: null, type: 'Replace', user: 'jde'}}), at(B, 2000, 2, {modification: {time: null, type: 'Delete', user: ''}})] );
+		expect( [t.cells( 0 )[5], t.cells( 1 )[5]] ).toEqual( ['Delete', 'Replace by jde'] );
+	} );
 	//ModificationInfo in place of the flags:  what the edit did, when, and by whom (plan Phase 4)
 	it( 'shows each modification\'s type, time and user in modified mode, with no row actions', ()=>{
 		const edited = new Date( 2026, 9, 9, 12, 0, 0, 0 );

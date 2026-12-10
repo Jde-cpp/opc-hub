@@ -92,6 +92,7 @@ namespace Jde::Opc::Gateway::HistQL{
 	//connection's structure types a value decodes by (clients spec *Structures*) - a group's as the registry holds them, with no client.
 	α ToJson( const QL::TableQL& ql, const vector<jvalue>& nodes, vector<ReadValue>&& values, sv continuation, const vector<StatusCode>& statuses, const ITypes* types )ι->jvalue;
 	α ToJson( const QL::TableQL& ql, const vector<NodeId>& nodes, vector<ReadValue>&& values, sv continuation, const vector<StatusCode>& statuses, const ITypes* types )ι->jvalue;
+	α WithoutUsers( jvalue& answer )ι->void;//a guest's (#725):  each value's modification{ user }, an editor's name, nulled.
 	Ŧ NodesJson( const vector<T>& nodes )ι->vector<jvalue>{
 		vector<jvalue> y; y.reserve( nodes.size() );
 		for( const auto& node : nodes )

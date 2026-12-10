@@ -48,6 +48,8 @@ namespace Jde::Opc::Gateway::Tests{
 		Ω User()ι->UserPK{ return AppClient()->UserPK(); }
 		//A mutation's result:  the object its result request names, or, with none, the empty list the engine answers.
 		Ω Mutate( sv ql, jobject vars={} )ε->jvalue{ return BlockAwait( QL::QLAwait<jvalue>{string{ql}, move(vars), User(), QLPtr()} ); }
+		//The same read as a guest's session (#725):  the suite's user's rights, and none of a person's names.
+		Ω AsGuest( sv ql, jobject vars={} )ε->jvalue{ return BlockAwait( QL::QLAwait<jvalue>{QL::Parse(string{ql}, move(vars), QLPtr()->Schemas()), QL::Creds{.Value=User(), .Guest=true}, QLPtr()} ); }
 		Ω Id( const jvalue& v )ε->uint32{ return Json::AsNumber<uint32>( Json::AsObject(v), "id" ); }
 		Ω Ms( TimePoint t )ι->TimePoint{ return floor<milliseconds>( t ); }//what a UA DateTime holds exactly.
 		//Before any member's first value:  an item's first is the node's value now, stored as the first after its join.

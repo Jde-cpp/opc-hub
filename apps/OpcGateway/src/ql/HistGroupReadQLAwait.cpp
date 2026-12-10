@@ -69,7 +69,10 @@ namespace Jde::Opc::Gateway{
 			//Each stored body decodes by the connection's registry as it is (clients spec *Structures*):  a file read has no client, and a
 			//record older than a renumbering of the source's namespaces decodes by the index it carries, or not at all.
 			let types = UAClient::FindTypes( host->Slug() );
-			Resume( HistQL::ToJson(_query, HistQL::NodesJson(args.Nodes), move(values), continuation, statuses, types.get()) );
+			auto y = HistQL::ToJson( _query, HistQL::NodesJson(args.Nodes), move(values), continuation, statuses, types.get() );
+			if( _creds.IsGuest() )
+				HistQL::WithoutUsers( y );
+			Resume( move(y) );
 		}
 		catch( runtime_error& e ){
 			ResumeExp( move(e) );

@@ -11,7 +11,7 @@ namespace Jde::Opc::Gateway{
 	//the group holds it through its registration, and an owning pointer back would make a cycle that outlived them both.
 	//The session's side, HistSubscribe to RemoveHist, is defined with it in HistSubscriber.cpp.
 	struct HistSubscriber final : Hist::ISubscriber, std::enable_shared_from_this<HistSubscriber>{
-		HistSubscriber( wp<GatewaySocketSession> session, Jde::RequestId requestId, wp<HistGroupHost> host, flat_map<Hist::NodeIndex,uint32> slots, vector<Hist::NodeIndex> members, UA_DateTime from )ι;
+		HistSubscriber( wp<GatewaySocketSession> session, Jde::RequestId requestId, wp<HistGroupHost> host, flat_map<Hist::NodeIndex,uint32> slots, vector<Hist::NodeIndex> members, UA_DateTime from, bool guest )ι;
 		α HasMembers()Ι->bool{ return !_members.empty(); }//a HistSubscribe naming only nodes the group doesn't hold registers nothing.
 		α Register( const sp<HistSubscriber>& self, SL sl )ε->void;//with the group, which takes the snapshot:  under its locks, so on the executor.
 		α Next( uint limit, SL sl )ε->Hist::ReadResult;
@@ -37,6 +37,7 @@ namespace Jde::Opc::Gateway{
 		const flat_map<Hist::NodeIndex,uint32> _slots;
 		vector<Hist::NodeIndex> _members;//until Register.
 		const UA_DateTime _from;
+		const bool _guest;//the session's a guest's:  an edit's user, a person's name, is pushed empty (#725).
 		std::mutex _pageMutex;
 		up<Hist::Subscription> _subscription;
 		std::atomic<bool> _ended{};

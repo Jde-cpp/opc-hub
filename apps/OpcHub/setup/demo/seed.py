@@ -61,7 +61,8 @@ SHIFT, BREAKS = 480, [ { 'start': 240, 'minutes': 30 } ]
 TOOLS = [ ( f'tool{n}', f'Torque tool {n}', 4544+n ) for n in range( 1, 5 ) ]
 #What a tool's group keeps, the driver's variables by their string ids (docs/open-protocol/spec.md *Address space*), in the
 #connection's own namespace, urn:jde:<slug>:open-protocol:  no template's paths serve two connections, so each is a member made
-#by its node.  A member with no interval is stored when it changes:  TighteningId and Counters.Total at every result.
+#by its node.  A member with no interval is stored when it changes:  TighteningId and Counters.Total at every result, and, while
+#the flow runs, Status and Torque, its `opc in` sharing their monitored item (docs/demo/spec.md *The flow*).
 RESULTS = [ 'Result.TighteningId', 'Result.Torque', 'Result.Angle', 'Result.Status', 'Result.TorqueStatus', 'Result.AngleStatus', 'Result.Pset', 'Result.BatchCounter', 'Result.Vin',
 	'Counters.Total', 'Counters.Ok', 'Counters.Nok' ]
 #The flow server (docs/flows/spec.md *Derived variables*):  the gateway's own connection, made at its start where there is
@@ -268,27 +269,30 @@ def flow( hub, file ):
 	try:
 		with open( file ) as f:
 			plan = json.load( f )
-		slug, name, nodes = plan['slug'], plan['name'], plan['graph']['nodes']
+		slug, name = plan['slug'], plan['name']
+		variables = [ f"{slug}/{n['props']['name']}" for n in plan['graph']['nodes'] if n['type']=='variable' ]
 	except ( OSError, ValueError, KeyError, TypeError ) as e:
 		die( f'{file}:  {e!r}' )
-	servers = hub.rows( 'serverConnections', 'id', slug=FLOW_SERVER )
-	if not servers:
+	server = hub.find( 'serverConnections', FLOW_SERVER ) #restored where it was deleted on the page, which the gateway's start leaves
+	if not server:
 		die( f"no '{FLOW_SERVER}' connection, which the gateway makes at its start where it runs flows:  the hub runs this release's Opc.Hub.Demo.jsonnet, which no longer hides the `flows` block - an upgrade keeps an edited one, with the release's beside it as .new - and has started since?" )
 	id = hub.ensure( 'flows', slug, name, plan.get('description') )
 	if hub.rows( 'flows', 'version', id=id )[0]['version']:
-		say( f"flow '{slug}' is deployed:  kept as the editor left it, {os.path.basename(file)} being for a flow with no version" )
+		say( f"flow '{slug}' is deployed:  kept as the editor left it, {os.path.basename(file)} being for a flow with no version;  smoke.sh's mean torque says whether it runs" )
 	else:
 		deployed = hub.ql( 'mutation deployFlow( flow:$flow, graph:$graph, comment:$comment ){ version running fault{ node message } }', flow=id, graph=plan['graph'], comment="The demo's seed." )['deployFlow']
+		#Said, not died on:  the version is written either way, so a run again keeps it, and the gateway tries the start again.
 		if not deployed['running']:
 			fault = deployed.get( 'fault' ) or {}
-			die( f"flow '{slug}' is deployed, version {deployed['version']}, and did not start:  {fault.get('message', 'it is disabled')}" + (f", node '{fault['node']}'" if fault.get('node') else '') )
-		say( f"flow '{slug}':  deployed, version {deployed['version']}" )
-	group = hub.ensure( 'histGroups', slug, name, f"The flow {name}'s variables, from the flow server.", serverConnectionId=servers[0]['id'] )
+			say( f"flow '{slug}':  deployed, version {deployed['version']}, and NOT started:  {fault.get('message', 'it is disabled')}" + (f", node '{fault['node']}'" if fault.get('node') else '') + " - the gateway tries again;  smoke.sh's mean torque says whether it runs" )
+		else:
+			say( f"flow '{slug}':  deployed, version {deployed['version']}" )
+	group = hub.ensure( 'histGroups', slug, name, f"The flow {name}'s variables, from the flow server.", serverConnectionId=server )
 	held = set()
 	for member in hub.rows( 'histGroupNodes', 'id node', histGroupId=group ):
 		node = json.loads( member['node'] ) if isinstance( member['node'], str ) else member['node']
 		held.add( node.get('s') )
-	for variable in ( f"{slug}/{n['props']['name']}" for n in nodes if n['type']=='variable' ):
+	for variable in variables:
 		if variable not in held:
 			hub.create( 'histGroupNodes', f"group '{slug}':  {variable}", histGroupId=group, node=json.dumps({'nsu': FLOW_NSU, 's': variable}, separators=(',', ':')) )
 

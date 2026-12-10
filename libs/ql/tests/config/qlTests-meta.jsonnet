@@ -20,10 +20,10 @@ local types = common.types;
 			}+common.slugColumns,
 			naturalKeys: common.slugNKs
 		},
-		labels:{ //three columns, so not an enum - the child side of the map is a plain row.
+		labels:{ //three columns, so not an enum - the child side of the map is a plain row.  color stands for a person's name, `personal` (GuestTests).
 			columns:{
 				labelId: common.pkSequenced,
-				color: types.varchar+{ length: 16, nullable: true, i:11 }
+				color: types.varchar+{ length: 16, nullable: true, personal: true, i:11 }
 			}+common.valuesColumns
 		},
 		itemLabels:{

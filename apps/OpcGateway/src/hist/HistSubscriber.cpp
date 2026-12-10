@@ -13,8 +13,8 @@
 #define let const auto
 
 namespace Jde::Opc::Gateway{
-	HistSubscriber::HistSubscriber( wp<GatewaySocketSession> session, Jde::RequestId requestId, wp<HistGroupHost> host, flat_map<Hist::NodeIndex,uint32> slots, vector<Hist::NodeIndex> members, UA_DateTime from )ι:
-		_session{ move(session) }, _requestId{ requestId }, _host{ move(host) }, _slots{ move(slots) }, _members{ move(members) }, _from{ from }
+	HistSubscriber::HistSubscriber( wp<GatewaySocketSession> session, Jde::RequestId requestId, wp<HistGroupHost> host, flat_map<Hist::NodeIndex,uint32> slots, vector<Hist::NodeIndex> members, UA_DateTime from, bool guest )ι:
+		_session{ move(session) }, _requestId{ requestId }, _host{ move(host) }, _slots{ move(slots) }, _members{ move(members) }, _from{ from }, _guest{ guest }
 	{}
 	α HistSubscriber::Register( const sp<HistSubscriber>& self, SL sl )ε->void{
 		auto subscription = Host( sl )->Group()->Subscribe( self, move(_members), _from, sl );
@@ -107,8 +107,11 @@ namespace Jde::Opc::Gateway{
 		let types = Types();
 		for( let& r : records ){
 			if( r.has_modification() ){
-				if( let slot = Slot(r.modification().node_index()); slot )
-					*y.add_modifications() = FromServer::ToProto( r.modification(), *slot, types.get() );
+				if( let slot = Slot(r.modification().node_index()); slot ){
+					auto& modification = *y.add_modifications() = FromServer::ToProto( r.modification(), *slot, types.get() );
+					if( _guest )
+						modification.clear_user();
+				}
 			}
 			else if( let slot = Slot(r.value().node_index()); slot )
 				*y.add_values() = FromServer::ToProto( r.value(), *slot, false, types.get() );
@@ -145,7 +148,7 @@ namespace Jde::Opc::Gateway{
 				}
 			}
 			let from = request.has_from_time() ? UADateTime{ request.from_time() }.UA() : UADateTime{ historian->Time().Now() }.UA();
-			auto subscriber = ms<HistSubscriber>( SharedFromThis(), requestId, move(host), move(slots), move(members), from );
+			auto subscriber = ms<HistSubscriber>( SharedFromThis(), requestId, move(host), move(slots), move(members), from, Session()->IsGuest );
 			{//claimed here, on the strand, so a second HistSubscribe with the id is refused before either registers.
 				lg _{ _histMutex };
 				if( _closed )
