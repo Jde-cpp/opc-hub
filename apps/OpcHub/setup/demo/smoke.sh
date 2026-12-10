@@ -148,8 +148,9 @@ guest=$(sed -n 's/^authorization: *//p' "$tmp/settings.h" | head -1)
 check "a call with no session is given one ($status)" [ -n "$guest" ]
 check "  which acts as the guest" json settings 'd["active"] is True'
 if [ -n "$guest" ]; then
-	status=$(ql connections "$guest" 'serverConnections{ id slug connectionStatus{ name } opcSessions{ count } opcConnections{ count } }')
-	check "the guest reads the five connections, each with whether it is up ($status)" json connections 'len(d["data"]["serverConnections"])==5 and all( c["connectionStatus"]["name"] in ("Connected", "Idle", "Error") for c in d["data"]["serverConnections"] )'
+	status=$(ql connections "$guest" 'serverConnections{ id slug kind connectionStatus{ name } opcSessions{ count } opcConnections{ count } }')
+	check "the guest reads the nine connections, the five PLCs' and the four tools', each with whether it is up ($status)" json connections 'len(d["data"]["serverConnections"])==9 and all( c["connectionStatus"]["name"] in ("Connected", "Idle", "Error") for c in d["data"]["serverConnections"] )'
+	check "  the four tools' on Open Protocol" json connections '{ c["slug"] for c in d["data"]["serverConnections"] if c["kind"]=="open-protocol" }=={"tool1", "tool2", "tool3", "tool4"}'
 	#a connection's sessions and clients, the gateway sessions' own:  null, the rest of the row read
 	check "  and none's sessions or clients" json connections 'all( c["opcSessions"] is None and c["opcConnections"] is None for c in d["data"]["serverConnections"] )'
 	check "  the flow server's not among them, the demo running no flows" json connections 'all( c["slug"]!="flow-server" for c in d["data"]["serverConnections"] )'
@@ -205,6 +206,25 @@ if [ -n "$guest" ]; then
 		status=$(ql rights "$guest" 'oeeFloorRights{ createFloor updateFloor createShape updateShape purgeShape }')
 		check "the floor offers the guest no Edit ($status)" json rights 'not any( d["data"]["oeeFloorRights"].values() )'
 	fi
+
+	#--- the torque tools, as a visitor reads them -------------------------------------------------------------------------
+	#Each a connection of kind open-protocol and a group of its own, no machine's.  A result is a tightening id its group holds,
+	#a number:  the group's first record is the status the driver's server starts on, before any result.
+	status=$(ql tools "$guest" 'histGroups{ id slug }')
+	check "the guest reads the four tools' groups ($status)" json tools '{"tool1", "tool2", "tool3", "tool4"}<={ g["slug"] for g in d["data"]["histGroups"] }'
+	results='any( isinstance(v["value"], int) for v in d["data"]["history"]["values"] )'
+	for tool in tool1 tool2 tool3 tool4; do
+		group=$(pick tools "next( (g['id'] for g in d['data']['histGroups'] if g['slug']=='$tool'), 0 )")
+		for _ in $(seq 12); do #a rundown comes every 8 to 15 s, and the driver dials its station again within the minute
+			held=$(ql results "$guest" "history( group:${group:-0}, nodes:[{nsu:\"urn:jde:$tool:open-protocol\",s:\"Result.TighteningId\"}], start:\"$(stamp 86400)\", end:\"$(stamp 0)\", limit:3 ){ values{ value } }")
+			json results "$results" && break
+			sleep 5
+		done
+		check "$tool's group holds its results ($held)" json results "$results"
+	done
+	#a command, which a call's status refuses and no http status:  Execute on an enforced group's row, which the seed makes none of
+	status=$(ql command "$guest" 'mutation call( opc:"tool1", object:{ns:2,s:"Commands"}, method:{ns:2,s:"Commands.DisableTool"}, args:[] ){ statusCode }')
+	check "the guest's DisableTool is refused by the tool's server, BadUserAccessDenied ($status)" json command 'd["data"]["call"]["statusCode"]==0x801F0000'
 fi
 
 #--- the socket, as the floor page uses it -----------------------------------------------------------------------------
@@ -240,13 +260,13 @@ if [ -n "$hub" ]; then
 	if [ -n "$owner" ]; then
 		status=$(ql hubUsers "$owner" 'users{ id }')
 		check "the owner reads users ($status)" json hubUsers 'len(d["data"]["users"])>0'
-		connected='{"plc1", "plc2", "plc3", "plc4", "plc5"}<={ c["slug"] for c in d["data"]["serverConnections"] if c["connectionStatus"]["name"]=="Connected" }'
+		connected='{"plc1", "plc2", "plc3", "plc4", "plc5", "tool1", "tool2", "tool3", "tool4"}<={ c["slug"] for c in d["data"]["serverConnections"] if c["connectionStatus"]["name"]=="Connected" }'
 		for _ in $(seq 12); do #after the hub's restart a PLC refuses the collector until its own login is back, and the collector asks again in 30 s
 			status=$(ql hubPlcs "$owner" 'serverConnections{ slug connectionStatus{ name } }')
 			json hubPlcs "$connected" && break
 			sleep 5
 		done
-		check "the five PLCs' connections are connected ($status)" json hubPlcs "$connected"
+		check "the five PLCs' and the four tools' connections are connected ($status)" json hubPlcs "$connected"
 		status=$(ql hubRights "$owner" 'oeeFloorRights{ updateShape }')
 		check "the floor offers the owner Edit ($status)" json hubRights 'd["data"]["oeeFloorRights"]["updateShape"] is True'
 		[ $seeded = 0 ] || curl -s -o /dev/null --max-time 30 -X POST "$hub/logout" -H "Authorization: $owner"

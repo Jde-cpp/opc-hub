@@ -7,7 +7,8 @@
 #                           and every resource enforced, last
 #   seed.sh plant           the plant, once the five PLCs have logged in, `--plcs <seconds>` waiting that long, 60 by default:  a connection
 #                           a PLC, the template and a group a machine, the reasons, the `plant` calendar, the five machines, the site
-#                           with its two lines and the floor, floor.json's or `--floor <file>`'s;  then `access` again
+#                           with its two lines and the floor, floor.json's or `--floor <file>`'s, and the four torque tools, a
+#                           connection and a group each;  then `access` again
 #   seed.sh grant <email>   owner for the Google user of that address, enrolled by its first sign-in through the tunnel
 #   seed.sh session         a session of the seed's user on stdout, for smoke.sh
 set -euo pipefail

@@ -41,6 +41,7 @@ Line numbers cite opc-hub2 at `af6ea641`, main with the web and OpcServer refact
 | PLCs | Five OPC UA servers, one per machine, each with its own endpoint, certificate and applicationUri. The gateway has one connection to each. | the ask, *Open questions* #1 |
 | Signals | Each machine has a run status, a total count, a reject count, a reason code and a speed. Every session can read them and none can write them. | this spec, *Open questions* #2 |
 | Production | Counts at each machine's cycle and rejects. Stops of every OEE kind: unplanned with a code, planned, excluded, small and uncoded. Slow periods. Random stops, not on a fixed period. | OEE spec *Emulator* |
+| Tools | Four torque tools, each an Atlas Copco tightening station on Open Protocol behind a connection of its own, with its results kept. On no line and no floor, with no OEE. | the owner, 2026-12-10 |
 | OEE | Five machines over five historian groups, the two lines and the site, one reasons list, and a shift calendar every day. | OEE spec, calendar spec, *Open questions* #9 |
 | Floor map | A page for every line that has a floor. Each machine is an outline coloured by its state, with its OEE, availability, performance, quality and state inside. Each line is an outline with its figures. The page is live, links through to the OEE pages, works on a phone, and needs no add-on. | the ask, *Open questions* #4, #5 |
 | Floor editing | An editor places a line's machines and draws fixtures. A floor exports to json and imports from it. | this spec |
@@ -131,6 +132,30 @@ The pumps keep the OEE spec's role as the rig for the suite and the dev box (its
 - Last, every resource enforced.
 
 The gateway runs with its `hist` and `oee` blocks from an overlay, `Opc.Hub.Demo.jsonnet`, which imports the installed settings. The overlay, with an args dir of its own, `args/demo`, also sets the loopback address, `access.guest`, `http.trustedProxies` and an `http.timeout` of an hour (*The public origin*), and the five PLCs' certificate directories in `access.trustedCertDirs` and `gateway.trustedCertDirs` (*The PLCs*). It hides the gateway's `flows` block: the demo runs no flows, so the gateway makes neither the flow server nor its `flow-server` connection, and the seed purges the one the package's first start made.
+
+**The tools.** Four torque tools stand beside the plant, each an Atlas Copco Power Focus 6000's tightening station on Open Protocol ([`../open-protocol/spec.md`](../open-protocol/spec.md)). They show the gateway's second kind of connection.
+
+They are no machines: on no line, on no floor and in no OEE figure (the owner, 2026-12-10).
+
+- **Emulated in PLC 1 to 4's processes.** The emulator holds one tightening station a process (Open Protocol spec *Emulator*), so tool N is PLC N's station, on loopback's 4544+N. PLC 5 has none. No unit, certificate or trust list is added.
+- **Each its own.** A station names itself: the controller `PF6000 tool N`, station N, `Torque tool N`, a tool serial number and a VIN a batch. Each result carries a torque and an angle about its parameter set's targets.
+- **The figures** are a table in `demo.libsonnet`. They are not in `plc<N>.jsonnet`, which the box's owner tunes and an upgrade keeps.
+- **The rows.** The seed makes each tool a `server_connections` row of kind `open-protocol`, `tool1` to `tool4`, at `open-protocol://127.0.0.1:4545` to `:4548`, and a group of its own.
+- **No template.** A driver connection's namespace is its own, `urn:jde:<slug>:open-protocol`, so no template's paths serve two. Each member is made by its node: `Result.TighteningId`, `Torque`, `Angle`, `Status`, `TorqueStatus`, `AngleStatus`, `Pset`, `BatchCounter` and `Vin`, and `Counters.Total`, `Ok` and `Nok`. Each is stored at every result.
+- **No time zone on the row.** The station stamps a result in its process's zone, which on one box is the gateway's own.
+- **Nobody sends a command.** A command takes Execute on an enforced group's row (Open Protocol spec *Commands*), and the seed enforces no group's. A visitor's and the owner's `DisableTool` are refused alike, and each tool runs its first set.
+- **Around the clock.** A station has no stops and no calendar: a rundown every cycle, through the plant's breaks.
+- **A PLC's restart** starts its station's tightening ids again at 1, which the driver counts once in `_Op.LostResults`.
+- **A tool's node browser** takes open62541's 100 sessions, the collector's among them. The driver's server has no limit to raise, where a PLC's has 200.
+
+| Tool | First set | Torque, Nm | Angle, degrees | Batch | A rundown every | NOK |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | M6 cover | 10, 9 to 11 | 45, 35 to 55 | 4 | 8 s | 3 % |
+| 2 | M8 flange | 25, 23 to 27 | 60, 45 to 75 | 4 | 10 s | 2 % |
+| 3 | M10 bracket | 48, 45 to 51 | 90, 70 to 110 | 6 | 12 s | 4 % |
+| 4 | M12 hub | 85, 80 to 90 | 120, 95 to 145 | 8 | 15 s | 5 % |
+
+Each tool has a second set, which no result names while nobody selects it.
 
 **The floor.** A floor belongs to a line (*Open questions* #4). It is stored in two tables.
 
@@ -334,7 +359,8 @@ The operations:
 - **The emulator suite**, for production. Over a fixed seed, random stops' gaps and lengths stay within their bounds. An `at` stop starts at its time in its zone. A `slow` period stretches the cycle, and `speed` lags toward the slowed rate. A coded stop then an uncoded one leaves `reasonCode` 0 for the second.
 - **The web's model tests**, for the map. The state table is checked against sequences of `OeeStatus`, and the boxed line, a shape's text by its size, the header without a calendar and the list view are covered.
 - **The site's config.** Absent, or answered by a page in its place, the site calls 1967 and the home is the cards. Present, the site calls the page's port and redirects home, and `/opcGateways` answering `localhost:1967` under a page at `https://demo` resolves to `demo:443`.
-- **The deploy's smoke**, as above.
+- **The emulator suite**, for the tools. A station's names reach MID 0002 and each result. A set's angle is inside its limits, and a reject is NOK by its torque or by its angle. A batch's results share a VIN and the next batch has the next. PLC 1 to 4's overlays each parse as a station, apart in port and names, and PLC 5's has none.
+- **The deploy's smoke**, as above, the tools' half with it: nine connections, each tool's group holding a result, and a visitor's command refused.
 
 **Later.**
 
@@ -344,7 +370,8 @@ The operations:
 - An uploaded background image (*Open questions* #5).
 - Replaying the floor over a past shift from `oeeTimeline`.
 - The gateway's UA endpoint made public (*Open questions* #10).
-- The Open Protocol emulator's tightening station as a sixth station ([`../open-protocol/spec.md`](../open-protocol/spec.md) *Emulator*).
+- The tools as OEE machines on a line of their own, which wants stops for a station: one runs flat out, near 95 percent.
+- A tool's commands for a visitor, in a sandbox.
 - One floor across gateways, on the hub.
 - Several floors for one line, one per storey.
 - Colours set by an OEE target, which the OEE spec lists under its *Later*.
@@ -365,6 +392,7 @@ Sizes are the GitHub project's Size field. Piece 1 comes after #407 and #387. Pi
 | 5 | Guest sessions | S | `access.guest` by slug, the session's user, the header's Guest, and the suite's cases |
 | 6 | Public origin | M | the site's `config.json` (port for every in-process instance, home, banner, login) with its JSON-only fallback, `http.trustedProxies`, the Google scripts loaded only with a client id, and `nginx-demo.conf` with its policy |
 | 7 | Deployment | M | in three PRs, the box, the plant's seed and the operations: the demo artefact in the release workflow, the units and drop-in, `Opc.Hub.Demo.jsonnet` with its trust lists, the seed with its owner grant first, reset, retention, smoke, the runbook and the soak |
+| 8 | Torque tools | S | the station's names, angle, VIN and serial number in the emulator; `demo.libsonnet`'s table; the seed's four connections and groups; the smoke's half |
 
 ## Open questions
 

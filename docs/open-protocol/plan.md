@@ -332,6 +332,7 @@ Built 2026-11-14, where it differs from the text above:
 - **The cases** are `TighteningTests` ([`TighteningTests.cpp`](../../apps/OpcServer/emulator/tests/TighteningTests.cpp)), eleven, under a session of the suite's own with the case's `Sample` as the clock: the block's defaults, its keys and its refusals; the three listed, the first over two hundred rundowns; the refusals of a set the table lacks, of `SelectJob` and of `DownloadVin`; a reject's torque past a limit, both ways; the batch to its size and over; and MID 0064 answering what was pushed, up to `keep`. The suite's 82 run in about 6 s.
 - **By hand**, the emulator under `-transport=server` beside a hub on a scratch sqlite file: 10b's bench client read the station by the tables, its identity, the step-down, what follows each subscription, three results and the walk, with no frame off its table, and sent the five commands; and a row of the hub, `open-protocol://127.0.0.1:4545`, connected at link level, counted its results in `_Op.Results` and the counters with a NOK among them, lost the link as the emulator stopped and recovered as it started again. The README's *Tightening station* and the `run-services` skill have the lines.
 - Not built on Windows.
+- **Since, for the demo's tools** (2026-12-10, [`../demo/plan.md`](../demo/plan.md) Phase 11): the block's `controllerName`, `stationId`, `stationName` and `toolSerialNumber`, a set's `angle` and the block's `vin`, each left out giving the station above. The cases are seventeen.
 
 ## Phase 12 - web (piece 10)
 

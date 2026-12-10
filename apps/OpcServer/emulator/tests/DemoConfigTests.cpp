@@ -2,10 +2,12 @@
 //ext var, and in a copy of the tree with no pubsub contract, as the box has none - an import the chain forced would fail here.
 //Five PLCs apart - ports, uris, product dirs, names, logs, rejected dirs - the one Machine each parsed as the emulator parses it at
 //startup, and no login dir that is a channel dir, so the hub's two trust lists never meet;  over args/install and args/dev both.
+//PLC 1 to 4 each hold a torque tool, a tightening station parsed as the emulator parses it, the four apart in port and names.
 #include <jde/fwk/crypto/CryptoSettings.h>
 #include <jde/fwk/io/json.h>
 #include <jde/fwk/process/process.h>
 #include "../Devices.h"
+#include "../Tightening.h"
 
 #define let const auto
 namespace Jde::Opc::Emulator::Tests{
@@ -37,8 +39,8 @@ namespace Jde::Opc::Emulator::Tests{
 		ASSERT_FALSE( fs::exists(tree().Root/"apps"/"OpcServer"/"config"/"pubsub") );
 		for( sv args : {"install"sv, "dev"sv} ){
 			SCOPED_TRACE( args );
-			flat_set<uint> ports;
-			flat_set<string> uris, products, names, logs, rejected;
+			flat_set<uint> ports, toolPorts, stations;
+			flat_set<string> uris, products, names, logs, rejected, tools;
 			flat_set<fs::path> dirs;
 			for( uint n=1; n<=5; ++n ){
 				let o = read( fs::path{"demo"}/Ƒ("plc{}.jsonnet", n), args );
@@ -70,7 +72,20 @@ namespace Jde::Opc::Emulator::Tests{
 					EXPECT_TRUE( fs::exists(devNodeset(nodeset)) ) << nodeset;
 				}
 				EXPECT_FALSE( Json::FindValue(o, "/emulator/pubsub") ) << name;//the source tree's contract, hidden.
-				EXPECT_FALSE( Json::FindValue(o, "/emulator/tightening") ) << name;//five processes can't share 4545.
+				if( n<=4 ){//docs/demo/spec.md *The tools*:  the hub's connection tool<n> dials 4544+n (setup/demo/seed.py TOOLS).
+					let tool = TighteningSpec{ Json::AsObject(o, "/emulator/tightening") };
+					EXPECT_EQ( tool.Port, 4544+n ) << name;
+					EXPECT_EQ( tool.Address, "127.0.0.1" ) << name;
+					EXPECT_EQ( tool.StationId, n ) << name;
+					EXPECT_EQ( tool.StationName, Ƒ("Torque tool {}", n) );//the connection's name, the seed's.
+					EXPECT_FALSE( tool.ToolSerialNumber.empty() ) << name;
+					EXPECT_FALSE( tool.Vin.empty() ) << name;
+					EXPECT_TRUE( std::ranges::all_of(tool.Psets, [](let& set){ return set.AngleFinalTarget && set.BatchSize.value_or(0); }) ) << name;//an angle in every result, a batch a work piece.
+					toolPorts.insert( tool.Port ); stations.insert( tool.StationId );
+					tools.insert( tool.ControllerName ); tools.insert( tool.StationName ); tools.insert( tool.ToolSerialNumber ); tools.insert( tool.Vin );
+				}
+				else
+					EXPECT_FALSE( Json::FindValue(o, "/emulator/tightening") ) << name;//PLC 5 has no tool, and the base's would take tool 1's 4545.
 				ports.insert( Json::AsNumber<uint>(o, "/emulator/plc/port") );
 				uris.insert( uri );
 				products.insert( text(o, "/http/ssl/productName") ); products.insert( text(o, "/emulator/ssl/productName") );
@@ -88,6 +103,9 @@ namespace Jde::Opc::Emulator::Tests{
 				EXPECT_EQ( machine.Slows.empty(), n!=2 ) << name;//the capper's slow half hours alone.
 			}
 			EXPECT_EQ( ports.size(), 5u );
+			EXPECT_EQ( toolPorts.size(), 4u );
+			EXPECT_EQ( stations.size(), 4u );
+			EXPECT_EQ( tools.size(), 16u );
 			EXPECT_EQ( uris.size(), 5u );
 			EXPECT_EQ( products.size(), 10u );
 			EXPECT_EQ( names.size(), 10u );
