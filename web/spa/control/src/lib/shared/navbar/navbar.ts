@@ -23,7 +23,7 @@ import { ProfileStore } from '../../services/profile/profile-store';
 import { RouteStore } from '../../services/route-store';
 import { Latest } from '../../services/latest';
 import { RouteItem } from '../../pages/component-sidenav/route-item';
-import { isNotFound, isSection, isUnlisted, matchConfig, segmentDisplay } from '../../services/route-utils';
+import { isHelp, isNotFound, isSection, isUnlisted, matchConfig, segmentDisplay } from '../../services/route-utils';
 import { SearchService } from '../../services/search/search-service';
 import { SearchResult } from '../../services/search/search-provider';
 import { HELP_TOPICS, HelpAnchor, helpTopicFor, helpTopicRoute, helpTopics } from '../../services/help/help-topic';
@@ -72,6 +72,7 @@ export class NavBar implements OnInit {
   constructor() {
     this.defaultFavorites = this.router.config.filter( x=>
 			!isUnlisted( x )
+			&& !isHelp( x )
 			&& x.path!.indexOf(':slug')==-1
 			&& !x.path!.includes('/')
 			&& ( !x.children || x.children.find( y=>!y.path!.length) )

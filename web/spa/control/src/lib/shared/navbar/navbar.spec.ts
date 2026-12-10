@@ -148,6 +148,21 @@ describe( 'NavBar favorites follow the signed-in user', ()=>{
 	} );
 } );
 
+//Help is the ? button on every page, so it is no favorite a new profile starts with.
+describe( 'NavBar and the help route', ()=>{
+	const create = ()=>{
+		configure( [
+			{path: 'z', title: 'Z', component: Blank},
+			{path: 'help', title: 'Help', component: Blank}
+		] );
+		return TestBed.runInInjectionContext( ()=>new NavBar() );
+	};
+	it( 'leaves it out of the default favorites', ()=>{
+		const navbar = create();
+		expect( navbar.defaultFavorites.map(f=>f.route) ).toEqual( ['/z'] );
+	} );
+} );
+
 //reviews/m3-closing.md #38:  the site's not-found catch-all is a titled top-level route with no children, so it passed every
 //filter the default favorites use;  and the url that reached it is a mistake, not a page to put on Recently visited.
 describe( 'NavBar and the not-found route', ()=>{

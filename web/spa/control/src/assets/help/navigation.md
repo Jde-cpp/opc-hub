@@ -41,7 +41,7 @@ A node id typed there opens the page that shows the node. Examples are `ns=2;i=1
 
 The buttons at the left of the bar are favorites.
 
-New profiles start with one per top-level section. Beside a rail they start with none, since the sections are in the rail.
+New profiles start with one per top-level section but help, which is the help button. Beside a rail they start with none, since the sections are in the rail.
 
 The star button at the right of the bar adds the current page. It is gold when the page is already a favorite.
 
