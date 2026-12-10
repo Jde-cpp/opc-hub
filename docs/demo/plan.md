@@ -306,7 +306,7 @@ Built 2026-11-17, where it differs from the text above. The box does not exist y
 
 ## Phase 11 - the torque tools (piece 8)
 
-Asked 2026-12-10, after the opening's soak began: four Atlas Copco torque tools on the demo, off the plant's map. No issue yet.
+Issue [#721]. Asked 2026-12-10, after the opening's soak began: four Atlas Copco torque tools on the demo, off the plant's map.
 
 The Open Protocol plan built the driver, the emulator's station and the connection's form ([`../open-protocol/plan.md`](../open-protocol/plan.md)); the demo showed none of it, and the spec listed the station under *Later*.
 
@@ -400,3 +400,4 @@ Run:
 [#485]: https://github.com/Jde-cpp/opc-hub/issues/485
 [#486]: https://github.com/Jde-cpp/opc-hub/issues/486
 [#487]: https://github.com/Jde-cpp/opc-hub/issues/487
+[#721]: https://github.com/Jde-cpp/opc-hub/issues/721
