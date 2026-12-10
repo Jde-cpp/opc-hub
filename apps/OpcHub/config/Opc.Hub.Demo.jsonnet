@@ -9,8 +9,9 @@ function( sync=false ) (import 'Opc.Hub.jsonnet')( sync ) + {
 		//the five PLCs' channel certificates (apps/OpcServer/emulator/config/demo/demo.libsonnet), beside the base's:  no dir here is
 		//among access.trustedCertDirs, the logins'.
 		trustedCertDirs+: [ args.certsDir("PlcEmulator.plc"+n+".opc") for n in std.range(1, 5) ],
-		//the trace of the seed's flow, every hop, some 82 MB a day (spec *The flow*):  a week of it, some 0.6 GB, the cap behind that.
-		//The days kept are also the widest range a guest's trace read can decode.  `:::`, the base's keys being hidden.
+		//the trace of the seed's flow, every hop, some 82 MB a day (spec *The flow*):  the seven days before today's, eight day files
+		//and some 0.66 GB, the cap behind that.  The days kept bound a guest's trace read, but for a replay's older days until the
+		//next roll.  `:::`, the base's keys being hidden.
 		flows+:{ retention::: "P7D", maxSize::: "1GiB" }
 	},
 	http+:{

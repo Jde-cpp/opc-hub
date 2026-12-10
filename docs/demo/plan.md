@@ -407,7 +407,7 @@ Run:
 **Trimming, [#723].** Ruled 2026-12-10:
 
 - **The level stays `hops`.** It is what the History tab shows a visitor of a message's path.
-- **Seven days and 1 GiB**, `retention` and `maxSize` in the overlay's `gateway.flows`, `:::` over the block's hidden thirty days and 10 GiB. At 82 MB a day that is some 0.6 GB, the cap near twelve days' worth.
+- **Seven days and 1 GiB**, `retention` and `maxSize` in the overlay's `gateway.flows`, `:::` over the block's hidden thirty days and 10 GiB. The roll keeps the seven days before today's, eight day files: at 82 MB a day that is some 0.66 GB, the cap near thirteen days' worth.
 - **No code changed.** The gateway's roll trims at its start and at each midnight of `hist.timeZone` (flows spec *Trace*).
 - **The history keeps its 90 days**, the ten groups' some 10 MB a day being 0.9 GB, by the demo's script and timer as before, one figure for every group.
 - **A retention of the historian's own, and a group's,** a column beside its thresholds, is [#727], and none of the demo's.
