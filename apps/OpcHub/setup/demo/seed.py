@@ -2,13 +2,13 @@
 # The public demo's seed, its half through the hub's GraphQL (docs/demo/plan.md Phases 8 and 9).  seed.sh runs it, as root:  it
 # logs in to the loopback hub as the seed's own certificate user, `demo-seed`, with the key `seed.sh certs` left for root alone.
 # Every step looks its row up by slug first, so a second run changes nothing and a partial one is finished by the next.
-#   seed.py access [--plcs <seconds>]   owner for the seed's user, the bundled server's and the flow server's connections purged, the guest, `visitor`, `demo-plc`,
+#   seed.py access [--plcs <seconds>]   owner for the seed's user, the bundled server's connection purged, the guest, `visitor`, `demo-plc`,
 #                                       every resource enforced;  --plcs waits that long for the five PLCs' first logins
-#   seed.py plant [--plcs <seconds>] [--floor <file>]
+#   seed.py plant [--plcs <seconds>] [--floor <file>] [--flow <file>]
 #                                       the access half, then the plant, once the five PLCs have logged in, --plcs waiting 60 s for them by default:
 #                                       the connections, the template and a group a machine, the reasons, the `plant` calendar, the machines, the
 #                                       site with its two lines and the floor from floor.json beside this file, then the four torque tools, a
-#                                       connection and a group each
+#                                       connection and a group each, and the flow from flow.json, deployed, with a group over its variables
 #   seed.py grant <email>               owner for the Google user of that address
 #   seed.py session                     a session of the seed's user on stdout, for smoke.sh, which ends it
 import argparse, base64, json, os, subprocess, sys, time, urllib.error, urllib.request
@@ -21,7 +21,8 @@ RIGHTS = { 'Create': 1, 'Read': 2, 'Update': 4, 'Delete': 8, 'Purge': 16, 'Admin
 #users, sessions or logs.  A name that is no resource is skipped and said:  the app's `connections` is gated by none today.
 VISITOR = {
 	'gateway': [ 'serverConnections', 'histTemplates', 'histTemplateNodes', 'histGroups', 'histGroupNodes', 'oeeCodings', 'oeeFloorShapes',
-		'oeeFloors', 'oeeIntervals', 'oeeLineMembers', 'oeeLines', 'oeeMachineSignals', 'oeeMachines', 'oeeReasons', 'oeeStops' ],
+		'oeeFloors', 'oeeIntervals', 'oeeLineMembers', 'oeeLines', 'oeeMachineSignals', 'oeeMachines', 'oeeReasons', 'oeeStops',
+		'flows', 'flowVersions', 'flowContexts', 'flowRuns' ],
 	'app': [ 'connections', 'calendarExceptions', 'calendarPatterns', 'calendarShifts', 'calendars' ]
 }
 #Each PLC's server looks a certificate's user up as its own hub user (libs/opc/server/src/UAAccess.cpp), a read of `users`.
@@ -63,6 +64,9 @@ TOOLS = [ ( f'tool{n}', f'Torque tool {n}', 4544+n ) for n in range( 1, 5 ) ]
 #by its node.  A member with no interval is stored when it changes:  TighteningId and Counters.Total at every result.
 RESULTS = [ 'Result.TighteningId', 'Result.Torque', 'Result.Angle', 'Result.Status', 'Result.TorqueStatus', 'Result.AngleStatus', 'Result.Pset', 'Result.BatchCounter', 'Result.Vin',
 	'Counters.Total', 'Counters.Ok', 'Counters.Nok' ]
+#The flow server (docs/flows/spec.md *Derived variables*):  the gateway's own connection, made at its start where there is
+#none, and its one namespace, where a flow's variable is the string <the flow's slug>/<the variable's name>.
+FLOW_SERVER, FLOW_NSU = 'flow-server', 'urn:jde:flow-server:flows'
 
 def die( message ):
 	print( f'seed: {message}', file=sys.stderr )
@@ -178,12 +182,10 @@ def access( hub, plcWait ):
 	#owner first, while every resource is unenforced:  the first grant, which the hub leaves to the first user (apps/OpcHub/README.md, First run).
 	#The shipped role holds every right on every resource (libs/access/config/release.roles).
 	hub.member( hub.find('users', SEED), SEED, owner(hub), 'owner' )
-	#the package's bundled OPC UA server, whose unit the demo leaves disabled, and the flow server, which the package's first start
-	#made a row for and the demo's config runs none of (Opc.Hub.Demo.jsonnet):  each connection would be a dead card
-	for slug in ( 'OpcServer', 'flow-server' ):
-		for connection in hub.ql( 'serverConnections( slug:$slug ){ id }', slug=slug )['serverConnections']:
-			hub.ql( 'mutation purgeServerConnection( id:$id )', id=connection['id'] )
-			say( f"connection '{slug}':  purged" )
+	#the package's bundled OPC UA server, whose unit the demo leaves disabled:  its connection would be a dead card
+	for connection in hub.ql( 'serverConnections( slug:$slug ){ id }', slug='OpcServer' )['serverConnections']:
+		hub.ql( 'mutation purgeServerConnection( id:$id )', id=connection['id'] )
+		say( "connection 'OpcServer':  purged" )
 	guest = hub.ensure( 'users', 'guest', 'Guest', "The public demo's visitor:  every session nobody signed in to (access.guest)." )
 	visitor = hub.ensure( 'roles', 'visitor', 'Visitor', "The public demo's guest:  reads the plant's pages and changes nothing.  No users, sessions or logs, which Viewer reads." )
 	hub.reads( 'visitor', VISITOR )
@@ -259,7 +261,38 @@ def tools( hub ):
 			if variable not in held:
 				hub.create( 'histGroupNodes', f"group '{slug}':  {variable}", histGroupId=group, node=json.dumps({'nsu': f'urn:jde:{slug}:open-protocol', 's': variable}, separators=(',', ':')) )
 
-def plant( hub, plcWait, floorFile ):
+#The flow, flow.json's (docs/demo/spec.md *The flow*), the editor's Export:  made where there is none of its slug, and deployed
+#where it has no version, under the seed's user, whose rights the deploy checks each node against.  One with a version is the
+#editor's, and kept.  Then a group over the file's variables, on the flow server, which holds them once the flow has started.
+def flow( hub, file ):
+	try:
+		with open( file ) as f:
+			plan = json.load( f )
+		slug, name, nodes = plan['slug'], plan['name'], plan['graph']['nodes']
+	except ( OSError, ValueError, KeyError, TypeError ) as e:
+		die( f'{file}:  {e!r}' )
+	servers = hub.rows( 'serverConnections', 'id', slug=FLOW_SERVER )
+	if not servers:
+		die( f"no '{FLOW_SERVER}' connection, which the gateway makes at its start where it runs flows:  the hub runs this release's Opc.Hub.Demo.jsonnet, which no longer hides the `flows` block - an upgrade keeps an edited one, with the release's beside it as .new - and has started since?" )
+	id = hub.ensure( 'flows', slug, name, plan.get('description') )
+	if hub.rows( 'flows', 'version', id=id )[0]['version']:
+		say( f"flow '{slug}' is deployed:  kept as the editor left it, {os.path.basename(file)} being for a flow with no version" )
+	else:
+		deployed = hub.ql( 'mutation deployFlow( flow:$flow, graph:$graph, comment:$comment ){ version running fault{ node message } }', flow=id, graph=plan['graph'], comment="The demo's seed." )['deployFlow']
+		if not deployed['running']:
+			fault = deployed.get( 'fault' ) or {}
+			die( f"flow '{slug}' is deployed, version {deployed['version']}, and did not start:  {fault.get('message', 'it is disabled')}" + (f", node '{fault['node']}'" if fault.get('node') else '') )
+		say( f"flow '{slug}':  deployed, version {deployed['version']}" )
+	group = hub.ensure( 'histGroups', slug, name, f"The flow {name}'s variables, from the flow server.", serverConnectionId=servers[0]['id'] )
+	held = set()
+	for member in hub.rows( 'histGroupNodes', 'id node', histGroupId=group ):
+		node = json.loads( member['node'] ) if isinstance( member['node'], str ) else member['node']
+		held.add( node.get('s') )
+	for variable in ( f"{slug}/{n['props']['name']}" for n in nodes if n['type']=='variable' ):
+		if variable not in held:
+			hub.create( 'histGroupNodes', f"group '{slug}':  {variable}", histGroupId=group, node=json.dumps({'nsu': FLOW_NSU, 's': variable}, separators=(',', ':')) )
+
+def plant( hub, plcWait, floorFile, flowFile ):
 	#The access half first:  the plant is the owner's to make, who holds every right on every resource enforced, and the PLCs are
 	#in `demo-plc` before any group is made, the collector's session on a PLC being one that PLC looks up, as its own user.  The
 	#plant makes no resource, a group's row being the seed's to add, so none is left for an access half after it to enforce.
@@ -310,6 +343,7 @@ def plant( hub, plcWait, floorFile ):
 			join( lines[slug], slug, 'oeeMachineId', machines[machine], at )
 	floor( hub, site, machines, lines, floorFile )
 	tools( hub )
+	flow( hub, flowFile )
 
 def grant( hub, email ):
 	users = [ u for u in hub.ql('users{ id loginName provider deleted }')['users'] if u['provider']=='Google' and (u['loginName'] or '').lower()==email.lower() and not u['deleted'] ]
@@ -324,6 +358,7 @@ if __name__=='__main__':
 	planted = commands.add_parser( 'plant' )
 	planted.add_argument( '--plcs', type=int, default=60, metavar='seconds' )
 	planted.add_argument( '--floor', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'floor.json'), metavar='file' )
+	planted.add_argument( '--flow', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'flow.json'), metavar='file' )
 	commands.add_parser( 'grant' ).add_argument( 'email' )
 	commands.add_parser( 'session' )
 	args = parser.parse_args()
@@ -336,7 +371,7 @@ if __name__=='__main__':
 				for n in access( hub, args.plcs ):
 					say( f"plc{n} has not logged in yet:  once jde-plc@{n} runs, `seed.sh access` again puts it in 'demo-plc'" )
 			elif args.command=='plant':
-				plant( hub, args.plcs, args.floor )
+				plant( hub, args.plcs, args.floor, args.flow )
 			else:
 				grant( hub, args.email )
 		finally:

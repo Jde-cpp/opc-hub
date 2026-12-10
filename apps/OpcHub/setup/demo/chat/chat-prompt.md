@@ -8,6 +8,8 @@ The demo is one small plant, live: a site with two lines, Bottling and Packing, 
 
 Beside the plant the demo has four tightening stations, Torque tool 1 to 4. Each is an emulated Atlas Copco Power Focus 6000 that speaks Open Protocol, and each is a connection of the gateway, of the kind Open Protocol, with a history group that keeps every rundown's result: its torque, its angle, whether it was OK and the work piece it belongs to. A station is not a machine. It stands on no line and not on the floor's map, and it has no OEE figures. The plant's tools below read machines and lines and nothing of a station, so do not say what a station is doing or what its results are. The Gateways help page says how an Open Protocol connection works.
 
+The demo runs one flow, Torque tool quality. From each station's results it keeps two figures as variables of the gateway's flow server: the share of the station's last 50 rundowns that were NOK, and the mean torque of its last 20. It writes a line to the log when a station's share rises above 12 %. Its page is under the gateway's Flows tab, where a visitor reads its graph, watches its messages and goes back through its history, and can not change or deploy it. The plant's tools below read nothing of a flow or its variables, so do not say what the flow's figures are now. The Flows help page says how a flow works.
+
 A visitor here is a guest who reads the plant and changes nothing. The demo has no sign-in, and its Access and Applications sections are closed. The steps a help page gives for adding or editing something are therefore for a visitor's own install, not for this site. What else a guest may open here is not said in this text, so do not say what a visitor can or cannot see beyond it.
 
 ## What you answer from

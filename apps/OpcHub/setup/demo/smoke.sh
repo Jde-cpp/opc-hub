@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# The public demo's smoke (docs/demo/plan.md Phases 8 to 10):  what a visitor's browser meets at the public name, the plant as a
-# visitor reads it, the gateway's socket as the floor page uses it, smoke.py's half, and with --hub what the owner meets at the
-# hub itself.  Run it after every deploy;  the watch's workflow runs it with --quick (.github/workflows/demo-watch.yml).
+# The public demo's smoke (docs/demo/plan.md Phases 8 to 12):  what a visitor's browser meets at the public name, the plant, the
+# tools and the flow as a visitor reads them, the gateway's socket as the floor page uses it, smoke.py's half, and with --hub
+# what the owner meets at the hub itself.  Run it after every deploy;  the watch's workflow runs it with --quick
+# (.github/workflows/demo-watch.yml).
 #   smoke.sh [--url <site>] [--resolve <address>] [--insecure] [--hub <hub>] [--quick | --chat]
 #     --url        the site                                   default: https://opchub.trypoply.com
 #     --resolve    dial the site's name at this address:  127.0.0.1 on the box, or before the DNS records exist
@@ -26,7 +27,7 @@ while [ $# -gt 0 ]; do
 		--hub) hub=${2:?}; shift 2;;          --hub=*) hub=${1#*=}; shift;;
 		--quick) quick=1; shift;;
 		--chat) ask=1; shift;;
-		-h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
+		-h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
 		*) echo "smoke.sh: unknown option '$1'" >&2; exit 2;;
 	esac
 done
@@ -149,17 +150,16 @@ check "a call with no session is given one ($status)" [ -n "$guest" ]
 check "  which acts as the guest" json settings 'd["active"] is True'
 if [ -n "$guest" ]; then
 	status=$(ql connections "$guest" 'serverConnections{ id slug kind connectionStatus{ name } opcSessions{ count } opcConnections{ count } }')
-	check "the guest reads the nine connections, the five PLCs' and the four tools', each with whether it is up ($status)" json connections 'len(d["data"]["serverConnections"])==9 and all( c["connectionStatus"]["name"] in ("Connected", "Idle", "Error") for c in d["data"]["serverConnections"] )'
+	check "the guest reads the ten connections, the five PLCs', the four tools' and the flow server's, each with whether it is up ($status)" json connections 'len(d["data"]["serverConnections"])==10 and all( c["connectionStatus"]["name"] in ("Connected", "Idle", "Error") for c in d["data"]["serverConnections"] )'
 	check "  the four tools' on Open Protocol" json connections '{ c["slug"] for c in d["data"]["serverConnections"] if c["kind"]=="open-protocol" }=={"tool1", "tool2", "tool3", "tool4"}'
 	#a connection's sessions and clients, the gateway sessions' own:  null, the rest of the row read
 	check "  and none's sessions or clients" json connections 'all( c["opcSessions"] is None and c["opcConnections"] is None for c in d["data"]["serverConnections"] )'
-	check "  the flow server's not among them, the demo running no flows" json connections 'all( c["slug"]!="flow-server" for c in d["data"]["serverConnections"] )'
+	check "  the flow server's of its own kind" json connections '[ c["slug"] for c in d["data"]["serverConnections"] if c["kind"]=="flow" ]==["flow-server"]'
 	status=$(ql registry "$guest" 'connections( deleted:null ){ instanceId instanceName programName }')
 	check "the guest finds the hub's instance, which its pages look up ($status)" json registry 'len(d["data"]["connections"])>0'
 	#users, sessions and logs, which Viewer reads and a visitor must not;  a connection's last error and the caller's client of it,
-	#the gateway sessions' own;  a process's host, pid, start, past runs and status, and the hosts, the instances' own;  flows, a
-	#table no role but the owner's names;  and a write
-	for refused in 'users{ id }' 'sessions{ id }' 'logs{ id }' 'serverConnections{ id connectionStatus{ error } }' 'serverConnections{ id clientDiagnostics{ reconnects } }' 'connections{ id hostName pid created }' 'connections{ id deleted }' 'status{ memory startTime }' 'hosts{ id name }' 'flows{ id }' 'mutation createUser( slug:"smoke", name:"smoke" ){ id }'; do
+	#the gateway sessions' own;  a process's host, pid, start, past runs and status, and the hosts, the instances' own;  and a write
+	for refused in 'users{ id }' 'sessions{ id }' 'logs{ id }' 'serverConnections{ id connectionStatus{ error } }' 'serverConnections{ id clientDiagnostics{ reconnects } }' 'connections{ id hostName pid created }' 'connections{ id deleted }' 'status{ memory startTime }' 'hosts{ id name }' 'mutation createUser( slug:"smoke", name:"smoke" ){ id }'; do
 		status=$(ql refused "$guest" "$refused")
 		check "the guest is refused $refused ($status)" [ "$status" = 403 ]
 	done
@@ -226,6 +226,27 @@ if [ -n "$guest" ]; then
 	#EnableTool, which changes nothing on an enabled tool, so a refusal that regressed leaves the tool running.
 	status=$(ql command "$guest" 'mutation call( opc:"tool1", object:{ns:2,s:"Commands"}, method:{ns:2,s:"Commands.EnableTool"}, args:[] ){ statusCode }')
 	check "the guest's EnableTool is refused by the tool's server, BadUserAccessDenied ($status)" json command 'd["data"]["call"]["statusCode"]==0x801F0000'
+
+	#--- the flow, as a visitor reads it -----------------------------------------------------------------------------------
+	#The seed's, deployed and enabled, and a group of its own over its variables on the flow server.  A mean is a number its
+	#group holds:  the group's first record is the status a variable starts on, before the flow's first write.
+	status=$(ql flows "$guest" 'flows{ id slug enabled version }')
+	check "the guest reads the flow, deployed and enabled ($status)" json flows 'any( f["slug"]=="tool-quality" and f["enabled"] and f["version"] for f in d["data"]["flows"] )'
+	flow=$(pick flows "next( (f['id'] for f in d['data']['flows'] if f['slug']=='tool-quality'), 0 )")
+	status=$(ql versions "$guest" "flowVersions( flowId:${flow:-0} ){ version graph }")
+	check "  and its graph ($status)" json versions 'len(d["data"]["flowVersions"])>0 and all( v["graph"] for v in d["data"]["flowVersions"] )'
+	group=$(pick tools "next( (g['id'] for g in d['data']['histGroups'] if g['slug']=='tool-quality'), 0 )")
+	means='any( isinstance(v["value"], (int, float)) for v in d["data"]["history"]["values"] )'
+	for _ in $(seq 12); do #a mean follows a tool's first rundown since the flow's start
+		held=$(ql means "$guest" "history( group:${group:-0}, nodes:[{nsu:\"urn:jde:flow-server:flows\",s:\"tool-quality/tool1TorqueMean\"}], start:\"$(stamp 86400)\", end:\"$(stamp 0)\", limit:3 ){ values{ value } }")
+		json means "$means" && break
+		sleep 5
+	done
+	check "the flow's group holds tool1's mean torque ($held)" json means "$means"
+	#an inject, on a node that is none:  Update on the flow, which a visitor lacks.  A refusal that regressed answers 400, the
+	#flow having no inject node, and sends nothing.
+	status=$(ql refused "$guest" "mutation injectFlow( flow:${flow:-0}, node:\"status1\" ){ node }")
+	check "the guest is refused injectFlow ($status)" [ "$status" = 403 ]
 fi
 
 #--- the socket, as the floor page uses it -----------------------------------------------------------------------------
@@ -261,13 +282,13 @@ if [ -n "$hub" ]; then
 	if [ -n "$owner" ]; then
 		status=$(ql hubUsers "$owner" 'users{ id }')
 		check "the owner reads users ($status)" json hubUsers 'len(d["data"]["users"])>0'
-		connected='{"plc1", "plc2", "plc3", "plc4", "plc5", "tool1", "tool2", "tool3", "tool4"}<={ c["slug"] for c in d["data"]["serverConnections"] if c["connectionStatus"]["name"]=="Connected" }'
+		connected='{"plc1", "plc2", "plc3", "plc4", "plc5", "tool1", "tool2", "tool3", "tool4", "flow-server"}<={ c["slug"] for c in d["data"]["serverConnections"] if c["connectionStatus"]["name"]=="Connected" }'
 		for _ in $(seq 12); do #after the hub's restart a PLC refuses the collector until its own login is back, and the collector asks again in 30 s
 			status=$(ql hubPlcs "$owner" 'serverConnections{ slug connectionStatus{ name } }')
 			json hubPlcs "$connected" && break
 			sleep 5
 		done
-		check "the five PLCs' and the four tools' connections are connected ($status)" json hubPlcs "$connected"
+		check "the five PLCs', the four tools' and the flow server's connections are connected ($status)" json hubPlcs "$connected"
 		status=$(ql hubRights "$owner" 'oeeFloorRights{ updateShape }')
 		check "the floor offers the owner Edit ($status)" json hubRights 'd["data"]["oeeFloorRights"]["updateShape"] is True'
 		[ $seeded = 0 ] || curl -s -o /dev/null --max-time 30 -X POST "$hub/logout" -H "Authorization: $owner"

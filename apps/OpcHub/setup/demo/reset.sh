@@ -3,7 +3,7 @@
 # the first release no database or historian file has to survive a change, so an upgrade that changes either's format takes this.
 #   sudo /opt/jde-cpp/demo/reset.sh --yes
 # In this order, so the 443 site never fronts a hub whose resources are not enforced, where every caller holds every right:
-# the 443 site out;  the PLCs and the hub stopped;  the hub's database and the historian's directory removed;  the hub started,
+# the 443 site out;  the PLCs and the hub stopped;  the hub's database, the historian's directory and the flows' traces removed;  the hub started,
 # its -sync making the tables and applying the seeds;  the PLCs started, each enrolled again by its login;  the seed whole,
 # `seed.sh certs` and `plant`, which runs the access half first;  and the 443 site back, last, where it was enabled.  History
 # starts again.  The certificates, the settings and the logs stay.  Without --yes it says what it would remove, and removes nothing.
@@ -12,12 +12,13 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 data=${JDE_DATA:-/var/lib/Jde-Cpp}
 db=$data/OpcHub/OpcHub.db #args/install's catalog, which args/demo keeps
 hist=$data/OpcHub/hist/opc-gateway #Opc.Gateway.jsonnet's hist.path, under args/install's logsDir
+traces=$data/OpcHub/flows/opc-gateway #its flows.path, a directory a flow by its slug:  the seed's flow would take up the one before it
 site=/etc/nginx/sites-enabled/jde-demo
 fronted=$data/OpcHub/reset-fronted #the 443 site was on when a reset began:  kept until it is back, so a run that failed leaves it to the next
 die(){ echo "reset.sh: $*" >&2; exit 1; }
 
 if [ $# != 1 ] || [ "$1" != --yes ]; then
-	echo "reset.sh removes the demo's database, $db, and its history, $hist:  every machine's figures start again."
+	echo "reset.sh removes the demo's database, $db, its history, $hist, and its flows' traces, $traces:  every machine's figures start again."
 	echo "  sudo $0 --yes"
 	exit 2
 fi
@@ -32,7 +33,7 @@ systemctl try-reload-or-restart nginx
 
 systemctl stop jde-plc@{1,2,3,4,5}.service jde-opchub.service
 rm -f "$db" "$db-wal" "$db-shm" "$db-journal"
-rm -rf "$hist"
+rm -rf "$hist" "$traces"
 systemctl start jde-opchub.service
 hubUp || die "the hub does not answer on 127.0.0.1:1967 over its new database - journalctl -u jde-opchub -e.  The 443 site stays out until this runs through"
 "$here/seed.sh" certs #a pair that exists is kept

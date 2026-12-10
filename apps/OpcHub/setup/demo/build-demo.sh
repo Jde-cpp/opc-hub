@@ -3,7 +3,7 @@
 # the .deb ../linux/build-deb.sh wrote there, whose version it takes:  the demo's hub config extends the package's, so the two
 # deploy as a pair.  The .deb carries none of this - no customer install has the demo.  README.md beside this file is the
 # runbook the tarball ships;  the tarball mirrors the box's root, which install-demo.sh lays:
-#   opt/jde-cpp/demo                        Jde.Opc.PlcEmulator with the .so's it loads, seed.sh, seed.py, floor.json, reset.sh, retention.sh, demo-lib.sh, the
+#   opt/jde-cpp/demo                        Jde.Opc.PlcEmulator with the .so's it loads, seed.sh, seed.py, floor.json, flow.json, reset.sh, retention.sh, demo-lib.sh, the
 #                                           runbook, the smoke:  smoke.sh, smoke.py and proto/, its Python modules of the gateway's socket, and
 #                                           highcharts.sh, which fetches the charts' add-on on the box:  none of Highcharts is in the tarball,
 #                                           and chat/, the assistant's service (docs/chat/plan.md Phase 4):  chat.py and its modules, its
@@ -110,6 +110,7 @@ install -d "$optDir/proto"
 find "$optDir/proto" -type f -exec chmod 644 {} +
 install -m 644 "$demoDir/demo-lib.sh" "$optDir/demo-lib.sh" #install-demo.sh's and reset.sh's site() and hubUp()
 install -m 644 "$demoDir/floor.json" "$optDir/floor.json" #the plant's floor, which `seed.sh plant` reads
+install -m 644 "$demoDir/flow.json" "$optDir/flow.json" #and its flow
 install -m 644 "$demoDir/README.md" "$optDir/README.md" #the runbook stays on the box
 
 #the settings mirror, in the repo's layout as the package's is, so each file's relative imports resolve:  the hub's demo config
