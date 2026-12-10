@@ -304,6 +304,57 @@ Built 2026-11-17, where it differs from the text above. The box does not exist y
     - `build-demo.sh` with no apt `protoc` refuses to build.
     - Not run: the workflow, which needs the push and a release carrying the tarball; the runner's image; the smoke against the public name; the monitor; the soak and its tuning. Windows unrun, the gateway's connection query having changed.
 
+## Phase 11 - the torque tools (piece 8)
+
+Issue [#721]. Asked 2026-12-10, after the opening's soak began: four Atlas Copco torque tools on the demo, off the plant's map.
+
+The Open Protocol plan built the driver, the emulator's station and the connection's form ([`../open-protocol/plan.md`](../open-protocol/plan.md)); the demo showed none of it, and the spec listed the station under *Later*.
+
+Ruled the same day, three questions:
+
+- **Where the stations run:** inside PLC 1 to 4's emulator processes, ports 4545 to 4548. Not a sixth process holding four, which wants the block as a list and a unit, two certificates and a login more; not four more processes.
+- **What the hub holds:** a connection and a history group a tool. No OEE machine, so nothing on a line, the floor, its editor's unplaced list or the site's figures.
+- **What the station gains:** an identity of its own, an angle, a VIN a batch and a tool serial number.
+
+The work, in two parts:
+
+1. **The emulator's station** ([`Tightening.h`](../../apps/OpcServer/emulator/Tightening.h)). New keys of `/emulator/tightening`, each hidden in the stock config with its default: `controllerName`, `stationId`, `stationName`, `toolSerialNumber`, `vin`, and a set's `angle`. Left out, each gives the station as it was.
+2. **The demo.** `demo.libsonnet` turns the block on for `n` 1 to 4 from a table of its own; `seed.py` gains `TOOLS`, `RESULTS` and `tools()`, the last step of `plant`; `smoke.sh` counts nine connections, asks each tool's group for a result and has a visitor's command refused.
+
+Nothing else on the box changes: no unit, certificate, trust dir or `demo-plc` member. A driver connection's server is the hub's own, anchored in memory, and `/gateway/drivers` is in the hub's config as shipped.
+
+An upgrade needs no step of its own: `install-demo.sh` restarts the PLCs onto the new `demo.libsonnet` and runs `seed.sh plant`, which makes the four tools where there are none.
+
+Tests: the emulator's suite for the station's new keys and for the overlays; the seed's step and the smoke's half against a hub with four stations; a visitor's walk of a tool's pages. Size S.
+
+Built 2026-12-10, where it differs from the text above, and what was not ruled.
+
+- **The row names no time zone.** The plan had the seed write one. The station stamps a result in its process's zone and a row with none reads it in the gateway's own, so on one box the two agree whatever the box's zone is. `_Op.Skew` read under a second.
+- **A work piece.** A VIN belongs to a batch. A set with no batch takes a new one at each OK rundown, a NOK there keeping the piece's to do again, and a selection leaves a piece a result carried, OK or NOK, for a new piece. The number starts at the station's start in seconds, so a restart repeats none while pieces come no faster than one a second.
+- **A reject with an angle** is NOK by its torque or by its angle on an even toss, the other inside its limits. A set with no angle rejects by torque alone, as before.
+- **The smoke's result is a number.** A tool's group holds a record before any result, the status its server starts on, so the check asks for a tightening id that is a number.
+- **A command's refusal is a status, not a 403.** `call` answers 200 with `BadUserAccessDenied`, the tool's own server's word, which the smoke reads.
+- **A tool's node browser takes 100 sessions**, open62541's own: the driver's server has no limits block. The runbook says so. Not raised here.
+- **Found, not fixed:** the Alarms tab on a tool's `Result` says the refresh answered `BadInternalError`. A driver's server has alarms and conditions off (Open Protocol spec *Events*), and the tab is offered all the same.
+
+My calls, not ruled:
+
+- The names and the figures: `tool1` to `tool4`, `Torque tool N`, `PF6000 tool N`, the spec's table, a serial number `JDE-ST61-000N` and a VIN of the prefix `JDETN00` and ten digits.
+- Two sets a tool, though nobody can select the second.
+- What a group keeps: nine of `Result`'s variables and the three counters.
+- No stops for a station, so a tool runs through the plant's breaks.
+- The banner and the assistant's prompt name the tools; the assistant's own reads do not reach them.
+
+Run:
+
+- `Jde.Opc.PlcEmulator.Tests`, 111 of 111 under ctest. Five changes taken out at once, the names, the angle, a reject's toss, the VIN's change and the overlays' ports, fail their five cases.
+- gojsonnet over `plc1` to `plc5` with `args/install` and `args/dev`.
+- A scratch sqlite hub with PLC 1 to 4 from `config/demo`: `tools()` made the four connections and groups, and a second run made nothing; each connected within 20 s; `Result.Torque`, `Angle`, `Vin` and `ToolSerialNumber` read; `history` held every result; `Selected.Vin` moved on as a batch filled.
+- A container on the released package, d678f06b's, with one overlay edited as the box's are, upgraded to this tree's package and tarball: the PLCs restarted onto the new `demo.libsonnet`, the edited overlay kept with the release's beside it, the four tools made. The smoke passed, 81 checks, and again after `reset.sh --yes`.
+- A visitor in headless Chrome on that container: nine connection cards; a tool's connection page with its kind, its controller and station, its results counted and none lost; `Result`'s 53 variables; the Events tab's results, OK and NOK; the History trend of `Result.Torque` drawn; the floor as it was.
+- The assistant's unit tests, 94, over the prompt's new paragraph.
+- Not run: Windows; the box itself, and its hub's memory with four more servers in it.
+
 ## Order and milestones
 
 6 and 7 any time; 8 after 6, 7, 0.3 and 0.4; 1 after #407; 2 after 0.1 and 1; 3 after #408; 9 after 2, 3, 8, #393 and #395; 4 after 3, #406 and #409; 5 after 4; 10 after 4 and 9. Three milestones, each merged end to end before the next starts:
@@ -349,3 +400,4 @@ Built 2026-11-17, where it differs from the text above. The box does not exist y
 [#485]: https://github.com/Jde-cpp/opc-hub/issues/485
 [#486]: https://github.com/Jde-cpp/opc-hub/issues/486
 [#487]: https://github.com/Jde-cpp/opc-hub/issues/487
+[#721]: https://github.com/Jde-cpp/opc-hub/issues/721

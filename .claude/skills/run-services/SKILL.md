@@ -205,9 +205,9 @@ emulator logs `[pump1]status <- false (external)` and `motorRpm` decays with τ=
 
 **The tightening station.** The stock config's `/emulator/tightening` block makes the emulator a
 tightening controller too, Open Protocol on loopback 4545 under every transport (the
-README's *Tightening station*): a Power Focus 6000 named `Jde PLC emulator` that numbers its
+README's *Tightening station*): a Power Focus 6000 named `Jde PLC emulator`, `controllerName`'s default, that numbers its
 messages, a rundown every 2 s, 5% of them NOK, two parameter sets. Expect
-`Tightening station on 127.0.0.1:4545:  a rundown every PT2S, 5% NOK, 2 parameter set(s), 1 selected.`
+`Tightening station 1 'Tightening station' on 127.0.0.1:4545:  a rundown every PT2S, 5% NOK, 2 parameter set(s), 1 selected.`
 and `tightening[results=… nok=… pset=… tool=…]` at the end of each status line. A hub row
 against it and what it reads, after `$D login`:
 

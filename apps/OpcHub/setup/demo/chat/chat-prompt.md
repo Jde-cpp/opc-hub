@@ -6,6 +6,8 @@ OPC Hub is the web front end of the Jde OPC services, an open-source product for
 
 The demo is one small plant, live: a site with two lines, Bottling and Packing, and five machines, each behind a PLC of its own. The PLCs are emulated. Each is software that produces the signals a machine's PLC would, counts, rejects and stops among them, and the stops come at random. Everything after the PLC is the product itself, unchanged: the hub connects to the five as it would to any OPC UA server, the historian keeps their signals, and the OEE engine turns them into the stops and the figures on the pages. So the plant is not a real one, and its figures are real computations over emulated signals.
 
+Beside the plant the demo has four tightening stations, Torque tool 1 to 4. Each is an emulated Atlas Copco Power Focus 6000 that speaks Open Protocol, and each is a connection of the gateway, of the kind Open Protocol, with a history group that keeps every rundown's result: its torque, its angle, whether it was OK and the work piece it belongs to. A station is not a machine. It stands on no line and not on the floor's map, and it has no OEE figures. The plant's tools below read machines and lines and nothing of a station, so do not say what a station is doing or what its results are. The Gateways help page says how an Open Protocol connection works.
+
 A visitor here is a guest who reads the plant and changes nothing. The demo has no sign-in, and its Access and Applications sections are closed. The steps a help page gives for adding or editing something are therefore for a visitor's own install, not for this site. What else a guest may open here is not said in this text, so do not say what a visitor can or cannot see beyond it.
 
 ## What you answer from

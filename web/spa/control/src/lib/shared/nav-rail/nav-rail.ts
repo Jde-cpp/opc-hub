@@ -6,7 +6,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { NavigationEnd, Router, RouterLink } from '@angular/router';
 import { filter, map } from 'rxjs';
 import { APP_NAME } from '../../services/document-title';
-import { isSection } from '../../services/route-utils';
+import { isHelp, isSection } from '../../services/route-utils';
 import type { Folder, LinkedFavorite } from '../navbar/navbar';
 import { NavOverflow } from './nav-overflow';
 
@@ -41,11 +41,11 @@ export class NavRail implements OnDestroy{
 	#overflow = inject( NavOverflow );
 	#url = toSignal( this.#router.events.pipe( filter( e=>e instanceof NavigationEnd ), map( e=>e.urlAfterRedirects ) ), {initialValue: this.#router.url} );
 	#path = computed( ()=>this.#url().split( /[?#]/ )[0] );
-	//the route table as the site's config.json left it (app.routes.ts's applyConfig, an initializer).  Home leads a site with no
-	//brand in its bar, where the brand is the home link.
+	//the route table as the site's config.json left it (app.routes.ts's applyConfig, an initializer), but help (isHelp).  Home
+	//leads a site with no brand in its bar, where the brand is the home link.
 	sections:Section[] = [
 		...( inject( APP_NAME, {optional: true} ) ? [] : [{ title: (this.#router.config.find( r=>r.path=='' )?.title as string) ?? 'Home', path: '/', icon: 'home' }] ),
-		...this.#router.config.filter( isSection ).map( r=>({ title: r.title as string, path: '/'+r.path, icon: r.data?.['icon'] ?? 'link' }) )
+		...this.#router.config.filter( r=>isSection(r) && !isHelp(r) ).map( r=>({ title: r.title as string, path: '/'+r.path, icon: r.data?.['icon'] ?? 'link' }) )
 	];
 	pins = this.#overflow.items;
 }

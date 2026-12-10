@@ -88,7 +88,10 @@ has not logged in. Then it makes the plant as the same user, every resource enfo
 - the `plant` calendar in `America/New_York`: three eight-hour shifts from 06:00 every day, a half-hour break in each;
 - the five machines, each on its group and the calendar, its rows starting at the seed's run;
 - the site, `plant`, with its two lines, `bottling` and `packing`;
-- the site's floor, from `floor.json` beside the script.
+- the site's floor, from `floor.json` beside the script;
+- the four torque tools, `tool1` to `tool4`: a connection of kind Open Protocol each, on
+  `open-protocol://127.0.0.1:4545` to `:4548`, the tightening station PLC 1 to 4's process holds, and a group of its
+  own over its results, with no template. A tool is no machine, so it is on no line and not on the floor.
 
 Every step is looked up by slug first, so a second run changes nothing and a partial one is finished by the next.
 
@@ -168,11 +171,15 @@ Each check is a line, `ok` or `FAILED`, and the exit is 0 when none failed. It n
 - **The front.** The certificate, port 80's redirect, the page with its three headers, and `config.json`: the page's
   own port, no sign-in, Access and Applications closed, and `home` the plant's floor under a gateway the hub has.
 - **The charts.** The site answers Highcharts' `highstock.js`, below. `--quick` does not ask for it.
-- **A visitor.** A call with no session is given the guest's. The guest reads the five connections, each with
-  whether it is up and with no sessions or clients, and the plant. It is refused users, sessions, logs, a
-  connection's last error and its client of one, the processes' details, the flows and every write tried.
+- **A visitor.** A call with no session is given the guest's. The guest reads the nine connections, the five PLCs'
+  and the four tools', each with whether it is up and with no sessions or clients, and the plant. It is refused
+  users, sessions, logs, a connection's last error and its client of one, the processes' details, the flows and
+  every write tried.
 - **The plant.** Each line's figures by shift, each machine's engine live and its count's history, and the floor
   offering the guest no Edit.
+- **The tools.** Each tool's group holding a result, a tightening id, and the guest's `EnableTool` refused by the
+  tool's own server, `BadUserAccessDenied`: a command takes Execute on an enforced group's row, and the seed
+  enforces none, so nobody on the box sends one.
 - **The socket**, `smoke.py`: what the floor page does. A guest's socket on `/opc` takes its session and subscribes
   each machine, each line and the site, eight subscriptions on the seeded plant.
     - A machine's state is read from its ack. Unknown fails: no engine runs it.
@@ -180,7 +187,7 @@ Each check is a line, `ok` or `FAILED`, and the exit is 0 when none failed. It n
       collector's session on it, is down: until the collector is back the machine reads as it last was.
     - The Filler, which counts every second, is given 11 s to push its figures. In a stop or a break it is not
       waited on.
-- **The owner**, with `--hub`: the hub answering the page with no `config.json`, `users` read, the five connections
+- **The owner**, with `--hub`: the hub answering the page with no `config.json`, `users` read, the nine connections
   Connected, and the floor offering Edit.
 - **The assistant**, where `config.json` names it: its status, which costs nothing, on. In `--quick` too, so the watch
   sees an assistant that turned itself off. `--chat` asks it a question, which costs a few cents (The assistant).
@@ -252,6 +259,12 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
 - **A PLC's sessions.** A PLC takes 200 sessions, the collector's among them, and a visitor's ends two minutes after
   its last use. Past that a visitor on its node browser is refused, `BadTooManySessions`, and the collector keeps
   its own.
+- **A tool's sessions.** A tool's nodes are served by the hub itself, a server per connection on loopback 4870 and
+  the row's id, which takes open62541's own 100 sessions: no setting raises it. Past that a visitor on a tool's node
+  browser is refused the same way, and the collector keeps its own.
+- **A tool after its PLC's restart.** The station is PLC 1 to 4's process, so a restart of `jde-plc@<N>` starts its
+  tightening ids again at 1. The hub's driver writes the new run by its time and counts one in the connection's
+  `_Op.LostResults`.
 - **The policy.** `nginx-demo.conf` sends it as `Content-Security-Policy-Report-Only`. The comment above that line
   says how to enforce it, at the opening.
 - **Back to the package's hub:** `sudo systemctl revert jde-opchub && sudo systemctl restart jde-opchub`, and

@@ -85,10 +85,19 @@ local production = { cycle: "PT2S", jitter: "PT0.5S", reject: 0.05 };
 		tightening:{
 			port:: 4545, //Open Protocol's own
 			address:: "127.0.0.1", //the interface it listens on:  loopback;  "" every interface, for a gateway on another box
+			controllerName:: "Jde PLC emulator", //MID 0002's and each result's, 25 characters at most
+			stationId:: 1, //MID 0002 revision 6's station, as a PF6000's virtual station has one
+			stationName:: "Tightening station", //25 characters at most
+			toolSerialNumber:: "", //each result's, 14 characters at most;  "" none
+			//The prefix of a work piece's number, 15 characters at most, "" no VIN:  the prefix and ten digits, the start's second and
+			//one more a piece, in each result and pushed as MID 0052.  A piece is a batch, or an OK rundown of a set with none.
+			vin:: "",
 			cycle: production.cycle, //PT1S where left out, as a production tag's
 			jitter: production.jitter, //none where left out
 			reject: production.reject, //0 where left out
 			//The first is selected at the start.  A torque is in Nm, the target inside its limits;  a batchSize of 0, or none, is no batch.
+			//A set's `angle: { target: 60, min: 45, max: 75 }`, whole degrees, gives its results a final angle, and a reject is then
+			//NOK by its torque or by its angle;  without it a result has no angle.
 			psets:[
 				{ id: 1, name: "M8 flange", target: 25, min: 23, max: 27, batchSize: 4 },
 				{ id: 2, name: "M10 bracket", target: 48, min: 45, max: 51, batchSize: 6 }

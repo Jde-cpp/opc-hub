@@ -7,7 +7,8 @@
 #   seed.py plant [--plcs <seconds>] [--floor <file>]
 #                                       the access half, then the plant, once the five PLCs have logged in, --plcs waiting 60 s for them by default:
 #                                       the connections, the template and a group a machine, the reasons, the `plant` calendar, the machines, the
-#                                       site with its two lines and the floor from floor.json beside this file
+#                                       site with its two lines and the floor from floor.json beside this file, then the four torque tools, a
+#                                       connection and a group each
 #   seed.py grant <email>               owner for the Google user of that address
 #   seed.py session                     a session of the seed's user on stdout, for smoke.sh, which ends it
 import argparse, base64, json, os, subprocess, sys, time, urllib.error, urllib.request
@@ -53,6 +54,15 @@ REASONS = [
 ZONE, DAY_START, EVERY_DAY = 'America/New_York', 360, 127
 SHIFTS = [ ( 'Day', 0 ), ( 'Evening', 480 ), ( 'Night', 960 ) ]
 SHIFT, BREAKS = 480, [ { 'start': 240, 'minutes': 30 } ]
+#The torque tools (docs/demo/spec.md *The tools*).  Tool N is the tightening station PLC N's emulator holds, on Open Protocol's
+#4544+N (config/demo/demo.libsonnet):  its slug, its name, the station's own, and its port.  A connection of kind open-protocol
+#and a group each, and no machine, so a tool is on no line and no floor.
+TOOLS = [ ( f'tool{n}', f'Torque tool {n}', 4544+n ) for n in range( 1, 5 ) ]
+#What a tool's group keeps, the driver's variables by their string ids (docs/open-protocol/spec.md *Address space*), in the
+#connection's own namespace, urn:jde:<slug>:open-protocol:  no template's paths serve two connections, so each is a member made
+#by its node.  A member with no interval is stored when it changes:  TighteningId and Counters.Total at every result.
+RESULTS = [ 'Result.TighteningId', 'Result.Torque', 'Result.Angle', 'Result.Status', 'Result.TorqueStatus', 'Result.AngleStatus', 'Result.Pset', 'Result.BatchCounter', 'Result.Vin',
+	'Counters.Total', 'Counters.Ok', 'Counters.Nok' ]
 
 def die( message ):
 	print( f'seed: {message}', file=sys.stderr )
@@ -234,6 +244,21 @@ def floor( hub, line, machines, lines, file ):
 		hub.create( 'oeeFloorShapes', None, oeeFloorId=id, **shape )
 	say( f"the plant's floor:  {len(wanted)} shapes created" )
 
+#The tools, each a connection the driver dials and a group over its results.  The row names no time zone:  the station stamps
+#a result in its process's zone, this box's, which is the gateway's own.
+def tools( hub ):
+	for slug, name, port in TOOLS:
+		connection = hub.ensure( 'serverConnections', slug, name, f"An Atlas Copco Power Focus 6000's tightening station on Open Protocol, emulated on this box by PLC {port-4544}'s process.",
+			url=f'open-protocol://127.0.0.1:{port}', kind='open-protocol', isDefault=False )
+		group = hub.ensure( 'histGroups', slug, name, f"{name}'s results:  each rundown's torque, angle and status, its work piece and the counts.", serverConnectionId=connection )
+		held = set()
+		for member in hub.rows( 'histGroupNodes', 'id node', histGroupId=group ):
+			node = json.loads( member['node'] ) if isinstance( member['node'], str ) else member['node']
+			held.add( node.get('s') )
+		for variable in RESULTS:
+			if variable not in held:
+				hub.create( 'histGroupNodes', f"group '{slug}':  {variable}", histGroupId=group, node=json.dumps({'nsu': f'urn:jde:{slug}:open-protocol', 's': variable}, separators=(',', ':')) )
+
 def plant( hub, plcWait, floorFile ):
 	#The access half first:  the plant is the owner's to make, who holds every right on every resource enforced, and the PLCs are
 	#in `demo-plc` before any group is made, the collector's session on a PLC being one that PLC looks up, as its own user.  The
@@ -284,6 +309,7 @@ def plant( hub, plcWait, floorFile ):
 		for at, machine in enumerate( m[0] for m in MACHINES if m[2]==slug ):
 			join( lines[slug], slug, 'oeeMachineId', machines[machine], at )
 	floor( hub, site, machines, lines, floorFile )
+	tools( hub )
 
 def grant( hub, email ):
 	users = [ u for u in hub.ql('users{ id loginName provider deleted }')['users'] if u['provider']=='Google' and (u['loginName'] or '').lower()==email.lower() and not u['deleted'] ]

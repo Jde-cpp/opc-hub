@@ -208,8 +208,15 @@ per-connection certificates land.  Its log is `Opc.PlcEmulator.log` beside its l
 `maxSecureChannels` are above open62541's 100: every visitor on a PLC's node browser holds a session of its own beside
 the collector's.
 
+PLC 1 to 4 each hold one of the demo's four torque tools besides, the [tightening station](#tightening-station) on Open
+Protocol's 4544+N: `Torque tool N` of the controller `PF6000 tool N`, with a serial number, a VIN a batch and two
+parameter sets of its own, each with an angle (demo spec, *The tools*).  Their figures are a table in `demo.libsonnet`
+and not the overlays', which the box's owner tunes and an upgrade keeps.  PLC 5 has none.  The hub's seed makes each a
+connection, `open-protocol://127.0.0.1:454N`, and a group over its results; a tool is no machine.
+
 On a dev box, against a hub whose config lists the ten dirs (`$E` from *Run*; no `-tests`, the install chain binds no
-ext var):
+ext var).  Stop the stock emulator first (`driver.sh stop opcserver-emulator`):  its station holds 4545, PLC 1's tool's
+port, and PLC 1 refuses to start beside it:
 
 ```bash
 D=$JDE_DIR/apps/OpcServer/emulator/config/demo
@@ -218,7 +225,8 @@ for n in 1 2 3 4 5; do $E -c -settings=$D/plc$n.jsonnet -include=../args/dev -cr
 for n in 1 2 3 4 5; do $E -settings=$D/plc$n.jsonnet -include=../args/dev; done                  # each detaches;  -c runs one in the foreground
 ```
 
-Expect `PLC server on 127.0.0.1:484N with 'demo.NodeSet2.xml'` in each PLC's log and its login as `plcN`.  Then five
+Expect `PLC server on 127.0.0.1:484N with 'demo.NodeSet2.xml'` in each PLC's log and its login as `plcN`, and in PLC 1
+to 4's `Tightening station N 'Torque tool N' on 127.0.0.1:454N`, a port past the PLC's number.  Then five
 `server_connections` rows, `opc.tcp://127.0.0.1:484N` with `certificateUri` `urn:jde:demo:plcN`, a template over
 `Machine`'s five variables and a group per connection - what the demo's seed does on the box (demo plan *Phase 9*).
 
@@ -230,25 +238,35 @@ too: Open Protocol on loopback 4545, under every transport, for a gateway connec
 ([`Controller.h`](../../../include/jde/opc/openProtocol/Controller.h)), the one the driver's suites run against, so it
 speaks the driver's own codec: it shows the product at work and says nothing of what a controller on a line does.
 
-- **Who it says it is.**  A Power Focus 6000, system type 3, named `Jde PLC emulator`, station 1.  It numbers its
-  messages (MID 0002 at revision 6), so a driver's link is acknowledged at link level, and it answers every MID at the
-  codec's last revision.  Open Protocol has no login and no TLS: the port is the gate, loopback unless
-  `tightening.address` says otherwise.
+- **Who it says it is.**  A Power Focus 6000, system type 3, named `Jde PLC emulator`, station 1, `Tightening station`,
+  unless `tightening.controllerName`, `stationId` and `stationName` say otherwise, as each of a box's stations must for
+  a gateway's rows to tell them apart.  It numbers its messages (MID 0002 at revision 6), so a driver's link is
+  acknowledged at link level, and it answers every MID at the codec's last revision.  Open Protocol has no login and no
+  TLS: the port is the gate, loopback unless `tightening.address` says otherwise.
 - **Rundowns.**  One every `cycle`, give or take `jitter`, while the tool is enabled: `production`'s keys, and in the
   stock config the pumps' own figures.  Each is a MID 0061 pushed to the clients subscribed to results and kept for
   MID 0064, the newest `keep` of them.  Its torque is about the selected set's `target`, inside its `min` and `max`, and
   OK; a `reject` share of them is NOK by a torque under the `min` or over the `max`.  The batch counts the OK ones up to
-  the set's `batchSize`, says OK on the one that fills it and starts over.  The tightening ids run up from 1.
+  the set's `batchSize`, says OK on the one that fills it and starts over.  The tightening ids run up from 1.  A result
+  carries `toolSerialNumber` where the block has one.
+- **Angle.**  A set with an `angle`, `{ target, min, max }` in whole degrees, gives each result a final angle about the
+  target and inside the limits, with the limits beside it.  A reject of such a set is NOK by its torque or by its angle,
+  an even toss, the other inside its limits.  A set without one sends no angle, as blanks.
+- **VIN.**  With a `vin`, a prefix, each work piece has a number: the prefix and ten digits, the station's start in
+  seconds for the first and one more for each piece after it, so a restart repeats none while pieces come no faster than
+  one a second.  A piece is a batch, or one OK rundown of a set with no batch, and a selection leaves a piece a result
+  carried, OK or NOK, for a new piece.  Every result of a piece carries its VIN, and a new one goes to the VIN's
+  subscribers as MID 0052.
 - **Commands.**  `SelectPset` takes a set of `psets`: the next result names it, with its name and limits, and its batch
   starts over; a set the table lacks is refused with MID 0004 code 3, as a PF6000 refuses one.  `DisableTool` stops the
   rundowns and `EnableTool` starts them again.  `SelectJob` and `DownloadVin` are refused, codes 20 and 8: the station
-  has no jobs and takes no VIN.
+  has no jobs and takes no VIN, its own apart.
 - **The rest** is the library's controller: the selected set pushed to its subscribers with its name, batch size and
-  limits, the job, VIN and alarm subscriptions accepted with nothing to push, MID 0080's clock in this process's zone,
-  the keep-alive, and a client silent for 15 s dropped.
+  limits, the job and alarm subscriptions accepted with nothing to push, and the VIN's too where the block has no
+  `vin`, MID 0080's clock in this process's zone, the keep-alive, and a client silent for 15 s dropped.
 
 Expect at startup
-`Tightening station on 127.0.0.1:4545:  a rundown every PT2S, 5% NOK, 2 parameter set(s), 1 selected.`, in each status
+`Tightening station 1 'Tightening station' on 127.0.0.1:4545:  a rundown every PT2S, 5% NOK, 2 parameter set(s), 1 selected.`, in each status
 line `tightening[results=34 nok=2 pset=1 tool=true]`, and a command as `[tightening]parameter set <- 2 (external)` or
 `[tightening]tool <- disabled (external)`, at the period after it.  A row against it, on a hub:
 
@@ -294,7 +312,10 @@ overrides that beat them.
 | `tightening` | | the tightening station; absent = none |
 | `tightening.port` / `tightening.address` | | its Open Protocol port (4545) and the interface it listens on (absent = loopback, `""` = every interface) |
 | `tightening.cycle` / `tightening.jitter` / `tightening.reject` | | `production`'s: a rundown every `cycle` (`PT1S`), give or take `jitter` (none), a `reject` share of them NOK (0) |
-| `tightening.psets[]` | | the parameter sets, the first selected at the start: `id` (1 to 999), `name` (25 characters at most; none), `target`, `min` and `max`, a torque in Nm to two decimals, and `batchSize` (to 99; 0, no batch) |
+| `tightening.controllerName` / `tightening.stationId` / `tightening.stationName` | | who the station says it is, MID 0002's: its controller's name (`Jde PLC emulator`), each result's too, and its station (1, `Tightening station`); a name is 25 characters at most |
+| `tightening.toolSerialNumber` | | each result's, 14 characters at most (`""`, none) |
+| `tightening.vin` | | the prefix of a work piece's number, 15 characters at most (`""`, no VIN) |
+| `tightening.psets[]` | | the parameter sets, the first selected at the start: `id` (1 to 999), `name` (25 characters at most; none), `target`, `min` and `max`, a torque in Nm to two decimals, `batchSize` (to 99; 0, no batch), and `angle` (`{ target, min, max }` in whole degrees; none, no angle) |
 | `tightening.keep` | | the results kept for MID 0064, the oldest let go past it (10000) |
 | `tightening.log` | | every frame in and out at Trace under the `openProtocol` tag (`false`) |
 
@@ -319,7 +340,9 @@ but not its sensor range.
 
 The tightening station is refused at startup with no parameter set, with two of one `id`, with a `target` that is not
 between its `min`, 0 or more, and its `max`, with a `max` that leaves a NOK's torque no room under the field's 9999.99,
-with a `keep` of 0, with `production`'s own refusals of its three keys, and where its port is held.
+with an `angle` that lacks one of its three, whose `target` is not between its limits or whose `max` leaves a NOK's
+angle no room under the field's 99999, with a name, a serial number or a `vin` longer than its field, with a `keep` of
+0, with `production`'s own refusals of its three keys, and where its port is held.
 
 ## Status codes
 
@@ -462,8 +485,9 @@ each side; the test configs use it.
 - `DemoConfig`: the five demo overlays over both args dirs with no ext var, apart in every port, uri, product name, CN,
   log, rejected and certificate dir, each machine parsed; the Install config alone serving the pumps.
 - The tightening station: `TighteningSpec`'s defaults and refusals, then a station under the Open Protocol library's
-  `Session`, on its own clock: results inside the limits, none with the tool disabled, `SelectPset`, the three
-  refusals, a reject's torque, the batch, and the results kept for MID 0064.
+  `Session`, on its own clock: results inside the limits, the block's names in MID 0002 and each result, an angle
+  inside its limits and a reject by torque or by angle, a work piece's VIN, none with the tool disabled, `SelectPset`,
+  the three refusals, a reject's torque, the batch, and the results kept for MID 0064.
 
 Run it with `ctest -R Jde.Opc.PlcEmulator.Tests`.
 
@@ -489,6 +513,7 @@ That stays so until a gateway test starts the emulator in-process.
 - The tightening station keeps nothing across a restart: its tightening ids start again at 1 and the results kept are
   gone, as on a controller whose store was cleared, so a gateway row that had results from it counts one in
   `_Op.LostResults` at its next recovery and writes the new run by its time.
-- A tightening result carries its torque alone: no angle, no rundown angle, current, self-tap or prevail torque, which
-  go as blanks, a value not sent.  There is one station, with no job, VIN or alarm of its own.
+- A tightening result carries its torque, and its angle where the set has one: no rundown angle, current, self-tap or
+  prevail torque, which go as blanks, a value not sent.  There is one station a process, with no job or alarm of its
+  own, and a VIN only as `tightening.vin` numbers its work pieces.
 - A `SelectPset` or a tool command is seen at the next period, so two selections inside one period are the last one.

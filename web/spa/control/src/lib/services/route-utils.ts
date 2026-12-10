@@ -15,6 +15,8 @@ export function isUnlisted( route:Route ):boolean{ return route.path==loginPath 
 //A top-level section of the site:  an item of the rail (NavRail), a tile on the home page, and what config.json's `closed` may
 //name (the site's app.routes.ts).
 export function isSection( route:Route ):boolean{ return !!route.title && !!route.path?.length && !route.path.includes( '/' ) && !isUnlisted( route ); }
+//The help index, which the navbar's ? button opens from every page:  neither the rail nor a new profile's favorites list it too.
+export function isHelp( route:Route ):boolean{ return route.path=='help'; }
 
 //The `next` a sign-in or a retry goes on to, as the tree to navigate by - never a string routerLink, which encodes its `%`
 //again.  Undefined for anything but a path of this site's:  another origin's (`//host`, `/\host`, a scheme), one that does

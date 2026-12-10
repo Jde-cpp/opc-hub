@@ -20,6 +20,7 @@ describe( 'NavRail', ()=>{
 		{path: 'access', title: 'Access', component: Blank, data: {icon: 'admin_panel_settings'}},
 		{path: 'access', children: [{path: ':collection', component: Blank}]},
 		{path: 'plain', title: 'Plain', component: Blank},
+		{path: 'help', title: 'Help', component: Blank, data: {icon: 'help_outline'}},
 		{path: 'no-access', title: 'No access', component: Blank, data: {noAccess: true}},
 		{path: '**', title: 'Page not found', component: Blank, data: {notFound: true}}
 	];
@@ -39,7 +40,7 @@ describe( 'NavRail', ()=>{
 
 	it( 'lists the sections of the route table, each by its icon and name, after Home', async ()=>{
 		const { items, item } = await create();
-		expect( names(items()) ).toEqual( ['Home', 'Gateways', 'Access', 'Plain'] );//no sign-in, no page under a section, no No access, no catch-all
+		expect( names(items()) ).toEqual( ['Home', 'Gateways', 'Access', 'Plain'] );//no sign-in, no page under a section, no Help - the navbar's ? button - no No access, no catch-all
 		expect( items().map( x=>x.getAttribute('href') ) ).toEqual( ['/', '/gateways', '/access', '/plain'] );
 		expect( [icon(item('Home')), icon(item('Gateways')), icon(item('Plain'))] ).toEqual( ['home', 'hub', 'link'] );
 		expect( item('Access').querySelector('.rail-label')!.textContent ).toBe( 'Access' );
