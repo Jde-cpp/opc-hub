@@ -7,7 +7,7 @@ The bar across the top of every page carries:
 - the search box
 - the account, theme, favorite (star), help and breadcrumb buttons
 
-A site may also have a rail down the left edge of every page, with an icon for each section of the site.
+A site may also have a rail down the left edge of every page, with an icon for each section of the site but help, which is the bar's help button.
 
 ## The rail
 

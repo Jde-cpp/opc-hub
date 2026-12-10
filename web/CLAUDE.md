@@ -137,7 +137,7 @@ nothing out.
 ## The rail
 
 `NavRail` (`spa/control/src/lib/shared/nav-rail/`, #331) is the sections down the left edge of every page:  `router.config`
-through `isSection`, each drawn by its route's `data.icon`.  A site places it in its shell beside the routed pane (`app.html`'s
+through `isSection`, each drawn by its route's `data.icon`, but `help`, which is the navbar's `?` button on every page.  A site places it in its shell beside the routed pane (`app.html`'s
 `.app-body`).  Angular Material has no rail, so it is drawn from Material's tokens:  80px, and 56px of icons alone below the
 extra-small breakpoint.  A section is the rail's and never the navbar's too:  beside a rail a new profile starts with no
 favorites, and a top-level favorite on a section's route, or on home, is not drawn, so that page has no star (`NavBar.starred`).
