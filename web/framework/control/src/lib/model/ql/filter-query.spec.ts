@@ -216,6 +216,8 @@ describe( "filter-query", ()=>{
 			[ "exponent:>3,5", "takes one value" ],
 			[ "exponent:1..2,5", "takes one value" ],
 			[ "-exponent:>3", "cannot be excluded" ],
+			[ "-exponent:1..5", "A range cannot be excluded from this list" ],//it would need an or, which a GraphQL list has not
+			[ "-created:2026-01-01..2026-01-31", "A range cannot be excluded from this list" ],
 			[ "exponent:*..*", "one end at least" ],
 			[ "exponent:3..", "both ends" ],
 			[ "isGroup:maybe", "'maybe' is not true or false" ],
@@ -281,6 +283,9 @@ describe( "filter-query", ()=>{
 			[ "snapshot:7..12", ["Pump", "pump station"] ],
 			[ "sampling:<=250", ["Pump", "Folder"] ],
 			[ "sampling:300..*", ["pump station"] ],
+			[ "-sampling:-250..250", ["pump station", "Valve"] ],//more than 250 either way:  an excluded range keeps an empty cell, as every exclusion does
+			[ "-sampling:-250..250 has:sampling", ["pump station"] ],
+			[ "-sampling:*..250", ["pump station", "Valve"] ],
 			[ "name:>p", ["Pump", "pump station", "Valve"] ],//a comparison on text, which a GraphQL list refuses
 			[ "PUMP", ["Pump", "pump station"] ],//a bare word, in any cell, whatever its case
 			[ "pump STATION", ["pump station"] ],
@@ -293,6 +298,8 @@ describe( "filter-query", ()=>{
 			[ "sourceTime:<=2026-03-08", ["Pump", "pump station"] ],
 			[ "sourceTime:<2026-03-08", [] ],
 			[ "sourceTime:2026-03-08..2026-03-09", ["Pump", "pump station", "Valve"] ],
+			[ "-sourceTime:2026-03-08", ["Valve", "Folder"] ],//a day excluded
+			[ "-sourceTime:2026-03-08..2026-03-09", ["Folder"] ],
 			[ "sourceTime:>=2026-03-08T12:00", ["pump station", "Valve"] ],//a date with a time
 			[ "sourceTime:2026-03-08T23:59", ["pump station"] ],
 			[ "sourceTime:2026-03-08T00:00:00", ["Pump"] ],
@@ -302,6 +309,9 @@ describe( "filter-query", ()=>{
 		it( "matches as the grammar says", ()=>{
 			for( const [text, expected] of cases )
 				expect( names(text), text ).toEqual( expected );
+		} );
+		it( "refuses an excluded comparison still, which turned round is a comparison", ()=>{
+			expect( parseFilter("-sampling:>3", browser()).errors[0].message ).toBe( "A comparison cannot be excluded - turn it round." );
 		} );
 		it( "searches no object's cell for a bare word", ()=>{
 			const host:FilterHost = { server: false, columns: [column( "name", scalar("String"), "Name" ), column( "parameters", {kind: "OBJECT", name: "Parameters"}, "Parameters" )] };

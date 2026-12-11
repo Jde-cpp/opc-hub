@@ -7,7 +7,8 @@ import { FieldKind, type Field } from './schema/field';
 //	field:a..*  field:2026-01-01  field:2026-01-01T14:30  field:@today-7d  "a b"  'a b'  word
 //
 //A field is named as its header reads or by its QL name, in any case, and quoted when it has a space.  Repeating a field ands
-//its terms;  there is no or between fields.
+//its terms;  there is no or between fields.  A list that filters its own rows takes a range or a day excluded, -field:a..b,
+//which a GraphQL list would need an or for:  `-change:-100..100` is a change of more than 100 either way.
 
 //A column the box can name:  a ViewField is one.
 export type FilterColumn = { qlField:Field, displayName:string, liveToggle?:unknown };
@@ -231,8 +232,10 @@ function read( raw:RawTerm, host:FilterHost ):FilterTerm[]|string{
 	if( values.some(v=>!v.quoted && (comparisons.some(([sign])=>v.text.startsWith(sign)) || v.text.includes(".."))) ){
 		if( !comparison && range<0 )
 			return "A comparison or a range takes one value.";
-		if( raw.negated )
-			return "A comparison or a range cannot be excluded - turn it round.";
+		if( raw.negated && comparison )
+			return "A comparison cannot be excluded - turn it round.";
+		if( raw.negated && host.server )
+			return "A range cannot be excluded from this list - that would need an or.";
 		if( host.server && !isDate && !field.isNumber )
 			return `'${display}' is not a number or a date - the server compares those alone.`;
 	}
@@ -255,8 +258,8 @@ function read( raw:RawTerm, host:FilterHost ):FilterTerm[]|string{
 		}
 		return ends[0]==null && ends[1]==null ? "A range needs one end at least." : term( "range", ends );
 	}
-	if( isDate && raw.negated )
-		return "A day cannot be excluded - that would need an or.";
+	if( isDate && raw.negated && host.server )
+		return "A day cannot be excluded from this list - that would need an or.";
 	if( isDate && values.length>1 )
 		return "A date takes one day or a range - a list of days would need an or.";
 	const list:FilterValue[] = [];
@@ -385,8 +388,8 @@ export function compareCells( a:unknown, b:unknown ):number{
 //`cell`: what a column shows for a row.  `time`: a day's bound as a time column's cells are written, so the two compare.
 export type FilterPredicateOptions<T> = { cell:( row:T, column:string )=>unknown, time?:( bound:Date )=>unknown, today?:Date };
 //The terms as a test of a row, for a list that holds its rows.  `field:a` is the cell's text exactly;  an exclusion keeps an
-//empty cell;  an empty cell matches no comparison, as a null matches none in SQL;  and a bare word is in any text cell, a
-//String's or an enum's, whatever its case.
+//empty cell, an excluded range or day's too;  an empty cell matches no comparison, as a null matches none in SQL;  and a bare
+//word is in any text cell, a String's or an enum's, whatever its case.
 export function filterPredicate<T>( terms:readonly FilterTerm[], host:FilterHost, options:FilterPredicateOptions<T> ):( row:T )=>boolean{
 	const { cell, time=( d:Date )=>d.toISOString(), today=new Date() } = options;
 	const texts = host.columns.filter( c=>c.qlField.isString || c.qlField.isEnum ).map( columnName );
@@ -396,10 +399,11 @@ export function filterPredicate<T>( terms:readonly FilterTerm[], host:FilterHost
 			const limits = ( Object.entries(asked) as [Comparison,unknown][] ).map( ([op, v]):[Comparison,unknown]=>[op, v instanceof Date ? time(v) : v] );
 			return row=>{
 				const value = cell( row, term.field! );
-				return !isEmpty( value ) && limits.every( ([op, limit])=>{
+				const within = !isEmpty( value ) && limits.every( ([op, limit])=>{
 					const c = compareCells( value, limit );
 					return op=="gt" ? c>0 : op=="gte" ? c>=0 : op=="lt" ? c<0 : c<=0;
 				} );
+				return within!=term.negated;
 			};
 		}
 		if( term.operator=="word" ){
