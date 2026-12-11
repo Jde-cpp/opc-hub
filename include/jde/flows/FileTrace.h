@@ -11,7 +11,7 @@ namespace Jde::Opc::Flows{
 	struct TraceSettings final{
 		fs::path Root;//the flows' directory:  one per flow under it, by its slug.
 		Duration Delay{ std::chrono::minutes{1} };//how long a record waits in a flow's buffer before its flush.
-		Duration Retention{ std::chrono::days{30} };//days older than this go at the daily roll.
+		Duration Retention{ std::chrono::days{30} };//the zone's calendar days kept before today's, a part of a day counting whole:  a day before them goes at the daily roll.
 		uint MaxSize{ 10ull<<30 };//bytes over every flow's days, past which the oldest go at the roll, 10 GiB.
 		uint ValueLimit{ 4096 };//bytes of a message's json a hop record keeps;  past it the json is cut, and the record says so.  0 keeps it whole.
 		ETraceLevel Level{ ETraceLevel::Hops };//what a flow takes when its row names none.

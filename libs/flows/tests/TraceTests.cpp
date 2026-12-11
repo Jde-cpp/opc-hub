@@ -440,6 +440,20 @@ namespace Jde::Opc::Flows::Tests{
 		EXPECT_EQ( Read("flow", {.Start=At(0)+days{3}}).size(), 1u );
 	}
 
+	//reviews-issue/723-filter-abs.md #6:  a duration back from the midnight after the spring change landed a day early.
+	TEST_F( FileTraceTests, RetentionCountsCalendarDaysOverAClockChange ){
+		Open( []( TraceSettings& s ){ s.Retention = days{7}; s.Zone = locate_zone( "America/New_York" ); } );
+		Time->Step( At(17)-days{8}-Time->Now() );//1 March, 12:00 EST.
+		Birth( "flow", 1 );
+		Time->Step( 24h );
+		Birth( "flow", 2 );
+		const Day March1{ 2026y/March/1 }, March2{ 2026y/March/2 };
+		ASSERT_EQ( Store->Days("flow"), (vector<Day>{March1, March2}) );
+		Time->Step( At(4)-Time->Now() );//9 March, 00:00 EDT:  the 8th was 23 hours.
+		Store->Roll();
+		EXPECT_EQ( Store->Days("flow"), vector<Day>{March2} ) << "today and the seven days before it, the 1st not among them";
+	}
+
 	TEST_F( FileTraceTests, TheRollRemovesTheOldestPastMaxSizeAcrossTheFlows ){
 		Time->Step( -days{3} );//6 March.
 		Birth( "b", 1 );

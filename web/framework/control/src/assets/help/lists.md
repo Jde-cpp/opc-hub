@@ -110,7 +110,7 @@ A term the box cannot read is underlined, and the line under the box says why. T
 - a column the list does not have
 - a value its column cannot hold, such as a word for a number or a date that does not exist
 - `>` or a range on a text column
-- a comparison excluded with `-`, which turned round is a comparison: `exponent:<=3` for `-exponent:>3`
+- a comparison excluded with `-`: turn it round, `exponent:<=3` for `-exponent:>3`, though that leaves out an empty cell, which an exclusion keeps
 - a range or a date excluded with `-` on a list the server filters, or more than one date in a list
 - a column the server works out after it has read the row, such as a connection's **Status**
 

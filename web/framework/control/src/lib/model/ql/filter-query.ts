@@ -273,7 +273,8 @@ function read( raw:RawTerm, host:FilterHost ):FilterTerm[]|string{
 }
 
 //The text as terms.  A term the box cannot read - an unknown field, a comparison on text on a GraphQL list, an unbalanced
-//quote, a negated or listed date, a term on a column the server cannot filter - is an error, and is not among the terms.
+//quote, a list of dates, a range or a date excluded from a GraphQL list, a term on a column the server cannot filter - is an
+//error, and is not among the terms.
 export function parseFilter( text:string, host:FilterHost ):FilterParse{
 	const y:FilterParse = { terms: [], errors: [] };
 	for( const raw of scan(text) ){
@@ -317,7 +318,8 @@ type Merged = { in?:unknown[], nin:unknown[], bounds:Bounds, notNull:boolean, gl
 //The terms as a collection query's arguments.  The QL keys a filter by column and an operator object by operator, so a
 //column's terms are merged into one argument:  different operators are the keys of one object, each with a variable of its
 //own;  the same comparison twice keeps the tighter bound;  two exclusions are one `nin`;  and two `in`s intersect.  Bare words
-//are patterns on the name, a list when there are several, all of which must match.  `today` is the day `@today` is.
+//are patterns on the name, a list when there are several, all of which must match.  A range or a day excluded has no QL form
+//and is left out.  `today` is the day `@today` is.
 export function filterArguments( terms:readonly FilterTerm[], today:Date=new Date() ):FilterArguments{
 	const columns = new Map<string,Merged>();
 	const merged = ( name:string ):Merged=>{
@@ -326,8 +328,10 @@ export function filterArguments( terms:readonly FilterTerm[], today:Date=new Dat
 		return columns.get( name )!;
 	};
 	for( const term of terms ){
-		const column = merged( term.field ?? "name" );
 		const asked = bounds( term, today );
+		if( asked && term.negated )
+			continue;//a range or a day excluded, which only a list that filters its own rows reads:  its or has no QL form
+		const column = merged( term.field ?? "name" );
 		if( asked ){
 			for( const [op, value] of Object.entries(asked) as [Comparison,unknown][] ){
 				const held = column.bounds[op];
@@ -504,8 +508,8 @@ export function suggestFilter( text:string, caret:number, host:FilterHost, value
 	const sign = atom.quoted || open.values.length>1 ? undefined : comparisons.find( ([s])=>atom.text.startsWith(s) )?.[0];
 	if( sign && !compares )
 		return [];
-	if( open.negated && sign || field.isDateTime && (open.negated || open.values.length>1) )
-		return [];//what `read` refuses:  a comparison excluded, a day excluded or a list of days
+	if( open.negated && sign || field.isDateTime && (open.negated && host.server || open.values.length>1) )
+		return [];//what `read` refuses:  a comparison excluded, a day excluded from a GraphQL list or a list of days
 	const typed = sign ? atom.text.slice( sign.length ) : atom.text;
 	const enumValues = field.isEnum ? host.enums?.get( field.type.underlyingName ) : undefined;
 	const held = enumValues ? enumValues.map( v=>v.name )

@@ -313,6 +313,12 @@ describe( "filter-query", ()=>{
 		it( "refuses an excluded comparison still, which turned round is a comparison", ()=>{
 			expect( parseFilter("-sampling:>3", browser()).errors[0].message ).toBe( "A comparison cannot be excluded - turn it round." );
 		} );
+		//reviews-issue/723-filter-abs.md #1:  an excluded range compiled as the range
+		it( "leaves an excluded range or day out of a query's arguments, its or having no QL form", ()=>{
+			const parsed = parseFilter( "-sampling:1..5 -sourceTime:2026-03-08 sampling:>0", browser() );
+			expect( parsed.errors ).toEqual( [] );
+			expect( filterArguments(parsed.terms, today()) ).toEqual( {args: ["sampling:{gt:$sampling_gt}"], vars: {sampling_gt: 0}} );
+		} );
 		it( "searches no object's cell for a bare word", ()=>{
 			const host:FilterHost = { server: false, columns: [column( "name", scalar("String"), "Name" ), column( "parameters", {kind: "OBJECT", name: "Parameters"}, "Parameters" )] };
 			const test = filterPredicate<Row>( parseFilter("object", host).terms, host, {cell: ( row, name )=>row[name]} );
@@ -397,6 +403,7 @@ describe( "filter-query", ()=>{
 			expect( labels("-created:") ).toEqual( [] );
 			expect( labels("created:@today,") ).toEqual( [] );
 			expect( labels("-sampling:", undefined, browser()) ).not.toContain( ">" );
+			expect( labels('-"Source Time":', undefined, browser()) ).toEqual( ["@today", "@today-1d", "@today-7d", "@today-30d"] );//a list that filters its own rows takes a day excluded:  723-filter-abs.md #2
 		} );
 		it( "offers the columns that can be empty after no: and has:, a live toggle's by its header", ()=>{
 			expect( labels("no:") ).toEqual( ["Provider", "Description", "Security Mode", "Exponent", "Is Group", "Enforced"] );

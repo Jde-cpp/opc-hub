@@ -507,11 +507,11 @@ namespace Jde::Opc::Flows{
 	//The daily roll:  every flow's days newest first, each kept while it is within Retention and, with the days before it,
 	//within MaxSize;  the first past either and every day older go, across the flows, with the directories they empty.  A
 	//day whose file can't be measured is kept and not counted.  What the process knew of a removed file goes with it, so a
-	//flush to that day makes the file again.
+	//flush to that day makes the file again.  Retention counts the zone's calendar days back from today's, a part of a day
+	//as a whole one, so a day of 23 or 25 hours on the way is still one:  P7D keeps today and the seven days before it.
 	α TraceStore::Roll()ι->void{
 		let& settings = _impl->Settings;
-		let now = _impl->Clock->Now();
-		let cutoff = dayOf( now-settings.Retention, _impl->Zone );//a day before it is older than Retention.
+		let cutoff = Day{ sys_days{dayOf( _impl->Clock->Now(), _impl->Zone )}-ceil<std::chrono::days>( settings.Retention ) };//a day before it is past Retention.
 		vector<std::pair<Day,string>> all;
 		std::error_code ec;
 		for( fs::directory_iterator p{settings.Root, ec}, end; !ec && p!=end; p.increment(ec) ){

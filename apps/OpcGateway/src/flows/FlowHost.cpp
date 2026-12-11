@@ -168,11 +168,14 @@ namespace Jde::Opc::Gateway{
 		y.Root = tracePath();
 		let duration = [&]( sv key, Duration& value ){
 			let path = Ƒ( "/gateway/flows/{}", key );
+			let v = Json::FindValue( Settings::Value(), path );
+			if( !v )
+				return;
 			let read = Settings::FindDuration( path );
 			if( read && *read>Duration::zero() )
 				value = *read;
-			else if( read || Settings::FindString(path) )
-				WARNT( ELogTags::Settings, "'{}' is not a duration above zero.  Using {}.", path, Chrono::ToString(value) );
+			else
+				WARNT( ELogTags::Settings, "'{}' of {} is not a duration above zero, as \"P7D\" is.  Using {}.", path, serialize(*v), Chrono::ToString(value) );
 		};
 		duration( "delay", y.Delay );
 		duration( "retention", y.Retention );
