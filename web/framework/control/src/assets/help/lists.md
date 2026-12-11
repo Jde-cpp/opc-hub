@@ -94,6 +94,7 @@ The box in the middle of the bar filters the list. Type a query and the list fol
 | `no:email`, `has:email` | the column is empty, or is not |
 | `exponent:>3`, `>=`, `<`, `<=` | a number or a date compares so |
 | `created:2026-01-01..2026-01-31` | it lies in the range, both ends included; `*` leaves an end open, `created:2026-01-01..*` |
+| `-sampling:-100..100` | it lies outside the range, more than 100 either way here; an empty cell counts as outside. Only on a list that filters the rows on screen, below |
 | `created:2026-01-31` | the date is that day, in this browser's time zone |
 | `created:2026-01-31T14:30` | the time is in that minute; add `:05` for the second |
 | `created:>=@today-7d` | a date relative to today: `@today`, `@today-7d`, `@today+1d` |
@@ -109,7 +110,8 @@ A term the box cannot read is underlined, and the line under the box says why. T
 - a column the list does not have
 - a value its column cannot hold, such as a word for a number or a date that does not exist
 - `>` or a range on a text column
-- a date excluded with `-`, or more than one date in a list
+- a comparison excluded with `-`: turn it round, `exponent:<=3` for `-exponent:>3`, though that leaves out an empty cell, which an exclusion keeps
+- a range or a date excluded with `-` on a list the server filters, or more than one date in a list
 - a column the server works out after it has read the row, such as a connection's **Status**
 
 A chip in a row - a user's provider, say - is a shortcut: click it to add `provider:Google` to the filter, and click it again to take the term out. Click a chip of another value in the same column and it joins the term, `provider:Google,Key`, the rows with either; a click on one of those takes it back out.
@@ -119,7 +121,7 @@ A chip in a row - a user's provider, say - is a shortcut: click it to add `provi
 Three kinds of list differ:
 
 - On **Resources** under [Access](/access) only `has:enforced` and `no:enforced` are read on the **Enforced** column.
-- A node's **Children** and the **Watch list** filter the rows already on screen. There `field:value` must match the cell exactly, a comparison works on any column - as numbers when both sides are numbers - and a word is looked for in every text cell, whatever its case. In the other lists the database decides whether upper and lower case differ.
+- A node's **Children** and the **Watch list** filter the rows already on screen. There `field:value` must match the cell exactly, a comparison works on any column - as numbers when both sides are numbers - a range or a date can be excluded, and a word is looked for in every text cell, whatever its case. In the other lists the database decides whether upper and lower case differ.
 - The pick lists on a record's tabs never list deleted rows, whatever is typed. **Logs** has no filter box.
 
 ### Slicing
