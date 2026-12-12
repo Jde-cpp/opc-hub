@@ -39,6 +39,7 @@ namespace Jde::DB{
 		bool HasCustomInsertProc{};
 		bool IsFlags{}; //e.g. read=1, update=2, purge=4, execute=8, rights=16
 		vector<sp<Column>> SurrogateKeys;//before Map
+		sp<Table> Extends;//before Map, which reads it through FindColumn.
 		struct ParentChildMap{ sp<Column> Parent; sp<Column> Child; };
 		optional<ParentChildMap> Map;//members: identity_id, member_id
 		sp<Table> QLView;
@@ -51,6 +52,5 @@ namespace Jde::DB{
 		vector<vector<string>> NaturalKeys;
 		string PurgeProcName;
 		string NoSelect;//the meta's noSelect:  why the table takes no generic select, its rows read through queries of its own;  empty when it takes one.
-		sp<Table> Extends;
 	};
 }

@@ -166,6 +166,47 @@ namespace Jde::Tests{
 		EXPECT_FALSE( suspendCalled.load() ) << "await_ready()==true must skip Suspend entirely";
 	}
 
+	//db-review4 #1:  Any() of an inner that completes in its await_ready - a sqlite statement - is ready itself, so the awaiter
+	//never suspends;  through Suspend, the glue resumed it from inside its own await_suspend, a stack level an await.
+	struct ReadyVoid final : VoidAwait{
+		ReadyVoid( SRCE )ι:VoidAwait{sl}{}
+		α await_ready()ι->bool override{ return true; }
+		α Suspend()ι->void override{ ADD_FAILURE() << "suspended"; }
+	};
+	TEST_F( AnyAwaitTests, ReadyInnerMakesTheAdapterReady ){
+		auto value = Any( CompletedAwait<int>{ []{ return 5; } } );
+		ASSERT_TRUE( value.await_ready() );
+		EXPECT_EQ( value.await_resume(), 5 );
+
+		auto none = Any( ReadyVoid{} );
+		ASSERT_TRUE( none.await_ready() );
+		EXPECT_NO_THROW( none.await_resume() );
+
+		auto error = Any( ExceptionAwait<int>{ TestException{"ready boom"}.Move() } );
+		ASSERT_TRUE( error.await_ready() );
+		EXPECT_THROW( error.await_resume(), TestException ); //its own type, as the glue's relay keeps it.
+	}
+
+	//An inner's await_ready may start its work - FileAwait's opens the file - so the adapter asks it once, and the glue awaits
+	//it past that answer.
+	struct CountedAwait final : TAwait<int>{
+		CountedAwait( uint& asked, SRCE )ι:TAwait<int>{sl},_asked{asked}{}
+		α await_ready()ι->bool override{ ++_asked; return false; }
+		α Suspend()ι->void override{ Resume( 3 ); }
+		uint& _asked;
+	};
+	Ω askedOnce( uint& asked, std::atomic<uint>& completed, std::atomic<bool>& ok )->VoidTask{
+		ok = co_await Any( CountedAwait{asked} )==3;
+		++completed;
+	}
+	TEST_F( AnyAwaitTests, AdapterAsksTheInnerReadyOnce ){
+		uint asked{}; std::atomic<uint> completed{}; std::atomic<bool> ok{};
+		askedOnce( asked, completed, ok );
+		ASSERT_TRUE( settle(completed, 1) );
+		EXPECT_TRUE( ok.load() );
+		EXPECT_EQ( asked, 1u );
+	}
+
 	//the runtime_error overloads, which wrap a non-Jde exception instead of dropping it.  Every ResumeExp in the
 	//suite took the Exception&& overload, so the wrapping had no coverage on either the promise or the adapter.
 	struct OldPlainThrower final : VoidAwait{

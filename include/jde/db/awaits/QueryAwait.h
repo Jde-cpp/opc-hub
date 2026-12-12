@@ -36,4 +36,11 @@ namespace Jde::DB{
 			self.ResumeExp( move(e) );
 		}
 	}
+	//RunQuery's twin for an await_ready, where the driver completes on the calling thread (InlineAwait::CompleteInline):  the
+	//same Query, taken at once rather than awaited, and what `project` makes of it.
+	α QueryNow( auto& ds, Sql sql, bool outParams, SL sl, auto project )ε{
+		auto query = ds.Query( move(sql), outParams, sl );
+		query.await_ready(); //runs the statement, and answers true.
+		return project( query.await_resume() );
+	}
 }

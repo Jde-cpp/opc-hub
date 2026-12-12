@@ -23,7 +23,7 @@ namespace Jde::DB{
 			vector<string> columns;
 			for( let& c : SurrogateKeys )
 				columns.push_back( c->Name );
-			y += suffix+"\n\t"+syntax.CreatePrimaryKey( Name, Str::Join(columns, ", ") )+"\n";
+			y += suffix+"\n\t"+syntax.CreatePrimaryKey( DBName.substr(DBName.find('.')+1), Str::Join(columns, ", ") )+"\n";//without a `schema.`:  the loaders read `{table}_pk` back.
 		}
 		//When the syntax can't 'alter table add constraint' (sqlite), SyncFKs is skipped, so declare fks inline here -
 		//it's the only place they get enforced. Column::NeedsFK is the selection rule shared with SchemaDdl::SyncFKs.

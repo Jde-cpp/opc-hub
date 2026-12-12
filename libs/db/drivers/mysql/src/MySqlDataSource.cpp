@@ -1,13 +1,13 @@
 ﻿#include "MySqlDataSource.h"
 #include <jde/db/DBException.h>
 #include <jde/db/generators/Functions.h>
-#include "field.h" //!important
+#include "field.h"
 #include "MySqlException.h"
-#include "MySqlQueryAwait.h" //!important
-#include "MySqlRow.h" //!important
+#include "MySqlQueryAwait.h"
+#include "MySqlRow.h"
 #include "MySqlServerMeta.h"
 #include "MySqlSslMode.h"
-#include "../../../src/DBLog.h" //!important
+#include "../../../src/DBLog.h"
 
 
 #if !defined(NDEBUG) && !defined(_GLIBCXX_DEBUG) && !defined(__clang__)
@@ -155,7 +155,7 @@ namespace Jde::DB::MySql{
 			ReleaseSession( move(session) );
 
 		return result.has_value()
-			? exeParams.Sequence ? result.last_insert_id() : result.affected_rows()
+			? exeParams.Sequence ? result.last_insert_id() : result.back().affected_rows()
 			: 0;
 	}
 

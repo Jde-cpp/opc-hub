@@ -75,13 +75,13 @@ namespace Jde::DB{
 		HasCustomInsertProc{ Json::FindBool(o, "customInsertProc").value_or(false) },
 		IsFlags{ Json::FindBool(o, "isFlags").value_or(false) },
 		SurrogateKeys{ getSurrogateKeys(name, Columns) },//before Map
+		Extends{ o.contains("extends") ? ms<Table>(Json::AsString(o,"extends")) : nullptr },//before Map
 		Map{ getMap(o,*this) },
 		QLView{ o.contains("qlView") ? ms<Table>( Json::AsString(o,"qlView")) : nullptr },
 		Operations{ Json::FindArray(o, "ops") ? Access::ToRights(Json::AsArray(o, "ops")) : DefaultOps },
 		NaturalKeys{ getNaturalKeys(o) },
 		PurgeProcName{ o.contains("purgeProc") ? string{o.at("purgeProc").as_string()} : string{} },
-		NoSelect{ Json::FindString(o, "noSelect").value_or(string{}) },
-		Extends{ o.contains("extends") ? ms<Table>(Json::AsString(o,"extends")) : nullptr }
+		NoSelect{ Json::FindString(o, "noSelect").value_or(string{}) }
 	{}
 	Table::~Table()=default;
 

@@ -51,6 +51,30 @@ namespace Jde::DB{
 			? syntax.QuoteLiteral( text )
 			: string{ text };
 	}
+	α MySql::ToDbType( sv columnType )ι->EType{
+		using enum EType;
+		let lower = Str::ToLower( columnType );
+		const sv all{ lower };
+		let isUnsigned = all.find( " unsigned" )!=sv::npos;
+		let open = all.find( '(' );
+		let base = all.substr( 0, std::min(open, all.find(' ')) );  //'double precision' -> 'double'; 'decimal(10,2)' -> 'decimal'.
+		let width = open==sv::npos ? optional<uint>{} : Str::TryTo<uint>( all.substr(open+1, all.find_first_of(",)", open)-open-1) );
+
+		//mysql's own: the unsigned/width-bearing integers, the two floats (REAL is a DOUBLE synonym unless REAL_AS_FLOAT is
+		//set, and #30: FLOAT is the 4-byte one - the reverse of the common table, so they must be answered first), the
+		//text/blob families; then the common table (B3) for the rest, including the T-SQL spellings mysql never returns.
+		if( base=="timestamp" ) return DateTime;
+		if( base=="date" ) return SmallDateTime;
+		if( base=="double" || base=="real" ) return Float;
+		if( base=="float" ) return SmallFloat;
+		if( base=="bigint" ) return isUnsigned ? ULong : Long;
+		if( base=="int" || base=="integer" || base=="mediumint" ) return isUnsigned ? UInt : Int;
+		if( base=="smallint" ) return isUnsigned ? UInt16 : Int16;
+		if( base=="tinyint" ) return width==1u ? Bit : isUnsigned ? UInt8 : Int8; //BOOL/BOOLEAN are aliases for tinyint(1).
+		if( base=="tinytext" || base=="mediumtext" || base=="longtext" || base=="json" ) return Text;
+		if( base=="blob" || base=="tinyblob" || base=="mediumblob" || base=="longblob" ) return Blob;
+		return FindCommonType( base ).value_or( None ); //`binary` includes Guid columns: MySqlSyntax::GuidType() is binary(16).
+	}
 namespace MySql{
 	Ω loadTables( IDataSource& ds, const MySqlServerMeta& meta, str schemaName, sv tablePrefix, bool like )ε->flat_map<string,sp<Table>>{
 		flat_map<string,sp<Table>> tables;
@@ -119,36 +143,11 @@ namespace MySql{
 		flat_map<string,ForeignKey> fks;
 		auto result = [&]( Row&& row ){
 			uint i=0;
-			let name = row.GetString(i++); let fkTable = row.GetString(i++); let column = row.GetString(i++); let pkTable = row.GetString(i++); //let pkColumn = row.GetString(i++); let ordinal = row.Get<uint>(i);
+			let name = row.GetString(i++); let fkTable = row.GetString(i++); let column = row.GetString(i++); let pkTable = row.GetString(i++);
 			FoldForeignKeyRow( fks, name, fkTable, column, pkTable );
 		};
 		_ds.Select( {Ddl::ForeignKeySql(true), {Value{schema},Value{schema}}}, result );
 		return fks;
-	}
-
-	α ToDbType( sv columnType )ι->EType{
-		using enum EType;
-		let lower = Str::ToLower( columnType );
-		const sv all{ lower };
-		let isUnsigned = all.find( " unsigned" )!=sv::npos;
-		let open = all.find( '(' );
-		let base = all.substr( 0, std::min(open, all.find(' ')) );  //'double precision' -> 'double'; 'decimal(10,2)' -> 'decimal'.
-		let width = open==sv::npos ? optional<uint>{} : Str::TryTo<uint>( all.substr(open+1, all.find_first_of(",)", open)-open-1) );
-
-		//mysql's own: the unsigned/width-bearing integers, the two floats (REAL is a DOUBLE synonym unless REAL_AS_FLOAT is
-		//set, and #30: FLOAT is the 4-byte one - the reverse of the common table, so they must be answered first), the
-		//text/blob families; then the common table (B3) for the rest, including the T-SQL spellings mysql never returns.
-		if( base=="timestamp" ) return DateTime;
-		if( base=="date" ) return SmallDateTime;
-		if( base=="double" || base=="real" ) return Float;
-		if( base=="float" ) return SmallFloat;
-		if( base=="bigint" ) return isUnsigned ? ULong : Long;
-		if( base=="int" || base=="integer" || base=="mediumint" ) return isUnsigned ? UInt : Int;
-		if( base=="smallint" ) return isUnsigned ? UInt16 : Int16;
-		if( base=="tinyint" ) return width==1u ? Bit : isUnsigned ? UInt8 : Int8; //BOOL/BOOLEAN are aliases for tinyint(1).
-		if( base=="tinytext" || base=="mediumtext" || base=="longtext" || base=="json" ) return Text;
-		if( base=="blob" || base=="tinyblob" || base=="mediumblob" || base=="longblob" ) return Blob;
-		return FindCommonType( base ).value_or( None ); //`binary` includes Guid columns: MySqlSyntax::GuidType() is binary(16).
 	}
 
 	α MySqlServerMeta::ToType( sv typeName )Ι->EType{

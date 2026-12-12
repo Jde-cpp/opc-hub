@@ -48,6 +48,8 @@ namespace Jde::DB::MySql::Tests{
 		EXPECT_EQ( ToDbError(make_error_code(errc::er_sp_does_not_exist)), EDbError::Syntax );  //1305
 		EXPECT_EQ( ToDbError(make_error_code(errc::er_parse_error)), EDbError::Syntax );        //1064, already mapped
 		EXPECT_EQ( ToDbError(make_error_code(errc::er_server_shutdown)), EDbError::Connection );//1053
+		EXPECT_EQ( ToDbError(make_error_code(errc::er_con_count_error)), EDbError::Connection );//1040, was None: a 500 (db-review4 #23).
+		EXPECT_EQ( ToDbError(make_error_code(errc::er_too_many_user_connections)), EDbError::Connection );//1203
 
 		//mysql-category numbers, gated on the category because MariaDB reuses the range.
 		let mysqlCode = []( int v ){ return boost::system::error_code{ v, mysql::get_mysql_server_category() }; };

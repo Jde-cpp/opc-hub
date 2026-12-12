@@ -15,7 +15,7 @@
 		dateTime: {type: "DateTime", length:: 64},
 		decimal: {type: "Decimal"},
 		float: {type:"Float", length:: 64},
-		guid: {type: "Guid" },
+		guid: {type: "Guid", length: 16},//16 bytes:  MySQL spells it binary(length), and binary alone is binary(1).
 		image: {type: "Image"},
 		int: {type:"Int", length:: 32},
 		int8: {type: "Int8", length:: 8},

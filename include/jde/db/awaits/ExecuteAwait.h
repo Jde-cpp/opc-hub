@@ -5,9 +5,10 @@
 
 namespace Jde::DB{
 	struct IDataSource;
-	struct ΓDB ExecuteAwait : UInt32Await{
-		using base=UInt32Await;
+	struct ΓDB ExecuteAwait : InlineAwait<uint32,UInt32Await>{
+		using base=InlineAwait<uint32,UInt32Await>;
 		ExecuteAwait( sp<IDataSource> ds, Sql&& s, SL sl )ι: base{ sl }, _ds{ds}, _sql{ move(s) }{}
+		α await_ready()ι->bool override;
 		α Suspend()ι->void override{ Execute(); }
 		α Execute()ι->QueryAwait::Task;
 	private:

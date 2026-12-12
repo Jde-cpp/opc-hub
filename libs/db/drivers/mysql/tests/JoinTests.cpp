@@ -2,7 +2,10 @@
 #include <jde/db/generators/FromClause.h>
 #include <jde/db/meta/AppSchema.h>
 #include <jde/db/meta/Catalog.h>
+#include <jde/db/meta/Column.h>
 #include <jde/db/meta/DBSchema.h>
+#include <jde/db/meta/Table.h>
+#include "../../../src/meta/ddl/TableDdl.h"
 #include "../src/MySqlSyntax.h"
 
 #define let const auto
@@ -42,6 +45,28 @@ namespace Jde::DB::MySql::Tests{
 		EXPECT_THROW( my.FormatOperator(*name, EOperator::Regex, 2), Exception );//a regex is still one pattern.
 		const Syntax tsql;
 		EXPECT_EQ( tsql.FormatOperator(*name, EOperator::Glob, 3), "(access_identities.name like ? and access_identities.name like ? and access_identities.name like ?)" );
+	}
+
+	//db-review4 #33:  the primary key was named from the unprefixed name, where SQL Server's loader reads `{table}_pk` back.  A
+	//`schema.` stays out:  SQL Server's DBName carries one when the app schema is not the login's default (AppSchema::Initialize).
+	TEST( SyntaxTests, PrimaryKeyNamedFromTheDbName ){
+		auto schema = ms<AppSchema>( "access", flat_map<string,sp<Table>>{}, "access_" );
+		schema->DBSchema = ms<DBSchema>( "", flat_map<string,sp<Table>>{}, "" );
+		schema->DBSchema->Catalog = ms<Catalog>( ms<SyntaxOnlyDS>() );
+		auto table = ms<Table>( "role_members", boost::json::parse(R"({"columns":{"role_id":{"sk":0,"type":"UInt"},"member_id":{"sk":1,"type":"UInt"}}})").as_object() );
+		table->Schema = schema;
+		for( auto& c : table->Columns )
+			c->Table = table;
+		let pk = [&]( string dbName ){
+			table->DBName = move( dbName );
+			let create = TableDdl{ *table }.CreateStatement();
+			let start = create.find( "CONSTRAINT " );
+			return start==string::npos ? string{} : create.substr( start+11, create.find(' ', start+11)-start-11 );
+		};
+		EXPECT_EQ( pk("access_role_members"), "access_role_members_pk" );
+		EXPECT_EQ( pk("access.role_members"), "role_members_pk" );
+		for( auto& c : table->Columns )
+			c->Table = nullptr; //the table holds its columns.
 	}
 
 	//#355: `using(identity_id)` coalesces against every table already in the from clause, and the user's aliased

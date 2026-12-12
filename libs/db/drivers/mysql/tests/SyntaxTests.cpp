@@ -129,6 +129,7 @@ namespace Jde::DB::MySql::Tests{
 		EXPECT_EQ( my.SysSchema(), "sys" );
 		EXPECT_EQ( my.GuidType(), "binary" );
 		EXPECT_EQ( my.NowDefault(), "CURRENT_TIMESTAMP" );
+		EXPECT_EQ( my.DateTimeSelect("deleted"), "deleted" ) << "MySqlRow reads a DATETIME as a time;  UNIX_TIMESTAMP made it an int64 (db-review4 #13).";
 	}
 
 	//Sync refreshes an existing generated insert proc rather than skipping it, so each dialect has to say how it is

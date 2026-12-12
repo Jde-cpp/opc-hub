@@ -27,7 +27,7 @@ namespace Jde::DB::Sqlite{
 			α LogQuery( QL::TableQL&&, QL::Creds, SL )ε->up<TAwait<jvalue>> override{ ASSERT(false); return nullptr; }
 			α StatusQuery( QL::TableQL&&, QL::Creds, SL )ε->jobject override{ ASSERT(false); return {}; }
 			α CustomQuery( QL::TableQL&, QL::Creds, SL )ι->up<TAwait<jvalue>> override{ return nullptr; }
-			α CustomMutation( QL::MutationQL&, QL::Creds, SL )ι->up<TAwait<jvalue>> override{ ASSERT(false); return nullptr; }
+			α CustomMutation( QL::MutationQL&, QL::Creds, SL )ι->up<TAwait<jvalue>> override{ return nullptr; }//the seeds' stock mutations:  null is MutationAwait's "none of mine".
 			α LogSettingsQuery( QL::TableQL&&, QL::Creds, SL )ε->up<TAwait<jvalue>> override{ ASSERT(false); return nullptr; }
 		};
 

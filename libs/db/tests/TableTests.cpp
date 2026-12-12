@@ -2,6 +2,7 @@
 #include <jde/db/meta/Column.h>
 #include <jde/db/meta/Table.h>
 #include <jde/db/meta/AppSchema.h>
+#include <jde/db/meta/Cluster.h>
 
 namespace Jde::DB::Tests{
 	//db-refactor B4: Table absorbed View.  FindOwnColumn is the former View::FindColumn - this table's columns only, where
@@ -50,6 +51,8 @@ namespace Jde::DB::Tests{
 	//db-review2 #10: SchemaDdl::Sync now delegates to ObjectPrefix (was a swapped-ternary duplicate that yielded "" for a "db.um_" prefix). Lock in ObjectPrefix.
 	TEST( AppSchemaTests, ObjectPrefix ){
 		EXPECT_EQ( (AppSchema{ "s", {}, "db.um_" }).ObjectPrefix(), "um_" ); //MSSQL-style schema.prefix -> the object prefix after the dot.
+		EXPECT_EQ( (AppSchema{ "s", {}, "db.x" }).ObjectPrefix(), "x" );     //one character, which came out "" (db-review4 #26).
+		EXPECT_EQ( (AppSchema{ "s", {}, "db." }).ObjectPrefix(), "" );       //a schema alone.
 		EXPECT_EQ( (AppSchema{ "s", {}, "um_" }).ObjectPrefix(), "um_" );    //no dot -> unchanged.
 		EXPECT_EQ( (AppSchema{ "s", {}, "" }).ObjectPrefix(), "" );          //empty -> empty.
 	}

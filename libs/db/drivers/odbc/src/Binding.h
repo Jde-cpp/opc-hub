@@ -31,6 +31,8 @@ struct Binding{
 		β DBType()Ι->SQLSMALLINT{ return _dbType; }
 		SQLLEN Output; //Binding fills in for each row.
 		β GetOutput()Ι->SQLLEN{ return Output; }
+		//A column left unbound, read after the fetch:  a fixed-size type, whose buffer length the driver ignores.
+		β GetData( SQLHSTMT statement, SQLUSMALLINT column )ε->SQLRETURN{ return ::SQLGetData( statement, column, CodeType, Data(), 0, &Output ); }
 		SQLSMALLINT CodeType{0};
 	private:
 		SQLSMALLINT _dbType;
@@ -76,7 +78,7 @@ struct Binding{
 			return string{ _buffer.get(), _buffer.get()+length };
 		}
 		α BufferLength()Ι->SQLLEN override{ return std::max<SQLLEN>( GetOutput(), 0 ); }
-		α Size()Ι->SQLULEN override{ return (SQLULEN)BufferLength(); }
+		α Size()Ι->SQLULEN override{ let size = (SQLULEN)BufferLength(); return size>8'000 ? 0 : size; }//past varchar(8000), 0 (SQL_SS_LENGTH_UNLIMITED) binds varchar(max).
 	private:
 		up<char[]> _buffer;
 		SQLLEN _bufferSize{};
@@ -137,6 +139,40 @@ struct Binding{
 		SQLLEN _charCapacity{};
 	};
 
+	//text, ntext, image and the (max) types:  too long to bind, so read in pieces after each fetch.
+	struct BindingLong final : Binding{
+		BindingLong( SQLSMALLINT type, SQLSMALLINT cType )ι:Binding{ type, cType }{}
+		α Data()ι->void* override{ return nullptr; }
+		α GetData( SQLHSTMT statement, SQLUSMALLINT column )ε->SQLRETURN override{
+			constexpr SQLLEN piece{ 1<<16 };
+			let terminator = CodeType==SQL_C_CHAR ? 1 : CodeType==SQL_C_WCHAR ? 2 : 0; //ends each piece but the last.
+			_bytes.clear();
+			for( ;; ){
+				let offset = _bytes.size();
+				_bytes.resize( offset+piece );
+				let rc = ::SQLGetData( statement, column, CodeType, _bytes.data()+offset, piece, &Output );
+				let more = rc==SQL_SUCCESS_WITH_INFO && (Output==SQL_NO_TOTAL || Output>piece-terminator); //Output is what remained.
+				let read = more ? piece-terminator : rc==SQL_SUCCESS || rc==SQL_SUCCESS_WITH_INFO ? std::max<SQLLEN>( Output, 0 ) : 0;
+				_bytes.resize( offset+read );
+				if( !more )
+					return rc==SQL_NO_DATA ? SQL_SUCCESS : rc;
+			}
+		}
+		α GetValue()Ι->Value override{
+			if( IsNull() )
+				return Value{};
+			if( CodeType==SQL_C_BINARY )
+				return Value{ _bytes };
+			if( CodeType==SQL_C_CHAR )
+				return Value{ string{_bytes.begin(), _bytes.end()} };
+			std::u16string wide( _bytes.size()/sizeof(char16_t), u'\0' );
+			memcpy( wide.data(), _bytes.data(), wide.size()*sizeof(char16_t) );
+			return Value{ Utf16ToUtf8(wide.data(), wide.size()) };
+		}
+	private:
+		vector<uint8_t> _bytes;
+	};
+
 	struct BindingBinary final :Binding{
 		BindingBinary():Binding{ SQL_VARBINARY, SQL_C_BINARY }{}
 		BindingBinary( SQLLEN size ):Binding{ SQL_VARBINARY, SQL_C_BINARY, size==0 ? SQL_NULL_DATA : size },_value{ vector<uint8_t>(size) }{}
@@ -160,29 +196,19 @@ struct Binding{
 	};
 	struct BindingGuid final : Binding{
 		BindingGuid():Binding{ SQL_GUID, SQL_C_GUID }{}
-		BindingGuid( const uuid& v ):
-			Binding{ SQL_GUID, SQL_C_GUID, 16 }{
-			//boost::uuids::uuid holds 16 bytes in RFC-4122 (big-endian) order; SQLGUID.Data1/2/3 are native-endian integers.
-			//Assemble them explicitly (endian-independent) so the stored uniqueidentifier matches the uuid in SSMS / other clients.
-			//NB: this changes the on-disk byte order vs the old raw memcpy - GUIDs written by the previous build are stored byte-shuffled and need migration.
-			let* b = (const uint8_t*)v.data();
-			_guid.Data1 = ((uint32_t)b[0]<<24) | ((uint32_t)b[1]<<16) | ((uint32_t)b[2]<<8) | b[3];
-			_guid.Data2 = (uint16_t)((b[4]<<8) | b[5]);
-			_guid.Data3 = (uint16_t)((b[6]<<8) | b[7]);
-			memcpy( _guid.Data4, b+8, 8 );
-		}
 		α Data()ι->void* override{ return &_guid; }
 		α GetValue()Ι->Value override {
+			if( IsNull() )
+				return Value{};
+			//A uuid is written as varbinary, so the uniqueidentifier keeps its bytes as they came:  Data1-3 are them read little-endian.
 			uuid id; let b = (uint8_t*)id.data();
-			b[0]=(uint8_t)(_guid.Data1>>24); b[1]=(uint8_t)(_guid.Data1>>16); b[2]=(uint8_t)(_guid.Data1>>8); b[3]=(uint8_t)_guid.Data1;
-			b[4]=(uint8_t)(_guid.Data2>>8);  b[5]=(uint8_t)_guid.Data2;
-			b[6]=(uint8_t)(_guid.Data3>>8);  b[7]=(uint8_t)_guid.Data3;
+			b[0]=(uint8_t)_guid.Data1; b[1]=(uint8_t)(_guid.Data1>>8); b[2]=(uint8_t)(_guid.Data1>>16); b[3]=(uint8_t)(_guid.Data1>>24);
+			b[4]=(uint8_t)_guid.Data2; b[5]=(uint8_t)(_guid.Data2>>8);
+			b[6]=(uint8_t)_guid.Data3; b[7]=(uint8_t)(_guid.Data3>>8);
 			memcpy( b+8, _guid.Data4, 8 );
 			return Value{ id };
 		}
-		α GetOutput()Ι->SQLLEN override{ return sizeof(SQLGUID); }
-		α Size()Ι->SQLULEN override { return sizeof(SQLGUID); }
-
+	private:
 		SQLGUID _guid;
 	};
 	struct BindingBit final : Binding{
@@ -293,18 +319,6 @@ struct Binding{
 		}
 	};
 
-	struct BindingFloat final : Binding{
-		BindingFloat( SQLSMALLINT type=SQL_FLOAT )ι:	Binding{ type, SQL_C_FLOAT }{}
-		BindingFloat( float value )ι: Binding{ SQL_FLOAT, SQL_C_FLOAT },_data{value}{}
-
-		α Data()ι->void* override{ return &_data; }
-		α GetValue()Ι->Value override{ return IsNull() ? Value{} : Value{_data}; }
-
-		double GetDouble()Ι override{ return _data; }
-	private:
-		float _data;
-	};
-
 	struct BindingInt16 final : Binding{
 		BindingInt16()ι:Binding{ SQL_SMALLINT, SQL_C_SSHORT }{}
 		BindingInt16( int16_t value )ι: Binding{ SQL_SMALLINT, SQL_C_SSHORT },_data{value}{}
@@ -336,9 +350,7 @@ struct Binding{
 			case SQL_INTEGER: pBinding = mu<BindingInt32>( type ); break;
 			case SQL_DECIMAL:  pBinding = mu<BindingDouble>( type ); break;
 			case SQL_SMALLINT: pBinding = mu<BindingInt16>(); break;
-			case SQL_FLOAT: pBinding = mu<BindingFloat>( type ); break;
-			case SQL_REAL: pBinding = mu<BindingDouble>( type ); break;
-			case SQL_DOUBLE: pBinding = mu<BindingDouble>( type ); break;
+			case SQL_FLOAT: case SQL_REAL: case SQL_DOUBLE: pBinding = mu<BindingDouble>( type ); break;//SQL_FLOAT is float(53), 8 bytes.
 			case SQL_DATETIME: pBinding = mu<BindingDateTime>( type ); break;
 			case SQL_BIGINT: pBinding = mu<BindingInt>( type ); break;
 			case SQL_TYPE_TIMESTAMP: pBinding = mu<BindingTimeStamp>( type ); break;
@@ -398,7 +410,7 @@ struct Binding{
 			_data.hour = (SQLUSMALLINT)(unsigned)time.hours().count();
 			_data.minute = (SQLUSMALLINT)time.minutes().count();
 			_data.second = (SQLUSMALLINT)time.seconds().count();
-			_data.fraction = (SQLUINTEGER)duration_cast<nanoseconds>( time.subseconds() ).count();//fraction is nanoseconds (ODBC spec); subseconds() counts system_clock ticks (100ns on Windows) - was 100x low.
+			_data.fraction = (SQLUINTEGER)duration_cast<milliseconds>( time.subseconds() ).count()*1'000'000;//nanoseconds, cut to the 3 digits DecimalDigits binds:  the driver refuses a finer fraction (22008) rather than round it.
 		}
 	}
 }

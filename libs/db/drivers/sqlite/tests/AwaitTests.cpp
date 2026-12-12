@@ -1,11 +1,9 @@
-#include <jde/db/Row.h>
+#include <jde/fwk/co/AnyAwait.h>
 #include <jde/db/DBException.h>
 #include <jde/db/IDataSource.h>
 #include <jde/db/meta/AppSchema.h>
-#include <jde/db/meta/Table.h> //complete type: SelectEnum takes const Table& and GetTablePtr yields sp<Table>.
 #include <jde/db/meta/Cluster.h>
 #include <jde/access/Authorize.h>
-#include <jde/fwk/co/BlockAwait.h>
 
 #define let const auto
 
@@ -66,6 +64,30 @@ namespace Jde::DB::Sqlite::Tests{
 		EXPECT_EQ( one32("select 5"), 5u );
 		EXPECT_THROW( one32("select null"), Exception );        //the shared "No value returned" mapping.
 		EXPECT_THROW( one32("select 1 where 1=0"), Exception );
+	}
+
+	//db-review4 #1:  on sqlite each awaitable finishes in await_ready, and Any() of it too, so a run of them never suspends.  One
+	//that suspended was resumed from inside its own await_suspend, a stack level an await, and a removeGroup of 2,000 ids
+	//overflowed the debug build's stack.
+	TEST_P( AwaitTests, InlineDriverCompletesInAwaitReady ){
+		let ready = []( auto&& a ){
+			EXPECT_TRUE( a.await_ready() ) << "suspends";
+			return a.await_resume();
+		};
+		ready( _ds->Execute(Sql{"drop table if exists zz_r4"}) );
+		ready( _ds->Execute(Sql{"create table zz_r4( c integer )"}) );
+		EXPECT_EQ( ready(_ds->Execute(Sql{"insert into zz_r4 values(1),(2)"})), 2u );
+		EXPECT_EQ( ready(Any(_ds->Execute(Sql{"update zz_r4 set c=c+1"}))), 2u );
+		EXPECT_EQ( ready(_ds->Scaler<uint>(Sql{"select max(c) from zz_r4"})), 3u );
+		EXPECT_EQ( ready(Any(_ds->Scaler<uint32>(Sql{"select min(c) from zz_r4"}))), 2u );
+		EXPECT_FALSE( ready(_ds->ScalerOpt<uint>(Sql{"select c from zz_r4 where c=99"})).has_value() );
+		EXPECT_THROW( ready(_ds->Scaler<uint>(Sql{"select c from zz_r4 where c=99"})), Exception ); //no row:  await_resume throws it.
+
+		Cache<string,EnumMap> cache{ 1h };
+		let miss = ready( _ds->SelectMap<uint,string>(Sql{"select c, 'x' from zz_r4"}, cache, "zz_r4") );
+		EXPECT_EQ( miss.size(), 2u );
+		EXPECT_TRUE( cache.Get("zz_r4") ) << "a miss read inline still caches what it read";
+		ready( _ds->Execute(Sql{"drop table zz_r4"}) );
 	}
 
 	//InsertSeq dispatches to the native twin, whose OUT row is the only source of the new pk (see InsertSeqSyncThroughProcTwin).

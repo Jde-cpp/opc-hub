@@ -80,7 +80,7 @@ local attributes( i ) = {
 			comment: "A node group the gateway historizes:  a template applied to one root on one server, or an ad hoc node list on one",
 			columns: {
 				histGroupId: common.pkSequenced,
-				guid: common.types.guid+{ length: 16, updateable:false, i:1, comment:"Generated when the group is created (HistGroupMAwait), unique, and the stem of the group's files, so a group made after the database is restored never writes into an older group's files, and the criteria of the group's own access row (spec *Authorization*, #357), which no later group inherits either.  Not updateable:  a rename would orphan them. QL reads and writes its text, 0f8fad5b-d9cb-469f-a165-70867728950e, which names the files." },
+				guid: common.types.guid+{ updateable:false, i:1, comment:"Generated when the group is created (HistGroupMAwait), unique, and the stem of the group's files, so a group made after the database is restored never writes into an older group's files, and the criteria of the group's own access row (spec *Authorization*, #357), which no later group inherits either.  Not updateable:  a rename would orphan them. QL reads and writes its text, 0f8fad5b-d9cb-469f-a165-70867728950e, which names the files." },
 				serverConnectionId: tables.server_connections.columns.server_connection_id+{ pkTable: "server_connections", sk:null, updateable:false, i:2, comment:"The connection's key, a foreign key as the access tables declare identity_id:  the database refuses to delete a connection that still has groups.  A group never spans servers." },
 				histTemplateId: tables.histTemplates.columns.histTemplateId+{ pkTable: "hist_templates", sk:null, nullable:true, updateable:false, i:3 },
 				root: common.types.varchar+{ length: 672, nullable:true, updateable:false, i:4, comment:'Where the template\'s paths start, an ExpandedNodeId as json with its namespace URI (HistNodeText):  {"nsu":"urn:…","i":5001}.  Null is the Objects folder.' }
@@ -254,7 +254,7 @@ local attributes( i ) = {
 			purgeProc: "flow_purge", //its context, runs and versions go with it, in one transaction:  a purge that fails leaves the flow whole, to start again.
 			columns: {
 				flowId: common.pkSequenced,
-				guid: common.types.guid+{ length: 16, updateable:false, i:1, comment:"Generated when the flow is created (FlowMAwait), unique, and the criteria of the flow's own access row (spec *Rights*), which no later flow inherits, as a group's is.  QL reads and writes its text." },
+				guid: common.types.guid+{ updateable:false, i:1, comment:"Generated when the flow is created (FlowMAwait), unique, and the criteria of the flow's own access row (spec *Rights*), which no later flow inherits, as a group's is.  QL reads and writes its text." },
 				enabled: common.types.bit+{ default:true, i:2, comment:"Whether the flow runs:  an enabled flow starts with the gateway from its current version, and a change here starts it or stops it." },
 				trace: common.types.varchar+{ length:8, nullable:true, i:3, comment:"The flow's trace level, off, counts, errors or hops (spec *Trace*).  Null takes the gateway's." },
 				version: common.types.uint+{ nullable:true, insertable:false, updateable:false, i:4, comment:"The current version's number, a flow_versions row's:  written by deployFlow alone.  Null until the first deploy." }

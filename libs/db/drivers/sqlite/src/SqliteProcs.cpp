@@ -7,17 +7,17 @@
 
 #define let const auto
 
-namespace Jde::DB::Sqlite{
+namespace Jde::DB{
 	//sp, not the ProcΛ itself: FindProc's shared_lock dies at its return, and this map is vector-backed - any later
 	//insert or erase moves every element, so a raw pointer into it would dangle for the whole run of the proc it names.
 	//A caller holding the sp also survives a RegisterProc that replaces the same name out from under it.
-	struct Registration{ const void* Owner; sp<const ProcΛ> Proc; }; //Owner: see the note on RegisterProc in the header.
+	struct Registration{ const void* Owner; sp<const Sqlite::ProcΛ> Proc; }; //Owner: see the note on RegisterProc in the header.
 	absl::Mutex _procsMutex;
 	flat_map<string,Registration> _procs ABSL_GUARDED_BY(_procsMutex);
 
-	α RegisterProc( string name, ProcΛ proc, uint minParams, const void* owner )ι->void{
+	α Sqlite::RegisterProc( string name, ProcΛ proc, uint minParams, const void* owner )ι->void{
 		if( minParams ) //wrap once here: the dispatch path can't know what arity each twin expects.
-			proc = [minParams, name, body=move(proc)]( sqlite3& db, const vector<Value>& params, RowΛ* onRow, SL sl )->uint{
+			proc = [minParams, name, body=move(proc)]( sqlite3& db, const vector<Value>& params, RowΛ* onRow, SL sl )->uint {
 				THROW_IFSL( params.size()<minParams, "Proc '{}' expects {} params, got {}.", name, minParams, params.size() );
 				return body( db, params, onRow, sl );
 			};
@@ -29,7 +29,7 @@ namespace Jde::DB::Sqlite{
 			CRITICAL( "Proc '{}' is registered twice{} - the second registration wins and the first is unreachable.", name, existing->second.Owner==owner ? " by the same registrar" : " by different registrars" );
 		_procs[move(name)] = Registration{ owner, ms<const ProcΛ>(move(proc)) };
 	}
-	α UnregisterProcs( const vector<string>& names, const void* owner )ι->void{
+	α Sqlite::UnregisterProcs( const vector<string>& names, const void* owner )ι->void{
 		ul _{ _procsMutex };
 		for( let& name : names ){
 			//Only if it is still ours: a later registrar may have taken the name, and erasing then would strip a proc
@@ -38,12 +38,12 @@ namespace Jde::DB::Sqlite{
 				_procs.erase( p );
 		}
 	}
-	α FindProc( sv name )ι->sp<const ProcΛ>{
+	α Sqlite::FindProc( sv name )ι->sp<const ProcΛ>{
 		rl _{ _procsMutex };
 		let p = _procs.find( string{name} );
 		return p==_procs.end() ? nullptr : p->second.Proc;
 	}
-	α RegisteredProcNames()ι->vector<string>{
+	α Sqlite::RegisteredProcNames()ι->vector<string>{
 		rl _{ _procsMutex };
 		vector<string> names; names.reserve( _procs.size() );
 		for( let& [name, _] : _procs )
@@ -56,7 +56,7 @@ namespace Jde::DB::Sqlite{
 	//reported one row changed.  MySQL runs the whole text (multi_queries), so looping is what makes the two agree, and
 	//the garbage now reaches prepare and throws.  Like MySQL, the statements run in order and a later failure does not
 	//undo an earlier one - a caller that needs all-or-nothing needs a transaction.
-	α ExecuteStatement( sqlite3& db, sv sql, const vector<Value>& params, RowΛ* onRow, SL sl )ε->uint{
+	α Sqlite::ExecuteStatement( sqlite3& db, sv sql, const vector<Value>& params, RowΛ* onRow, SL sl )ε->uint{
 		const char* tail{ sql.data() };
 		let end{ sql.data()+sql.size() };
 		//total_changes, not changes: sqlite3_changes describes the last INSERT/UPDATE/DELETE *on the connection*, so it
@@ -97,14 +97,14 @@ namespace Jde::DB::Sqlite{
 		return (uint)(sqlite3_total_changes(&db)-before);
 	}
 
-	α ScalarUInt( sqlite3& db, sv sql, const vector<Value>& params, SL sl )ε->optional<uint>{
+	α Sqlite::ScalarUInt( sqlite3& db, sv sql, const vector<Value>& params, SL sl )ε->optional<uint>{
 		optional<uint> y;
 		RowΛ f = [&y]( Row&& row ){ if( !row.IsNull(0) ) y = row.Get<uint>(0); };
 		ExecuteStatement( db, sql, params, &f, sl );
 		return y;
 	}
 
-	α LastInsertRowId( sqlite3& db )ι->uint{
+	α Sqlite::LastInsertRowId( sqlite3& db )ι->uint{
 		return (uint)sqlite3_last_insert_rowid( &db );
 	}
 }

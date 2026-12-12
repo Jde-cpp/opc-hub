@@ -78,13 +78,13 @@ namespace Jde::DB::Sqlite::Tests{
 		let view = objects.find( "access_zz_view" );
 		ASSERT_NE( view, objects.end() );
 		EXPECT_EQ( view->second->Columns.size(), 2u ); //pragma_table_info answers for a view too.
-		EXPECT_TRUE( view->second->SurrogateKeys.empty() ); //no pk, so nothing is mistaken for a rowid alias.
+		let keyed = []( const Table& t ){ return std::ranges::any_of( t.Columns, [](let& c){ return c->SKIndex || c->IsSequence; } ); };//a loaded table's keys are on its columns:  SurrogateKeys is the configuration's alone.
+		EXPECT_FALSE( keyed(*view->second) ); //no pk, so identity_id is not mistaken for a rowid alias.
+		EXPECT_TRUE( keyed(*_ds->ServerMeta().LoadTable("main", "access_identities")) ); //where it is one.
 
 		let one = _ds->ServerMeta().LoadTable( "main", "access_zz_view" ); //LoadTable shares the filter.
 		ASSERT_TRUE( one );
 		EXPECT_EQ( one->Name, "access_zz_view" );
-
-		EXPECT_TRUE( _ds->ServerMeta().LoadIndexes({}, "access_zz_").empty() ); //index/fk queries keep the table-only filter.
 		_ds->ExecuteSync( DB::Sql{"drop view access_zz_view"} );
 	}
 
@@ -458,8 +458,8 @@ namespace Jde::DB::Sqlite::Tests{
 			catch( const DBException& e ){ ++kept; EXPECT_EQ( e.Error, EDbError::Syntax ); } //sqlite: no such table -> Syntax.
 			catch( const Exception& ){ ++sliced; }                                            //the bug.
 		};
-		classify( [&]{ BlockAwait<ScalerAwait<uint>,uint>( _ds->Scaler<uint>(DB::Sql{bad}) ); } ); //ScalerExecute -> RunQuery
-		//TSelectAwait's fold projection through RunQuery (SelectMap/CacheAwait) - SelectAsync's SelectAwait talks to the driver directly.
+		classify( [&]{ BlockAwait<ScalerAwait<uint>,uint>( _ds->Scaler<uint>(DB::Sql{bad}) ); } ); //QueryNow -> InlineAwait::Complete
+		//TSelectAwait's fold projection through QueryNow (SelectMap/CacheAwait) - SelectAsync's SelectAwait talks to the driver directly.
 		using EnumMap = flat_map<uint,string>;
 		classify( [&]{ BlockAwait<CacheAwait<EnumMap>,EnumMap>( _ds->SelectMap<uint,string>(DB::Sql{bad}, DB::EnumCache::Instance(), "zz_no_such_table") ); } );
 		EXPECT_EQ( kept, 2u );

@@ -1,10 +1,10 @@
 ﻿#include "MsSqlStatements.h"
 #include "../../../../src/meta/InformationSchemaSql.h"
 
-namespace Jde::DB::MsSql::Sql
+namespace Jde::DB::MsSql
 {
 	using std::endl;
-	α ColumnSql( bool addTable )ι->string{
+	α Sql::ColumnSql( bool addTable )ι->string{
 		std::ostringstream os;
 		os << "select tables.name table_name, columns.name column_name, columns.column_id, constraints.definition, columns.is_nullable, types.name, columns.max_length, is_identity, case when pk_columns.column_id is null then 0 else 1 end, columns.precision, columns.scale, constraints.name" << endl //constraints.name last (#241): what a changed default drops first.
 			<< "from sys.schemas" << endl
@@ -21,7 +21,7 @@ namespace Jde::DB::MsSql::Sql
 		return os.str();
 	}
 
-	α IndexSql( bool addTable, bool addPrefix )ι->string{
+	α Sql::IndexSql( bool addTable, bool addPrefix )ι->string{
 		std::ostringstream os;
 		os << "select tables.name table_name, indexes.name index_name, columns.name column_name, case when indexes.is_unique=0 then CAST(1 AS BIT) else CAST(0 AS BIT) end non_unique, index_columns.key_ordinal" << endl
 			<< "from sys.indexes" << endl
@@ -40,11 +40,11 @@ namespace Jde::DB::MsSql::Sql
 		return os.str();
 	}
 
-	α ForeignKeySql( bool addSchema )ι->string{ //both con joins carry the schema - see InformationSchemaSql.h.
+	α Sql::ForeignKeySql( bool addSchema )ι->string{ //both con joins carry the schema - see InformationSchemaSql.h.
 		return InformationSchema::ForeignKeySql(
 			"con.CONSTRAINT_SCHEMA=fk.CONSTRAINT_SCHEMA and con.CONSTRAINT_NAME=fk.CONSTRAINT_NAME",
 			"con.UNIQUE_CONSTRAINT_SCHEMA=pk.CONSTRAINT_SCHEMA and con.UNIQUE_CONSTRAINT_NAME=pk.CONSTRAINT_NAME and fk.TABLE_SCHEMA=pk.TABLE_SCHEMA and fk.ORDINAL_POSITION=pk.ORDINAL_POSITION",
 			addSchema ? "where pk.TABLE_SCHEMA=?\n" : "" );
 	}
-	α ProcSql( bool addSchema )ι->string{ return InformationSchema::ProcSql( addSchema ); }
+	α Sql::ProcSql( bool addSchema )ι->string{ return InformationSchema::ProcSql( addSchema ); }
 }

@@ -20,7 +20,6 @@ namespace Jde::DB::MySql{
 		α CanSetDefaultSchema()Ι->bool override{ return true; }
 		α CatalogSelect()Ι->sv override{ return {}; }
 		α CreatePrimaryKey( str tableName, str columns )Ι->string override{ return Ƒ("CONSTRAINT {}_pk PRIMARY KEY( {} )", tableName, columns); } //columns: comma-separated for composite keys.
-		α DateTimeSelect( sv columnName )Ι->string override{ return Ƒ( "UNIX_TIMESTAMP({})", columnName ); }
 		α QuoteChars()Ι->std::pair<char,char> override{ return {'`','`'}; }
 		α GuidType()Ι->sv override{ return "binary" ; }
 		α ToString( EType type )Ι->string override{
