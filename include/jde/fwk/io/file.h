@@ -7,6 +7,8 @@
 #define Φ Γ auto
 namespace Jde::IO{
 	Φ CreateDirs( const fs::path& path, SRCE )ε->bool;
+	Φ Rename( const fs::path& from, const fs::path& to, SRCE )ε->void;//in place of a file that is at `to`.
+	Φ Remove( const fs::path& path, SRCE )ε->bool;//false=nothing was there.
 	Φ Load( const fs::path& path, SRCE )ε->string;
 	Φ LoadBinary( const fs::path& path, SRCE )ε->vector<char>;
 	Ŧ SaveBinary( const fs::path& path, std::span<T> values, bool append=false, SRCE )ε->void;

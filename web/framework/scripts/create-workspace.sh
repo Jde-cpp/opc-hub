@@ -51,6 +51,8 @@ if [ ! -d $workspace ]; then
 	cmd="ng new $workspace --create-application=$createApplication --ai-config=none --defaults --routing=false --style=scss"
 	$cmd || { echo $cmd; exit 1; };
 	echo -------------------- create workspace complete --------------------;
+	#ng new's launch, tasks and extension recommendations duplicate the site's .code-workspace, whose run menu would list both.
+	rm -rf "./$workspace/.vscode";
 	cd $workspace;
 	#before `ng add`, the first ng command in the workspace:  with no local setting the cli asks the analytics question
 	jqEdit angular.json ".cli.analytics = false";

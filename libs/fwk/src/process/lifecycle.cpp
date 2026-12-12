@@ -133,7 +133,9 @@ namespace Jde{
 		_phase = EPhase::LoggersGone;//here, not before the drain:  what the drain logs is what a wedge needs.
 		Logging::DestroyLoggers( terminate );
 		auto ioc = Execution::Release();//destroyed last — after sessions, loggers and timers release their asio objects.
-		if( ioc && ioc.use_count()>1 )//everything that used the io_context should have released it by now; a leftover ref means an asio object would otherwise outlive the io_context (use-after-free).
+		//A drained stop has released every user of the io_context by now; a leftover ref means an asio object would otherwise outlive the io_context (use-after-free).
+		//Not on terminate:  its stop leaves each coroutine awaiting a timer or socket suspended for good, still holding its ref.
+		if( ioc && ioc.use_count()>1 && !terminate )
 			std::cout << "WARNING: io_context still has " << ioc.use_count()-1 << " reference(s) at finalize." << std::endl;
 		ioc = nullptr;//io_context destroyed here, deterministically last.
 		_exitFunctions.erase( []( const absl::AnyInvocable<void() const>& exit ){ exit(); } );//still under the watchdog

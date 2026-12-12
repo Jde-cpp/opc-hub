@@ -506,6 +506,34 @@ namespace Jde::IO::Tests{
 		fs::remove_all( root );
 	}
 
+	//fs::rename and fs::remove, a filesystem_error of theirs thrown as an IOException that says what went wrong.  Remove's
+	//false is that nothing was there, which is no error.
+	TEST_F( FileTests, RenameAndRemoveThrowIOExceptions ){
+		let from = Tests::file( 604 ), to = Tests::file( 605 );
+		let content = string( 4, 'r' ), old = string( 8, 'o' );
+		IO::SaveBinary<const char>( from, std::span{content} );
+		IO::SaveBinary<const char>( to, std::span{old} );
+		IO::Rename( from, to );
+		EXPECT_FALSE( fs::exists(from) );
+		EXPECT_EQ( IO::Load(to), content ) << "the file that was at `to` is replaced";
+		try{
+			IO::Rename( from, to );
+			ADD_FAILURE() << "a rename of nothing did not throw";
+		}
+		catch( const IOException& e ){
+			EXPECT_EQ( e.Error, EIOError::NotFound ) << e.what();
+			EXPECT_EQ( e.Path(), from );
+		}
+		EXPECT_TRUE( IO::Remove(to) );
+		EXPECT_FALSE( IO::Remove(to) ) << "nothing there is not an error";
+
+		let dir = from.parent_path()/"removeDir";
+		fs::remove_all( dir );
+		IO::CreateDirs( dir/"child" );
+		EXPECT_THROW( IO::Remove(dir), IOException ) << "a directory with something in it";
+		fs::remove_all( dir );
+	}
+
 	// Regression for fwk-max #29 (SaveBinary ignored the write result): the THROW_IFX it added ran while the
 	// ofstream was still buffered, so for a payload under the streambuf size fail() was false and the ENOSPC
 	// only surfaced when the destructor closed the stream - the failure the fix was supposed to report was
