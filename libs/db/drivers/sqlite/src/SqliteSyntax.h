@@ -45,6 +45,7 @@ namespace Jde::DB::Sqlite{
 			PatternOperator( op, sl );
 			return pattern;
 		}
+		α PatternEscape( EOperator )Ι->sv override{ return {}; }
 		//No server-side procs - proc calls dispatch to native C++ registered in SqliteProcs.h, so Proc* generators are unused.
 		α ProcParameterPrefix()Ι->sv override{ return {}; }
 		α ProcStart()Ι->sv override{ return {}; }

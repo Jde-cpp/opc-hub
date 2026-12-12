@@ -15,7 +15,7 @@ namespace Jde::DB{
 	//Case sensitivity does not survive the trip and cannot: GLOB is case-sensitive, T-SQL LIKE and MySQL REGEXP both
 	//follow the column collation (usually case-insensitive).  A pattern may therefore match more rows in SQL than the
 	//same pattern matches in the in-memory filter.
-	Φ GlobToLike( sv glob )ι->string;  //T-SQL LIKE: '*'->'%', '?'->'_', a literal '%'/'_' bracket-escaped, '[!…]'->'[^…]'.
+	Φ GlobToLike( sv glob )ι->string;  //T-SQL LIKE under `escape '\'`: '*'->'%', '?'->'_', a literal '%'/'_' bracket-escaped, '[!…]'->'[^…]', a class's ']' '\]' and a '\' '\\'.
 	Φ GlobToRegex( sv glob )ι->string; //anchored regex, for dialects with REGEXP but no GLOB.
 
 	struct GlobClass{ bool Negate; sv Body; uint Close; };//Close indexes the ']'.
@@ -31,6 +31,7 @@ namespace Jde::DB{
 		Ω IsPatternOperator( EOperator op )ι->bool{ return op==EOperator::Regex || op==EOperator::Glob; }
 		β PatternOperator( EOperator op, SRCE )Ε->sv;              //SQL Server: LIKE, but no regex before 2025.
 		β PatternParam( EOperator op, str pattern, SRCE )Ε->string;
+		β PatternEscape( EOperator op )Ι->sv{ return op==EOperator::Glob ? " escape '\\'" : ""; } //what follows the pattern's '?':  GlobToLike's escape character.  Empty where the operator takes none.
 		β BoolLiteral( bool v )Ι->sv{ return v ? "1" : "0"; } //how a bit default is spelled in ddl.
 		β BinaryCollation()Ι->sv{ return "Latin1_General_100_BIN2_UTF8"; } //a caseSensitive column's:  case, accents and trailing spaces all count.  _UTF8 keeps a varchar's text UTF-8.  Empty (sqlite):  the default already is.
 		//A configured `default:` as this dialect's ddl spells it:  a bool through BoolLiteral, "$now" through NowDefault, a

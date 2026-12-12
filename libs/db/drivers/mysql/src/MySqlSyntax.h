@@ -52,6 +52,7 @@ namespace Jde::DB::MySql{
 				? pattern //ICU dialect: near enough to ECMAScript for the patterns the filters accept.
 				: GlobToRegex( pattern );
 		}
+		α PatternEscape( EOperator )Ι->sv override{ return {}; }
 		α PrefixOut()Ι->bool override{ return true; }
 		//`values(col)` rather than the 8.0.19 `as new` alias: MariaDB, which this driver's error categories also cover,
 		//only understands the older form.

@@ -59,7 +59,7 @@ namespace DB{
 			//WhereClause's `or … is null` wraps the whole of it.
 			if( size==0 )
 				throw Exception{ sl, Jde::ELogLevel::Debug, "'{}' takes at least one pattern.", DB::ToString(op) };
-			let one = Ƒ( "{} {} ?", col.FQName(), PatternOperator(op, sl) );
+			let one = Ƒ( "{} {} ?{}", col.FQName(), PatternOperator(op, sl), PatternEscape(op) );
 			if( size==1 )
 				return one;
 			string all{ '(' };
@@ -186,9 +186,6 @@ namespace DB{
 		return p==CommonTypeNames.end() ? sv{} : p->first;
 	}
 
-	//'*'->'%' and '?'->'_'; a literal '%'/'_' becomes a one-element class ('[%]'), which is how T-SQL escapes them
-	//without an ESCAPE clause - and which QL::globMatch already reads the same way, so the two stay in step.  Classes
-	//pass through: T-SQL LIKE has them, spelled '[^…]' where glob also accepts '[!…]'.
 	α DB::ParseGlobClass( sv glob, uint open )ι->optional<GlobClass>{
 		let negate = open+1<glob.size() && (glob[open+1]=='^' || glob[open+1]=='!');
 		let bodyStart = open+1+negate;
@@ -198,6 +195,10 @@ namespace DB{
 			: GlobClass{ negate, glob.substr(bodyStart, close-bodyStart), (uint)close };
 	}
 
+	//'*'->'%' and '?'->'_'; a literal '%'/'_' becomes a one-element class ('[%]'), which QL::globMatch reads the same
+	//way, so the two stay in step.  Classes pass through: T-SQL LIKE has them, spelled '[^…]' where glob also accepts
+	//'[!…]'.  But T-SQL ends a class at its first ']', where glob takes a leading one as a member, so that member is
+	//escaped, '\]', under the clause's `escape '\'` (Syntax::PatternEscape) - and a literal '\' doubled.
 	α DB::GlobToLike( sv glob )ι->string{
 		string y;
 		for( uint i{}; i<glob.size(); ++i ){
@@ -208,6 +209,8 @@ namespace DB{
 				y += '_';
 			else if( c=='%' || c=='_' )
 				y += Ƒ( "[{}]", c );
+			else if( c=='\\' )
+				y += "\\\\";
 			else if( c=='[' ){
 				let parsed = ParseGlobClass( glob, i );
 				if( !parsed ) //unterminated: a literal '[', as in sqlite - and '[' is a LIKE metacharacter too.
@@ -216,7 +219,11 @@ namespace DB{
 					y += '[';
 					if( parsed->Negate ) //glob accepts both spellings of negation; T-SQL only '^'.
 						y += '^';
-					y.append( parsed->Body );
+					for( let member : parsed->Body ){
+						if( member==']' || member=='\\' )
+							y += '\\';
+						y += member;
+					}
 					y += ']';
 					i = parsed->Close;
 				}

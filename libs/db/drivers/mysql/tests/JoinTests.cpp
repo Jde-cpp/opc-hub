@@ -44,7 +44,7 @@ namespace Jde::DB::MySql::Tests{
 		EXPECT_THROW( my.FormatOperator(*name, EOperator::Glob, 0), Exception );
 		EXPECT_THROW( my.FormatOperator(*name, EOperator::Regex, 2), Exception );//a regex is still one pattern.
 		const Syntax tsql;
-		EXPECT_EQ( tsql.FormatOperator(*name, EOperator::Glob, 3), "(access_identities.name like ? and access_identities.name like ? and access_identities.name like ?)" );
+		EXPECT_EQ( tsql.FormatOperator(*name, EOperator::Glob, 3), R"((access_identities.name like ? escape '\' and access_identities.name like ? escape '\' and access_identities.name like ? escape '\'))" );
 	}
 
 	//db-review4 #33:  the primary key was named from the unprefixed name, where SQL Server's loader reads `{table}_pk` back.  A
