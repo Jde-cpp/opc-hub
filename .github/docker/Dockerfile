@@ -38,6 +38,8 @@ USER root
 # the demo's box and the watch's runner read them with apt's python3-protobuf, which takes no later protoc's code, so
 # not the mounted deps' protoc.  Of libprotobuf-dev only the .proto files it imports are laid, under /usr/include:  its
 # headers and libprotobuf.so would sit on the system paths beside the mounted deps' protobuf.
+# unixodbc-dev is for its headers alone:  Jde.DB.Odbc.Fake.Tests compiles the Windows ODBC driver's sources against them,
+# with the API faked, and its CMakeLists skips the suite where they are missing.
 RUN set -eux; \
     export DEBIAN_FRONTEND=noninteractive; \
     apt-get update; \
@@ -53,7 +55,7 @@ RUN set -eux; \
         libc++abi-${LLVM_VERSION}-dev \
         ninja-build make git pkg-config \
         libxml2-dev liburing-dev libssl-dev libzstd-dev zlib1g-dev \
-        binutils patchelf protobuf-compiler; \
+        binutils patchelf protobuf-compiler unixodbc-dev; \
     cd /tmp; apt-get download libprotobuf-dev; \
     dpkg-deb --fsys-tarfile libprotobuf-dev_*.deb | tar -x -C / --wildcards './usr/include/google/protobuf/*.proto'; \
     rm -rf /var/lib/apt/lists/* /tmp/llvm.sh /tmp/libprotobuf-dev_*.deb
