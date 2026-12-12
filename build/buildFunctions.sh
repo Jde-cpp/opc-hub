@@ -117,8 +117,15 @@ function build() (
 function clean() (
 	repoBuildDir=$1; #scope to this checkout's build dir - a find from $1 would sweep every checkout's PCHs.
 	cd $repoBuildDir || return 1;
-	cmake --build . --target clean;
-	find . -name 'cmake_pch.hxx.pch' -print -delete;
+	start=$SECONDS;
+	cmake --build . --target clean; result=$?;
+	count=0; bytes=0;
+	while read -r size path; do
+		echo "$path"; ((++count)); ((bytes+=size));
+	done < <(find . -name 'cmake_pch.hxx.pch' -printf '%s %p\n' -delete);
+	[ $result -eq 0 ] && status=ok || status="FAILED ($result)";
+	echo "clean $(pwd): cmake clean $status, $count pch deleted ($(numfmt --to=iec $bytes)), $((SECONDS-start))s";
+	return $result;
 )
 function buildTests() (
 	baseTarget=$3;

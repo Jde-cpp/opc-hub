@@ -16,6 +16,22 @@ namespace Jde{
 			throw IO::IOException{ move(e), sl };
 		}
 	}
+	α IO::Rename( const fs::path& from, const fs::path& to, SL sl )ε->void{
+		try{
+			fs::rename( from, to );
+		}
+		catch( fs::filesystem_error& e ){
+			throw IO::IOException{ move(e), sl };
+		}
+	}
+	α IO::Remove( const fs::path& path, SL sl )ε->bool{
+		try{
+			return fs::remove( path );
+		}
+		catch( fs::filesystem_error& e ){
+			throw IO::IOException{ move(e), sl };
+		}
+	}
 	//Load and LoadBinary differ only in the container they fill - one body, T = string or vector<char>.  Sized from the
 	//open file, not its path, so a file replaced in between can't be read at the other's length;  one that shrinks
 	//after the open comes back short.

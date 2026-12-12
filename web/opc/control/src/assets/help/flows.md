@@ -44,7 +44,7 @@ A message is a json object. The gateway sets:
 - `_id` - a number unique within the gateway
 - `_parent` - the id of the message this one was cloned or split from. A source's message has none.
 - `_time` - when the source made it
-- `topic` - text. A data change's is its node id, a timer's its name.
+- `topic` - text. An **opc in**'s is its node id. A **group in**'s is the member's path in the group, or its node id when it has none. A timer's is its name.
 - `payload` - the value
 
 A data change adds:
@@ -63,7 +63,7 @@ Each node's input holds up to `queue` messages, 1000 by default. Past that the o
 
 ## Nodes
 
-The editor's palette lists them in three groups.
+The editor's palette lists them in three groups: **Sources**, **Nodes** and **Sinks**. The middle group is the processing nodes.
 
 ### Sources
 
@@ -82,6 +82,8 @@ A data change is a change: a value that holds still sends nothing.
 An **opc in** shares its node's item with the historian and with other flows, under the watch list's rule: strictest wins.
 
 When the connection is lost, an **opc in** sends one message with the status `Bad_NoCommunication`. Its next message is the first value after the return.
+
+A **group in** with **A modification is a message of its own** also sends each edit of the group's history. The message has the value the edit left, none for a delete, and a `modification`: its `type` (`insert`, `replace`, `update` or `delete`), its `time`, the `userName` and the `original` value.
 
 ### Processing
 
@@ -261,6 +263,10 @@ The values are saved, so a counter survives a restart.
 
 **Add a value** and the edit button set a value, as json. A running flow reads the new value at its next `get`. **Remove** takes the value away.
 
+### Access
+
+**Access** grants roles rights on this flow alone. See [Rights](#rights).
+
 ### Properties
 
 **Properties** holds the flow's name, its description and its **Trace** level, with **Delete**, **Restore** and **Purge**.
@@ -354,10 +360,13 @@ A **dry** run writes its trace and nothing else. Each sink is captured into the 
 - a **variable**'s value
 - a **log**'s line
 - an **http request**'s method, url and body
+- a **link out**'s message to another flow, which never reaches it
+
+A captured sink sends nothing on. What is wired after an **opc out** or an **http request** gets no message in a replay, where live it gets the server's answer or the response.
 
 A run reads a copy of the flow's context and writes none of it back.
 
-A **committed** run differs in one thing: a **variable** writes its values into history, at the records' times. That is how a derived variable is filled in over a year of its source, or recomputed after a fix.
+A **committed** run differs in one thing: a **variable** writes its values into history, at the records' times. The variable's live value on the flow server is left as the live flow has it. That is how a derived variable is filled in over a year of its source, or recomputed after a fix.
 
 A committed run clears each variable's history over the range as it goes. What the historian stored there, and what an earlier run wrote, is gone. The history's **Modifications** view shows each deletion.
 
@@ -384,7 +393,7 @@ It is read-only to every client, since its flow is what writes it.
 
 A variable no message has reached reads `Bad_WaitingForInitialData`. One a later deploy removed reads `Bad_ObjectDeleted`.
 
-## Access
+## Rights
 
 A flow does what its **deployer** may do. It runs under the gateway's own credential, so the deploy is the gate:
 
