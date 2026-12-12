@@ -169,7 +169,7 @@ namespace Jde::DB{
 			for( let& entry : fs::directory_iterator(scriptRoot) ){
 				if( let& path = entry.path();
 					!entry.is_directory()
-						&& path.extension().string().starts_with(extension)
+						&& path.extension().string()==extension
 						&& (prefixes.empty() || find_if( prefixes, [&](let& x){ return path.filename().string().starts_with(x);})!=prefixes.end()) ){
 					files.emplace( path.filename().string(), path );
 				}
@@ -179,18 +179,11 @@ namespace Jde::DB{
 		}
 	}
 
-	α SchemaDdl::SyncData( const AppSchema& config, const jobject& )ε->void{//the config is re-read by SeedData - the one entry point the app's later ".roles" pass shares.
+	α SchemaDdl::SyncData( const AppSchema& config, const jobject& )ε->void{//SeedData:  the one entry point the app's later ".roles" pass shares.
 		SeedData( config, ".mutation", _ql );
 	}
 	α SchemaDdl::SeedData( const AppSchema& config, sv extension, sp<QL::IQL> ql, bool skipUnchanged )ε->void{
-		let json = ConfigurationJson( config );//by value - a reference into it below outlives a temporary.
-		let& initConfig = Json::AsObject( json, "tables" );
-		vector<string> prefixes{ config.Name };
-		if( let& configPrefixes = Json::FindArray(initConfig, "dataPrefixes"); configPrefixes ){
-			auto additional = Json::FromArray<string>( *configPrefixes );
-			move( additional.begin(), additional.end(), std::back_inserter(prefixes) );
-		}
-		forEachDir( "/dbServers/dataPaths", extension, prefixes, [&](const fs::path& file){
+		forEachDir( "/dbServers/dataPaths", extension, {config.Name}, [&](const fs::path& file){
 			INFO( "Mutation: '{}'", file.string() );
 			SeedFile( config, file.filename().string(), IO::Load(file), ql, skipUnchanged );
 		});

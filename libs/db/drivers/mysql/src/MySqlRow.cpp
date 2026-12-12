@@ -48,14 +48,14 @@ namespace Jde::DB{
 		Result y;
 		if( !r.has_value() )
 			return y;
-		if( outParams ){ //out_params() is a proc's answer; a plain statement's rows come from the loop below.
-			let view = r.out_params();
-			ASSERT( view.size() );
-			y.Rows.push_back( ToRow(view) );
+		ASSERT( !outParams || r.out_params().size() );
+		//A CALL answers a resultset per select the proc ran, then its OUT parameters' own, so the OUT row comes last, as a
+		//caller reading the last row expects;  then the CALL's OK, which counts the proc's last statement.
+		for( let& resultset : r ){
+			for( auto&& row : resultset.rows() )
+				y.Rows.push_back( ToRow(row) );
 		}
-		for( auto&& row : r.rows() )
-			y.Rows.push_back( ToRow(row) );
-		y.RowsAffected = r.affected_rows();
+		y.RowsAffected = r.back().affected_rows();
 		return y;
 	}
 }

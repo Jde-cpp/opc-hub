@@ -13,7 +13,7 @@ namespace Jde::DB{
 	Ω getCatalogs( const jobject& catalogs, sp<Access::IAcl> authorizer )ε->vector<sp<Catalog>>{
 		vector<sp<Catalog>> y;
 		for( let& [name,catalog] : catalogs )
-			y.emplace_back( ms<Catalog>(name, catalog.get_object(), authorizer) );
+			y.emplace_back( ms<Catalog>(name, Json::AsObject(catalog), authorizer) );
 		return y;
 	}
 

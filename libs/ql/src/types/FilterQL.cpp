@@ -1,11 +1,9 @@
 #include <jde/ql/types/FilterQL.h>
 #include <boost/regex.hpp>
 #include <jde/fwk/chrono.h>
-#include <jde/db/names.h>
-#include <jde/db/generators/Functions.h>
-#include <jde/db/generators/Syntax.h>//C9: ParseGlobClass - named directly here, so included directly.
-#include <jde/db/meta/Column.h>
-#include <jde/db/meta/Table.h>
+#include <jde/fwk/utils/collections.h>
+#include <jde/db/IDataSource.h>
+#include <jde/db/meta/AppSchema.h>
 #include <jde/ql/types/TableQL.h>
 #include "../qlInternal.h"
 
@@ -321,23 +319,20 @@ namespace Jde{
 			return pEnum;
 		return dbTable.GetColumnPtr( name, sl );//throws, naming table and column, exactly as before.
 	}
-	//An enum column filtered by its display name ("Google"), which is the only spelling the client has - DB::Value{UInt,string}
-	//would throw.  The map is the one addColumn renders through.
-	Ω toFilterValue( const DB::Column& column, const jvalue& v, SL sl )ε->DB::Value{
-		//The pk table's own view is where the names live (providers -> providers_ql), which is how addColumn renders them - and
-		//it is the rule to follow rather than Column::IsEnum(), which is false for providers (its view has more than two columns).
-		if( let s = v.if_string(); s && column.PKTable ){
+	//A filter's value, if enum-like, is resolved to its PK otherwise it is passed through as-is.
+	Ω toFilterValue( const DB::Column& column, const jvalue& arg, SL sl )ε->DB::Value{
+		if( let s = arg.if_string(); s && column.PKTable ){
 			let pkTable = column.PKTable->QLView ? column.PKTable->QLView : column.PKTable;
-			if( pkTable->FindColumn("name") ){
-				let values = QL::GetEnumValues( *pkTable, sl );
-				for( let& [id,name] : *values ){
-					if( name==*s )
-						return DB::Value{ column.Type, id };
-				}
-				THROWSL( "[{}.{}]'{}' is not a value of '{}'.", column.Table ? column.Table->Name : string{}, column.Name, string{*s}, pkTable->Name );
+			if( let nameColumn = pkTable->FindColumn("name"); nameColumn ){
+				str name{ arg.get_string() };
+				optional<uint> id = pkTable->IsEnum() || pkTable->IsFlags
+					? FindKey( *QL::GetEnumValues(*pkTable, sl), name )
+					: pkTable->Schema->DS()->ScalerSyncOpt<uint>( {Ƒ("select min({}) from {} where {}=?", pkTable->GetPK()->Name, pkTable->SqlName(), nameColumn->Name), {DB::Value{name}}}, sl );
+				THROW_IFSL( !id, "[{}.{}]'{}' is not a value of '{}'.", column.Table ? column.Table->Name : string{}, column.Name, name, pkTable->Name );
+				return { column.Type, *id };
 			}
 		}
-		return DB::Value{ column.Type, v };
+		return { column.Type, arg };
 	}
 
 	//Exactly the filters the query sent:  no implicit `deleted is null` - a caller that wants the live rows asks for `deleted:null`.

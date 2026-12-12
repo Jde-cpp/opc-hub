@@ -127,21 +127,27 @@ namespace Jde::Opc::Gateway::Tests{
 			return {};
 		}
 		Ω Execute( string sql )ε->void{ DS()->ExecuteSync( {move(sql), {}} ); }//mysql's text protocol, with no params:  a trigger can't be prepared.
-		//The table under another name until the cleanup, so each statement that names it fails.
+		Ω SqlServer()ι->bool{ let& syntax = DS()->Syntax(); return syntax.HasProcs() && !syntax.HasUnsigned(); }//procs, which sqlite lacks, and no unsigned, which MySQL has.
+		//The table under another name until the cleanup, so each statement that names it fails.  SQL Server's sp_rename takes the
+		//new name without its schema.
 		Ω Renamed( sv table )ε{
 			let name = GetViewPtr( table )->SqlName();
-			Execute( Ƒ("alter table {} rename to {}_away", name, name) );
-			return absl::Cleanup{ [name]{ try{ Execute( Ƒ("alter table {}_away rename to {}", name, name) ); }catch( const std::exception& e ){ ADD_FAILURE() << name << " wasn't named again:  " << e.what(); } } };
+			let rename = []( str from, str to ){
+				Execute( SqlServer() ? Ƒ("exec sp_rename '{}', '{}'", from, to.substr(to.find('.')+1)) : Ƒ("alter table {} rename to {}", from, to) );
+			};
+			rename( name, name+"_away" );
+			return absl::Cleanup{ [name, rename]{ try{ rename( name+"_away", name ); }catch( const std::exception& e ){ ADD_FAILURE() << name << " wasn't named again:  " << e.what(); } } };
 		}
-		//A trigger that fails each insert of the context key `name` until the cleanup:  sqlite's or mysql's, the dialects the suite runs on.
+		//A trigger that fails each insert of the context key `name` until the cleanup.  SQL Server's is in its table's schema, which
+		//the drop names:  the connection's default is another.
 		Ω FailingInserts( sv name )ε{
 			let table = GetViewPtr( FlowTable::Contexts )->SqlName();
-			let& syntax = DS()->Syntax();
-			THROW_IF( syntax.HasProcs() && !syntax.HasUnsigned(), "No trigger is written here for SQL Server." );
-			Execute( syntax.HasProcs()
-				? Ƒ( "create trigger flow_tests_fail before insert on {} for each row begin if new.name='{}' then signal sqlstate '45000' set message_text='refused by the test'; end if; end", table, name )
-				: Ƒ( "create trigger flow_tests_fail before insert on {} when new.name='{}' begin select raise(abort, 'refused by the test'); end", table, name ) );
-			return absl::Cleanup{ []{ try{ Execute( "drop trigger flow_tests_fail" ); }catch( const std::exception& e ){ ADD_FAILURE() << "the trigger wasn't dropped:  " << e.what(); } } };
+			Execute( SqlServer()
+				? Ƒ( "create trigger flow_tests_fail on {} for insert as if exists( select 1 from inserted where name='{}' ) begin rollback transaction; throw 50000, 'refused by the test', 1; end", table, name )
+				: DS()->Syntax().HasProcs()
+					? Ƒ( "create trigger flow_tests_fail before insert on {} for each row begin if new.name='{}' then signal sqlstate '45000' set message_text='refused by the test'; end if; end", table, name )
+					: Ƒ( "create trigger flow_tests_fail before insert on {} when new.name='{}' begin select raise(abort, 'refused by the test'); end", table, name ) );
+			return absl::Cleanup{ [trigger=table.substr(0, table.find('.')+1)+"flow_tests_fail"]{ try{ Execute( "drop trigger "+trigger ); }catch( const std::exception& e ){ ADD_FAILURE() << "the trigger wasn't dropped:  " << e.what(); } } };
 		}
 		Ω Row( uint32 flow )ε->jobject{
 			let rows = QL().QuerySync<jarray>( "flows( id:$id ){ id guid version enabled deleted }", {{"id", flow}}, User() );

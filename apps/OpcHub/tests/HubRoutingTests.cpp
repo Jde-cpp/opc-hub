@@ -328,7 +328,19 @@ namespace Jde::Opc::Hub::Tests{
 	//the calendars' and the flows' tables went in with no line.  The seed names the installed OPC UA server's schema, opc.install:
 	//the server here is another instance, so its roots are asked of their opc.install twins, rows the seed's reference made.
 	TEST_F( HubRoutingTests, OwnerHoldsEveryRightOnEveryResource ){
-		WebSession root;
+		auto app = App::Server::AppClient();
+		constexpr sv slug{ "hubOwnerRights" };
+		auto purgeUser = [&]{
+			for( let& r : app->QuerySync<jarray>("users( slug:$slug ){ id }", {{"slug", slug}}) )
+				app->QuerySync<jvalue>( "purgeUser( id:$id )", {{"id", Json::AsNumber<uint>(r.as_object(), "id")}} );
+		};
+		purgeUser();//a run killed before its cleanup.
+		//A user that exists, which resourceRights asks for (Authorize::TestUser):  the default session's user 1 is none on SQL Server, whose ids start at 1001.
+		WebSession root{ Jde::UserPK{Json::AsNumber<Jde::UserPK::Type>(app->QuerySync<jobject>("createUser( slug:$slug, name:$slug ){ id }", {{"slug", slug}}), "id")} };
+		absl::Cleanup purgedUser = [&]{
+			try{ purgeUser(); }
+			catch( const std::exception& e ){ ADD_FAILURE() << "the user '" << slug << "' is left:  " << e.what(); }
+		};
 		let& scriptPaths = Settings::FindDefaultArray( "/dbServers/scriptPaths" );
 		ASSERT_EQ( scriptPaths.size(), 3u );
 		let seed = fs::path{ string{Json::AsSV(scriptPaths[1])} }.parent_path().parent_path()/"release.roles";

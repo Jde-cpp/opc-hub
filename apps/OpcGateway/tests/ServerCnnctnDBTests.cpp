@@ -416,7 +416,10 @@ namespace Jde::Opc::Gateway::Tests{
 			: quote=='`'
 				? Ƒ( "create trigger zz_refuse before update on {} for each row begin if NEW.description='refuse' then signal sqlstate '45000' set message_text='{}'; end if; end", table, message )
 				: Ƒ( "create trigger zz_refuse on {} for update as if exists( select 1 from inserted where description='refuse' ) begin rollback transaction; throw 50000, '{}', 1; end", table, message )} );
-		absl::Cleanup drop = []{ DS()->ExecuteSync( {"drop trigger zz_refuse"} ); };
+		absl::Cleanup drop = [trigger=table.substr(0, table.find('.')+1)+"zz_refuse"]{ //SQL Server's is in its table's schema, not the connection's default.
+			try{ DS()->ExecuteSync( {"drop trigger "+trigger} ); }
+			catch( const std::exception& e ){ ADD_FAILURE() << "the trigger wasn't dropped:  " << e.what(); }//a destructor:  nothing may leave it.
+		};
 		let mutation = Ƒ( "mutation updateServerConnection( id:{}, description:\"refuse\" )", id );
 		try{
 			QL().QuerySync<jvalue>( mutation, {}, {UserPK::System} );

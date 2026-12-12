@@ -10,8 +10,9 @@ The build is C++26 on **clang 23 with libc++ and lld**, CMake **4.2.3 or later**
 unversioned `clang`/`clang++`/`ld.lld` must resolve to the v23 binaries (`update-alternatives`; both 21 and 23 are
 installed on this machine) — the presets name the compiler as plain `clang++`. The system packages the presets link
 against are `libxml2-dev liburing-dev libssl-dev libzstd-dev zlib1g-dev` plus libbacktrace (`-lbacktrace`, apt from
-Ubuntu 25.04) and libjitterentropy (`libjitterentropy3-dev` on 26.04). `.github/docker/Dockerfile` is the authoritative
-package list — it builds the two from source for noble.
+Ubuntu 25.04) and libjitterentropy (`libjitterentropy3-dev` on 26.04). `unixodbc-dev` is optional: its headers build
+`Jde.DB.Odbc.Fake.Tests`, which the configure skips without them (`-DJDE_ODBC_INCLUDE_DIR=` points at headers unpacked
+elsewhere). `.github/docker/Dockerfile` is the authoritative package list — it builds the two from source for noble.
 
 ## Environment variables
 
@@ -120,7 +121,7 @@ then the targets the installer packs: `--target Jde.Opc.Hub Jde.Opc.Server Jde.D
 | executables | `Jde.App.Server`, `Jde.Opc.Server`, `Jde.Opc.Gateway`, `Jde.Opc.Hub`, `Jde.Opc.PlcEmulator`, `Jde.Opc.Soak` |
 | tests | `Jde.Fwk.Tests`, `Jde.DB.Tests`, `Jde.DB.Sqlite.Tests`, `Jde.DB.MySql.Tests`, `Jde.QL.Tests`, `Jde.Access.Tests`, `Jde.Web.Tests`, `Jde.App.Tests`, `Jde.Opc.Lib.Tests`, `Jde.Opc.OpenProtocol.Tests`, `Jde.Opc.Historian.Tests`, `Jde.Opc.Oee.Tests`, `Jde.Opc.Flow.Tests`, `Jde.App.Server.Tests`, `Jde.Opc.Server.Tests`, `Jde.Opc.Tests` (= `apps/OpcGateway/tests`), `Jde.Opc.Hub.Tests`, `Jde.Opc.PlcEmulator.Tests` |
 
-odbc (`Jde.DB.Odbc*`) is Windows-only. The OpcServer, Gateway and Hub exes reuse `Jde.App.Server`'s PCH (`REUSE_FROM`), so that target builds first.
+odbc (`Jde.DB.Odbc*`) is Windows-only, but for `Jde.DB.Odbc.Fake.Tests` (Linux): the driver's sources compiled into the suite over a faked ODBC API, built when unixODBC's headers are found. The OpcServer, Gateway and Hub exes reuse `Jde.App.Server`'s PCH (`REUSE_FROM`), so that target builds first.
 Each test suite reuses its library's PCH (`testPch` in `build/functions.cmake`): it compiles `-fPIC`, since clang refuses a
 PCH built under another PIE setting, and force-includes its `pc.h` unprecompiled. So a stale-PCH error on a suite names
 the library's `cmake_pch.hxx`. Windows keeps each suite's own PCH.

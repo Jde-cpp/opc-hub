@@ -1,4 +1,5 @@
 #include "MySqlQueryAwait.h"
+#include <boost/asio/as_tuple.hpp>
 #include <boost/asio/co_spawn.hpp>
 #include <jde/db/generators/Functions.h>
 #include "field.h"
@@ -30,8 +31,12 @@ namespace Jde::DB::MySql{
 		mysql::results mySqlResult;
 		co_await conn.async_execute( stmt.bind(params.begin(), params.end()), mySqlResult );
 		auto result = ToResult( mySqlResult, _outParams );
-		co_await conn.async_close_statement( stmt );
-		co_await conn.async_close();
+		mysql::error_code ec; mysql::diagnostics diag;//the statement ran:  a close that fails, as when the connection drops now, costs only the connection.
+		std::tie( ec ) = co_await conn.async_close_statement( stmt, diag, asio::as_tuple(asio::deferred) );
+		if( !ec )
+			std::tie( ec ) = co_await conn.async_close( diag, asio::as_tuple(asio::deferred) );
+		if( ec )
+			WARNT( ELogTags::Sql, "The statement ran, but closing its connection failed:  {} - {}", ec.message(), diag.server_message() );
 		if( mySqlResult.has_value() ){
 			TRACET( ELogTags::Sql, "MySqlQueryAwait::Main: RowsAffected: {} rows: {}.", result.RowsAffected, result.Rows.size() );
 		}else

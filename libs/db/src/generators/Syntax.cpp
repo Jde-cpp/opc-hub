@@ -8,8 +8,7 @@ namespace Jde{
 	inline constexpr std::array<sv,11> OperatorStrings = { "=", "!=", "regex", "glob", "in", "nin", ">", ">=", "<", "<=", "elemMatch" };
 	α DB::ToOperator( sv op )ι->EOperator{ return ToEnum<EOperator>( OperatorStrings, op ).value_or( EOperator::Equal ); }
 	α DB::ToString( EOperator op )ι->string{ return FromEnum<EOperator>( OperatorStrings, op ); }
-}
-namespace Jde::DB{
+namespace DB{
 	constexpr ELogTags _tags{ ELogTags::Sql };
 	static Syntax _sqlInstance;
 
@@ -21,15 +20,6 @@ namespace Jde::DB{
 		{"varbinary",EType::VarBinary}, {"binary",EType::Binary}, {"image",EType::Image}, {"bit",EType::Bit},
 		{"decimal",EType::Decimal}, {"numeric",EType::Numeric}, {"money",EType::Money}
 	}};
-	α FindCommonType( sv name )ι->optional<EType>{
-		let iv = ToIV( name );
-		auto p = find_if( CommonTypeNames, [&]( let& x ){ return ToIV(x.first)==iv; } );
-		return p==CommonTypeNames.end() ? optional<EType>{} : p->second;
-	}
-	α CommonTypeName( EType type )ι->sv{
-		auto p = find_if( CommonTypeNames, [&]( let& x ){ return x.second==type; } );
-		return p==CommonTypeNames.end() ? sv{} : p->first;
-	}
 	α Syntax::Instance()->const Syntax&{ return _sqlInstance; }
 
 	//OperatorStrings does double duty - it is the wire/display spelling for ToOperator/ToString *and* was indexed here for
@@ -69,7 +59,7 @@ namespace Jde::DB{
 			//WhereClause's `or … is null` wraps the whole of it.
 			if( size==0 )
 				throw Exception{ sl, Jde::ELogLevel::Debug, "'{}' takes at least one pattern.", DB::ToString(op) };
-			let one = Ƒ( "{} {} ?", col.FQName(), PatternOperator(op, sl) );
+			let one = Ƒ( "{} {} ?{}", col.FQName(), PatternOperator(op, sl), PatternEscape(op) );
 			if( size==1 )
 				return one;
 			string all{ '(' };
@@ -90,86 +80,6 @@ namespace Jde::DB{
 	α Syntax::PatternParam( EOperator op, str pattern, SL sl )Ε->string{
 		PatternOperator( op, sl ); //C14: validates - throws this dialect's one unsupported-operator message.  Only Glob returns.
 		return GlobToLike( pattern );
-	}
-
-	//'*'->'%' and '?'->'_'; a literal '%'/'_' becomes a one-element class ('[%]'), which is how T-SQL escapes them
-	//without an ESCAPE clause - and which QL::globMatch already reads the same way, so the two stay in step.  Classes
-	//pass through: T-SQL LIKE has them, spelled '[^…]' where glob also accepts '[!…]'.
-	α ParseGlobClass( sv glob, uint open )ι->optional<GlobClass>{
-		let negate = open+1<glob.size() && (glob[open+1]=='^' || glob[open+1]=='!');
-		let bodyStart = open+1+negate;
-		let close = glob.find( ']', bodyStart+1 );//+1: a ']' first in the body is a member, not the terminator.
-		return close==sv::npos
-			? optional<GlobClass>{}
-			: GlobClass{ negate, glob.substr(bodyStart, close-bodyStart), (uint)close };
-	}
-
-	α GlobToLike( sv glob )ι->string{
-		string y;
-		for( uint i{}; i<glob.size(); ++i ){
-			let c = glob[i];
-			if( c=='*' )
-				y += '%';
-			else if( c=='?' )
-				y += '_';
-			else if( c=='%' || c=='_' )
-				y += Ƒ( "[{}]", c );
-			else if( c=='[' ){
-				let parsed = ParseGlobClass( glob, i );
-				if( !parsed ) //unterminated: a literal '[', as in sqlite - and '[' is a LIKE metacharacter too.
-					y += "[[]";
-				else{
-					y += '[';
-					if( parsed->Negate ) //glob accepts both spellings of negation; T-SQL only '^'.
-						y += '^';
-					y.append( parsed->Body );
-					y += ']';
-					i = parsed->Close;
-				}
-			}
-			else
-				y += c;
-		}
-		return y;
-	}
-
-	//'*'->'.*', '?'->'.', classes pass through, everything else escaped, and the whole thing anchored - glob matches the
-	//entire value, where REGEXP is a search.  A class's members are literal in a glob, but ICU, MySQL's engine, reads a '['
-	//among them as a set of its own, '&&' as an intersection and a '\' as an escape - and refused `[[]`, which is how the
-	//filter box writes a typed '[' (#590) - so those and a leading ']' are escaped.
-	α GlobToRegex( sv glob )ι->string{
-		constexpr sv metacharacters{ ".^$*+?()[]{}|\\" };
-		string y{ "^" };
-		for( uint i{}; i<glob.size(); ++i ){
-			let c = glob[i];
-			if( c=='*' )
-				y += ".*";
-			else if( c=='?' )
-				y += '.';
-			else if( c=='[' ){
-				let parsed = ParseGlobClass( glob, i );
-				if( !parsed ) //unterminated: a literal '[', as in sqlite.
-					y += "\\[";
-				else{
-					y += '[';
-					if( parsed->Negate )
-						y += '^';
-					for( let member : parsed->Body ){ //ranges and members are spelled the same in both languages, but for these.
-						if( member=='[' || member==']' || member=='\\' || member=='&' )
-							y += '\\';
-						y += member;
-					}
-					y += ']';
-					i = parsed->Close;
-				}
-			}
-			else{
-				if( metacharacters.find(c)!=sv::npos )
-					y += '\\';
-				y += c;
-			}
-		}
-		return y+"$";
 	}
 
 	α Syntax::QuoteLiteral( sv text )Ι->string{
@@ -264,5 +174,102 @@ namespace Jde::DB{
 			ERR( "Unknown datatype({}).", (uint)type );
 			return {};
 		}
+	}
+}
+	α DB::FindCommonType( sv name )ι->optional<EType>{
+		let iv = ToIV( name );
+		auto p = find_if( CommonTypeNames, [&]( let& x ){ return ToIV(x.first)==iv; } );
+		return p==CommonTypeNames.end() ? optional<EType>{} : p->second;
+	}
+	α DB::CommonTypeName( EType type )ι->sv{
+		auto p = find_if( CommonTypeNames, [&]( let& x ){ return x.second==type; } );
+		return p==CommonTypeNames.end() ? sv{} : p->first;
+	}
+
+	α DB::ParseGlobClass( sv glob, uint open )ι->optional<GlobClass>{
+		let negate = open+1<glob.size() && (glob[open+1]=='^' || glob[open+1]=='!');
+		let bodyStart = open+1+negate;
+		let close = glob.find( ']', bodyStart+1 );//+1: a ']' first in the body is a member, not the terminator.
+		return close==sv::npos
+			? optional<GlobClass>{}
+			: GlobClass{ negate, glob.substr(bodyStart, close-bodyStart), (uint)close };
+	}
+
+	//'*'->'%' and '?'->'_'; a literal '%'/'_' becomes a one-element class ('[%]'), which QL::globMatch reads the same
+	//way, so the two stay in step.  Classes pass through: T-SQL LIKE has them, spelled '[^…]' where glob also accepts
+	//'[!…]'.  But T-SQL ends a class at its first ']', where glob takes a leading one as a member, so that member is
+	//escaped, '\]', under the clause's `escape '\'` (Syntax::PatternEscape) - and a literal '\' doubled.
+	α DB::GlobToLike( sv glob )ι->string{
+		string y;
+		for( uint i{}; i<glob.size(); ++i ){
+			let c = glob[i];
+			if( c=='*' )
+				y += '%';
+			else if( c=='?' )
+				y += '_';
+			else if( c=='%' || c=='_' )
+				y += Ƒ( "[{}]", c );
+			else if( c=='\\' )
+				y += "\\\\";
+			else if( c=='[' ){
+				let parsed = ParseGlobClass( glob, i );
+				if( !parsed ) //unterminated: a literal '[', as in sqlite - and '[' is a LIKE metacharacter too.
+					y += "[[]";
+				else{
+					y += '[';
+					if( parsed->Negate ) //glob accepts both spellings of negation; T-SQL only '^'.
+						y += '^';
+					for( let member : parsed->Body ){
+						if( member==']' || member=='\\' )
+							y += '\\';
+						y += member;
+					}
+					y += ']';
+					i = parsed->Close;
+				}
+			}
+			else
+				y += c;
+		}
+		return y;
+	}
+
+	//'*'->'.*', '?'->'.', classes pass through, everything else escaped, and the whole thing anchored - glob matches the
+	//entire value, where REGEXP is a search.  A class's members are literal in a glob, but ICU, MySQL's engine, reads a '['
+	//among them as a set of its own, '&&' as an intersection and a '\' as an escape - and refused `[[]`, which is how the
+	//filter box writes a typed '[' (#590) - so those and a leading ']' are escaped.
+	α DB::GlobToRegex( sv glob )ι->string{
+		constexpr sv metacharacters{ ".^$*+?()[]{}|\\" };
+		string y{ "^" };
+		for( uint i{}; i<glob.size(); ++i ){
+			let c = glob[i];
+			if( c=='*' )
+				y += ".*";
+			else if( c=='?' )
+				y += '.';
+			else if( c=='[' ){
+				let parsed = ParseGlobClass( glob, i );
+				if( !parsed ) //unterminated: a literal '[', as in sqlite.
+					y += "\\[";
+				else{
+					y += '[';
+					if( parsed->Negate )
+						y += '^';
+					for( let member : parsed->Body ){ //ranges and members are spelled the same in both languages, but for these.
+						if( member=='[' || member==']' || member=='\\' || member=='&' )
+							y += '\\';
+						y += member;
+					}
+					y += ']';
+					i = parsed->Close;
+				}
+			}
+			else{
+				if( metacharacters.find(c)!=sv::npos )
+					y += '\\';
+				y += c;
+			}
+		}
+		return y+"$";
 	}
 }

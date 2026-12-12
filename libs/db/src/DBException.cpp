@@ -8,10 +8,11 @@
 
 #define let const auto
 
-namespace Jde::DB{
+namespace Jde{
 	constexpr array<sv,12> EDbErrorStrings = { "none", "duplicate", "foreignKey", "notNull", "check", "constraint", "deadlock", "timeout", "connection", "permission", "syntax", "app" }; //EDbError order.
-	α ToString( EDbError x )ι->string{ return FromEnum( EDbErrorStrings, x ); }
+	α DB::ToString( EDbError x )ι->string{ return FromEnum( EDbErrorStrings, x ); }
 
+namespace DB{
 	DBException::DBException( int32 errorCode, DB::Sql&& sql, string what, SL sl )ι:
 		DBException{ EDbError::None, move(sql), move(what), {ELogLevel::Error, ELogTags::Sql, (uint32)errorCode}, sl }
 	{}
@@ -52,4 +53,4 @@ namespace Jde::DB{
 		DB::Log( Sql, Level(), _inner ? string{_inner->what()} : what(), _sl );
 	}
 	α DBException::Throw()ε->void{ throw move(*this); }
-}
+}}

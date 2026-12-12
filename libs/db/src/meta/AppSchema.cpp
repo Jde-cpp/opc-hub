@@ -126,9 +126,7 @@ namespace Jde::DB{
 	}
 
 	α AppSchema::ObjectPrefix()Ι->string{
-		string y{ Prefix };
-		if( let index = Prefix.find( '.' ); index!=string::npos )
-			y = index < Prefix.size() - 2 ? Prefix.substr( index + 1 ) : string{};
-		return y;
+		let index = Prefix.find( '.' );
+		return index==string::npos ? Prefix : Prefix.substr( index + 1 );
 	}
 }

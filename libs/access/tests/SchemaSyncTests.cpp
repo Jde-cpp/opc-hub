@@ -82,11 +82,11 @@ namespace Jde::Access::Tests{
 		let metaPath = fs::current_path()/"zz241-meta.jsonnet";
 		removeFiles(); //a prior run's, killed before its cleanup.
 		IDataSource* pDS{};
-		string table;
+		string sqlName; //the statements':  schema-qualified on SQL Server, whose connection's default schema is not the mount's.
 		absl::Cleanup cleanup = [&]{ //a destructor - nothing may leave it.
 			try{
 				if( pDS )
-					pDS->ExecuteSync( {Ƒ("drop table {}", table)} ); //not left in a shared dev schema.
+					pDS->ExecuteSync( {Ƒ("drop table {}", sqlName)} ); //not left in a shared dev schema.
 			}
 			catch( const std::exception& e ){ ADD_FAILURE() << e.what(); }
 			for( let& schema : _keep ){ //closes sqlite's file, so its wal and shm go too.
@@ -102,12 +102,13 @@ namespace Jde::Access::Tests{
 		};
 		let v1 = sync( metaPath, metaText("red", false, 1, false, R"(a'b\\)") ); //json-escaped: a'b\ - MySQL's escape character, ending the literal.
 		auto& ds = *v1->DS();
+		sqlName = v1->GetTablePtr( "widgets" )->SqlName();
 		pDS = &ds;
-		table = Ƒ( "{}widgets", v1->ObjectPrefix() );
-		ds.ExecuteSync( {Ƒ("delete from {}", table)} ); //a run that died before its drop leaves the table on a server-backed dialect, with whatever defaults it got to.
-		ds.ExecuteSync( {Ƒ("insert into {}(name) values('w1')", table)} );
-		EXPECT_EQ( ds.ScalerSync<string>({Ƒ("select color from {} where name='w1'", table)}), "red" );
-		EXPECT_EQ( ds.ScalerSync<string>({Ƒ("select label from {} where name='w1'", table)}), R"(a'b\)" );
+		let table = Ƒ( "{}widgets", v1->ObjectPrefix() ); //LoadTable's, which takes the schema apart.
+		ds.ExecuteSync( {Ƒ("delete from {}", sqlName)} ); //a run that died before its drop leaves the table on a server-backed dialect, with whatever defaults it got to.
+		ds.ExecuteSync( {Ƒ("insert into {}(name) values('w1')", sqlName)} );
+		EXPECT_EQ( ds.ScalerSync<string>({Ƒ("select color from {} where name='w1'", sqlName)}), "red" );
+		EXPECT_EQ( ds.ScalerSync<string>({Ƒ("select label from {} where name='w1'", sqlName)}), R"(a'b\)" );
 
 		let v2 = sync( metaPath, metaText("blue", true, 2, true, R"(c'\\td)") );
 		auto& syntax = ds.Syntax();
@@ -120,19 +121,19 @@ namespace Jde::Access::Tests{
 			else
 				EXPECT_TRUE( dbColumn->DefaultSql.empty() ) << column->Name; //`name`: never had one.
 		}
-		ds.ExecuteSync( {Ƒ("insert into {}(name) values('w2')", table)} );
-		EXPECT_EQ( ds.ScalerSync<string>({Ƒ("select color from {} where name='w2'", table)}), "blue" );
-		EXPECT_EQ( ds.ScalerSync<string>({Ƒ("select label from {} where name='w2'", table)}), R"(c'\td)" ); //not a tab.
-		EXPECT_EQ( ds.ScalerSync<uint>({Ƒ("select qty from {} where name='w2'", table)}), 2u );
-		EXPECT_EQ( ds.ScalerSync<uint>({Ƒ("select count(*) from {} where name='w2' and flag=1 and created is not null", table)}), 1u );
-		EXPECT_EQ( ds.ScalerSync<string>({Ƒ("select color from {} where name='w1'", table)}), "red" ); //a default is for the rows to come - the ones there keep theirs.
-		EXPECT_EQ( ds.ScalerSync<uint>({Ƒ("select count(*) from {} where name='w1' and flag=0 and created is null", table)}), 1u );
+		ds.ExecuteSync( {Ƒ("insert into {}(name) values('w2')", sqlName)} );
+		EXPECT_EQ( ds.ScalerSync<string>({Ƒ("select color from {} where name='w2'", sqlName)}), "blue" );
+		EXPECT_EQ( ds.ScalerSync<string>({Ƒ("select label from {} where name='w2'", sqlName)}), R"(c'\td)" ); //not a tab.
+		EXPECT_EQ( ds.ScalerSync<uint>({Ƒ("select qty from {} where name='w2'", sqlName)}), 2u );
+		EXPECT_EQ( ds.ScalerSync<uint>({Ƒ("select count(*) from {} where name='w2' and flag=1 and created is not null", sqlName)}), 1u );
+		EXPECT_EQ( ds.ScalerSync<string>({Ƒ("select color from {} where name='w1'", sqlName)}), "red" ); //a default is for the rows to come - the ones there keep theirs.
+		EXPECT_EQ( ds.ScalerSync<uint>({Ƒ("select count(*) from {} where name='w1' and flag=0 and created is null", sqlName)}), 1u );
 
 		Logging::ClearMemory();
 		let v3 = sync( metaPath, metaText("blue", true, 2, true, R"(c'\\td)") ); //unchanged: a no-op, and the table is still there with its rows.
 		for( let& e : Logging::Find([](const Logging::Entry& e){ return e.Message().starts_with("Set the default"); }) )
 			ADD_FAILURE() << "unchanged, but altered: " << e.Message();
-		EXPECT_EQ( ds.ScalerSync<uint>({Ƒ("select count(*) from {}", table)}), 2u );
+		EXPECT_EQ( ds.ScalerSync<uint>({Ƒ("select count(*) from {}", sqlName)}), 2u );
 		EXPECT_TRUE( v3->GetTablePtr("widgets") );
 	}
 }

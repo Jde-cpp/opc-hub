@@ -5,8 +5,8 @@
 
 #define let const auto
 
-namespace Jde::DB::Sqlite{
-	α Bind( sqlite3_stmt& stmt, const vector<Value>& params, SL sl )ε->void{
+namespace Jde::DB{
+	α Sqlite::Bind( sqlite3_stmt& stmt, const vector<Value>& params, SL sl )ε->void{
 		if( let placeholders = sqlite3_bind_parameter_count(&stmt); placeholders!=(int)params.size() )
 			throw SqliteException{ sl, SQLITE_MISUSE, Sql{string{sqlite3_sql(&stmt)}, params}, "has {} placeholders but {} params.", placeholders, params.size() };
 		for( uint i=0; i<params.size(); ++i ){
@@ -32,7 +32,7 @@ namespace Jde::DB::Sqlite{
 		}
 	}
 
-	α ToValue( sqlite3_stmt& stmt, int col )ε->Value{
+	α Sqlite::ToValue( sqlite3_stmt& stmt, int col )ε->Value{
 		switch( sqlite3_column_type(&stmt, col) ){
 			case SQLITE_NULL: return Value{};
 			case SQLITE_INTEGER:{
@@ -62,7 +62,7 @@ namespace Jde::DB::Sqlite{
 		}
 	}
 
-	α ToRow( sqlite3_stmt& stmt )ε->Row{
+	α Sqlite::ToRow( sqlite3_stmt& stmt )ε->Row{
 		let count = sqlite3_column_count( &stmt );
 		vector<Value> values; values.reserve( count );
 		for( int i=0; i<count; ++i )

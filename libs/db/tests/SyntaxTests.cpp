@@ -79,6 +79,7 @@ namespace Jde::DB::Tests{
 		EXPECT_THROW( s.PatternOperator(EOperator::ElementMatch), Exception );
 		EXPECT_EQ( s.PatternParam(EOperator::Glob, "*abc*"), "%abc%" );
 		EXPECT_THROW( s.PatternParam(EOperator::Regex, "b.b"), Exception );
+		EXPECT_EQ( s.PatternEscape(EOperator::Glob), R"( escape '\')" ); //GlobToLike's '\]' and '\\' mean nothing without it.
 	}
 
 	//T-SQL LIKE is glob with two characters renamed.  A literal '%'/'_' has to be bracket-escaped, which is also how
@@ -93,7 +94,9 @@ namespace Jde::DB::Tests{
 		EXPECT_EQ( GlobToLike("[a-c]at"), "[a-c]at" );  //T-SQL LIKE has classes - they survive.
 		EXPECT_EQ( GlobToLike("[!a-c]at"), "[^a-c]at" );//glob accepts '!' for negation, T-SQL only '^'.
 		EXPECT_EQ( GlobToLike("[^a-c]at"), "[^a-c]at" );
-		EXPECT_EQ( GlobToLike("[]x]y"), "[]x]y" );      //ql-review3 C9: a ']' first in the class is a member - the body passes through verbatim.
+		EXPECT_EQ( GlobToLike("[]x]y"), R"([\]x]y)" );  //ql-review3 C9: a ']' first in the class is a member, which T-SQL, ending the class there, takes escaped.
+		EXPECT_EQ( GlobToLike("[!]]"), R"([^\]])" );
+		EXPECT_EQ( GlobToLike(R"(a\b[\]*)"), R"(a\\b[\\]%)" ); //'\' is the escape character, so a literal one is doubled, in a class or out.
 		EXPECT_EQ( GlobToLike("[abc"), "[[]abc" );      //unterminated -> a literal '[', which LIKE also has to escape.
 		EXPECT_EQ( GlobToLike("*a[[]b[*]c[?]d*"), "%a[[]b[*]c[?]d%" ); //#590: the filter box's typed '[', '*' and '?' are classes of one in both.
 	}

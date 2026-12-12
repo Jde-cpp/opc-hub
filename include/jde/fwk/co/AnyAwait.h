@@ -88,6 +88,10 @@ namespace Jde{
 		using R = AwaitResult<T>;
 		using base = AnyAwaitFor<R>;
 		AnyAdapter( T&& inner, SRCE )ι: base{sl}, _inner{ FWD(inner) }{}
+		//An inner that is ready - one that completes in its await_ready, as a sqlite statement does - is taken here, so the
+		//awaiter carries on without suspending, where the glue would resume it from inside its await_suspend, a stack level
+		//for each.  An inner's await_ready may start its work, so it is asked once:  the glue awaits it past this answer.
+		α await_ready()ι->bool override;
 		α Inner()ι->TInner&{ return _inner; }
 	protected:
 		α Suspend()ι->void override{ AnyAdapterExecute( *this ); }	//discards the eager, self-destroying glue task - the BlockAwaitExecute pattern.
@@ -97,17 +101,47 @@ namespace Jde{
 
 	Ŧ Any( T&& inner, SRCE )ι->AnyAdapter<T>{ return AnyAdapter<T>{ FWD(inner), sl }; }
 
+	Τ α AnyAdapter<T>::await_ready()ι->bool{
+		if( !_inner.await_ready() )
+			return false;
+		try{
+			if constexpr( std::is_void_v<R> )
+				_inner.await_resume();
+			else
+				base::_result = _inner.await_resume();
+		}
+		catch( Exception& e ){
+			base::_error = e.Move();
+		}
+		catch( std::runtime_error& e ){
+			base::_error = mu<Exception>( move(e) );
+		}
+		catch( ... ){
+			base::_error = Exception{ "Unknown exception from wrapped awaitable.", {ELogLevel::Critical} }.Move();
+		}
+		return true;
+	}
+
+	//The inner, awaited past the await_ready AnyAdapter has already asked.
+	Τ struct NotReady final{
+		T& Inner;
+		α await_ready()Ι->bool{ return false; }
+		α await_suspend( auto h )ε->decltype(auto){ return Inner.await_suspend( h ); }
+		α await_resume()ε->decltype(auto){ return Inner.await_resume(); }
+	};
+
 	Τ Ξ AnyAdapterExecute( AnyAdapter<T>& a )ι->typename std::remove_reference_t<T>::Task{
 		using R = typename AnyAdapter<T>::R;
+		using TInner = typename AnyAdapter<T>::TInner;
 		//Resume/ResumeExp is the last use of `a` on every path, and nothing may escape: an exception reaching
 		//the glue promise would be swallowed there and strand the awaiting coroutine forever.
 		try{
 			if constexpr( std::is_void_v<R> ){
-				co_await a.Inner();
+				co_await NotReady<TInner>{ a.Inner() };
 				a.Resume();
 			}
 			else
-				a.Resume( co_await a.Inner() );
+				a.Resume( co_await NotReady<TInner>{ a.Inner() } );
 		}
 		catch( Exception& e ){
 			a.ResumeExp( move(e) );

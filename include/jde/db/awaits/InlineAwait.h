@@ -35,6 +35,10 @@ namespace Jde::DB{
 			}
 			return true;
 		}
+		//Complete, where `ds` runs a statement on the calling thread (IDataSource::CompletesInline);  where it has a socket to
+		//wait for, false, running nothing, and the awaitable suspends as before.  `ds` is deduced, as RunQuery's is, so the
+		//header templates above IDataSource's definition can call this.
+		α CompleteInline( auto& ds, auto&& run )ι->bool{ return ds.CompletesInline() && Complete( FWD(run) ); }
 	private:
 		TResult _result{};
 		up<Exception> _exception;

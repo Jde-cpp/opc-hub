@@ -55,7 +55,7 @@ namespace Jde::DB::MySql{
 		case errc::er_access_denied_error: case errc::er_dbaccess_denied_error: case errc::er_tableaccess_denied_error: return EDbError::Permission;
 		//the statement names something that is not there - the sqlite and odbc drivers both call that Syntax.
 		case errc::er_parse_error: case errc::er_no_such_table: case errc::er_bad_field_error: case errc::er_sp_does_not_exist: return EDbError::Syntax;
-		case errc::er_server_shutdown: return EDbError::Connection;
+		case errc::er_server_shutdown: case errc::er_con_count_error: case errc::er_too_many_user_connections: return EDbError::Connection;//too many connections:  each async statement opens one.
 		case errc::er_signal_exception: case errc::er_signal_warn: case errc::er_signal_not_found: return EDbError::App; //`signal sqlstate '45000'` in a proc - always 1644, whatever the sqlstate.
 		default: return EDbError::None;
 		}

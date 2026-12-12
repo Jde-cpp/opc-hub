@@ -1,3 +1,4 @@
+#include <fstream>
 #include <absl/cleanup/cleanup.h>
 #include "gtest/gtest.h"
 #include <jde/access/server/awaits/RoleAwait.h>
@@ -436,6 +437,27 @@ namespace Jde::Access::Tests{
 
 		Purge( "role", parent, root );
 		Purge( "role", child, root );
+	}
+
+	//An editor's backup beside a seed ran after it, its extension matched by starts_with (db-review4 #24).
+	TEST_F( RoleTests, ASeedFilesBackupIsNotRun ){
+		let root = GetRoot();
+		let dir = fs::current_path()/"seedBackupTest";
+		fs::create_directories( dir );
+		{ std::ofstream os{ dir/"access.seedBackup.roles" }; os << R"(mutation{ createRole( slug:"seedBackup", name:"Seed Backup", description:"seed" ) })"; }
+		{ std::ofstream os{ dir/"access.seedBackup.roles~" }; os << "not a mutation"; }
+		const jvalue dataPaths{ Settings::FindDefaultArray("/dbServers/dataPaths") };
+		absl::Cleanup cleanup = [&]{
+			try{ Settings::Set( "/dbServers/dataPaths", dataPaths ); }
+			catch( const std::exception& e ){ ADD_FAILURE() << e.what(); }
+			std::error_code ec;
+			fs::remove_all( dir, ec );
+		};
+		Settings::Set( "/dbServers/dataPaths", jarray{dir.string()} );
+		EXPECT_NO_THROW( DB::SyncData(*GetTable("roles")->Schema, QL().shared_from_this(), ".roles") );
+		let roles = QL().QuerySync<jarray>( R"(roles( slug:"seedBackup" ){ id })", {}, root );
+		ASSERT_EQ( roles.size(), 1u ) << "the seed itself still runs";
+		Purge( "role", GetId(Json::AsObject(roles[0])), root );
 	}
 
 	//The shipped seed itself - libs/access/config/release.roles, installed as access.roles (setup/OpcHubSetup.nsi) - applied the way

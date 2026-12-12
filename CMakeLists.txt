@@ -52,6 +52,8 @@ if( jde_APPS )
 		add_subdirectory( libs/db/drivers/mysql/tests libs/db/drivers/mysql/tests )
 		if( WIN32 )
 			add_subdirectory( libs/db/drivers/odbc/tests libs/db/drivers/odbc/tests )
+		else()
+			add_subdirectory( libs/db/drivers/odbc/tests/fake libs/db/drivers/odbc/tests/fake ) #the driver's sources over a scripted ODBC API.
 		endif()
 		add_subdirectory( libs/ql/tests libs/ql/tests )
 		add_subdirectory( libs/access/tests libs/access/tests )
