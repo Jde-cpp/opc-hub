@@ -256,6 +256,16 @@ namespace Jde::Opc::Gateway{
 		if( _hosts )
 			boost::asio::post( _hosts->Context, [hosts=_hosts.get(), row=move(row), removed]{ hosts->Apply( row, removed ); } );
 	}
+	α DriverHost::Drain()ι->void{
+		auto applied = ms<std::latch>( 1 );
+		{
+			lg _{ _hostsMutex };
+			if( !_hosts )
+				return;
+			boost::asio::post( _hosts->Context, [applied]{ applied->count_down(); } );//Shutdown's join runs it first.
+		}
+		applied->wait();
+	}
 	α DriverHost::Find( const ServerCnnctnNK& slug )ι->sp<DriverHost>{
 		lg _{ _hostsMutex };
 		return _hosts ? _hosts->Find( DB::Key{slug} ) : nullptr;

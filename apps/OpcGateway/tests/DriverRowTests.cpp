@@ -35,7 +35,7 @@ namespace Jde::Opc::Gateway::Tests{
 		let created = CreateRow( slug, "url:$url, kind:\"open-protocol\", driver:$driver", {{"url", ControllerUrl()}, {"driver", Driver}} );
 		ASSERT_TRUE( created ) << created.error();
 		let id = *created;
-		absl::Cleanup purge = [id]{ PurgeServerCnnctn( id ); };
+		absl::Cleanup purge = [id]{ PurgeDriverRow( id ); };
 		//The QL's own select:  the two as saved, and none of what the kind fixes.
 		let stored = QL().QuerySync<jobject>( Ƒ("serverConnection( id:{} ){{ kind driver certificateUri defaultBrowseNs securityMode securityPolicy }}", id), {}, {UserPK::System} );
 		EXPECT_EQ( Json::FindDefaultSV(stored, "kind"), ServerCnnctn::KindOpenProtocol ) << serialize( stored );
@@ -155,7 +155,7 @@ namespace Jde::Opc::Gateway::Tests{
 			let created = CreateRow( slug, Ƒ("url:$url, driver:$driver, {}", args), {{"url", args.contains("ua") ? OpcUrl() : url}, {"driver", driver}} );
 			ASSERT_TRUE( created ) << args << " " << driver << " -> " << created.error();
 			EXPECT_EQ( RowOf(*created).HasDriver(), !args.contains("ua") );
-			PurgeServerCnnctn( *created );
+			PurgeDriverRow( *created );
 		}
 	}
 
@@ -168,7 +168,7 @@ namespace Jde::Opc::Gateway::Tests{
 		let created = CreateRow( slug, "url:$url, kind:\"open-protocol\", driver:$driver", {{"url", ControllerUrl()}, {"driver", Driver}} );
 		ASSERT_TRUE( created ) << created.error();
 		let id = *created;
-		absl::Cleanup purge = [id]{ PurgeServerCnnctn( id ); };
+		absl::Cleanup purge = [id]{ PurgeDriverRow( id ); };
 		let dialed = RowOf( id ).DriverUrl();
 		ASSERT_TRUE( WaitHost(slug) ) << "the row's server never started";
 
@@ -213,7 +213,7 @@ namespace Jde::Opc::Gateway::Tests{
 		let created = CreateRow( slug, "url:$url, certificateUri:\"urn:x\", defaultBrowseNs:3, securityMode:\"Sign\", securityPolicy:\"http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256\"", {{"url", OpcUrl()}} );
 		ASSERT_TRUE( created ) << created.error();
 		let id = *created;
-		absl::Cleanup purge = [id]{ PurgeServerCnnctn( id ); };
+		absl::Cleanup purge = [id]{ PurgeDriverRow( id ); };
 		EXPECT_FALSE( storesNothingFixed(id) );
 
 		auto error = UpdateRow( id, "kind:\"open-protocol\"" );//the url is still the UA server's.

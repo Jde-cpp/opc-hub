@@ -183,22 +183,39 @@ endfunction()
 #the property wins over `ctest --timeout`, so that flag can no longer lower the bound for these targets - the cache
 #variable is the knob, and an existing build dir keeps its cached value until a -D or a reconfig.
 set( JDE_TEST_TIMEOUT 450 CACHE STRING "Seconds before ctest kills one of this repo's test targets" )
+##732: each dialect listed, of mysql and sqlServer, registers a second test `<suite>.<dialect>` labelled with it, for a
+#suite whose settings folder has args/<dialect> and whose caller left jdeTestInclude alone - `ctest -L mysql` runs them
+#against a server (linux-mysql.yml, win11-sqlserver.yml).  Empty, the default, plain ctest is unchanged.
+set( JDE_TEST_SERVERS "" CACHE STRING "Server dialects (mysql;sqlServer) to register the db suites' second runs for" )
 
 function( addJdeTest targetName settingsFile )
-	if( NOT DEFINED jdeTestInclude )
+	set( servers ${JDE_TEST_SERVERS} )
+	if( DEFINED jdeTestInclude )
+		set( servers "" )
+	else()
 		set( jdeTestInclude args/sqlite )
 	endif()
 	list( JOIN jdeTestInclude "$<SEMICOLON>" include ) #-include's own separator, which unescaped would split the argument.
 	string( REGEX REPLACE "/$" "" repoSourceDir "${jdeRoot}" ) #jdeRoot ends in a slash, and the settings append "/libs/…".
+	set( environment "REPO_SOURCE_DIR=${repoSourceDir};APP_SOURCE_DIR=${CMAKE_SOURCE_DIR};REPO_BUILD_DIR=${CMAKE_BINARY_DIR}/.." )
 	add_test(
 		NAME ${targetName}
 		COMMAND $<TARGET_FILE:${targetName}> -ctest -settings=${settingsFile} -include=${include} -arg path=:memory: ${ARGN}
 		WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/Testing
 	)
-	set_tests_properties( ${targetName} PROPERTIES
-		ENVIRONMENT "REPO_SOURCE_DIR=${repoSourceDir};APP_SOURCE_DIR=${CMAKE_SOURCE_DIR};REPO_BUILD_DIR=${CMAKE_BINARY_DIR}/.."
-		TIMEOUT ${JDE_TEST_TIMEOUT}
-	)
+	set_tests_properties( ${targetName} PROPERTIES ENVIRONMENT "${environment}" TIMEOUT ${JDE_TEST_TIMEOUT} )
+	get_filename_component( settingsDir ${settingsFile} DIRECTORY )
+	foreach( server ${servers} )
+		if( NOT EXISTS ${settingsDir}/args/${server} )
+			continue()
+		endif()
+		add_test(
+			NAME ${targetName}.${server}
+			COMMAND $<TARGET_FILE:${targetName}> -ctest -settings=${settingsFile} -include=args/${server} ${ARGN}
+			WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/Testing
+		)
+		set_tests_properties( ${targetName}.${server} PROPERTIES ENVIRONMENT "${environment}" TIMEOUT ${JDE_TEST_TIMEOUT} LABELS ${server} )
+	endforeach()
 endfunction()
 
 #A suite's PCH is its library's, not one of its own:  the suites' own came to 1.8 GB of the debug tree, each rebuilt

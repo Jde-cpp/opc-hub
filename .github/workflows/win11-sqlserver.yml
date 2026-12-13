@@ -1,0 +1,81 @@
+name: SQL Server
+
+# Manual-only (#732): the db-backed suites against the Windows 11 workstation's local SQL Server, on the runner
+# win11-ci.yml uses (label win11-clang).  CMake's JDE_TEST_SERVERS=sqlServer registers each suite's second run,
+# `<suite>.sqlServer` with `-include=args/sqlServer` (addJdeTest, build/functions.cmake), and ctest runs those alone by
+# their label.  It shares win11-ci.yml's build dir, so the build is incremental;  win11-ci.yml's configure drops the
+# option again.
+#
+# Runner prerequisites, beside win11-ci.yml's (.github/win11-runner.md, "SQL Server"):  four 64-bit ODBC DSNs onto the
+# local instance with Windows authentication and master as the default database - TestAccessDebug,
+# AppServerTestsDebug, OpcServerTestsDebug and OpcTestsDebug - and the runner's account in dbcreator, since each run
+# drops and recreates its catalog.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: win11-sqlserver-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: SQL Server
+    runs-on: [self-hosted, win11-clang]
+    defaults:
+      run:
+        shell: powershell
+
+    env:
+      JDE_BUILD_DIR: C:/Users/duffyj/source/build/ci
+      REPO_DIR: C:/Users/duffyj/source/repos/libs
+      VCPKG_ROOT: C:/Users/duffyj/source/repos/libs/vcpkg
+      UA_NODE_SETS: C:/Users/duffyj/source/repos/libs/UA-Nodeset
+      PRESET: win-clang-debug-jde
+      BUILD_DIR: C:/Users/duffyj/source/build/ci/clang++/opc-hub/debug
+
+    steps:
+      - name: Preflight
+        run: |
+          $dsns = 'TestAccessDebug','AppServerTestsDebug','OpcServerTestsDebug','OpcTestsDebug'
+          $missing = @( $dsns | Where-Object { -not (Get-OdbcDsn -Name $_ -Platform '64-bit' -ErrorAction SilentlyContinue) } )
+          if( $missing.Count -gt 0 ){
+            Write-Host "::error::No 64-bit ODBC DSN named $($missing -join ', ') - see .github/win11-runner.md, SQL Server."
+            exit 1
+          }
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          clean: true
+
+      # A server's round trips make the suites slower than on in-memory sqlite, so twice the default timeout.
+      - name: Configure
+        run: cmake --preset $env:PRESET -DJDE_TEST_SERVERS=sqlServer -DJDE_TEST_TIMEOUT=900
+
+      # win11-ci.yml's two passes;  its comment says why the serial one stays.
+      - name: Build
+        run: |
+          cmake --build "$env:BUILD_DIR" -j $env:NUMBER_OF_PROCESSORS -- -k 0
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "Parallel build failed; retrying serially (-j 1)."
+            cmake --build "$env:BUILD_DIR" -j 1 -- -k 0
+            if ($LASTEXITCODE -eq 0) {
+              Write-Host "::warning::The parallel build failed and the serial retry passed: a build race, so ordering edges are still needed (reviews/todo.md §4)."
+            }
+          }
+
+      # Serial:  the gateway and hub suites share the catalog test_opc_debug, and every suite Testing/logs.
+      - name: Test
+        run: ctest --test-dir "$env:BUILD_DIR" -L sqlServer --output-on-failure --no-tests=error
+
+      - name: Upload test logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs-sqlserver-${{ github.run_id }}
+          path: ${{ env.BUILD_DIR }}/Testing/logs/**
+          if-no-files-found: ignore
+          retention-days: 7

@@ -326,7 +326,7 @@ namespace Jde::Opc::Gateway::Tests{
 		let created = CreateDriverRow( slug );
 		ASSERT_TRUE( created ) << "the insert stands: " << created.error();
 		let id = *created;
-		absl::Cleanup purge = [id]{ PurgeServerCnnctn( id ); };
+		absl::Cleanup purge = [id]{ PurgeDriverRow( id ); };
 		ASSERT_TRUE( id==*probe || id==*probe+1 ) << id << " after " << *probe;
 		let port = ServerCnnctn::DriverPortBase()+id;
 		vector<Logging::Entry> logged;

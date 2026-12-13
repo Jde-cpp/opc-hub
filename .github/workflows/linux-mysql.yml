@@ -1,0 +1,89 @@
+name: MySQL
+
+# Manual-only (#732): the db-backed suites against the host's MySQL, on the self-hosted Linux runner linux-ci.yml uses.
+# CMake's JDE_TEST_SERVERS=mysql registers each suite's second run, `<suite>.mysql` with `-include=args/mysql` (addJdeTest,
+# build/functions.cmake), and ctest runs those alone by their label.  The args connect to localhost:3306 as
+# $(JDE_MYSQL_USER)/$(JDE_MYSQL_PWD) - the runner container is on the host's network (.github/docker/README.md), so
+# localhost is the host's MySQL.  Each run drops and recreates the schemas debug_access, test_app_server,
+# test_opc_server, test_opc and test_hub, which a local `-include=args/mysql` run uses too:  don't run one beside it.
+#
+# Repository secrets:  JDE_MYSQL_USER and JDE_MYSQL_PWD, a login with CREATE, DROP, ALTER, INDEX, REFERENCES,
+# CREATE ROUTINE, ALTER ROUTINE, CREATE VIEW and TRIGGER on those schemas.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: linux-mysql-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: MySQL
+    runs-on: [self-hosted, clang23]
+
+    env:
+      JDE_DIR: ${{ github.workspace }}
+      JDE_BASH: ${{ github.workspace }}
+      JDE_COMPILER: clang++
+      JDE_BUILD_DIR: /mnt/ram/linux
+      REPO_DIR: /deps
+      UA_NODE_SETS: /deps/UA-Nodeset
+      PRESET: linux-clang-debug-jde
+      JDE_MYSQL_USER: ${{ secrets.JDE_MYSQL_USER }}
+      JDE_MYSQL_PWD: ${{ secrets.JDE_MYSQL_PWD }}
+
+    steps:
+      # An unset $(VAR) in the args expands to "" with only a debug line, so a missing secret would surface as a refused
+      # login deep in the first suite.
+      - name: Preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "$JDE_MYSQL_USER" && -n "$JDE_MYSQL_PWD" ]] || { echo "::error::Set the JDE_MYSQL_USER and JDE_MYSQL_PWD repository secrets."; exit 1; }
+          timeout 5 bash -c '</dev/tcp/127.0.0.1/3306' || { echo "::error::Nothing answers on 127.0.0.1:3306 - the runner container must run with --network host (.github/docker/README.md) and the host's MySQL be up."; exit 1; }
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          clean: true
+
+      - name: Resolve build dir
+        shell: bash
+        run: echo "BUILD_DIR=$JDE_BUILD_DIR/$JDE_COMPILER/$(basename "$JDE_DIR")/debug" >> "$GITHUB_ENV"
+
+      # A server's round trips make the suites slower than on in-memory sqlite, so twice the default timeout.
+      - name: Configure
+        shell: bash
+        run: |
+          set -euo pipefail
+          source "$JDE_DIR/build/buildFunctions.sh"
+          reconfig "$BUILD_DIR" "$JDE_DIR" "$PRESET" -DJDE_TEST_SERVERS=mysql -DJDE_TEST_TIMEOUT=900
+
+      - name: Build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --build "$BUILD_DIR" -j "$(nproc)"
+
+      # Serial, as linux-ci.yml:  the suites share Testing/logs.
+      - name: Test
+        shell: bash
+        env:
+          LD_LIBRARY_PATH: /deps/install/clang++/Debug/lib
+        run: |
+          set -euo pipefail
+          cd "$BUILD_DIR"
+          ctest -L mysql --output-on-failure --no-tests=error
+
+      - name: Upload test logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs-mysql-${{ github.run_id }}
+          path: |
+            ${{ env.BUILD_DIR }}/Testing/logs/**
+          if-no-files-found: ignore
+          retention-days: 7

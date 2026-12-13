@@ -301,6 +301,7 @@ namespace Jde::Opc::Gateway::Tests{
 		WriteTotal( 125, missed );
 		ASSERT_NO_THROW( WaitStored(pump.GroupHost, pump.Members.at(ERole::Total), t1, 3) ) << "the marker and the value";
 		ASSERT_TRUE( WaitUntil([&]{ auto s = engine->State(); return s && s->LastCount && *s->LastCount==missed; }, 15s) );
+		WaitIdle( engine );//the state is the engine's at once, the stop row the writer's after it (#732:  on mysql, not yet).
 		let stops = Stops( id );
 		ASSERT_EQ( stops.size(), 1u );
 		EXPECT_TRUE( stops[0].Unknown );
@@ -460,6 +461,7 @@ namespace Jde::Opc::Gateway::Tests{
 		EXPECT_GE( engine->Rebuilds(), 1u );
 		EXPECT_LE( engine->Rebuilds(), 2u ) << "the marker's, and the value's after it when they arrive together, one ask each";
 		ASSERT_TRUE( WaitUntil([&]{ auto s = replaced->State(); return s && s->LastCount && *s->LastCount==missed; }, 15s) );
+		WaitIdle( replaced );//its stop row written, not only its state.
 		let stops = Stops( id );
 		ASSERT_EQ( stops.size(), 1u );
 		EXPECT_TRUE( stops[0].Unknown );
