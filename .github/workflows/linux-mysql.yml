@@ -7,8 +7,8 @@ name: MySQL
 # localhost is the host's MySQL.  Each run drops and recreates the schemas debug_access, test_app_server,
 # test_opc_server, test_opc and test_hub, which a local `-include=args/mysql` run uses too:  don't run one beside it.
 #
-# Repository secrets:  JDE_MYSQL_USER and JDE_MYSQL_PWD, a login with CREATE, DROP, ALTER, INDEX, REFERENCES,
-# CREATE ROUTINE, ALTER ROUTINE, CREATE VIEW and TRIGGER on those schemas.
+# Repository secrets:  JDE_MYSQL_USER and JDE_MYSQL_PWD, a login with ALL PRIVILEGES on each of those schemas, since the
+# suites read and write their rows and call their procs as well as recreating them (.github/docker/README.md has the GRANTs).
 on:
   workflow_dispatch:
 

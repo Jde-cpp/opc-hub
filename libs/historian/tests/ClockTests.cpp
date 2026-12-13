@@ -112,8 +112,7 @@ namespace Jde::Opc::Hist::Tests{
 	}
 
 	//Havana changes at midnight itself:  in March 00:00 never happens, and in November it happens twice.  The November is
-	//2027's:  tzdata 2026f has Cuba keep -04 from March 2026 through 2027-11-07, so 2026-11-01 repeats nothing there, while
-	//2027-11-07 is the first Sunday of November, the fall back the data before 2026f has too.
+	//2025's, a change already made, so no tzdata rewrites it:  2026f has Cuba keep -04 from March 2026 through 2027-11-07.
 	TEST( ClockTests, MidnightSkippedAndRepeated ){
 		let& tz = *locate_zone( "America/Havana" );
 		let skipped = DayStart( 2026y/March/8, tz );
@@ -123,11 +122,11 @@ namespace Jde::Opc::Hist::Tests{
 		EXPECT_EQ( DayOf(skipped-1s, tz), 2026y/March/7 );
 		EXPECT_EQ( DayStart(2026y/March/9, tz)-skipped, 23h );
 
-		let repeated = DayStart( 2027y/November/7, tz );
-		EXPECT_EQ( repeated, sys_days{2027y/November/7}+4h );//the first 00:00, CDT.
-		EXPECT_EQ( DayOf(repeated-1s, tz), 2027y/November/6 );
-		EXPECT_EQ( DayOf(repeated+90min, tz), 2027y/November/7 );//00:30 CST, the second time round.
-		EXPECT_EQ( DayStart(2027y/November/8, tz)-repeated, 25h );
+		let repeated = DayStart( 2025y/November/2, tz );
+		EXPECT_EQ( repeated, sys_days{2025y/November/2}+4h );//the first 00:00, CDT.
+		EXPECT_EQ( DayOf(repeated-1s, tz), 2025y/November/1 );
+		EXPECT_EQ( DayOf(repeated+90min, tz), 2025y/November/2 );//00:30 CST, the second time round.
+		EXPECT_EQ( DayStart(2025y/November/3, tz)-repeated, 25h );
 		EXPECT_EQ( NextDayStart(repeated-1s, tz), repeated );
 	}
 }

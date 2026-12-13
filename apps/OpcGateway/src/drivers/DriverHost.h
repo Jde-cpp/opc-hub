@@ -45,8 +45,8 @@ namespace Jde::Opc::Gateway{
 		//its clients try again as against any server that is not there.  Nothing before Start, whose read has the row.
 		Ω RowChanged( DB::Key row, bool removed )ι->void;
 		//Returns once every row change posted before it has been applied, so a mutation's host has started or stopped:  for tests,
-		//whose next row is to find the last one's driver gone.
-		Ω Drain()ι->void;
+		//whose next row is to find the last one's driver gone.  False when they had not after `timeout`.
+		Ω Drain( Duration timeout )ι->bool;
 		Ω Find( const ServerCnnctnNK& slug )ι->sp<DriverHost>;//the slug's running host, or null.
 		Ω NamespaceUri( const ServerCnnctnNK& slug, sv kind )ι->string{ return Ƒ( "urn:jde:{}:{}", slug, kind ); }
 

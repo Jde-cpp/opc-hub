@@ -67,7 +67,8 @@ namespace Jde::Opc::Gateway::Tests{
 	//its MID 0001 and 0003 (#732).
 	Ξ PurgeDriverRow( ServerCnnctnPK id )ι->void{
 		PurgeServerCnnctn( id );
-		DriverHost::Drain();
+		if( !DriverHost::Drain(std::chrono::seconds{30}) )
+			ADD_FAILURE() << "the hosts' thread had not applied connection " << id << "'s purge after 30s.";
 	}
 	Ξ DriverNode( sv path )ι->NodeId{ return NodeId{ UA_NODEID_STRING_ALLOC(ServerCnnctn::DriverBrowseNs, string{path}.c_str()) }; }//a node of a row's server by its path, `Result.Torque`.
 	Ξ OpNode( sv name )ι->NodeId{ return DriverNode( Ƒ("_Op.{}", name) ); }
@@ -91,7 +92,7 @@ namespace Jde::Opc::Gateway::Tests{
 			THROW_IF( !created, "{}", created.error() );
 			Id = *created;
 			if( !WaitHost(Slug) ){
-				PurgeServerCnnctn( Id );
+				PurgeDriverRow( Id );
 				THROW( "the server of '{}' never started.", Slug );
 			}
 		}

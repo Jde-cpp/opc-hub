@@ -1,4 +1,5 @@
 #include "DriverHost.h"
+#include <future>
 #include <latch>
 #include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/post.hpp>
@@ -256,15 +257,16 @@ namespace Jde::Opc::Gateway{
 		if( _hosts )
 			boost::asio::post( _hosts->Context, [hosts=_hosts.get(), row=move(row), removed]{ hosts->Apply( row, removed ); } );
 	}
-	α DriverHost::Drain()ι->void{
-		auto applied = ms<std::latch>( 1 );
+	α DriverHost::Drain( Duration timeout )ι->bool{
+		auto applied = ms<std::promise<void>>();
+		auto done = applied->get_future();
 		{
 			lg _{ _hostsMutex };
 			if( !_hosts )
-				return;
-			boost::asio::post( _hosts->Context, [applied]{ applied->count_down(); } );//Shutdown's join runs it first.
+				return true;
+			boost::asio::post( _hosts->Context, [applied]{ applied->set_value(); } );//Shutdown's join runs it first.
 		}
-		applied->wait();
+		return done.wait_for( timeout )==std::future_status::ready;
 	}
 	α DriverHost::Find( const ServerCnnctnNK& slug )ι->sp<DriverHost>{
 		lg _{ _hostsMutex };
