@@ -156,9 +156,9 @@ Set up each DSN as follows:
 
 - Make it 64-bit, on **ODBC Driver 17 for SQL Server**, with the server `localhost`.
 - Use Windows authentication (`Trusted_Connection=Yes`).
-- Leave **master** as the default database. Each run drops and recreates its catalog from master
-  ([`CatalogDdl.cpp:21`](../libs/db/src/meta/ddl/CatalogDdl.cpp#L21)), so the catalog may not exist
-  when a run connects.
+- Leave **master** as the default database, so a run can connect before its catalog exists. It
+  creates a missing catalog ([`Catalog.cpp:45`](../libs/db/src/meta/Catalog.cpp#L45)), then drops
+  and recreates it from master ([`CatalogDdl.cpp:21`](../libs/db/src/meta/ddl/CatalogDdl.cpp#L21)).
 
 A System DSN serves every account. A User DSN serves only the service's account, `jde-cpp\duffyj`.
 Creating a System DSN takes an elevated shell:

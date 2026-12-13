@@ -1,10 +1,12 @@
 #include <jde/db/meta/Catalog.h>
+#include <jde/fwk/settings.h>
 #include <jde/db/meta/Column.h>
 #include <jde/db/meta/Cluster.h>
 #include <jde/db/meta/DBSchema.h>
 #include <jde/db/IDataSource.h>
 #include <jde/db/generators/Functions.h>
 #include <jde/db/generators/Syntax.h>
+#include "ddl/CatalogDdl.h"
 
 #define let const auto
 
@@ -36,9 +38,13 @@ namespace Jde::DB{
 	α Catalog::DS()Ε->sp<IDataSource>{
 		if( !_dataSource ){
 			auto cluster = Cluster->DataSource;
-			_dataSource = !cluster->Syntax().HasCatalogs() || Name.empty() || cluster->CatalogName()==Name
-				? cluster
-				: cluster->AtCatalog( Name );
+			let atCluster = !cluster->Syntax().HasCatalogs() || Name.empty() || cluster->CatalogName()==Name;
+#ifndef PROD
+			//A recreating run's first connection to its catalog, a schema's name, comes before the recreate.
+			if( !atCluster && Settings::FindBool("/testing/recreateDB").value_or(false) )
+				CatalogDdl::NonProd::Create( *cluster, Name );
+#endif
+			_dataSource = atCluster ? cluster : cluster->AtCatalog( Name );
 		}
 		return _dataSource;
 	}
