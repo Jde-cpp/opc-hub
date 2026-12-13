@@ -8,7 +8,7 @@ The box is one VM, `opchub.trypoply.com`:
 - the hub on loopback behind nginx;
 - five emulated PLCs and the plant they make;
 - a visitor who is a guest;
-- the assistant, where its key is laid (The assistant).
+- the assistant, where its key is laid ([The assistant](#the-assistant)).
 
 It takes two artefacts of one release, built by the Linux Release workflow:
 
@@ -63,7 +63,7 @@ site never fronts a hub whose resources are not enforced, where every caller hol
 6. The five PLC units enabled and started. Each logs in to the hub, which enrolls it as `plc<N>`.
 7. `seed.sh plant`, below, which runs `seed.sh access` first.
 8. The retention's timer, `jde-demo-retention.timer`.
-9. The assistant, where `/etc/jde-cpp/demo/chat.key` is, and off where it is not (The assistant).
+9. The assistant, where `/etc/jde-cpp/demo/chat.key` is, and off where it is not ([The assistant](#the-assistant)).
 10. The 443 site.
 
 It ends by checking that nginx's own logrotate file keeps the access log 14 days, and says so where it does not.
@@ -206,7 +206,8 @@ Each check is a line, `ok` or `FAILED`, and the exit is 0 when none failed. It n
 - **The owner**, with `--hub`: the hub answering the page with no `config.json`, `users` read, the ten connections
   Connected, and the floor offering Edit.
 - **The assistant**, where `config.json` names it: its status, which costs nothing, on. In `--quick` too, so the watch
-  sees an assistant that turned itself off. `--chat` asks it a question, which costs a few cents (The assistant).
+  sees an assistant that turned itself off. `--chat` asks it a question, which costs a few cents
+  ([The assistant](#the-assistant)).
 - `--quick` is the certificate, the page, `config.json` answering as JSON, the assistant's status and the socket
   alone.
 - `--url <site>` checks another site than `https://opchub.trypoply.com`, as the watch's `DEMO_URL` does.
@@ -240,9 +241,9 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
 
 | what | where |
 |---|---|
-| the site's `config.json` | `/etc/jde-cpp/demo/config.json`: the port, the banner, `login` false, `home`, the page a visit lands on, `closed`, the sections the public page does not offer, Access and Applications, and `chat`, the assistant's path, which the release's file does not name (The assistant). An edit shows at the next page load |
+| the site's `config.json` | `/etc/jde-cpp/demo/config.json`: the port, the banner, `login` false, `home`, the page a visit lands on, `closed`, the sections the public page does not offer, Access and Applications, and `chat`, the assistant's path, which the release's file does not name ([The assistant](#the-assistant)). An edit shows at the next page load |
 | the nginx sites | `/etc/jde-cpp/demo/nginx-demo-80.conf` and `nginx-demo.conf`, linked from `/etc/nginx/sites-enabled`, and the assistant's location, `nginx-demo-chat.conf`, which `nginx-demo.conf` includes. After an edit: `sudo nginx -t && sudo systemctl reload nginx` |
-| the assistant | `/etc/jde-cpp/demo/chat.json`, its key `chat.key` beside it, the unit `jde-demo-chat`, its ledger and transcripts under `/var/lib/jde-demo-chat`, the transcripts' clean `/etc/tmpfiles.d/jde-demo-chat.conf` (The assistant) |
+| the assistant | `/etc/jde-cpp/demo/chat.json`, its key `chat.key` beside it, the unit `jde-demo-chat`, its ledger and transcripts under `/var/lib/jde-demo-chat`, the transcripts' clean `/etc/tmpfiles.d/jde-demo-chat.conf` ([The assistant](#the-assistant)) |
 | a PLC's figures | `/etc/jde-cpp/apps/OpcServer/emulator/config/demo/plc<N>.jsonnet`, then `sudo systemctl restart jde-plc@<N>` |
 | the hub's config | `/etc/jde-cpp/apps/OpcHub/config/Opc.Hub.Demo.jsonnet` and `args/demo/args.libsonnet`, run by the drop-in `/etc/systemd/system/jde-opchub.service.d/demo.conf` |
 | the logs | `journalctl -u jde-opchub`, Warning and above; every level in `/var/lib/Jde-Cpp/OpcHub/Opc.Hub.log` and on the Logs page. `journalctl -u 'jde-plc@*'`. `/var/log/nginx`, kept 14 days by the nginx package's `/etc/logrotate.d/nginx` |
@@ -260,7 +261,8 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
   that day, once it is 90 days old, and a month or a year it empties that is wholly older. The OEE rows are the
   database's, and kept.
     - Ninety days is every group's, a day's directory holding them all. The ten write some 10 MB a day, so some
-      0.9 GB. A retention of the historian's own, and a group's, is [#727](https://github.com/Jde-cpp/opc-hub/issues/727).
+      0.9 GB. A retention of the historian's own, and a group's, is
+      [#727](https://github.com/Jde-cpp/opc-hub/issues/727).
     - A day holding a temp file is left and named: a rewrite of that day is at work, or a crash cut one short, which
       the hub removes at its next start.
     - `retention.sh --dry-run` says what it would remove. `--days <n>` keeps another number of days.
@@ -283,7 +285,8 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
     - A replay's trace is written into the days it replays. A run over days older than the seven loses its trace at the
       next roll, a midnight or a start, and stays listed on the flow's pages with none.
 - **The log's archive**, the Logs page's, under `/var/lib/Jde-Cpp/OpcHub/opc-hub`, a directory a day, is trimmed by
-  nothing ([#724](https://github.com/Jde-cpp/opc-hub/issues/724)). `Opc.Hub.log` rolls at a start and at 10 MB, and keeps three.
+  nothing ([#724](https://github.com/Jde-cpp/opc-hub/issues/724)). `Opc.Hub.log` rolls at a start and at 10 MB,
+  and keeps three.
 - **nginx's access log** holds each visitor's address. The nginx package's logrotate file keeps it daily for 14 days:
   `install-demo.sh` checks that file and `logrotate.timer`, and replaces neither.
 - **The hub's files.** The drop-in gives the hub 65,536 open files. A visitor is two sockets, and one on a PLC's node
@@ -385,8 +388,8 @@ sudo /opt/jde-cpp/demo/chat/venv/bin/python /opt/jde-cpp/demo/chat/chat.py --spe
       `budget`, until the next UTC month.
     - A ledger that cannot be read counts as spent: the assistant is off until the file is removed or the month turns.
 - `journalctl -u jde-demo-chat` has a line for each turn, with its model, calls, tokens, cost and how it ended, and one
-  for each message refused before its turn, `refused before a turn:  rate`, by the kinds of *What a visitor reads*. Neither
-  has an address.
+  for each message refused before its turn, `refused before a turn:  rate`, by the kinds of
+  [What a visitor reads](#what-a-visitor-reads). Neither has an address.
 
 ### The transcripts
 
@@ -413,7 +416,7 @@ The panel has a sentence for each kind of error.
 
 | kind | when |
 |---|---|
-| `busy` | four answers being written at once, an address's being written reaching three with those refused that day, or the API overloaded or rate-limited |
+| `busy` | four answers being written at once, a message in a conversation whose last answer is still being written, an address's being written reaching three with those refused that day, or the API overloaded or rate-limited |
 | `rate` | from one address, a seventh message in a minute, nginx's 429, a 21st in a UTC day, or any after three answers the API refused that day, the service's |
 | `length` | a message over 300 characters, or a body over 8 KB, nginx's 413 |
 | `turns` | a conversation at its 20 messages or 100,000 tokens, or one the API refused; New conversation is the way on |
@@ -434,8 +437,8 @@ access. Its warnings count across the whole API account.
   address passes them.
 - Each call carries `metadata.user_id`, a hash of the conversation's id, so Anthropic can tell one conversation's
   requests from the rest. It names no visitor.
-- On a warning from Anthropic, read the days' transcripts for what was asked, and take the assistant off, *Off*, until
-  it is understood.
+- On a warning from Anthropic, read the days' transcripts for what was asked, and take the assistant off, [Off](#off),
+  until it is understood.
 
 ### Privacy
 
@@ -452,8 +455,8 @@ Two checks from outside the box.
 - **A hosted monitor**, the owner's account with any provider. It fetches `https://opchub.trypoply.com/` every five
   minutes and expects a 200, and it reads the certificate's expiry, alerting two weeks ahead: certbot renews at 30
   days left, so less than that is a renewal that failed.
-- **The Demo Watch workflow**, [`demo-watch.yml`](../../../../.github/workflows/demo-watch.yml), for the socket, daily at
-  13:00 UTC. On a GitHub-hosted runner it takes `smoke.sh`, `smoke.py` and `proto/` from the latest release's demo
+- **The Demo Watch workflow**, [`demo-watch.yml`](../../../../.github/workflows/demo-watch.yml), for the socket, daily
+  at 13:00 UTC. On a GitHub-hosted runner it takes `smoke.sh`, `smoke.py` and `proto/` from the latest release's demo
   tarball and runs `smoke.sh --quick` against the public name.
     - It runs while the repository variable `DEMO_WATCH` is `on`: Settings, Secrets and variables, Actions,
       Variables. Set it once the box runs a release that carries the tarball. Clear it while the box is down on

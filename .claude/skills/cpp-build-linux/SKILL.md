@@ -75,7 +75,7 @@ into the caller; it does **not** source `common-error.sh`, so no ERR trap. Every
 
 | helper | does |
 |--------|------|
-| `reconfig <buildDir> <sourceDir> <preset>` | `mkdir -p <buildDir>/runtime/logs`, **deletes `CMakeCache.txt`** (a from-scratch configure), `cmake -B -S -Wno-dev --preset`, tees to `<buildDir>/cmake.output`, copies `compile_commands.json` into the source root for clangd |
+| `reconfig <buildDir> <sourceDir> <preset> [cmake args…]` | `mkdir -p <buildDir>/runtime/logs`, **deletes `CMakeCache.txt`** (a from-scratch configure), `cmake -B -S -Wno-dev --preset` with any further args (e.g. `-DJDE_TEST_SERVERS=mysql`), tees to `<buildDir>/cmake.output`, copies `compile_commands.json` into the source root for clangd |
 | `build <buildDir> <sourceDir> [target]` | `cmake --build . -j [--target X]` with `set -o pipefail`, teed to `<buildDir>/<target\|all>.output`. **Unbounded `-j`** — see *Parallelism* |
 | `compile <buildDir> <file>` | compiles one TU: walks up from the file's mirrored dir to the nearest `Makefile`, resolves the object rule from it (`make <obj>.o`). Fails cleanly for a file no target owns |
 | `buildProject <buildDir> <workspaceFolder> <relativeFile>` | `make -C <mirrored dir> -j$(nproc)` — the file's whole directory target |

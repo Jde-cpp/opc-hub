@@ -48,8 +48,8 @@ namespace Jde::Access::Tests{
 				y.emplace_back( AsSV(row.get_object(), "loginName") );
 			return y;
 		}
-		//The two refusal tests pin what a dialect with no regex operator does - sqlite, which ctest runs, and SQL Server.  mysql
-		//has one, so when the suite is run directly against it there is nothing to refuse and they are skipped.
+		//The two regex tests pin what a dialect with no regex operator does - sqlite and SQL Server refuse it - and, on mysql,
+		//which has one, that the same query answers (#732).
 		Ω hasRegex()ι->bool{
 			try{ DS().Syntax().PatternOperator( DB::EOperator::Regex ); return true; }
 			catch( const std::exception& ){ return false; }
@@ -77,10 +77,18 @@ namespace Jde::Access::Tests{
 
 	//sqlite parses REGEXP but ships no implementation and this driver registers no udf, so the statement would die at
 	//execution with "no such function".  SqliteSyntax refuses it at build time instead - and the refusal has to reach the
-	//caller rather than the log, which is what this pins.
-	TEST_F( SelectSurfaceTests, RegexFilterIsRefusedWithATellingMessage ){
-		if( hasRegex() )
-			GTEST_SKIP() << "this dialect has a regex operator - nothing is refused.";
+	//caller rather than the log, which is what this pins.  mysql's regexp selects through SQL instead.
+	TEST_F( SelectSurfaceTests, RegexFilterSelectsOrIsRefusedWithATellingMessage ){
+		if( hasRegex() ){
+			let root = GetRoot();
+			let alpha = GetId( GetUser("review60-alpha", root) );
+			let beta = GetId( GetUser("review60-beta", root) );
+			EXPECT_EQ( names(R"(users( loginName:{regex:"^review60-a"} ){ id loginName })"), (vector<string>{"review60-alpha"}) );
+			EXPECT_EQ( names(R"(users( loginName:{regex:"^review60-[ab]"}, orderBy:"loginName" ){ id loginName })"), (vector<string>{"review60-alpha","review60-beta"}) );
+			PurgeUser( UserPK{alpha}, root );
+			PurgeUser( UserPK{beta}, root );
+			return;
+		}
 		try{
 			QL().QuerySync<jarray>( R"(users( loginName:{regex:"^review60"} ){ id })", {}, GetRoot() );
 			ADD_FAILURE() << "sqlite has no regexp - the select cannot have succeeded";
@@ -95,11 +103,14 @@ namespace Jde::Access::Tests{
 	//#12's catch, made permanent - the temporary TU that verified that fix was deleted with it.  The filter is on the
 	//*parent*: SelectSubTables copies the parent's where into each sub-statement and renders that statement itself, so a
 	//clause sqlite refuses throws inside the fire-and-forget Task rather than in Query()'s synchronous prologue.  With the
-	//catch removed this does not fail, it hangs - hence the deadline.
+	//catch removed this does not fail, it hangs - hence the deadline.  On mysql the same filter answers, sub-tables and all.
 	TEST_F( SelectSurfaceTests, AParentFilterSqliteRefusesThrowsRatherThanHangingTheSubTableSelect ){
-		if( hasRegex() )
-			GTEST_SKIP() << "this dialect has a regex operator - nothing is refused.";
 		let outcome = queryWithin( R"(roles( slug:{regex:"a"} ){ id permissions{ id } })", GetRoot() );
+		if( hasRegex() ){
+			ASSERT_TRUE( outcome ) << "the request never came back";
+			EXPECT_EQ( *outcome, "" ) << *outcome;
+			return;
+		}
 		ASSERT_TRUE( outcome ) << "the request never came back - SelectSubTables swallowed the throw again (#12)";
 		ASSERT_NE( *outcome, "" ) << "sqlite has no regexp; the sub-table select cannot have succeeded";
 		EXPECT_NE( outcome->find("regex"), string::npos ) << *outcome;

@@ -1,7 +1,8 @@
 # Self-hosted Windows 11 CI runner
 
 Setup notes for the **Win11** workflow
-([`.github/workflows/win11-ci.yml`](workflows/win11-ci.yml)). Unlike the Linux runner
+([`.github/workflows/win11-ci.yml`](workflows/win11-ci.yml)) and the **SQL Server** one
+([`.github/workflows/win11-sqlserver.yml`](workflows/win11-sqlserver.yml)), which runs on the same runner. Unlike the Linux runner
 ([`.github/docker/`](docker/README.md)), which is a containerised, ephemeral, auto-registering
 runner, the Windows runner is a **bare runner on a real workstation** using the developer toolchain
 already installed there. Because it is not sandboxed, the workflow runs **only on manual request**
@@ -138,6 +139,38 @@ Both are precautionary: the 2026-09-07 clean build (run #3) passed with neither 
 Debug build of the tree is ~21 GB and took 12.4 min (Configure 15 s, ctest 14/14 in 182 s), so
 `C:` needs that much free before a run.
 
+## SQL Server
+
+Only `win11-sqlserver.yml` needs this. It runs the db-backed suites' `<suite>.sqlServer` tests, which
+CMake registers when `JDE_TEST_SERVERS=sqlServer`. Each one reaches the workstation's local SQL Server
+through a 64-bit ODBC DSN named in its `args/sqlServer`:
+
+| DSN | Catalog | Suites |
+|-----|---------|--------|
+| `TestAccessDebug` | `test_access_debug` | `Jde.Access.Tests` |
+| `AppServerTestsDebug` | `test_app_server_debug` | `Jde.App.Server.Tests` |
+| `OpcServerTestsDebug` | `test_opc_server_debug` | `Jde.Opc.Server.Tests` |
+| `OpcTestsDebug` | `test_opc_debug` | `Jde.Opc.Tests` and `Jde.Opc.Hub.Tests`, one at a time |
+
+Set up each DSN as follows:
+
+- Make it 64-bit, on **ODBC Driver 17 for SQL Server**, with the server `localhost`.
+- Use Windows authentication (`Trusted_Connection=Yes`).
+- Leave **master** as the default database, so a run can connect before its catalog exists. It
+  creates a missing catalog ([`Catalog.cpp:45`](../libs/db/src/meta/Catalog.cpp#L45)), then drops
+  and recreates it from master ([`CatalogDdl.cpp:21`](../libs/db/src/meta/ddl/CatalogDdl.cpp#L21)).
+
+A System DSN serves every account. A User DSN serves only the service's account, `jde-cpp\duffyj`.
+Creating a System DSN takes an elevated shell:
+
+```powershell
+Add-OdbcDsn -Name AppServerTestsDebug -DriverName 'ODBC Driver 17 for SQL Server' -DsnType System `
+  -Platform '64-bit' -SetPropertyValue @('Server=localhost', 'Trusted_Connection=Yes', 'Database=master')
+```
+
+The runner's account needs `dbcreator`, to drop and create the catalogs. The workflow's Preflight
+step fails with the names of any missing DSNs.
+
 ## Notes / trade-offs
 
 - **Incremental builds:** the CI build dir is disk-backed and persistent (not a wiped ramdisk like
@@ -145,9 +178,12 @@ Debug build of the tree is ~21 GB and took 12.4 min (Configure 15 s, ctest 14/14
   Delete `C:\Users\duffyj\source\build\ci` to force a clean rebuild.
 - **Antivirus:** Defender scanning thousands of `.obj`/PDB files slows builds and can intermittently
   lock files → flaky link failures. Exclude the CI build root (and LLVM/vcpkg) from real-time scanning.
-- **Tests need no DB server:** `addJdeTest` wires the DB-backed suites (access / OpcGateway /
-  OpcServer) to in-memory sqlite on every platform, and all runtime DLLs are co-located in
-  `<build>\bin`, so no `PATH` tweaks are needed — provided a full `cmake --build` runs before `ctest`.
+- **win11-ci.yml needs no DB server:** `addJdeTest` wires the DB-backed suites (access / AppServer /
+  OpcGateway / OpcServer / OpcHub) to in-memory sqlite on every platform. Only `win11-sqlserver.yml`
+  needs the [SQL Server](#sql-server) setup. All runtime DLLs are co-located in `<build>\bin`, so no
+  `PATH` tweaks are needed — provided a full `cmake --build` runs before `ctest`.
+- **A shared build dir:** `win11-sqlserver.yml` builds in the same directory and sets
+  `JDE_TEST_SERVERS` and `JDE_TEST_TIMEOUT` in its cache. `win11-ci.yml`'s configure clears both with `-U`.
 - **Generated-header ordering (the serial-fallback canary):** protobuf codegen is out-of-source
   since 2026-08-14 - every `*.pb.h` lands under `<buildDir>/include` - but a target that includes
   one must still *depend* on the target whose protoc step writes it (`add_dependencies`, or a

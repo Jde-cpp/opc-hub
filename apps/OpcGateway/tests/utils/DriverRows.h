@@ -62,6 +62,14 @@ namespace Jde::Opc::Gateway::Tests{
 		return host;
 	}
 	Ξ WaitNoHost( str slug, Duration timeout=std::chrono::seconds{15} )ι->bool{ return WaitUntil( [&]{ return !DriverHost::Find( slug ); }, timeout ); }
+	//A driver row purged and its host gone:  the hosts' thread applies a row's changes after their mutations return, in order,
+	//and a host an earlier edit starts late dials the next test's controller on the suite's port - whose station then hears
+	//its MID 0001 and 0003 (#732).
+	Ξ PurgeDriverRow( ServerCnnctnPK id )ι->void{
+		PurgeServerCnnctn( id );
+		if( !DriverHost::Drain(std::chrono::seconds{30}) )
+			ADD_FAILURE() << "the hosts' thread had not applied connection " << id << "'s purge after 30s.";
+	}
 	Ξ DriverNode( sv path )ι->NodeId{ return NodeId{ UA_NODEID_STRING_ALLOC(ServerCnnctn::DriverBrowseNs, string{path}.c_str()) }; }//a node of a row's server by its path, `Result.Torque`.
 	Ξ OpNode( sv name )ι->NodeId{ return DriverNode( Ƒ("_Op.{}", name) ); }
 	//`_Op`'s `name` as a client of the slug's reads it from the row's server, `cred`'s registered client or one connected for it.
@@ -84,15 +92,12 @@ namespace Jde::Opc::Gateway::Tests{
 			THROW_IF( !created, "{}", created.error() );
 			Id = *created;
 			if( !WaitHost(Slug) ){
-				PurgeServerCnnctn( Id );
+				PurgeDriverRow( Id );
 				THROW( "the server of '{}' never started.", Slug );
 			}
 		}
 		DriverRow( const DriverRow& )=delete;
-		~DriverRow(){
-			PurgeServerCnnctn( Id );
-			WaitNoHost( Slug );
-		}
+		~DriverRow(){ PurgeDriverRow( Id ); }
 		string Slug;
 		ServerCnnctnPK Id;
 	};

@@ -65,9 +65,10 @@ jobs:
 
       # The preset sets binaryDir, so no -B / reconfig needed. The build dir
       # persists between runs, and a CACHE default never replaces a value already
-      # cached: -U drops JDE_TEST_TIMEOUT so each run takes functions.cmake's.
+      # cached: -U drops JDE_TEST_TIMEOUT so each run takes functions.cmake's, and JDE_TEST_SERVERS, which
+      # win11-sqlserver.yml sets in this same build dir.
       - name: Configure
-        run: cmake --preset $env:PRESET -U JDE_TEST_TIMEOUT
+        run: cmake --preset $env:PRESET -U JDE_TEST_TIMEOUT -U JDE_TEST_SERVERS
 
       - name: Build
         # protoc used to generate in-source (PROTOC_OUT_DIR = <lib>/proto), where a

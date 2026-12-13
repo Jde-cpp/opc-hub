@@ -14,17 +14,17 @@ common + {
 					schemas:{
 						acc:{
 							access:{
-								meta: "$(JDE_DIR)/libs/access/config/access-meta.jsonnet"
+								meta: args.repoSourceDir+"/libs/access/config/access-meta.jsonnet"
 							}
 						},
 						app:{
 							app:{
-								meta: "$(JDE_DIR)/apps/AppServer/config/app-meta.jsonnet",
+								meta: args.repoSourceDir+"/apps/AppServer/config/app-meta.jsonnet",
 							}
 						},
 						opc:{
 							opc:{
-								meta: "$(JDE_DIR)/apps/OpcServer/config/opcServer-meta.jsonnet",
+								meta: args.repoSourceDir+"/apps/OpcServer/config/opcServer-meta.jsonnet",
 							},
 						}
 					}

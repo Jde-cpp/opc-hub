@@ -152,6 +152,8 @@ with `ng new`, links the four libraries and the site in, and runs `ng build`.  T
 |---|---|---|
 | Linux | every push to `main`, or by hand on any branch | the self-hosted containerised runner ([`.github/docker`](.github/docker)): a Debug build and ctest |
 | Win11 | by hand | the self-hosted Windows workstation: a Debug build and ctest |
+| MySQL | by hand | the Linux runner: a Debug build, then the db-backed suites against the host's MySQL |
+| SQL Server | by hand | the Windows workstation: a Debug build, then the db-backed suites against its SQL Server through ODBC |
 | Win2025 Deps | by hand on `main`, before the first Win2025 run and after any dependency or preset bump | the hosted windows-2025 image: builds the third-party tree and caches it |
 | Win2025 | a `20*` tag push, or by hand | the site, then the release build against the cached deps and the installer; fails if the cache is missing |
 | Linux Release | a `20*` tag push, or by hand | the site on a hosted runner, then the release build, the `.deb` and the two tarballs on the self-hosted one |

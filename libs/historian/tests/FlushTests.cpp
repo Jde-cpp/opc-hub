@@ -54,7 +54,7 @@ namespace Jde::Opc::Hist::Tests{
 	//ClockTests.MidnightSkippedAndRepeated has them.
 	TEST( DayTests, TicksFollowTheClock ){
 		let& tz = *locate_zone( "America/Havana" );
-		for( let day : {Day{2026y/March/8}, Day{2026y/November/1}} ){
+		for( let day : {Day{2026y/March/8}, Day{2025y/November/2}} ){
 			let start = StartOf( day, tz );
 			EXPECT_EQ( start, ticks(DayStart(day, tz)) );
 			EXPECT_EQ( DayOf(start, tz), day );

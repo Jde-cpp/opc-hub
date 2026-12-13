@@ -28,7 +28,7 @@ namespace Jde::Opc::Hub::Tests{
 		let created = CreateDriverRow( slug );
 		ASSERT_TRUE( created ) << created.error();
 		let id = *created;
-		absl::Cleanup purge = [id]{ PurgeServerCnnctn( id ); };
+		absl::Cleanup purge = [id]{ PurgeDriverRow( id ); };
 		let host = WaitHost( slug );
 		ASSERT_TRUE( host ) << "the row's server never started";
 		EXPECT_EQ( ControllerPort(), 4745 ) << "the suite's own, clear of the gateway suite's 4645";

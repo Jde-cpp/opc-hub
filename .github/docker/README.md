@@ -7,10 +7,11 @@ The image adds the clang++-23 / libc++ toolchain to
 
 The 2 GB third-party dependency tree is **bind-mounted from the host**, not baked in.
 
-Two workflows run on it, picked by the `[self-hosted, clang23]` labels:
+Three workflows run on it, picked by the `[self-hosted, clang23]` labels:
 
 - [`linux-ci.yml`](../workflows/linux-ci.yml) - the debug build and the `ctest` suites.
 - [`linux-release.yml`](../workflows/linux-release.yml) - the release build, the `.deb` and the demo tarball.
+- [`linux-mysql.yml`](../workflows/linux-mysql.yml) - the db-backed suites against the host's MySQL, by hand.
 
 ## Build the image
 
@@ -76,6 +77,7 @@ sudo docker run -d --restart always --name gha-runner \
   -e EPHEMERAL="1" \
   -e LABELS="linux,container,clang23" \
   -e REPO_DIR="/deps" \
+  --network host \
   -v /home/duffyj/code/libs/install:/deps/install:ro \
   -v /home/duffyj/code/libs/UA-Nodeset:/deps/UA-Nodeset:ro \
   --tmpfs /mnt/ram:exec,size=24g \
@@ -96,6 +98,7 @@ Why each non-obvious flag:
 
 | Flag | Reason |
 |------|--------|
+| `--network host` | `linux-mysql.yml`'s suites connect to `localhost:3306`, the host's MySQL, which listens on loopback alone. The flag covers every job on the runner, `linux-ci.yml`'s too, so a job's ports are the host's, and a job reaches the host's loopback-only services. The suites bind 1972 (AppServer), 2067-2070 and 4940/4941 (OpcServer and the gateway), 4645 and 5050 on (the gateway's test controller and driver rows), 1973-1975, 4975-4977, 4745 and 5170 on (the hub), 4851 (the PLC emulator) and 5005 (web). A CI run collides with a local `ctest` or service on any of them. |
 | `-v .../install:/deps/install:ro` | Host-built Boost/protobuf/open62541/…. The presets read `$REPO_DIR/install/clang++/<Debug\|RelWithDebInfo>`. |
 | `-v .../UA-Nodeset:/deps/UA-Nodeset:ro` | Clone of [OPCFoundation/UA-Nodeset](https://github.com/OPCFoundation/UA-Nodeset) (clone it to the host path if missing). `linux-ci.yml` points `UA_NODE_SETS` here for the OpcServer nodeset-load tests. |
 | `--tmpfs /mnt/ram:exec,size=24g` | Build output dir on a ramdisk. `size=24g` clears the ~13 GB debug build; `exec` because tmpfs is `noexec` by default and the build runs the binaries/`.so`s it produces. Wiped on restart → clean builds. |
@@ -130,8 +133,21 @@ Harmless, just slower. Don't keep recreating the container, which only restarts 
   (`docker rm`) starts again from the image's pinned version and updates again on
   its first start. Bump the pin and rebuild to stop paying that.
 - **Public repo safety:** self-hosted + public repo means fork PRs must not run here.
-  Neither workflow on this runner has a `pull_request` trigger. `linux-ci.yml` runs on a push to
+  No workflow on this runner has a `pull_request` trigger. `linux-ci.yml` runs on a push to
   `main` or `workflow_dispatch`. `linux-release.yml` runs on a `20*` tag push or `workflow_dispatch`.
+  `linux-mysql.yml` runs on `workflow_dispatch` alone. Its MySQL login comes from the repository
+  secrets `JDE_MYSQL_USER` and `JDE_MYSQL_PWD`, which a fork's run never receives. The login
+  needs every privilege on the five schemas the suites recreate, since they also read and write
+  the rows and call the procs:
+
+  ```sql
+  GRANT ALL PRIVILEGES ON debug_access.* TO '<user>'@'localhost';
+  GRANT ALL PRIVILEGES ON test_app_server.* TO '<user>'@'localhost';
+  GRANT ALL PRIVILEGES ON test_opc_server.* TO '<user>'@'localhost';
+  GRANT ALL PRIVILEGES ON test_opc.* TO '<user>'@'localhost';
+  GRANT ALL PRIVILEGES ON test_hub.* TO '<user>'@'localhost';
+  ```
+
   Also keep repo **Settings → Actions → General → Fork pull request workflows** at "require
   approval for all outside collaborators".
 - **If mounted deps won't load** (ABI/glibc mismatch): rebuild them inside the

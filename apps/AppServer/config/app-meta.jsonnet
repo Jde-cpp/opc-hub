@@ -30,6 +30,7 @@ local common = import 'common-meta.libsonnet';
 				attributes: common.slugColumns.attributes
 			},
 			customInsertProc: true,
+			naturalKeys:[["name"]], //#732: two first registrations of a program raced app_program_insert into two rows.
 			ops: ["None"]
 		},
 		instances:{

@@ -85,14 +85,15 @@ function reconfig() (
 	buildDir=$1;
 	repoSourceDir=$(realpath $2);
 	preset=$3;
-	echo "reconfig repoSourceDir=$repoSourceDir buildDir=$buildDir preset=$preset";
+	shift 3; #the rest go to cmake, e.g. -DJDE_TEST_SERVERS=mysql.
+	echo "reconfig repoSourceDir=$repoSourceDir buildDir=$buildDir preset=$preset $*";
 	mkdir -p $buildDir/runtime/logs;
 	cd $buildDir || return 1;
 	rm -f CMakeCache.txt;
 	echo `pwd` | tee cmake.output;
-	echo "cmake -B $buildDir -S $repoSourceDir -Wno-dev --preset "$preset" 2>&1" | tee -a cmake.output;
+	echo "cmake -B $buildDir -S $repoSourceDir -Wno-dev --preset "$preset" $* 2>&1" | tee -a cmake.output;
 	#-B required: no Linux preset sets binaryDir, and preset mode ignores cwd (defaults to the source dir).
-	cmake -B $buildDir -S $repoSourceDir -Wno-dev --preset "$preset" 2>&1 | tee -a cmake.output;
+	cmake -B $buildDir -S $repoSourceDir -Wno-dev --preset "$preset" "$@" 2>&1 | tee -a cmake.output;
 	if [ -f "$buildDir/compile_commands.json" ]; then
 		cp $buildDir/compile_commands.json $repoSourceDir/compile_commands.json;
 	fi
