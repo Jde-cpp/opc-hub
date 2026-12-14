@@ -4,7 +4,7 @@
 #include "MsSql/MsSqlSchemaProc.h"
 #include "OdbcQueryAwait.h"
 #include "OdbcRow.h"
-#include "Handle.h"
+#include "Session.h"
 #include "Utilities.h"
 
 #define let const auto
@@ -14,7 +14,12 @@ Jde::DB::IDataSource* GetDataSource(){
 
 namespace Jde::DB::Odbc{
 	constexpr ELogTags _tags = ELogTags::Sql;
-	α OdbcDataSource::Disconnect()ε->void{}//holds no connection:  each statement's HandleSession connects and disconnects its own, pooled by the driver manager.
+	constexpr uint DefaultMaxSessions{ 32 };
+	constexpr Duration DefaultSessionWait{ 1min };
+	OdbcDataSource::OdbcDataSource()ι:
+		_sessions{ ms<SessionLimit>(DefaultMaxSessions, DefaultSessionWait) }
+	{}
+	α OdbcDataSource::Disconnect()ε->void{}//holds no connection:  each statement's Session connects and disconnects its own, pooled by the driver manager.
 	struct ResultColumns{ vector<up<Binding>> Bindings; uint Unbound; }; //Bindings[Unbound..] are read after each fetch.
 	α AllocateBindings( const HandleStatement& statement,  SQLSMALLINT columnCount )ε->ResultColumns;
 	α OdbcDataSource::AtCatalog( sv catalog, SL /*sl*/ )ε->sp<IDataSource>{
@@ -22,8 +27,10 @@ namespace Jde::DB::Odbc{
 		try{
 			catalogName = CatalogName();
 		}
-		catch( const runtime_error& )//assume can't connect on current schema.
-		{}
+		catch( const DBException& e ){//assume can't connect on current schema, unless the server can't be reached or no session came free:  a data source on another catalog would fare no better.
+			if( e.Error==EDbError::Connection )
+				throw;
+		}
 		sp<OdbcDataSource> ds;
 		if( catalog==catalogName )
 			ds = dynamic_pointer_cast<OdbcDataSource>( shared_from_this() );
@@ -33,6 +40,7 @@ namespace Jde::DB::Odbc{
 			//The old shared-string + per-statement `use <catalog>` landed on an arbitrary pooled connection and didn't stick for later statements.
 			//SQL Server uses the first occurrence of a duplicated keyword, so prepending wins over any Database= already in _connectionString.
 			ds->SetConnectionString( Ƒ("Database={};{}", catalog, _connectionString) );
+			ds->_sessions = _sessions;
 		}
 		return ds;
 	}
@@ -55,8 +63,34 @@ namespace Jde::DB::Odbc{
 			ThrowDiagnostic( "SQLMoreResults", statement, retCode, move(sql), sl );
 		return true;
 	}
+	//A failure to take a session names the statement that waited for it.
+	Ω takeSession( const sp<SessionLimit>& limit, sv connectionString, Sql& sql, SL sl )ε->Session{
+		try{
+			return Session{ limit, connectionString, sl };
+		}
+		catch( DBException& e ){
+			e.Sql = move( sql );
+			throw;
+		}
+	}
 	α OdbcDataSource::Execute( Sql&& sql, SL sl, Params params )ε->uint{
-		HandleStatement statement{ _connectionString };
+		//The rows reach the caller's RowΛ after the session is given back, so a callback may run a statement on this server (#44).
+		vector<Row> rows;
+		RowΛ collect = [&rows]( Row&& r ){ rows.push_back( move(r) ); };
+		let f = params.Function;
+		if( f )
+			params.Function = &collect;
+		uint y;
+		{
+			Session session = takeSession( _sessions, _connectionString, sql, sl );
+			y = Execute( session, move(sql), sl, params );
+		}
+		for( auto& row : rows )
+			(*f)( move(row) );
+		return y;
+	}
+	α OdbcDataSource::Execute( Session& session, Sql&& sql, SL sl, Params params )ε->uint{
+		HandleStatement statement{ session };
 		vector<SQLUSMALLINT> paramStatusArray;
 		vector<up<Binding>> parameters; parameters.reserve( sql.Params.size() ); //keepalive
 		for( let& param : sql.Params ){
@@ -185,6 +219,13 @@ namespace Jde::DB::Odbc{
 
 	α OdbcDataSource::SetConfig( const jobject& config )ε->void{
 		SetConnectionString( Json::AsString( config, "connectionString") );
+		let max = Json::FindNumber<uint>( config, "maxSessions" );
+		if( !max && config.contains("maxSessions") )
+			WARN( "Ignoring maxSessions {}, not a count of sessions:  using {}.", serialize(config.at("maxSessions")), DefaultMaxSessions );
+		let wait = Json::FindDuration( config, "sessionWait" );
+		if( !wait && config.contains("sessionWait") )
+			WARN( "Ignoring sessionWait {}, not an ISO 8601 duration:  using {}.", serialize(config.at("sessionWait")), Chrono::ToString(DefaultSessionWait) );
+		_sessions = ms<SessionLimit>( max.value_or(DefaultMaxSessions), wait.value_or(DefaultSessionWait) );
 	}
 
 	α OdbcDataSource::Query( Sql&& sql, bool outParams, SL sl )ε->QueryAwait {

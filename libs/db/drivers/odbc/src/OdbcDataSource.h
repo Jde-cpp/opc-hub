@@ -10,7 +10,9 @@ namespace Jde::DB {
 	namespace MsSql { struct MsSqlSchemaProc; }
 }
 namespace Jde::DB::Odbc{
+	struct Session; struct SessionLimit;
 	struct OdbcDataSource : IDataSource{
+		OdbcDataSource()ι;
 		α Select( Sql&& s, RowΛ f, bool outParams, SRCE )ε->uint;
 		α InsertSeqSyncUInt( InsertClause&& insert, SRCE )ε->uint override;
 		α Query( Sql&& sql, bool outParams, SRCE )ε->QueryAwait override;
@@ -23,7 +25,9 @@ namespace Jde::DB::Odbc{
 		α SetConnectionString( string x )ι->void;
 	private:
 		α Execute( Sql&& sql, SL sl, Params params )ε->uint override; //C1: the one primitive; IDataSource implements the sync wrappers over it.
+		α Execute( Session& session, Sql&& sql, SL sl, Params params )ε->uint;
 		up<MsSql::MsSqlSchemaProc> _schemaProc;
 		string _connectionString;
+		sp<SessionLimit> _sessions; //the server's:  shared with the data sources AtCatalog makes.
 	};
 }

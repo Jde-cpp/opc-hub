@@ -13,6 +13,7 @@
 #include <jde/db/DBException.h>
 #include "MsSql/MsSqlSchemaProc.h" //complete, for OdbcDataSource's up<MsSqlSchemaProc> to be destroyed here.
 #include "OdbcDataSource.h"
+#include "Session.h"
 #include "Utilities.h"
 
 namespace fake{
@@ -42,6 +43,8 @@ namespace fake{
 	std::vector<Stamp> stamps; std::vector<SQLUINTEGER> fractions; //timestamp parameters, and the fractions SQLExecDirect took.
 	std::vector<std::pair<SQLULEN,std::string>> strings; //input char parameters:  column size and value.
 	std::vector<std::string> params; //input varbinary parameters, as SQL Server stores them in a uniqueidentifier:  byte for byte.
+	std::mutex connections; std::set<SQLHDBC> connected; size_t peakConnected{}, refused{}; //#733:  the sessions the server holds.
+	size_t serverLimit{}; //its connection limit, 0 for none.
 
 	void writeOut(){
 		if( outBuffer && script.Out ){
@@ -59,6 +62,7 @@ namespace fake{
 			}
 			step.Columns = (SQLSMALLINT)step.Cols.size();
 		}
+		peakConnected=refused=serverLimit=0;
 		script=std::move(s); current=row=0; outBuffer=nullptr; outIndicator=nullptr; diagPending=false; moreCalls=getDataCalls=0; maxPiece=0; inExec=execDone=false; connectDiags.clear(); params.clear(); strings.clear(); stamps.clear(); fractions.clear();
 		bound.clear(); lastGot=0; offsets.clear();
 	}
@@ -98,12 +102,18 @@ namespace fake{
 }
 using namespace fake;
 extern "C"{
-	SQLRETURN SQLAllocHandle( SQLSMALLINT, SQLHANDLE, SQLHANDLE* out ){ static int h; *out=&h; return SQL_SUCCESS; }
+	SQLRETURN SQLAllocHandle( SQLSMALLINT type, SQLHANDLE, SQLHANDLE* out ){ static int h; *out = type==SQL_HANDLE_DBC ? (SQLHANDLE)new int{} : &h; return SQL_SUCCESS; }
 	SQLRETURN SQLSetEnvAttr( SQLHENV, SQLINTEGER, SQLPOINTER, SQLINTEGER ){ return SQL_SUCCESS; }
-	SQLRETURN SQLDriverConnect( SQLHDBC, SQLHWND, SQLCHAR*, SQLSMALLINT, SQLCHAR* out, SQLSMALLINT, SQLSMALLINT* outLen, SQLUSMALLINT ){
-		if( connectDiags.size() ) return SQL_ERROR; strcpy( (char*)out, "DSN=fake" ); *outLen=8; return SQL_SUCCESS; }
-	SQLRETURN SQLDisconnect( SQLHDBC ){ return SQL_SUCCESS; }
-	SQLRETURN SQLFreeHandle( SQLSMALLINT, SQLHANDLE ){ return SQL_SUCCESS; }
+	SQLRETURN SQLDriverConnect( SQLHDBC dbc, SQLHWND, SQLCHAR*, SQLSMALLINT, SQLCHAR* out, SQLSMALLINT, SQLSMALLINT* outLen, SQLUSMALLINT ){
+		if( connectDiags.size() ) return SQL_ERROR;
+		{
+			std::lock_guard _{ connections };
+			if( serverLimit && connected.size()>=serverLimit ){ ++refused; return SQL_ERROR; }
+			connected.insert( dbc ); peakConnected = std::max( peakConnected, connected.size() );
+		}
+		strcpy( (char*)out, "DSN=fake" ); *outLen=8; return SQL_SUCCESS; }
+	SQLRETURN SQLDisconnect( SQLHDBC dbc ){ std::lock_guard _{ connections }; connected.erase( dbc ); return SQL_SUCCESS; }
+	SQLRETURN SQLFreeHandle( SQLSMALLINT type, SQLHANDLE h ){ if( type==SQL_HANDLE_DBC ) delete (int*)h; return SQL_SUCCESS; }
 	SQLRETURN SQLFreeStmt( SQLHSTMT, SQLUSMALLINT option ){ if( option==SQL_UNBIND ) bound.clear(); return SQL_SUCCESS; }
 	SQLRETURN SQLBindParameter( SQLHSTMT, SQLUSMALLINT, SQLSMALLINT io, SQLSMALLINT cType, SQLSMALLINT, SQLULEN columnSize, SQLSMALLINT scale, SQLPOINTER p, SQLLEN, SQLLEN* ind ){
 		if( io==SQL_PARAM_OUTPUT ){ outBuffer=p; outIndicator=ind; *(int64_t*)p=0; }
@@ -512,6 +522,67 @@ namespace Jde::DB::Odbc{
 		EXPECT_TRUE( what.contains("No thread for the statement") ) << what;
 		EXPECT_FALSE( inExec ) << "nothing ran";
 		EXPECT_EQ( (BlockAwait<QueryAwait,Result>(ds()->Query(Sql{"select"}))).Rows.size(), 1u ) << "the next one, with threads again";
+	}
+	//#733:  the driver manager's pool opens a connection for each session held, so a burst reached the server's limit.
+	TEST( FakeOdbc, BurstPastTheServersLimitWaits ){
+		reset( {} );
+		serverLimit = 4;
+		auto limit = ms<SessionLimit>( serverLimit, 1min );
+		std::atomic<uint> failed{};
+		{
+			vector<std::jthread> burst;
+			for( uint i=0; i<4*serverLimit; ++i )
+				burst.emplace_back( [&]{
+					try{
+						Session session{ limit, "DSN=fake", SRCE_CUR };
+						std::this_thread::sleep_for( 20ms );
+					}
+					catch( const DBException& ){
+						++failed;
+					}
+				} );
+		}
+		EXPECT_EQ( failed, 0u );
+		EXPECT_EQ( refused, 0u );
+		EXPECT_EQ( peakConnected, serverLimit );
+	}
+	TEST( FakeOdbc, NoSessionWithinTheWaitIsAConnectionError ){
+		reset( {} );
+		auto limit = ms<SessionLimit>( 1, 50ms );
+		optional<Session> held{ std::in_place, limit, "DSN=fake", SRCE_CUR };
+		try{
+			Session waiting{ limit, "DSN=fake", SRCE_CUR };
+			ADD_FAILURE() << "no throw";
+		}
+		catch( const DBException& e ){
+			EXPECT_EQ( e.Error, EDbError::Connection );
+			EXPECT_EQ( e.HttpStatus(), EHttpStatus::ServiceUnavailable );
+		}
+		EXPECT_EQ( connected.size(), 1u ) << "the one that gave up connected nothing";
+		held.reset();
+		EXPECT_NO_THROW( (Session{limit, "DSN=fake", SRCE_CUR}) ) << "its turn was not kept";
+		EXPECT_EQ( connected.size(), 0u );
+	}
+	//The data source's statements take their sessions from the limit its config sets.
+	TEST( FakeOdbc, StatementsWaitForTheConfiguredLimit ){
+		reset( {.Results={ Step{.Columns=1, .Rows={7}} }} );
+		sp<IDataSource> ds = ms<OdbcDataSource>();
+		ds->SetConfig( jobject{{"connectionString", "DSN=fake"}, {"maxSessions", 1}, {"sessionWait", "PT0.1S"}} );
+		execDelayMs = 500;
+		std::atomic<uint> rows{ 99 };
+		std::jthread first{ [&]{
+			try{
+				rows = BlockAwait<QueryAwait,Result>( ds->Query(Sql{"select"}) ).Rows.size();
+			}
+			catch( const std::exception& ){}
+		} };
+		for( const auto until = steady_clock::now()+5s; !inExec && steady_clock::now()<until; )
+			std::this_thread::sleep_for( std::chrono::milliseconds{1} );
+		ASSERT_TRUE( inExec ) << "the first statement never reached SQLExecDirect";
+		EXPECT_THROW( ds->ExecuteSync(Sql{"select 1"}), DBException ) << "the second, while the first holds the one session";
+		first.join();
+		execDelayMs = 0;
+		EXPECT_EQ( rows, 1u );
 	}
 	//Last:  it stops the executor.  A statement in SQLExecDirect at shutdown is waited for.
 	TEST( FakeOdbc, ShutdownJoinsAStatementInFlight ){

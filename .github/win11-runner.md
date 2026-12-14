@@ -148,7 +148,7 @@ through a 64-bit ODBC DSN named in its `args/sqlServer`:
 | DSN | Catalog | Suites |
 |-----|---------|--------|
 | `TestAccessDebug` | `test_access_debug` | `Jde.Access.Tests` |
-| `AppServerTestsDebug` | `test_app_server_debug` | `Jde.App.Server.Tests` |
+| `AppServerTestsDebug` | `test_app_server_debug` | `Jde.App.Server.Tests`, and `Jde.DB.Odbc.Tests`, which creates nothing |
 | `OpcServerTestsDebug` | `test_opc_server_debug` | `Jde.Opc.Server.Tests` |
 | `OpcTestsDebug` | `test_opc_debug` | `Jde.Opc.Tests` and `Jde.Opc.Hub.Tests`, one at a time |
 
@@ -168,8 +168,9 @@ Add-OdbcDsn -Name AppServerTestsDebug -DriverName 'ODBC Driver 17 for SQL Server
   -Platform '64-bit' -SetPropertyValue @('Server=localhost', 'Trusted_Connection=Yes', 'Database=master')
 ```
 
-The runner's account needs `dbcreator`, to drop and create the catalogs. The workflow's Preflight
-step fails with the names of any missing DSNs.
+The runner's account needs `dbcreator`, to drop and create the catalogs. The odbc driver's `PoolTests`
+also need `VIEW SERVER STATE`, to count their sessions, and `ALTER ANY CONNECTION`, to kill them; without
+those they skip. The workflow's Preflight step fails with the names of any missing DSNs.
 
 ## Notes / trade-offs
 

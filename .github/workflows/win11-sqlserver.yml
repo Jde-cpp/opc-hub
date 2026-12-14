@@ -9,7 +9,8 @@ name: SQL Server
 # Runner prerequisites, beside win11-ci.yml's (.github/win11-runner.md, "SQL Server"):  four 64-bit ODBC DSNs onto the
 # local instance with Windows authentication and master as the default database - TestAccessDebug,
 # AppServerTestsDebug, OpcServerTestsDebug and OpcTestsDebug - and the runner's account in dbcreator, since each run
-# drops and recreates its catalog.
+# drops and recreates its catalog.  The odbc driver's PoolTests also need VIEW SERVER STATE and ALTER ANY CONNECTION,
+# and skip without them.
 on:
   workflow_dispatch:
 

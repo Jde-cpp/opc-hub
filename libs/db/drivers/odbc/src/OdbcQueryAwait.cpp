@@ -6,6 +6,15 @@
 
 #define let const auto
 namespace Jde::DB::Odbc{
+#ifdef _WIN32
+	//Registered for shutdown, the driver stays loaded:  freed with its last data source, it left the executor a pointer into the
+	//unloaded image.
+	Ω pin( const void* address )ι->void{
+		HMODULE module;
+		if( !::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, static_cast<LPCWSTR>(address), &module) )
+			WARNT( ELogTags::Sql, "The odbc driver could not be pinned, so unloading it may crash the shutdown:  {}.", ::GetLastError() );
+	}
+#endif
 	//A thread per statement:  on a pool, a BlockAwait over a query could hold the thread its own statement waits for.  Each is
 	//joined once it has finished, as a later one starts, and at shutdown, where one still running is waited for.
 	struct Statements final : IShutdown{
@@ -34,8 +43,12 @@ namespace Jde::DB::Odbc{
 				}
 				registering = !std::exchange( _registered, true );//once:  a statement Shutdown resumes may start another, and adding to the list Shutdown is called from could block.
 			}
-			if( registering )
+			if( registering ){
+#ifdef _WIN32
+				pin( this );
+#endif
 				Execution::AddShutdown( this );
+			}
 		}
 		α Shutdown( bool /*terminate*/, SL )ι->void override{//each still running has a coroutine to resume, which may start another.  The shutdown watchdog bounds the wait.
 			for( ;; ){
