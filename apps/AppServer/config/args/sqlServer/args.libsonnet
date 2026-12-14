@@ -14,6 +14,8 @@ common + {
 			username: null,
 			password: null,
 			schema: null,
+			maxSessions:: 32, //the sessions in use at once (#733):  past it a statement waits its turn up to sessionWait, then fails with a 503.  The driver manager keeps about twice as many connections.
+			sessionWait:: "PT1M",
 			catalogs: {
 				[args.schema()]: {
 					schemas:{

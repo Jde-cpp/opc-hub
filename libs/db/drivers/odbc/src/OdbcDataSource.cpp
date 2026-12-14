@@ -4,7 +4,7 @@
 #include "MsSql/MsSqlSchemaProc.h"
 #include "OdbcQueryAwait.h"
 #include "OdbcRow.h"
-#include "Handle.h"
+#include "Session.h"
 #include "Utilities.h"
 
 #define let const auto
@@ -14,7 +14,12 @@ Jde::DB::IDataSource* GetDataSource(){
 
 namespace Jde::DB::Odbc{
 	constexpr ELogTags _tags = ELogTags::Sql;
-	α OdbcDataSource::Disconnect()ε->void{}//holds no connection:  each statement's HandleSession connects and disconnects its own, pooled by the driver manager.
+	constexpr uint DefaultMaxSessions{ 32 };
+	constexpr Duration DefaultSessionWait{ 1min };
+	OdbcDataSource::OdbcDataSource()ι:
+		_sessions{ ms<SessionLimit>(DefaultMaxSessions, DefaultSessionWait) }
+	{}
+	α OdbcDataSource::Disconnect()ε->void{}//holds no connection:  each statement's Session connects and disconnects its own, pooled by the driver manager.
 	struct ResultColumns{ vector<up<Binding>> Bindings; uint Unbound; }; //Bindings[Unbound..] are read after each fetch.
 	α AllocateBindings( const HandleStatement& statement,  SQLSMALLINT columnCount )ε->ResultColumns;
 	α OdbcDataSource::AtCatalog( sv catalog, SL /*sl*/ )ε->sp<IDataSource>{
@@ -33,6 +38,7 @@ namespace Jde::DB::Odbc{
 			//The old shared-string + per-statement `use <catalog>` landed on an arbitrary pooled connection and didn't stick for later statements.
 			//SQL Server uses the first occurrence of a duplicated keyword, so prepending wins over any Database= already in _connectionString.
 			ds->SetConnectionString( Ƒ("Database={};{}", catalog, _connectionString) );
+			ds->_sessions = _sessions;
 		}
 		return ds;
 	}
@@ -56,7 +62,11 @@ namespace Jde::DB::Odbc{
 		return true;
 	}
 	α OdbcDataSource::Execute( Sql&& sql, SL sl, Params params )ε->uint{
-		HandleStatement statement{ _connectionString };
+		Session session{ _sessions, _connectionString, sl };
+		return Execute( session, move(sql), sl, params );
+	}
+	α OdbcDataSource::Execute( Session& session, Sql&& sql, SL sl, Params params )ε->uint{
+		HandleStatement statement{ session };
 		vector<SQLUSMALLINT> paramStatusArray;
 		vector<up<Binding>> parameters; parameters.reserve( sql.Params.size() ); //keepalive
 		for( let& param : sql.Params ){
@@ -185,6 +195,8 @@ namespace Jde::DB::Odbc{
 
 	α OdbcDataSource::SetConfig( const jobject& config )ε->void{
 		SetConnectionString( Json::AsString( config, "connectionString") );
+		let max = Json::FindNumber<uint>( config, "maxSessions" ).value_or( DefaultMaxSessions );
+		_sessions = ms<SessionLimit>( max, Json::FindDuration(config, "sessionWait").value_or(DefaultSessionWait) );
 	}
 
 	α OdbcDataSource::Query( Sql&& sql, bool outParams, SL sl )ε->QueryAwait {

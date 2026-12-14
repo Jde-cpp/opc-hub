@@ -56,9 +56,8 @@ namespace Jde::DB::Odbc{
 			CRITICAL( "connectionString Length={}", connectionStringLength );
 	}
 
-	HandleStatement::HandleStatement( string cs )ε:
-		_session{ move(cs) }{
-		CALL( _session, SQL_HANDLE_DBC, SQLAllocHandle(SQL_HANDLE_STMT, _session, &_hStatement), "SQLAllocHandle" );
+	HandleStatement::HandleStatement( HDBC session )ε{
+		CALL( session, SQL_HANDLE_DBC, SQLAllocHandle(SQL_HANDLE_STMT, session, &_hStatement), "SQLAllocHandle" );
 	}
 	HandleStatement::~HandleStatement(){
 		if( _hStatement )	{
