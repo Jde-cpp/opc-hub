@@ -6,9 +6,9 @@
 namespace Jde::DB::Odbc{
 	//The sessions one server's data sources hold at once.  The driver manager pools the connections (SQL_CP_ONE_PER_HENV)
 	//with no limit:  it opens one for each session held, so a burst of statements reached the server's connection limit.
-	//Past Max, a statement waits its turn, first come first served.
+	//Past Max, a statement waits its turn, first come first served.  Max 0 is no limit.
 	struct SessionLimit final{
-		SessionLimit( uint max, Duration wait )ι:Max{ std::max<uint>(max, 1) }, Wait{ wait }{}
+		SessionLimit( uint max, Duration wait )ι:Max{ max }, Wait{ wait }{}
 		α Acquire( SL sl )ε->void; //throws a Connection DBException when no session is free within Wait.
 		α Release()ι->void;
 		const uint Max;
@@ -18,6 +18,7 @@ namespace Jde::DB::Odbc{
 		mutex _mutex;
 		std::list<Waiter*> _waiters; //only while all Max are held:  a release hands its session to the first.
 		uint _held{};
+		steady_clock::time_point _nextLog; //the next notice that all Max are held:  once a minute at most.
 	};
 
 	//A connected session, counted against its server's limit until it is destroyed:  a statement holds one while it runs,

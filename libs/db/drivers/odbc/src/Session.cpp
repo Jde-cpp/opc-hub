@@ -7,13 +7,18 @@ namespace Jde::DB::Odbc{
 
 	α SessionLimit::Acquire( SL sl )ε->void{
 		std::unique_lock l{ _mutex };
-		if( _held<Max ){
+		if( !Max || _held<Max ){
 			++_held;
 			return;
 		}
-		Logging::LogOnce( SRCE_CUR, ELogLevel::Information, _tags, "All {} sessions are in use, so a statement waits for one.  The server's maxSessions raises the limit.", Max );
 		Waiter waiter;
 		let position = _waiters.insert( _waiters.end(), &waiter );
+		if( let now = steady_clock::now(); now>=_nextLog ){//outside the lock, which every release takes.  A release meanwhile still finds the waiter.
+			_nextLog = now+1min;
+			l.unlock();
+			INFO( "All {} sessions are in use, so a statement waits for one.  The server's maxSessions raises the limit.", Max );
+			l.lock();
+		}
 		if( !waiter.Released.wait_for(l, Wait, [&waiter]{ return waiter.Granted; }) ){
 			_waiters.erase( position );
 			throw DBException{ EDbError::Connection, Sql{}, Ƒ("No session came free within {}:  all {} are in use.", Chrono::ToString(Wait), Max), {ELogLevel::Error, _tags}, sl };

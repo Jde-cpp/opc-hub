@@ -16,7 +16,7 @@ namespace Jde::DB::Odbc{
 		HDBC _hConnection{nullptr};
 	};
 	struct HandleStatement : noncopyable{
-		HandleStatement( HDBC session )ε; //on a session the caller holds, and outlives it.
+		explicit HandleStatement( HDBC session )ε; //on a session the caller holds, and outlives it.
 		~HandleStatement();
 		operator SQLHSTMT()Ι{ return _hStatement; }
 	private:

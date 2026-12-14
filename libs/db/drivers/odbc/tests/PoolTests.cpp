@@ -1,5 +1,4 @@
 #include <thread>
-#include <jde/fwk/co/BlockAwait.h>
 #include <jde/fwk/process/process.h>
 #include <jde/fwk/settings.h>
 #include <jde/db/DBException.h>
@@ -50,6 +49,20 @@ namespace Jde::DB::Odbc::Tests{
 				std::this_thread::sleep_for( 10ms );
 			return killed;
 		}
+		//Holds a session of ds for 1 s, from a thread, and returns once the server shows the statement in flight.
+		α Hold( sp<IDataSource> ds, sv app, std::atomic<bool>& failed )->std::jthread{
+			std::jthread holder{ [ds, &failed]{
+				try{
+					ds->ExecuteSync( Sql{"waitfor delay '00:00:01'"} );
+				}
+				catch( const std::exception& ){
+					failed = true;
+				}
+			} };
+			for( let until = steady_clock::now()+5s; !Requests(app) && steady_clock::now()<until; )
+				std::this_thread::sleep_for( 10ms );
+			return holder;
+		}
 		sp<IDataSource> _monitor;
 	};
 
@@ -63,8 +76,9 @@ namespace Jde::DB::Odbc::Tests{
 	}
 
 	//The driver manager has no limit:  each statement in flight held a connection of its own, so a burst reached the
-	//server's limit.  It still keeps about two connections for each one in use, idle ones it passes over, on every
-	//SQL Server driver here, so the connections are bounded by maxSessions, not held to it.
+	//server's limit.  It still keeps idle connections it passes over, on every SQL Server driver here:  6 to 14 for 4 in use
+	//on Driver 17, where the burst without the limit opened one for each statement.  So the connections are bounded by
+	//maxSessions, not held to it, and stay under one per statement.
 	TEST_F( PoolTests, BurstWaitsForASession ){
 		constexpr uint max{ 4 }, statements{ 6*max };
 		constexpr sv app{ "OdbcPoolTests.Burst" };
@@ -72,10 +86,16 @@ namespace Jde::DB::Odbc::Tests{
 		std::atomic<uint> failed{};
 		std::atomic<bool> done{};
 		uint requests{}, connections{};
+		string samplerError;
 		std::jthread sampler{ [&]{
-			for( ; !done; std::this_thread::sleep_for(5ms) ){
-				requests = std::max( requests, Requests(app) );
-				connections = std::max<uint>( connections, Sessions(app).size() );
+			try{
+				for( ; !done; std::this_thread::sleep_for(5ms) ){
+					requests = std::max( requests, Requests(app) );
+					connections = std::max<uint>( connections, Sessions(app).size() );
+				}
+			}
+			catch( const std::exception& e ){//escaping its thread would terminate the suite.
+				samplerError = e.what();
 			}
 		} };
 		{
@@ -92,10 +112,61 @@ namespace Jde::DB::Odbc::Tests{
 		}
 		done = true;
 		sampler.join();
+		EXPECT_TRUE( samplerError.empty() ) << "the sampler's query failed:  " << samplerError;
 		EXPECT_EQ( failed, 0u );
 		EXPECT_GT( requests, 0u ) << "the sampler saw none in flight";
 		EXPECT_LE( requests, max );
-		EXPECT_LT( connections, statements/2 );
+		EXPECT_LT( connections, statements ) << "one for each statement, as with no limit";
+	}
+
+	//AtCatalog asks for the current catalog's name.  With every session held it waits its turn and fails, where it took
+	//the wait for a failed connect and answered a second data source on the same catalog.
+	TEST_F( PoolTests, AtCatalogWaitsForASession ){
+		constexpr sv app{ "OdbcPoolTests.AtCatalog" };
+		auto ds = DataSource( app, {}, jobject{{"maxSessions", 1}, {"sessionWait", "PT0.1S"}} );
+		std::atomic<bool> holderFailed{};
+		auto holder = Hold( ds, app, holderFailed );
+		ASSERT_GT( Requests(app), 0u ) << "the holder's statement never ran";
+		try{
+			ds->AtCatalog( _monitor->CatalogName() );
+			ADD_FAILURE() << "no throw";
+		}
+		catch( const DBException& e ){
+			EXPECT_EQ( e.Error, EDbError::Connection ) << e.what();
+			EXPECT_FALSE( e.Sql.Text.empty() ) << "the statement that waited";
+		}
+		holder.join();
+		EXPECT_FALSE( holderFailed );
+	}
+
+	//maxSessions 0 is no limit:  a statement runs while another holds a session.
+	TEST_F( PoolTests, ZeroMaxSessionsIsNoLimit ){
+		constexpr sv app{ "OdbcPoolTests.NoLimit" };
+		auto ds = DataSource( app, {}, jobject{{"maxSessions", 0}, {"sessionWait", "PT0.1S"}} );
+		std::atomic<bool> holderFailed{};
+		auto holder = Hold( ds, app, holderFailed );
+		ASSERT_GT( Requests(app), 0u ) << "the holder's statement never ran";
+		EXPECT_NO_THROW( ds->ExecuteSync(Sql{"select 1"}) );
+		holder.join();
+		EXPECT_FALSE( holderFailed );
+	}
+
+	//#44:  a row callback may run a statement on the same data source.  The rows reach it after the statement's session
+	//is given back, so with one session the inner statement takes it.
+	TEST_F( PoolTests, CallbackRunsAStatement ){
+		auto ds = DataSource( "OdbcPoolTests.Callback", {}, jobject{{"maxSessions", 1}, {"sessionWait", "PT0.1S"}} );
+		uint seen{}, inner{};
+		try{
+			ds->Select( Sql{"select 1 union all select 2"}, [&]( Row&& ){
+				++seen;
+				inner += (uint)ds->Select( Sql{"select 1"} ).size();
+			} );
+		}
+		catch( const DBException& e ){
+			ADD_FAILURE() << e.what();
+		}
+		EXPECT_EQ( seen, 2u );
+		EXPECT_EQ( inner, 2u );
 	}
 
 	//Whether the driver manager hands a statement one of the dropped sessions or passes them over for a new connection
@@ -116,7 +187,8 @@ namespace Jde::DB::Odbc::Tests{
 	}
 
 	//Without resiliency a dropped session fails the statement given it, a Connection error, and the driver manager
-	//discards it:  one failure each at most.
+	//discards it:  one failure each at most.  The last of statementsAfter's statements may still meet one, so the test runs
+	//on until a statement succeeds, which one does within the dropped sessions left.
 	TEST_F( PoolTests, DroppedSessionFailsOnceWithoutRetry ){
 		constexpr sv app{ "OdbcPoolTests.NoRetry" };
 		auto ds = DataSource( app, ";ConnectRetryCount=0" );
@@ -125,19 +197,19 @@ namespace Jde::DB::Odbc::Tests{
 		let killed = Kill( app );
 		ASSERT_FALSE( killed.empty() );
 		uint failures{};
-		optional<Connection> last;
-		for( uint i=0; i<statementsAfter(killed); ++i ){
+		bool lastFailed{};
+		for( uint i=0; i<statementsAfter(killed) || (lastFailed && failures<=killed.size()); ++i ){
 			try{
-				last = Current( *ds );
-				EXPECT_FALSE( std::ranges::contains(killed, *last) );
+				EXPECT_FALSE( std::ranges::contains(killed, Current(*ds)) );
+				lastFailed = false;
 			}
 			catch( const DBException& e ){
 				EXPECT_EQ( e.Error, EDbError::Connection ) << e.what();
 				++failures;
-				last = {};
+				lastFailed = true;
 			}
 		}
 		EXPECT_LE( failures, killed.size() );
-		EXPECT_TRUE( last ) << "the last statement failed";
+		EXPECT_FALSE( lastFailed ) << "no statement succeeded after the last failure";
 	}
 }

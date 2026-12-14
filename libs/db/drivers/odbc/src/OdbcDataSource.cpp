@@ -27,8 +27,10 @@ namespace Jde::DB::Odbc{
 		try{
 			catalogName = CatalogName();
 		}
-		catch( const runtime_error& )//assume can't connect on current schema.
-		{}
+		catch( const DBException& e ){//assume can't connect on current schema, unless the server can't be reached or no session came free:  a data source on another catalog would fare no better.
+			if( e.Error==EDbError::Connection )
+				throw;
+		}
 		sp<OdbcDataSource> ds;
 		if( catalog==catalogName )
 			ds = dynamic_pointer_cast<OdbcDataSource>( shared_from_this() );
@@ -61,9 +63,31 @@ namespace Jde::DB::Odbc{
 			ThrowDiagnostic( "SQLMoreResults", statement, retCode, move(sql), sl );
 		return true;
 	}
+	//A failure to take a session names the statement that waited for it.
+	Ω takeSession( const sp<SessionLimit>& limit, sv connectionString, Sql& sql, SL sl )ε->Session{
+		try{
+			return Session{ limit, connectionString, sl };
+		}
+		catch( DBException& e ){
+			e.Sql = move( sql );
+			throw;
+		}
+	}
 	α OdbcDataSource::Execute( Sql&& sql, SL sl, Params params )ε->uint{
-		Session session{ _sessions, _connectionString, sl };
-		return Execute( session, move(sql), sl, params );
+		//The rows reach the caller's RowΛ after the session is given back, so a callback may run a statement on this server (#44).
+		vector<Row> rows;
+		RowΛ collect = [&rows]( Row&& r ){ rows.push_back( move(r) ); };
+		let f = params.Function;
+		if( f )
+			params.Function = &collect;
+		uint y;
+		{
+			Session session = takeSession( _sessions, _connectionString, sql, sl );
+			y = Execute( session, move(sql), sl, params );
+		}
+		for( auto& row : rows )
+			(*f)( move(row) );
+		return y;
 	}
 	α OdbcDataSource::Execute( Session& session, Sql&& sql, SL sl, Params params )ε->uint{
 		HandleStatement statement{ session };
@@ -195,8 +219,13 @@ namespace Jde::DB::Odbc{
 
 	α OdbcDataSource::SetConfig( const jobject& config )ε->void{
 		SetConnectionString( Json::AsString( config, "connectionString") );
-		let max = Json::FindNumber<uint>( config, "maxSessions" ).value_or( DefaultMaxSessions );
-		_sessions = ms<SessionLimit>( max, Json::FindDuration(config, "sessionWait").value_or(DefaultSessionWait) );
+		let max = Json::FindNumber<uint>( config, "maxSessions" );
+		if( !max && config.contains("maxSessions") )
+			WARN( "Ignoring maxSessions {}, not a count of sessions:  using {}.", serialize(config.at("maxSessions")), DefaultMaxSessions );
+		let wait = Json::FindDuration( config, "sessionWait" );
+		if( !wait && config.contains("sessionWait") )
+			WARN( "Ignoring sessionWait {}, not an ISO 8601 duration:  using {}.", serialize(config.at("sessionWait")), Chrono::ToString(DefaultSessionWait) );
+		_sessions = ms<SessionLimit>( max.value_or(DefaultMaxSessions), wait.value_or(DefaultSessionWait) );
 	}
 
 	α OdbcDataSource::Query( Sql&& sql, bool outParams, SL sl )ε->QueryAwait {

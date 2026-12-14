@@ -62,7 +62,7 @@ namespace fake{
 			}
 			step.Columns = (SQLSMALLINT)step.Cols.size();
 		}
-		peakConnected=refused=0;
+		peakConnected=refused=serverLimit=0;
 		script=std::move(s); current=row=0; outBuffer=nullptr; outIndicator=nullptr; diagPending=false; moreCalls=getDataCalls=0; maxPiece=0; inExec=execDone=false; connectDiags.clear(); params.clear(); strings.clear(); stamps.clear(); fractions.clear();
 		bound.clear(); lastGot=0; offsets.clear();
 	}
@@ -545,7 +545,6 @@ namespace Jde::DB::Odbc{
 		EXPECT_EQ( failed, 0u );
 		EXPECT_EQ( refused, 0u );
 		EXPECT_EQ( peakConnected, serverLimit );
-		serverLimit = 0;
 	}
 	TEST( FakeOdbc, NoSessionWithinTheWaitIsAConnectionError ){
 		reset( {} );
@@ -577,7 +576,9 @@ namespace Jde::DB::Odbc{
 			}
 			catch( const std::exception& ){}
 		} };
-		while( !inExec ) std::this_thread::sleep_for( std::chrono::milliseconds{1} );
+		for( const auto until = steady_clock::now()+5s; !inExec && steady_clock::now()<until; )
+			std::this_thread::sleep_for( std::chrono::milliseconds{1} );
+		ASSERT_TRUE( inExec ) << "the first statement never reached SQLExecDirect";
 		EXPECT_THROW( ds->ExecuteSync(Sql{"select 1"}), DBException ) << "the second, while the first holds the one session";
 		first.join();
 		execDelayMs = 0;
