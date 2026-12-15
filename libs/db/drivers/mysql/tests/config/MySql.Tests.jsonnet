@@ -1,9 +1,11 @@
-//Dialect-only coverage for the mysql driver: MySqlSyntax is header-only, so nothing here connects to a server.
-//No dbServers block, so addJdeTest's `-include=args/sqlite -arg path=:memory:` is inert (there is no args/ dir).
+//Dialect coverage for the mysql driver, MySqlSyntax being header-only, and PoolTests (#733), which load the driver.  Most of
+//those need a server:  args/mysql names it, and args/sqlite, the suite's own run, none.
+local args = import 'args.libsonnet';
 local logsDir = std.extVar("logsDir");
 {
 	testing:{
-		tests:: "*"
+		tests:: "*",
+		mysql: args.mysql
 	},
 	instanceName: "MySqlTests",
 	logging:{

@@ -45,6 +45,9 @@ namespace Jde::DB::MySql{
 			case mysql::mysql_server_errc::er_client_interaction_timeout: return EDbError::Connection;
 			}
 		}
+		//MariaDB's own numbers, gated on its category likewise:  a session the server killed.
+		if( category==mysql::get_mariadb_server_category() && ec.value()==mysql::mariadb_server_errc::er_connection_killed )
+			return EDbError::Connection;
 		using errc = mysql::common_server_errc;
 		switch( (errc)ec.value() ){
 		case errc::er_dup_entry: case errc::er_dup_entry_with_key_name: case errc::er_dup_key: case errc::er_dup_unique: return EDbError::Duplicate;
@@ -55,7 +58,7 @@ namespace Jde::DB::MySql{
 		case errc::er_access_denied_error: case errc::er_dbaccess_denied_error: case errc::er_tableaccess_denied_error: return EDbError::Permission;
 		//the statement names something that is not there - the sqlite and odbc drivers both call that Syntax.
 		case errc::er_parse_error: case errc::er_no_such_table: case errc::er_bad_field_error: case errc::er_sp_does_not_exist: return EDbError::Syntax;
-		case errc::er_server_shutdown: case errc::er_con_count_error: case errc::er_too_many_user_connections: return EDbError::Connection;//too many connections:  each async statement opens one.
+		case errc::er_server_shutdown: case errc::er_con_count_error: case errc::er_too_many_user_connections: return EDbError::Connection;//too many connections:  an awaited statement waits for a session its pool has, so this is the sync path's, or a pool with none.
 		case errc::er_signal_exception: case errc::er_signal_warn: case errc::er_signal_not_found: return EDbError::App; //`signal sqlstate '45000'` in a proc - always 1644, whatever the sqlstate.
 		default: return EDbError::None;
 		}

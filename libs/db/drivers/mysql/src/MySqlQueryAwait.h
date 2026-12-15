@@ -9,7 +9,7 @@ namespace Jde::DB::MySql{
 		MySqlQueryAwait( sp<MySqlDataSource> ds, Sql&& s, bool outParams, SL sl )ι;
 	private:
 		α Suspend()ι->void override;
-		α Main()ι->asio::awaitable<void>;
+		α Main()ε->asio::awaitable<Result>;
 	private:
 		sp<boost::asio::io_context> _ctx;
 		sp<MySqlDataSource> _ds;

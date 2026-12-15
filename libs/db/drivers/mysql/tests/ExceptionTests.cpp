@@ -55,6 +55,10 @@ namespace Jde::DB::MySql::Tests{
 		let mysqlCode = []( int v ){ return boost::system::error_code{ v, mysql::get_mysql_server_category() }; };
 		EXPECT_EQ( ToDbError(mysqlCode(mysql::mysql_server_errc::er_check_constraint_violated)), EDbError::Check );      //3819
 		EXPECT_EQ( ToDbError(mysqlCode(mysql::mysql_server_errc::er_client_interaction_timeout)), EDbError::Connection );//4031
+
+		//MariaDB's, gated on its category:  a session the server killed, which the pool replaces.
+		let mariaDbCode = []( int v ){ return boost::system::error_code{ v, mysql::get_mariadb_server_category() }; };
+		EXPECT_EQ( ToDbError(mariaDbCode(mysql::mariadb_server_errc::er_connection_killed)), EDbError::Connection );//1927
 	}
 
 	//The classifications that were already right stay right.

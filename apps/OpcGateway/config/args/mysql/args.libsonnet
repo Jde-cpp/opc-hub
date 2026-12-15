@@ -14,6 +14,9 @@ common + {
 			username: "$(JDE_MYSQL_USER)",
 			password: "$(JDE_MYSQL_PWD)",
 			schema: args.schema(),
+			maxSessions:: 32, //the awaited statements' sessions in use at once (#733), 0 for no limit:  past it a statement waits its turn up to sessionWait, then fails with a 503.
+			sessionWait:: "PT1M",
+			sessionIdle:: "PT5M", //an awaited statement's session idle this long is closed, and the next statement opens another.
 			catalogs: {
 				IotWebsocket: {
 					schemas:{

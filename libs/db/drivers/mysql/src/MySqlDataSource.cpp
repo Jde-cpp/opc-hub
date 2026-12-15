@@ -3,6 +3,7 @@
 #include <jde/db/generators/Functions.h>
 #include "field.h"
 #include "MySqlException.h"
+#include "MySqlPool.h"
 #include "MySqlQueryAwait.h"
 #include "MySqlRow.h"
 #include "MySqlServerMeta.h"
@@ -53,6 +54,9 @@ namespace Jde::DB::MySql{
 		mysql::any_connection Conn;
 	};
 	constexpr uint MaxIdleSessions{ 4 };
+	constexpr uint DefaultMaxSessions{ 32 };
+	constexpr Duration DefaultSessionWait{ 1min };
+	constexpr Duration DefaultSessionIdle{ 5min };
 
 	Ω closeSessions( vector<up<Session>>& sessions )ι->void{
 		for( auto& session : sessions ){
@@ -65,7 +69,8 @@ namespace Jde::DB::MySql{
 	MySqlDataSource::~MySqlDataSource(){
 		closeSessions( _idleSessions );
 	}
-	//The idle pool only - a session in use goes back to ReleaseSession, which pools it afresh.
+	//The idle sessions - a sync session in use goes back to ReleaseSession, which pools it afresh, and an awaited
+	//statement's closes as it comes back.
 	α MySqlDataSource::Disconnect()ε->void{
 		vector<up<Session>> sessions;
 		{
@@ -73,6 +78,8 @@ namespace Jde::DB::MySql{
 			sessions.swap( _idleSessions );
 		}
 		closeSessions( sessions );
+		if( _sessions )
+			_sessions->Reset();
 	}
 
 	α MySqlDataSource::AcquireSession( SL sl )ε->up<Session>{
@@ -86,12 +93,8 @@ namespace Jde::DB::MySql{
 				_idleSessions.pop_back();
 			}
 			try{ //liveness check + restore default schema (a pooled connection loses it if the schema was dropped) - still much cheaper than a fresh connect.
-				if( _cs.database.empty() )
-					session->Conn.ping();
-				else{
-					mysql::results r;
-					session->Conn.execute( Ƒ("use `{}`", _cs.database), r );
-				}
+				mysql::results r;
+				session->Conn.execute( Ƒ("use `{}`", _cs.database), r );
 				return session;
 			}
 			catch( const boost::system::system_error& ){} //stale - discard & try the next one.
@@ -111,9 +114,24 @@ namespace Jde::DB::MySql{
 		_cs.username = Json::AsSV( config, "username" );
 		_cs.password = Json::AsSV( config, "password" );
 		_cs.database = Json::AsSV( config, "schema" );
+		THROW_IF( _cs.database.empty(), "mysql needs a schema:  a session at none would run in the last one its pooled connection was at." );
 		_cs.connection_collation = 45; //utf8mb4_general_ci
 		_cs.ssl = ToSslMode( Json::FindSV(config, "ssl").value_or("enable") );
 		_cs.multi_queries = true;
+		let max = Json::FindNumber<uint>( config, "maxSessions" );
+		if( !max && config.contains("maxSessions") )
+			WARN( "Ignoring maxSessions {}, not a count of sessions:  using {}.", serialize(config.at("maxSessions")), DefaultMaxSessions );
+		let wait = Json::FindDuration( config, "sessionWait" );
+		if( !wait && config.contains("sessionWait") )
+			WARN( "Ignoring sessionWait {}, not an ISO 8601 duration:  using {}.", serialize(config.at("sessionWait")), Chrono::ToString(DefaultSessionWait) );
+		let idle = Json::FindDuration( config, "sessionIdle" );
+		if( !idle && config.contains("sessionIdle") )
+			WARN( "Ignoring sessionIdle {}, not an ISO 8601 duration:  using {}.", serialize(config.at("sessionIdle")), Chrono::ToString(DefaultSessionIdle) );
+		_sessions = ms<SessionPool>( _cs, max.value_or(DefaultMaxSessions), wait.value_or(DefaultSessionWait), idle.value_or(DefaultSessionIdle) );
+	}
+
+	α MySqlDataSource::TakeSession( SL sl )ε->asio::awaitable<AsyncSession>{
+		return _sessions->Take( _cs.database, sl );
 	}
 
 	α MySqlDataSource::Execute( Sql&& sql, SL sl, Params exeParams )ε->uint{
@@ -161,7 +179,8 @@ namespace Jde::DB::MySql{
 
 	α MySqlDataSource::SchemaNameConfig( SL )ι->string{ return _cs.database.empty() ? string{} : _cs.database; }
 
-	α MySqlDataSource::AtSchema( sv schema, SL )ε->sp<IDataSource>{
+	α MySqlDataSource::AtSchema( sv schema, SL sl )ε->sp<IDataSource>{
+		THROW_IFSL( schema.empty(), "mysql needs a schema:  a session at none would run in the last one its pooled connection was at." );
 		string schemaName;
 		try{
 			schemaName = SchemaName();
@@ -175,6 +194,7 @@ namespace Jde::DB::MySql{
 			ds = sp<MySqlDataSource>( (MySqlDataSource*)GetDataSource() );
 			ds->_cs = _cs;
 			ds->_cs.database = schema;
+			ds->_sessions = _sessions;
 		}
 		return ds;
 	}
