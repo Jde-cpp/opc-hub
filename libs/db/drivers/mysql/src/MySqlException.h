@@ -45,6 +45,9 @@ namespace Jde::DB::MySql{
 			case mysql::mysql_server_errc::er_client_interaction_timeout: return EDbError::Connection;
 			}
 		}
+		//MariaDB's own numbers, gated on its category likewise:  a session the server killed.
+		if( category==mysql::get_mariadb_server_category() && ec.value()==mysql::mariadb_server_errc::er_connection_killed )
+			return EDbError::Connection;
 		using errc = mysql::common_server_errc;
 		switch( (errc)ec.value() ){
 		case errc::er_dup_entry: case errc::er_dup_entry_with_key_name: case errc::er_dup_key: case errc::er_dup_unique: return EDbError::Duplicate;

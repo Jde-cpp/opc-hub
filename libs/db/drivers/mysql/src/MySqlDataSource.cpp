@@ -56,6 +56,7 @@ namespace Jde::DB::MySql{
 	constexpr uint MaxIdleSessions{ 4 };
 	constexpr uint DefaultMaxSessions{ 32 };
 	constexpr Duration DefaultSessionWait{ 1min };
+	constexpr Duration DefaultSessionIdle{ 5min };
 
 	Ω closeSessions( vector<up<Session>>& sessions )ι->void{
 		for( auto& session : sessions ){
@@ -92,12 +93,8 @@ namespace Jde::DB::MySql{
 				_idleSessions.pop_back();
 			}
 			try{ //liveness check + restore default schema (a pooled connection loses it if the schema was dropped) - still much cheaper than a fresh connect.
-				if( _cs.database.empty() )
-					session->Conn.ping();
-				else{
-					mysql::results r;
-					session->Conn.execute( Ƒ("use `{}`", _cs.database), r );
-				}
+				mysql::results r;
+				session->Conn.execute( Ƒ("use `{}`", _cs.database), r );
 				return session;
 			}
 			catch( const boost::system::system_error& ){} //stale - discard & try the next one.
@@ -117,6 +114,7 @@ namespace Jde::DB::MySql{
 		_cs.username = Json::AsSV( config, "username" );
 		_cs.password = Json::AsSV( config, "password" );
 		_cs.database = Json::AsSV( config, "schema" );
+		THROW_IF( _cs.database.empty(), "mysql needs a schema:  a session at none would run in the last one its pooled connection was at." );
 		_cs.connection_collation = 45; //utf8mb4_general_ci
 		_cs.ssl = ToSslMode( Json::FindSV(config, "ssl").value_or("enable") );
 		_cs.multi_queries = true;
@@ -126,7 +124,10 @@ namespace Jde::DB::MySql{
 		let wait = Json::FindDuration( config, "sessionWait" );
 		if( !wait && config.contains("sessionWait") )
 			WARN( "Ignoring sessionWait {}, not an ISO 8601 duration:  using {}.", serialize(config.at("sessionWait")), Chrono::ToString(DefaultSessionWait) );
-		_sessions = ms<SessionPool>( _cs, max.value_or(DefaultMaxSessions), wait.value_or(DefaultSessionWait) );
+		let idle = Json::FindDuration( config, "sessionIdle" );
+		if( !idle && config.contains("sessionIdle") )
+			WARN( "Ignoring sessionIdle {}, not an ISO 8601 duration:  using {}.", serialize(config.at("sessionIdle")), Chrono::ToString(DefaultSessionIdle) );
+		_sessions = ms<SessionPool>( _cs, max.value_or(DefaultMaxSessions), wait.value_or(DefaultSessionWait), idle.value_or(DefaultSessionIdle) );
 	}
 
 	α MySqlDataSource::TakeSession( SL sl )ε->asio::awaitable<AsyncSession>{
@@ -178,7 +179,8 @@ namespace Jde::DB::MySql{
 
 	α MySqlDataSource::SchemaNameConfig( SL )ι->string{ return _cs.database.empty() ? string{} : _cs.database; }
 
-	α MySqlDataSource::AtSchema( sv schema, SL )ε->sp<IDataSource>{
+	α MySqlDataSource::AtSchema( sv schema, SL sl )ε->sp<IDataSource>{
+		THROW_IFSL( schema.empty(), "mysql needs a schema:  a session at none would run in the last one its pooled connection was at." );
 		string schemaName;
 		try{
 			schemaName = SchemaName();

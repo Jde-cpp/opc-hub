@@ -78,7 +78,7 @@ function( sync=false )
 			password: args.dbServers.localhost.password,
 			schema: args.dbServers.localhost.schema,
 			catalogs: args.dbServers.localhost.catalogs
-		} + { [k]: args.dbServers.localhost[k] for k in ["host", "port", "ssl", "maxSessions", "sessionWait"] if std.objectHas(args.dbServers.localhost, k) } //MySQL's server address and TLS mode (args/install-mysql), either server's session limit (args/*mysql, args/*sqlServer); absent, the driver's localhost:3306 and ssl "enable", 32 sessions and a minute's wait
+		} + { [k]: args.dbServers.localhost[k] for k in ["host", "port", "ssl", "maxSessions", "sessionWait", "sessionIdle"] if std.objectHas(args.dbServers.localhost, k) } //MySQL's server address and TLS mode (args/install-mysql), either server's session limit (args/*mysql, args/*sqlServer) and MySQL's idle close (args/*mysql); absent, the driver's localhost:3306 and ssl "enable", 32 sessions, a minute's wait and five minutes idle
 	},
 	logging:{
 		spd:{

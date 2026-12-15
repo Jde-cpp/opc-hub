@@ -41,6 +41,7 @@ namespace Jde::DB::MySql{
 	//On a strand of its own:  the wait for a session, and for its connect, has a timer.  The awaiter resumes in a handler of
 	//its own, since it may block, and asio keeps what a handler's thread has completed for the handler's end.
 	α MySqlQueryAwait::Suspend()ι->void{
+		SessionPool::Pin();
 		asio::co_spawn(
 			asio::make_strand( *_ctx ),
 			[this]{ return Main(); },

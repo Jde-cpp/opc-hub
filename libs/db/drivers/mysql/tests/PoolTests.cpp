@@ -2,6 +2,12 @@
 #ifndef _WIN32
 	#include <dlfcn.h>
 #endif
+#include <boost/asio/as_tuple.hpp>
+#include <boost/asio/co_spawn.hpp>
+#include <boost/asio/connect.hpp>
+#include <boost/asio/detached.hpp>
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/write.hpp>
 #include <jde/fwk/process/execution.h>
 #include <jde/fwk/process/process.h>
 #include <jde/fwk/settings.h>
@@ -12,6 +18,7 @@
 #define let const auto
 
 namespace Jde::DB::MySql::Tests{
+	namespace asio = boost::asio;
 	//#733:  the awaited statements' sessions.  The driver is loaded from the build, never linked.
 	Ω driver()->fs::path{
 #ifdef _WIN32
@@ -25,11 +32,29 @@ namespace Jde::DB::MySql::Tests{
 		return DB::DataSource( config );
 	}
 	Ω unreachable( jobject config={} )->sp<IDataSource>{//nothing listens on port 1.
-		for( let& [key, value] : jobject{{"host", "127.0.0.1"}, {"port", 1}, {"username", "nobody"}, {"password", ""}, {"schema", ""}} )
-			config[key] = value;
+		for( let& [key, value] : jobject{{"host", "127.0.0.1"}, {"port", 1}, {"username", "nobody"}, {"password", ""}, {"schema", "jde"}} )
+			config.emplace( key, value );
 		return dataSource( move(config) );
 	}
 	Ω query( IDataSource& ds, string sql )->Result{ return BlockAwait<QueryAwait,Result>( ds.Query(Sql{move(sql)}) ); }
+	Ω loaded()->bool{
+#ifdef _WIN32
+		return ::GetModuleHandleW( L"Jde.DB.MySql.dll" );
+#else
+		return ::dlopen( driver().c_str(), RTLD_LAZY | RTLD_NOLOAD );
+#endif
+	}
+
+	//First, as the process's first awaited statement:  one before it pins the driver.  A statement that fails before it
+	//takes a session, here at its parameters, leaves the driver loaded too:  its strand registered asio's strand service from
+	//the driver's image.
+	TEST( ConnectTests, AStatementThatFailsFirstKeepsTheDriverLoaded ){
+		{
+			auto ds = unreachable();
+			EXPECT_THROW( (BlockAwait<QueryAwait,Result>(ds->Query(Sql{"select 1"}, true))), DBException ) << "an OUT parameter with no parameters";
+		}
+		EXPECT_TRUE( loaded() );
+	}
 
 	//A connect that is refused fails its statement at once, as it did before the pool, and leaves no place taken:  the
 	//second statement connects for itself.
@@ -56,21 +81,25 @@ namespace Jde::DB::MySql::Tests{
 			auto ds = unreachable();
 			EXPECT_THROW( query(*ds, "select 1"), DBException );
 		}
-#ifdef _WIN32
-		EXPECT_TRUE( ::GetModuleHandleW(L"Jde.DB.MySql.dll") );
-#else
-		EXPECT_TRUE( ::dlopen(driver().c_str(), RTLD_LAZY | RTLD_NOLOAD) );
-#endif
+		EXPECT_TRUE( loaded() );
 	}
 
 	//A session setting that doesn't parse is warned of, not silently replaced by its default.
 	TEST( ConnectTests, UnreadableSessionSettingsWarn ){
 		Logging::Capture capture{ ELogLevel::Warning };
-		auto ds = unreachable( jobject{{"maxSessions", "64"}, {"sessionWait", 60}} );
+		auto ds = unreachable( jobject{{"maxSessions", "64"}, {"sessionWait", 60}, {"sessionIdle", 300}} );
 		EXPECT_TRUE( ds );
 		let found = [&]( sv prefix ){ return capture.Find( [prefix]( const auto& e ){ return e.Message().starts_with(prefix); } ).size(); };
 		EXPECT_EQ( found("Ignoring maxSessions \"64\""), 1u );
 		EXPECT_EQ( found("Ignoring sessionWait 60"), 1u );
+		EXPECT_EQ( found("Ignoring sessionIdle 300"), 1u );
+	}
+
+	//A data source at no schema is refused:  a pooled session keeps the last schema it was at, and a statement there would
+	//run in another data source's.
+	TEST( ConnectTests, EmptySchemaIsRefused ){
+		EXPECT_THROW( unreachable(jobject{{"schema", ""}}), Exception );
+		EXPECT_THROW( unreachable()->AtSchema(""), Exception );
 	}
 
 	//On a real MySQL, under Jde.DB.MySql.Tests.mysql, whose args name the server.  A test sees and kills its own login's
@@ -90,6 +119,64 @@ namespace Jde::DB::MySql::Tests{
 			return y;
 		}
 	};
+	//A TCP proxy to the server, on an io_context and a thread of its own.  Stall leaves the connections it has open but
+	//passing nothing either way, as a firewall that dropped an idle flow without a reset does.
+	struct Proxy final{
+		using tcp = asio::ip::tcp;
+		Proxy( string host, uint16 port )ι:
+			_acceptor{ _ctx, tcp::endpoint{asio::ip::make_address("127.0.0.1"), 0} },
+			_server{ tcp::resolver{_ctx}.resolve(host, std::to_string(port)) }{
+			Accept();
+			_thread = std::jthread{ [this]{ _ctx.run(); } };
+		}
+		~Proxy(){ _ctx.stop(); }
+		α Port()Ι->uint16{ return _acceptor.local_endpoint().port(); }
+		α Stall()ι->void{ _stalled = _opened.load(); }
+		α Close()ι->void{ asio::post( _ctx, [this]{ for( auto& pair : _pairs ){ if( auto p = pair.lock(); p && p->Index<=_stalled ) p->Close(); } } ); }//what TCP does at last.
+	private:
+		struct Pair final{
+			Pair( tcp::socket client, asio::io_context& ctx, uint index )ι:Client{ move(client) }, Server{ ctx }, Index{ index }{}
+			α Close()ι->void{ boost::system::error_code ec; Client.close( ec ); Server.close( ec ); }
+			tcp::socket Client, Server;
+			const uint Index;
+		};
+		α Accept()ι->void{
+			_acceptor.async_accept( [this]( boost::system::error_code ec, tcp::socket client ){
+				if( ec )
+					return;
+				auto pair = ms<Pair>( move(client), _ctx, ++_opened );
+				_pairs.push_back( pair );
+				asio::async_connect( pair->Server, _server, [this, pair]( boost::system::error_code ec, auto&& ){
+					if( ec )
+						return pair->Close();
+					asio::co_spawn( _ctx, Pump(pair, pair->Client, pair->Server), asio::detached );
+					asio::co_spawn( _ctx, Pump(pair, pair->Server, pair->Client), asio::detached );
+				} );
+				Accept();
+			} );
+		}
+		α Pump( sp<Pair> pair, tcp::socket& from, tcp::socket& to )ι->asio::awaitable<void>{
+			std::array<char, 16*1024> buffer;
+			for( ;; ){
+				let [ec, size] = co_await from.async_read_some( asio::buffer(buffer), asio::as_tuple(asio::deferred) );
+				if( ec )
+					break;
+				if( pair->Index<=_stalled )
+					continue;
+				let [writeError, written] = co_await asio::async_write( to, asio::buffer(buffer, size), asio::as_tuple(asio::deferred) );
+				if( writeError )
+					break;
+			}
+			pair->Close();
+		}
+		asio::io_context _ctx;
+		tcp::acceptor _acceptor;
+		const tcp::resolver::results_type _server;
+		vector<wp<Pair>> _pairs;
+		std::atomic<uint> _opened{}, _stalled{};
+		std::jthread _thread;
+	};
+
 	struct PoolTests : ::testing::Test{
 		α SetUp()->void override{
 			if( !Settings::FindObject("/testing/mysql") )
@@ -342,9 +429,87 @@ namespace Jde::DB::MySql::Tests{
 		EXPECT_EQ( left, 0u );
 	}
 
+	//sessionWait bounds the wait for a session, not the connect:  at PT0S a statement that needn't wait still connects.
+	TEST_F( PoolTests, ZeroWaitStillConnects ){
+		auto ds = DataSource( jobject{{"sessionWait", "PT0S"}} );
+		EXPECT_NO_THROW( Current(*ds) );
+	}
+
+	//A pooled session that answers nothing, as one a firewall dropped without a reset, is given up after 10 s, and its
+	//statement opens another in its place:  it is answered before a statement that asked after it.
+	TEST_F( PoolTests, AStalledSessionIsReplacedInItsPlace ){
+		let& server = *Settings::FindObject( "/testing/mysql" );
+		Proxy proxy{ string{Json::FindSV(server, "host").value_or("localhost")}, Json::FindNumber<uint16>(server, "port").value_or(3306) };
+		auto ds = DataSource( jobject{{"host", "127.0.0.1"}, {"port", proxy.Port()}, {"maxSessions", 1}} );
+		let stalled = Current( *ds ).Id;
+		std::this_thread::sleep_for( 200ms );//its reset done, a round trip, so the session is idle as it stalls.
+		proxy.Stall();
+		Logging::Capture capture{ ELogLevel::Debug };
+		vector<string> answered;
+		mutex m;
+		let ask = [&]( string name ){
+			return std::jthread{ [&, name]{
+				string y = name;
+				try{
+					if( Current(*ds).Id==stalled )
+						y += " on the stalled session";
+				}
+				catch( const std::exception& e ){
+					y += Ƒ( " failed:  {}", e.what() );
+				}
+				lg _{ m };
+				answered.push_back( y );
+			} };
+		};
+		let start = steady_clock::now();
+		{
+			auto first = ask( "first" );
+			std::this_thread::sleep_for( 200ms );//the first has the stalled session.
+			auto second = ask( "second" );
+			std::jthread release{ [&]( std::stop_token stop ){//without the timeout, the first waits until the connection closes.
+				for( let until = steady_clock::now()+30s; !stop.stop_requested() && steady_clock::now()<until; )
+					std::this_thread::sleep_for( 50ms );
+				proxy.Close();
+			} };
+			first.join();
+			second.join();
+		}
+		EXPECT_LT( steady_clock::now()-start, 20s ) << "the stalled session was given up only when it closed";
+		EXPECT_EQ( answered, (vector<string>{"first", "second"}) );
+		EXPECT_GT( capture.Find([]( const auto& e ){ return e.Message().starts_with("A pooled session had been dropped"); }).size(), 0u );
+	}
+
+	//A session idle for sessionIdle is closed, and the next statement opens another.  One that goes on being used stays.
+	TEST_F( PoolTests, IdleSessionsClose ){
+		auto ds = DataSource( jobject{{"sessionIdle", "PT0.5S"}} );
+		let id = Current( *ds ).Id;
+		for( uint i=0; i<10; ++i ){
+			std::this_thread::sleep_for( 100ms );
+			EXPECT_EQ( Current(*ds).Id, id ) << "a session in use was closed";
+		}
+		let open = [&]{ return _monitor->ScalerSync<uint>( Sql{"select count(*) from information_schema.processlist where id=?", {Value{id}}} ); };
+		for( let until = steady_clock::now()+5s; open() && steady_clock::now()<until; )
+			std::this_thread::sleep_for( 50ms );
+		EXPECT_EQ( open(), 0u ) << "the idle session was never closed";
+		EXPECT_NE( Current(*ds).Id, id );
+	}
+
+	//A pool whose data sources are gone closes its idle sessions then, not at sessionIdle:  its trim holds it only while it
+	//closes one.
+	TEST_F( PoolTests, ADataSourceThatGoesClosesItsSessions ){
+		auto ds = DataSource();
+		let id = Current( *ds ).Id;
+		ds = nullptr;
+		let open = [&]{ return _monitor->ScalerSync<uint>( Sql{"select count(*) from information_schema.processlist where id=?", {Value{id}}} ); };
+		for( let until = steady_clock::now()+5s; open() && steady_clock::now()<until; )
+			std::this_thread::sleep_for( 50ms );
+		EXPECT_EQ( open(), 0u ) << "the idle session outlived its data source";
+	}
+
 #ifndef _WIN32
 	//Last:  it stops the executor, which Windows doesn't export.  A statement in flight is waited for, and so is the one its
-	//awaiter sends next, which waits its turn at the one session.  An idle session has no timer to hold the drain.
+	//awaiter sends next, which waits its turn at the one session.  The idle session's timer is cancelled, so it doesn't hold
+	//the drain.
 	Ω inFlight( sp<IDataSource> ds, std::atomic<uint>& answered, string& error )->QueryAwait::Task{
 		try{
 			co_await ds->Query( Sql{"select sleep(0.3)"} );
