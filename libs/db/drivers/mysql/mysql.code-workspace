@@ -18,7 +18,7 @@
 				"type": "lldb",
 				"request": "launch",
 				"program": "${command:jde.repoBuildDir}/debug/${config:program}",
-				"args": ["-tests", "-settings=${config:settings}"],
+				"args": ["-tests", "-settings=${config:settings}", "-include=args/sqlite"],
 				"cwd": "${command:jde.repoBuildDir}/debug/runtime",
 				"env":{
 					"REPO_SOURCE_DIR": "${config:cmake.sourceDirectory}",
