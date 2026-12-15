@@ -328,7 +328,7 @@ namespace Jde::Opc::Server{
 		//a Session"), while closeSession only ever sees the last pointer - so assigning straight through leaked the previous
 		//context on every reconnect, which the vendor's own client does on a channel renew (opcserver-review3 L24).
 		//A local, not an early delete:  a maker that throws must leave the session's existing context untouched.
-		//Re-activation must keep the user, though:  1.5.10 refuses an identity change itself - a username's name, an x509
+		//Re-activation must keep the user, though:  1.5.11 refuses an identity change itself - a username's name, an x509
 		//token's certificate - but compares an issued token's user id, which it leaves empty, so a different user's token still
 		//arrives here - the success point refuses it.
 		//Issued tokens only:  the stack holds a username to the same name and a certificate to the same certificate, and a

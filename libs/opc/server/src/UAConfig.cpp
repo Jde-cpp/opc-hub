@@ -131,7 +131,7 @@ namespace Jde::Opc::Server{
 		params[1].key = UA_QualifiedName{ 0, "max-rejected-listsize"_uv };
 		UA_Variant_setScalar( &params[1].value, &maxRejectedListSize, &UA_TYPES[UA_TYPES_UINT32] );
 		//The trust list's size again, as open62541's OpenSSL group spells it, where its header, its default config and its mbedTLS
-		//group have the key above (v1.5.10, plugins/crypto/openssl/certificategroup.c).  A group that finds no size keeps its own
+		//group have the key above (v1.5.11, plugins/crypto/openssl/certificategroup.c).  A group that finds no size keeps its own
 		//65535 bytes, some 78 certificates, and refuses a longer list at a rescan (UATrust::Verify):  the next certificate
 		//copied in stays untrusted until a restart, which loads the list unmeasured.
 		params[2].key = UA_QualifiedName{ 0, "maxTrustListSize"_uv };

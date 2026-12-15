@@ -227,7 +227,7 @@ namespace Jde::Opc::Gateway{
 		}
 		//Each method's context is this driver, which its host keeps until the server has gone.  Its InputArguments property is
 		//added here, under its path as every node is:  open62541 adds one by a string id and leaks its copy of the id
-		//(UA_Server_addMethodNodeEx_finish, v1.5.10), and gives one it names itself a number in namespace 1.
+		//(UA_Server_addMethodNodeEx_finish, v1.5.11), and gives one it names itself a number in namespace 1.
 		addObject( _commandsObject );
 		for( let& command : _commands ){
 			UA_MethodAttributes attributes = UA_MethodAttributes_default;

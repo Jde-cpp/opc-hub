@@ -6,7 +6,8 @@ namespace Jde::Opc::Gateway{
 	Ω httpStatus( StatusCode sc )ι->Jde::EHttpStatus{
 		switch( sc ){
 			case UA_STATUSCODE_BADIDENTITYTOKENREJECTED: return EHttpStatus::Forbidden;//the OPC server's refusal, not the hub's 401 - which signs the web user out (install-issues #24).
-			case UA_STATUSCODE_BADCONNECTIONREJECTED: return EHttpStatus::BadGateway;
+			case UA_STATUSCODE_BADCONNECTIONREJECTED:
+			case UA_STATUSCODE_BADCONNECTIONCLOSED: return EHttpStatus::BadGateway;//closed too:  open62541 1.5.11's answer for a server, or a proxy with none behind it, that takes the connection and closes it before the channel opens.
 			default: return EHttpStatus::InternalServerError;
 		}
 	}

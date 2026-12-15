@@ -116,7 +116,7 @@ namespace Jde::Opc::Server::Tests{
 		EXPECT_EQ( *(UA_MessageSecurityMode*)mode.data, UA_MESSAGESECURITYMODE_SIGNANDENCRYPT );
 	}
 
-	//open62541 1.5.10 compares an issued token's user id on re-activation, and leaves it empty, so a different token reaches
+	//open62541 1.5.11 compares an issued token's user id on re-activation, and leaves it empty, so a different token reaches
 	//UAAccess::ActivateSession, which refuses another user's itself (AccessTests.ReactivatingAsAnotherUserIsRefused).  The
 	//same user's jwt after its session id is a different token:  a stack that starts comparing issued tokens answers
 	//BadIdentityChangeNotSupported here, and that check and its comment are due a look.

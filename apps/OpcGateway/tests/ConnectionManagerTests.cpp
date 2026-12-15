@@ -53,6 +53,35 @@ namespace Jde::Opc::Gateway::Tests{
 			Opc::Logger _logger{};
 			UA_Client* _ua{};
 		};
+		//Takes each connection and closes it `after` on, without a word:  a server with no channel free, a proxy with no server behind it.
+		struct ClosingListener final{
+			ClosingListener( milliseconds after )ε:
+				_after{ after }{
+				Accept();
+				_thread = std::jthread{ [this]{ _ctx.run(); } };
+			}
+			~ClosingListener(){ _ctx.stop(); }
+			α Accepted()Ι->uint{ return _accepted; }
+		private:
+			α Accept()ι->void{
+				_acceptor.async_accept( [this]( const boost::system::error_code& ec, tcp::socket peer ){
+					if( ec )
+						return;
+					++_accepted;
+					auto hold = ms<asio::steady_timer>( _ctx, _after );
+					hold->async_wait( [hold, peer=move(peer)]( const boost::system::error_code& )mutable{
+						boost::system::error_code ignored;
+						peer.close( ignored );
+					});
+					Accept();
+				});
+			}
+			const milliseconds _after;
+			atomic<uint> _accepted{};
+			asio::io_context _ctx;
+			tcp::acceptor _acceptor{ _ctx, tcp::endpoint{asio::ip::address_v4::loopback(), underlying(Port)} };
+			std::jthread _thread;//last:  joined before what it runs on goes.
+		};
 		inline static const string Slug{ "opcTestsConnectionManager" };
 		inline static const vector<string> Slugs{ "opcTestsConnectionManager1", "opcTestsConnectionManager2", "opcTestsConnectionManager3" };
 		inline static const NodeId CurrentTime{ 0, UA_NS0ID_SERVER_SERVERSTATUS_CURRENTTIME };//a throwaway server's node that changes on its own.
@@ -111,38 +140,35 @@ namespace Jde::Opc::Gateway::Tests{
 	}
 
 	//A server that accepts and says nothing holds the synchronous connect inside el->run, blocked in its wait with no socket of the
-	//loop's own to watch;  the manager's cancel is what gets the close to it when the server drops the connection.  The connect
-	//status stays good past a close of an established connection, so open62541 reconnects from inside it, and the listener gone
-	//by then turns that into the rejection the connect returns.
+	//loop's own to watch;  the manager's cancel is what gets the close to it when the server drops the connection.  The listener
+	//stays for a reconnect, which open62541 made from inside the close, again and again, before 1.5.11:  a connection closed before
+	//its channel opens now fails the connect.
 	TEST_F( ConnectionManagerTests, ASilentServersCloseEndsTheSyncConnect ){
-		asio::io_context ctx;
-		tcp::acceptor acceptor{ ctx, tcp::endpoint{asio::ip::address_v4::loopback(), underlying(Port)} };
-		tcp::socket accepted{ ctx };
-		asio::steady_timer hold{ ctx };
-		acceptor.async_accept( accepted, [&]( const boost::system::error_code& ec ){
-			if( ec )
-				return;
-			hold.expires_after( 300ms );
-			hold.async_wait( [&]( const boost::system::error_code& ){//the listener goes too:  the client reconnects from inside the close, and a second silent accept would hold that until the timeout.
-				boost::system::error_code ignored;
-				accepted.close( ignored );
-				acceptor.close( ignored );
-			});
-		});
-		std::jthread server{ [&]{ ctx.run(); } };
-		absl::Cleanup stop = [&]{ ctx.stop(); };
+		ClosingListener listener{ 300ms };
 		BareClient client;
 		let start = steady_clock::now();
 		let sc = UA_Client_connect( client._ua, Url(Port).c_str() );
 		let elapsed = duration_cast<Duration>( steady_clock::now()-start );
 		INFO( "connect: {} in {}", UAException::Message(sc), Chrono::ToString(elapsed) );
-		EXPECT_EQ( sc, UA_STATUSCODE_BADCONNECTIONREJECTED ) << UAException::Message( sc );
+		EXPECT_EQ( sc, UA_STATUSCODE_BADCONNECTIONCLOSED ) << UAException::Message( sc );
 		EXPECT_GE( elapsed, 250ms ) << Chrono::ToString( elapsed );
 		EXPECT_LT( elapsed, refusedBound ) << "the close waited out the request timeout:  " << Chrono::ToString( elapsed );
 		let stats = client.Stats();
 		EXPECT_EQ( stats.Established, 1u );
-		EXPECT_EQ( stats.Opened, 2u );
+		EXPECT_EQ( stats.Opened, 1u );
 		EXPECT_EQ( stats.Closings, stats.Opened );
+		EXPECT_EQ( listener.Accepted(), 1u );
+	}
+
+	//The same close under the gateway's connect:  its one attempt fails as a refused one does, a 502 - the server's failure, not the gateway's.
+	TEST_F( ConnectionManagerTests, AServerThatClosesBeforeTheChannelIsABadGateway ){
+		ClosingListener listener{ 0ms };
+		GetConnection( Slug, Url(Port), "" );
+		Attempt( Slug, Credential{} );
+		ASSERT_TRUE( _exception );
+		EXPECT_EQ( _exception->Code(), UA_STATUSCODE_BADCONNECTIONCLOSED ) << _exception->what();
+		EXPECT_EQ( _exception->HttpStatus(), EHttpStatus::BadGateway ) << _exception->what();
+		EXPECT_EQ( listener.Accepted(), 1u );
 	}
 
 	//A server gone under a subscription:  every connection the client opened - the one it had, and the reconnect open62541 tries
