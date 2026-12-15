@@ -740,7 +740,7 @@ These notices must be retained in any copies of any part of this
 documentation and/or software.
 
 ====================================================================================================
-open62541 v1.5.10
+open62541 v1.5.11
 https://github.com/open62541/open62541
 License: MPL-2.0
 Source code: the URL above, at the tag above - built unmodified.

@@ -45,7 +45,7 @@ namespace Jde::Opc::Gateway{
 	//lock holds no executor thread.
 	//A variable keeps its node across versions by its name, and its value with it;  one whose type changes is changed in
 	//place.  One a deploy drops leaves its folder and reads Bad_ObjectDeleted, and the folder leaves Objects with the last,
-	//or at its flow's purge:  no node is deleted while the server runs.  open62541 (1.5.10) leaves a monitored item that
+	//or at its flow's purge:  no node is deleted while the server runs.  open62541 (1.5.11) leaves a monitored item that
 	//samples at 0, as a collector's does, linked into a node it deletes, so an item on a variable of the same id made
 	//later, a deploy that brings the variable back, would be unlinked through freed memory when the first goes.  A node
 	//that leaves keeps its items instead, which hear it again when a deploy brings it back, the group that holds it with them.

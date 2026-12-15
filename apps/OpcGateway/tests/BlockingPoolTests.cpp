@@ -56,7 +56,7 @@ namespace Jde::Opc::Gateway::Tests{
 		α Url()Ι->string{ return Ƒ( "opc.tcp://127.0.0.1:{}", _acceptor.local_endpoint().port() ); }
 		α Accepted()ι->bool{ return Polled( [this]{ return _accepted.test(); }, 10s ); }
 		α Closed()ι->bool{ return Polled( [this]{ return _closed.test(); }, 5s ); }//the client's disconnect closed the socket.
-		α Close()ι->void{ _peer.close(); _acceptor.close(); }//and a reconnect to the port is refused.
+		α Close()ι->void{ _peer.close(); }//before any channel, so the connect fails:  open62541 makes no reconnect.
 	private:
 		α Polled( function<bool()> pred, Duration timeout )ι->bool{ return WaitUntil( [&]{ _ctx.poll(); return pred(); }, timeout ); }
 		α Read()ι->void{
@@ -163,7 +163,7 @@ namespace Jde::Opc::Gateway::Tests{
 	//from its row before an edit registered on the old url and settings, and one built before a delete on a row that was gone.  The
 	//client carries the row's edit count now, and once answered it is stopped unregistered where the row was edited since, and the
 	//connect runs again on the row as it is.  Here the url moves from a listener that never answers to the embedded OpcServer while
-	//the client waits on it, and the listener's refusal of open62541's reconnect is that client's answer.
+	//the client waits on it, and the listener's close is that client's answer.
 	TEST_F( BlockingPoolTests, AConnectEditedUnderItConnectsOnTheNewRow ){
 		SilentListener listener;
 		const string slug{ "blockingPoolEdited" };
@@ -182,6 +182,6 @@ namespace Jde::Opc::Gateway::Tests{
 		ASSERT_TRUE( client );
 		EXPECT_EQ( client->Url(), OpcUrl() );
 		EXPECT_EQ( UAClient::Find(slug, client->Credential()), client );
-		EXPECT_FALSE( UAClient::ConnectErrors().contains(slug) ) << "the old url's refusal is not the slug's error";
+		EXPECT_FALSE( UAClient::ConnectErrors().contains(slug) ) << "the old url's failure is not the slug's error";
 	}
 }
