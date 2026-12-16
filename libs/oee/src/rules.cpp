@@ -208,7 +208,7 @@ namespace Jde::Opc{
 		REFUSE_IF( y.empty(), "points lists no point." );
 		return y;
 	}
-	α Oee::Floors::ToJson( std::span<const Point> points )ι->string{//by hand:  Boost.JSON spells a double 3E0.
+	α Oee::Floors::ToJson( std::span<const Point> points )ι->string{//by hand:  Boost.JSON spells a double 3e+00.
 		string y{ "[" };
 		for( let& p : points )
 			y += Ƒ( "{}[{},{}]", y.size()>1 ? "," : "", p.X, p.Y );

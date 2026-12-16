@@ -3,15 +3,15 @@
 #the -repos presets) does not cover.  Installs under $REPO_DIR/install/clang++/<Debug|RelWithDebInfo>/{boost,sqlite},
 #where the -jde presets' CMAKE_PREFIX_PATH finds them (the sqlite driver appends /sqlite itself).  Re-runnable.
 #Sources, unpacked beside $REPO_DIR/install:
-#  https://archives.boost.io/release/1.92.0/source/boost_1_92_0.tar.gz  -> $REPO_DIR/boost_1_92_0
+#  https://archives.boost.io/release/1.93.0/source/boost_1_93_0.tar.gz  -> $REPO_DIR/boost_1_93_0
 #  https://www.sqlite.org/2026/sqlite-amalgamation-3530400.zip          -> $REPO_DIR/sqlite-amalgamation-3530400
 set -euo pipefail;
 if [[ -z ${REPO_DIR:-} ]]; then echo "REPO_DIR is not set."; exit 1; fi;
-boostDir=$REPO_DIR/boost_1_92_0;
+boostDir=$REPO_DIR/boost_1_93_0;
 sqliteDir=$REPO_DIR/sqlite-amalgamation-3530400;
 for dir in $boostDir $sqliteDir; do [ -d "$dir" ] || { echo "$dir not found - download it per the header."; exit 1; }; done;
 
-#Boost - json + charconv (container comes in as json's dependency).  toolset=clang uses whatever /usr/bin/clang++
+#Boost - json + charconv (json links charconv).  toolset=clang uses whatever /usr/bin/clang++
 #resolves to (update-alternatives -> clang++-23), so nothing here pins a compiler version.  Debug carries ASan to match
 #the linux-clang-debug preset's -fsanitize=address -static-libasan.
 cd $boostDir;

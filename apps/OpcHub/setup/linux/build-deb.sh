@@ -9,7 +9,7 @@
 # carries the Depends: a system may lack (tarballPkgs), which nothing installs for it.  Every staged exe and
 # .so gets RUNPATH=$ORIGIN (patchelf), so one dir per product resolves by itself:  our own are linked that way already
 # (build/functions.cmake) but keep the build-tree entries behind it, and the third-party ones have no RUNPATH at all -
-# libboost_json would not find libboost_container beside it, nor libjsonnet++ libjsonnet.
+# libboost_json would not find libboost_charconv beside it, nor libjsonnet++ libjsonnet.
 set -euo pipefail
 
 usage(){ cat <<'USAGE'

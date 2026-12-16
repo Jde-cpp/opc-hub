@@ -42,7 +42,7 @@ endif()
 function(boost)
 	if( WIN32 )
 		set( Boost_NO_WARN_NEW_VERSIONS ON )
-		set( _boostSrc $ENV{REPO_DIR}/boostorg/boost_1_91_0 )
+		set( _boostSrc $ENV{REPO_DIR}/boostorg/boost_1_93_0 )
 		include_directories( ${_boostSrc} )
 		add_compile_definitions( BOOST_ALL_NO_LIB=1 )
 		#Boost.JSON is not built as a library: Jde.dll exports it.  io/json.cpp compiles <boost/json/src.hpp> in and the Jde
@@ -54,8 +54,9 @@ function(boost)
 			target_include_directories( boost_json SYSTEM INTERFACE ${_boostSrc} )
 			target_compile_definitions( boost_json INTERFACE BOOST_JSON_DYN_LINK )
 		endif()
-		#charconv is a compiled library (the mysql driver's Boost.MySQL needs it).  There is no BoostConfig.cmake in this
-		#source tree, so find_package( Boost COMPONENTS charconv ) cannot work here - compile its sources into a static lib.
+		#charconv is a compiled library:  Boost.JSON's serializer, compiled into Jde.dll, and the mysql driver's Boost.MySQL need
+		#it.  There is no BoostConfig.cmake in this source tree, so find_package( Boost COMPONENTS charconv ) cannot work here -
+		#compile its sources into a static lib.
 		if( NOT TARGET boost_charconv )
 			add_library( boost_charconv STATIC ${_boostSrc}/libs/charconv/src/from_chars.cpp ${_boostSrc}/libs/charconv/src/to_chars.cpp )
 			add_library( Boost::charconv ALIAS boost_charconv )

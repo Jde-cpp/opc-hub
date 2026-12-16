@@ -140,7 +140,7 @@ cmake -B $REPO_DIR/build/debug -S $JDE_DIR -Wno-dev --preset linux-clang-debug-r
 cmake --build $REPO_DIR/build/debug -j8            # add --target open62541 etc. for one dep
 ```
 
-- **Boost 1.92** (json + charconv, clang/libc++, ASan in Debug) and the **sqlite 3.53.4** amalgamation static lib are
+- **Boost 1.93** (json + charconv, clang/libc++, ASan in Debug) and the **sqlite 3.53.4** amalgamation static lib are
   **not** in the superbuild: `build/boost-sqlite.sh` builds both into the install tree (re-runnable; it needs the two
   source trees unpacked under `$REPO_DIR`, URLs in its header).
 - OpenSSL is the system `libssl-dev`; open62541's export links it **static**, which is why `-lzstd` and

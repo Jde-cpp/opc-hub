@@ -20,7 +20,7 @@ Release + installer). Their long-form notes are `.github/win11-runner.md` and `.
 | VS 2026 + Windows SDK | the MSVC runtime and headers clang targets, and `dbgeng.lib` (`-ldbgeng`, for `BOOST_STACKTRACE_USE_WINDBG`) |
 | CMake ≥ 4.2.3, Ninja | on PATH |
 | vcpkg at `$VCPKG_ROOT` | a git clone at or past `vcpkg.json`'s `builtin-baseline`; every `-jde` and `-repos` configure runs the manifest install |
-| Boost 1.91.0 **source** | unpacked at `$REPO_DIR/boostorg/boost_1_91_0`, the path `boost()` in `build/functions.cmake` hard-codes. Linux is on 1.92, built by `boost-sqlite.sh` |
+| Boost 1.93.0 **source** | unpacked at `$REPO_DIR/boostorg/boost_1_93_0`, the path `boost()` in `build/functions.cmake` hard-codes. Linux builds the same release with `boost-sqlite.sh` |
 | Developer Mode | `linkConfigFile()` (`functions.cmake`) makes configure-time symlinks with `file(CREATE_LINK … SYMBOLIC)`; without Developer Mode the account needs `SeCreateSymbolicLinkPrivilege` |
 | long paths | `git config --system core.longpaths true` and `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled=1`. Object paths embed the full source path; precautionary so far |
 | Git Bash + `jq` | only for the `buildFunctions-win.sh` helpers |
@@ -144,7 +144,8 @@ cmake --build "$env:JDE_BUILD_DIR\clang++-repos\debug" -j $env:NUMBER_OF_PROCESS
 - The configure runs the vcpkg manifest install first (openssl, sqlite3 → `$VCPKG_ROOT/installed`); that is where
   open62541 finds OpenSSL.
 - Boost is not built at all: `boost()` compiles Boost.JSON into `Jde.dll`, which exports it (everyone else sees
-  `BOOST_JSON_DYN_LINK`), and `charconv`, which Boost.MySQL needs, into a static lib, both from the source tree.
+  `BOOST_JSON_DYN_LINK`), and `charconv`, which JSON's serializer and Boost.MySQL need, into a static lib that `Jde.dll`
+  and the MySQL driver link, both from the source tree.
 - CI splits it: `win2025-deps.yml` (dispatch on `main`) builds the Release deps and caches them, keyed on the presets,
   `build/CMakeLists.txt`, `functions.cmake` and `vcpkg.json`; `win2025-build.yml` fails on a cache miss rather than
   building deps. A dep or preset bump, or 7 idle days (cache eviction), means re-running Win2025 Deps first.

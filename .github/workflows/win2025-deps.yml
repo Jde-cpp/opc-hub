@@ -51,7 +51,7 @@ jobs:
           key: ${{ steps.toolchain.outputs.deps-cache-key }}
           path: |
             C:/jde/libs/install/clang++/Release
-            C:/jde/libs/boostorg/boost_1_91_0
+            C:/jde/libs/boostorg/boost_${{ steps.toolchain.outputs.boost-underscore }}
             C:/vcpkg/installed
 
       - name: Download Boost source
@@ -85,5 +85,5 @@ jobs:
           key: ${{ steps.toolchain.outputs.deps-cache-key }}
           path: |
             C:/jde/libs/install/clang++/Release
-            C:/jde/libs/boostorg/boost_1_91_0
+            C:/jde/libs/boostorg/boost_${{ steps.toolchain.outputs.boost-underscore }}
             C:/vcpkg/installed
