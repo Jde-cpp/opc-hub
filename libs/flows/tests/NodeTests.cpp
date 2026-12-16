@@ -292,7 +292,7 @@ namespace Jde::Opc::Flows::Tests{
 		Stop();
 		Host = ms<TestHost>();
 		Switch( R"({"rules":[{"t":"regex","v":"^\\d+\\.\\d$"}]})", 1 );
-		EXPECT_EQ( Ports(12.5), "0" ) << "matched against 12.5, not 1.25E1";
+		EXPECT_EQ( Ports(12.5), "0" ) << "matched against 12.5, not 1.25e+01";
 		EXPECT_EQ( Ports(12.0), "" );
 	}
 

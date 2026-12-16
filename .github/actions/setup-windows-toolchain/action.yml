@@ -21,10 +21,10 @@ outputs:
     description: Exact-match cache key for the third-party (-repos Release) install tree.
     value: ${{ steps.meta.outputs.deps-cache-key }}
   boost-version:
-    description: Boost version to download (dotted, e.g. 1.91.0).
+    description: Boost version to download (dotted, e.g. 1.93.0).
     value: ${{ steps.meta.outputs.boost }}
   boost-underscore:
-    description: Boost version with underscores (e.g. 1_91_0), for the archive name.
+    description: Boost version with underscores (e.g. 1_93_0), for the archive name.
     value: ${{ steps.meta.outputs.boost-underscore }}
 
 runs:
@@ -95,7 +95,7 @@ runs:
       working-directory: ${{ inputs.root }}
       run: |
         $llvm  = "23.1.1"
-        $boost = "1.91.0"
+        $boost = "1.93.0"
         $boostU = $boost -replace '\.','_'
         # hashFiles' inputs, hashed here instead so the version can be left out. LF
         # line ends and repo-relative names, so any checkout computes the same key;

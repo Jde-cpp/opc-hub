@@ -24,26 +24,26 @@ pieces:
   (clang/lld 23 is required). Downloaded from the LLVM GitHub release
   (`clang+llvm-23.1.1-x86_64-pc-windows-msvc.tar.xz`) to `C:\llvm23`, cached by
   version.
-- **Boost 1.91.0 source** — absent from the image; downloaded to
-  `C:\jde\libs\boostorg\boost_1_91_0` (Windows compiles `boost_json` inline from
+- **Boost 1.93.0 source** — absent from the image; downloaded to
+  `C:\jde\libs\boostorg\boost_1_93_0` (Windows compiles `boost_json` inline from
   source, no `find_package(Boost)`). Part of the deps cache.
 
 ## Fixed paths (set by the composite action)
 
 | Var | Value | Holds |
 |-----|-------|-------|
-| `REPO_DIR` | `C:/jde/libs` | `install/clang++/Release`, `boostorg/boost_1_91_0` |
+| `REPO_DIR` | `C:/jde/libs` | `install/clang++/Release`, `boostorg/boost_1_93_0` |
 | `JDE_BUILD_DIR` | `C:/jde/build` | transient CMake build trees (not cached) |
 | `VCPKG_ROOT` | `C:\vcpkg` (image default) | `installed/` (openssl, sqlite3 @ `x64-windows` - dynamic) |
 
 ## The deps cache
 
-Paths: `C:/jde/libs/install/clang++/Release`, `C:/jde/libs/boostorg/boost_1_91_0`,
+Paths: `C:/jde/libs/install/clang++/Release`, `C:/jde/libs/boostorg/boost_1_93_0`,
 `C:/vcpkg/installed`.
 
 Key (exact match, no `restore-keys`):
 ```
-windows-deps-release-llvm23.1.1-boost1.91.0-<hash of CMakePresets*.json, build/CMakeLists.txt, build/functions.cmake, vcpkg.json>
+windows-deps-release-llvm23.1.1-boost1.93.0-<hash of CMakePresets*.json, build/CMakeLists.txt, build/functions.cmake, vcpkg.json>
 ```
 `build/CMakeLists.txt` holds every dependency `GIT_TAG`, so bumping any dep
 changes the hash and forces a fresh deps build.

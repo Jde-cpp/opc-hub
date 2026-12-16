@@ -146,7 +146,7 @@ namespace Jde::Opc::Flows::Tests{
 		)" );
 		Inject( jobject{{"whole", 5}, {"real", 1.5}, {"big", 9007199254740993}, {"text", "t"}, {"none", nullptr}, {"list", jarray{1}}} );
 		EXPECT_EQ( serialize(Last().at("payload")),
-			R"({"at":"1970-01-01T00:00:00.000Z","nan":null,"list":[null,1.5E0,0,9.007199254740992E15,1E300],"nested":{"deep":[{"x":1}]},"text":"é\u0000","types":["number","number","bigint","string",true,true,"bigint"]})" );
+			R"({"at":"1970-01-01T00:00:00.000Z","nan":null,"list":[null,1.5e+00,0,9.007199254740992e+15,1e+300],"nested":{"deep":[{"x":1}]},"text":"é\u0000","types":["number","number","bigint","string",true,true,"bigint"]})" );
 	}
 
 	TEST_F( FunctionTests, ABigIntCrossesAsAnInteger ){
@@ -162,7 +162,7 @@ namespace Jde::Opc::Flows::Tests{
 		Sync();
 		EXPECT_EQ( Took("big"), "9007199254740994" ) << "an Int64 past what a number holds is a BigInt in the body, and an integer again for the switch";
 		EXPECT_EQ( Took("big", "kind"), R"("bigint")" );
-		EXPECT_EQ( Took("out"), "1E0" ) << "one within is a number, as every other integer is";
+		EXPECT_EQ( Took("out"), "1e+00" ) << "one within is a number, as every other integer is";
 		EXPECT_EQ( Took("out", "kind"), R"("number")" );
 
 		Body( R"(

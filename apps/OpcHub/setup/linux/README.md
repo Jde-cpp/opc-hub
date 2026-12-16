@@ -149,8 +149,8 @@ services create:
 ```
 /opt/jde-cpp
   opchub/     Jde.Opc.Hub libJde.so libJde.DB.so libJde.DB.Sqlite.so libJde.DB.Sqlite.AppServer.so
-              libJde.DB.Sqlite.OpcGateway.so libJde.DB.MySql.so libfmt.so.12 libboost_json.so.1.92.0
-              libboost_container.so.1.92.0 libboost_charconv.so.1.92.0 libjsonnet.so.0 libjsonnet++.so.0
+              libJde.DB.Sqlite.OpcGateway.so libJde.DB.MySql.so libfmt.so.12 libboost_json.so.1.93.0
+              libboost_charconv.so.1.93.0 libjsonnet.so.0 libjsonnet++.so.0
               libabseil_dll.so.2605.0.0 libc++.so.1 libc++abi.so.1
   opcserver/  Jde.Opc.Server + the same, without the proc modules or the MySQL driver, plus libxml2.so.2
               libicuuc.so.74 libicudata.so.74

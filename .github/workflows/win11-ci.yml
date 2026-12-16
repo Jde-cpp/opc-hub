@@ -19,7 +19,7 @@ name: Win11
 #     non-elevated process create symlinks — otherwise the service account needs
 #     SeCreateSymbolicLinkPrivilege.
 #   - Prebuilt third-party trees present: %REPO_DIR%\install\clang++\Debug,
-#     %REPO_DIR%\boostorg\boost_1_91_0, %VCPKG_ROOT%\installed, %UA_NODE_SETS%.
+#     %REPO_DIR%\boostorg\boost_1_93_0, %VCPKG_ROOT%\installed, %UA_NODE_SETS%.
 on:
   workflow_dispatch:
 

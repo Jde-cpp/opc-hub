@@ -74,7 +74,7 @@ namespace Jde::Opc::Tests{
 	//LocalizedText its text, an array member an array - where open62541's own encoder wrote Part 6's shapes.
 	TEST( StructureTests, ANs0StructureWalksItsMembers ){
 		const UA_Range range{ 0, 1500 };
-		EXPECT_EQ( serialize(dataValue(&range, UA_TYPES[UA_TYPES_RANGE]).ToJson()), R"({"Low":0E0,"High":1.5E3})" );
+		EXPECT_EQ( serialize(dataValue(&range, UA_TYPES[UA_TYPES_RANGE]).ToJson()), R"({"Low":0e+00,"High":1.5e+03})" );
 		UA_Argument a; UA_Argument_init( &a );
 		a.name = UA_STRING( (char*)"rpm" );
 		a.dataType = UA_NODEID_NUMERIC( 0, UA_NS0ID_DOUBLE );
@@ -97,7 +97,7 @@ namespace Jde::Opc::Tests{
 	TEST( StructureTests, SetWalksTheMembersBack ){
 		let range = Value{ parse(R"({"Low":1E0,"High":2E0})"), &UA_TYPES[UA_TYPES_RANGE] };
 		EXPECT_EQ( range.Get<UA_Range>(0).high, 2 );
-		EXPECT_EQ( serialize(range.ToJson()), R"({"Low":1E0,"High":2E0})" );
+		EXPECT_EQ( serialize(range.ToJson()), R"({"Low":1e+00,"High":2e+00})" );
 		let units = parse( R"({"NamespaceUri":"http://www.opcfoundation.org/UA/units/un/cefact","UnitId":4404,"DisplayName":"rpm","Description":"revolutions per minute"})" );
 		let round = Value{ units, &UA_TYPES[UA_TYPES_EUINFORMATION] };
 		EXPECT_EQ( round.Get<UA_EUInformation>(0).unitId, 4404 );
@@ -114,7 +114,7 @@ namespace Jde::Opc::Tests{
 		let ranges = Value{ parse(R"([{"Low":1E0,"High":2E0},{"Low":3E0,"High":4E0}])"), &UA_TYPES[UA_TYPES_RANGE] };
 		ASSERT_EQ( ranges.value.arrayLength, 2u );
 		EXPECT_EQ( ranges.Get<UA_Range>(1).low, 3 );
-		EXPECT_EQ( serialize(ranges.ToJson()), R"([{"Low":1E0,"High":2E0},{"Low":3E0,"High":4E0}])" );
+		EXPECT_EQ( serialize(ranges.ToJson()), R"([{"Low":1e+00,"High":2e+00},{"Low":3e+00,"High":4e+00}])" );
 		EXPECT_TRUE( Value::Settable(UA_TYPES[UA_TYPES_RANGE]) );
 		EXPECT_FALSE( Value::Settable(UA_TYPES[UA_TYPES_EXTENSIONOBJECT]) ) << "a body with no type is not a structure";
 	}
@@ -123,7 +123,7 @@ namespace Jde::Opc::Tests{
 	TEST( StructureTests, AnEncodedBodyDecodesByItsEncoding ){
 		const UA_Range range{ 0, 1500 };
 		let eo = encoded( &range, UA_TYPES[UA_TYPES_RANGE] );
-		EXPECT_EQ( serialize(eo.ToJson()), R"({"Low":0E0,"High":1.5E3})" );
+		EXPECT_EQ( serialize(eo.ToJson()), R"({"Low":0e+00,"High":1.5e+03})" );
 		EXPECT_EQ( serialize(eo.ToJson(nullptr)), serialize(eo.ToJson()) );
 		Registry registry{ {} };
 		UA_DataType unknown = UA_TYPES[UA_TYPES_RANGE];//a Range travelling under an encoding id of the server's own.
@@ -166,7 +166,7 @@ namespace Jde::Opc::Tests{
 		let& opt = registry.Type( 0 ); let& u = registry.Type( 1 );
 		EXPECT_EQ( opt.typeKind, UA_DATATYPEKIND_OPTSTRUCT );
 		EXPECT_EQ( u.typeKind, UA_DATATYPEKIND_UNION );
-		EXPECT_EQ( serialize(Value(parse(R"({"A":1E0})"), &opt).ToJson()), R"({"A":1E0,"B":null,"C":null})" );
+		EXPECT_EQ( serialize(Value(parse(R"({"A":1E0})"), &opt).ToJson()), R"({"A":1e+00,"B":null,"C":null})" );
 		let full = parse( R"({"A":1E0,"B":"b","C":[1,2]})" );
 		EXPECT_EQ( Value(full, &opt).ToJson(), full );
 		EXPECT_EQ( encoded(Value(full, &opt).value.data, opt).ToJson(&registry), full );
@@ -375,7 +375,7 @@ namespace Jde::Opc::Tests{
 		EXPECT_EQ( names(partial.structure()), (vector<string>{"A", "B", "C"}) );
 		EXPECT_FALSE( partial.structure().members(1).has_value() ) << "absent:  no value";
 		EXPECT_FALSE( partial.structure().members(2).has_value() );
-		EXPECT_EQ( serialize(Value{Variant{ProtoUtils::ToVariant(partial, &more)}.Move()}.ToJson()), R"({"A":1E0,"B":null,"C":null})" );
+		EXPECT_EQ( serialize(Value{Variant{ProtoUtils::ToVariant(partial, &more)}.Move()}.ToJson()), R"({"A":1e+00,"B":null,"C":null})" );
 		let full = parse( R"({"A":1E0,"B":"b","C":[1,2]})" );
 		EXPECT_EQ( Value{Variant{ProtoUtils::ToVariant(ProtoUtils::ToValue(Value(full, &opt).value, Decoded, &more), &more)}.Move()}.ToJson(), full );
 		let selected = ProtoUtils::ToValue( Value(parse(R"({"W":[3]})"), &u).value, Decoded, &more );
