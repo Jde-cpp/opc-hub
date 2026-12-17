@@ -349,7 +349,8 @@ three together.
   for the OpcServer.  Un-hide it to change it, `retention: "P90D"`, `"P6M"` or `"P2Y"`, or `null` to keep every day, and
   restart the service.  Past a month a day keeps its Information and above, and its exceptions' Debug:  the hidden
   `trim` beside it, `trim: { P1M: { default: "Information", exception: "Debug" } }`.  It takes as many ages as
-  wanted, each with the `tags` levels a day past it keeps, or `null` to keep every line.  A service has no
+  wanted, each with the `tags` levels a day past it keeps, or `null` to keep every line.  `zip` beside them is off:
+  `zip: "P7D"` gzips each day past a week to `archive.binpb.gz`, which the Logs page reads as it did.  A service has no
   console, so a failure before logging is up shows only in the Windows event log.  A running service's log lists as 0
   bytes in `dir` and Explorer until it is opened - read it, do not trust the listing.
 - The OpcServer waits for the hub: started before the hub listens, or before a first start of the hub has written the

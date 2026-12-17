@@ -139,8 +139,11 @@ namespace Jde::App::Log{//after the traits, which the layer's templates are cons
 	//Every record of bytes, a whole file read already, the layer's two records left out.  Throws as RunsReadAwait does.
 	α ParseRecords( sv bytes, const fs::path& path, SRCE )ε->vector<FileEntry>;
 
-	//A day's archive, whole:  ParseRecords of its bytes.  None when the file is gone, the sweep having removed its day since it
-	//was listed.  Throws, at Error, for a file the layer didn't write, and as ParseRecords does.
+	//An archive open to read, none when it isn't there.
+	α OpenArchive( const fs::path& path, SRCE )ε->sp<IO::OpenFile>;
+	//A day's archive, whole:  ParseRecords of its bytes, path its plain file's and ZippedArchive read where that is gone.  None
+	//when both are, the sweep having removed its day since it was listed.  Throws, at Error, for a file the layer didn't write
+	//or a damaged gzip, and as ParseRecords does.
 	struct ArchiveReadAwait final : AnyAwait<optional<vector<FileEntry>>>{
 		ArchiveReadAwait( fs::path path, SRCE )ι:AnyAwait<optional<vector<FileEntry>>>{ sl }, _path{ move(path) }{}
 		//Opens:  a file that is gone, or can't be opened, completes here, so a query that meets a run of removed days carries on
@@ -151,6 +154,7 @@ namespace Jde::App::Log{//after the traits, which the layer's templates are cons
 		α Read()ι->VoidTask;
 		fs::path _path;
 		sp<IO::OpenFile> _file;
+		bool _zipped{};
 	};
 
 	//What an archive opens with:  its FileStart, and the Merged and the Trimmed after it.
@@ -160,6 +164,7 @@ namespace Jde::App::Log{//after the traits, which the layer's templates are cons
 		optional<uuid> Trimmed;//the levels it was trimmed to.
 	};
 	constexpr uint ArchiveHeadBytes{ 96 };//holds the three at their widest.
+	constexpr uint ZippedHeadBytes{ 1024 };//of a zipped one, inflate to more than that:  a gzip header and a block's code tables take a few hundred.
 	//From a file's first bytes:  none for one that isn't the layer's.
 	α HeadOf( sv bytes )ι->optional<ArchiveHead>;
 }

@@ -1,6 +1,8 @@
 #include <jde/app/log/Records.h>
 #include <jde/fwk/io/protobuf.h>
 #include <jde/fwk/io/records/Scan.h>
+#include <jde/web/Gzip.h>
+#include <jde/app/log/ArchiveQuery.h>
 
 #define let const auto
 
@@ -317,27 +319,55 @@ namespace Jde::App::Log{
 			ResumeExp( move(e) );
 		}
 	}
-	α ArchiveReadAwait::await_ready()ι->bool{
+	α OpenArchive( const fs::path& path, SL sl )ε->sp<IO::OpenFile>{
+		std::error_code ec;
+		if( !fs::exists(path, ec) && !ec )//asked first:  a year of zipped days is as many plain ones that aren't there, and the exception logs a line for each.
+			return {};
 		try{
-			_file = ms<IO::OpenFile>( _path, Source() );
-			return false;
+			return ms<IO::OpenFile>( path, sl );
 		}
 		catch( IO::IOException& e ){
-			if( e.Error==IO::EIOError::NotFound ){
-				e.SetLevel( ELogLevel::Debug );
-				_result.emplace();
+			if( e.Error!=IO::EIOError::NotFound )
+				throw;
+			e.SetLevel( ELogLevel::Debug );
+		}
+		return {};
+	}
+	α ArchiveReadAwait::await_ready()ι->bool{
+		try{
+			//A day changes its form by the new file's rename, then the old one's removal:  one that was unzipped between the
+			//first look and the second is plain again.
+			for( let zipped : {false, true, false} ){
+				if( _file = OpenArchive(zipped ? ZippedArchive(_path) : _path, Source()); _file ){
+					_zipped = zipped;
+					return false;
+				}
 			}
-			else
-				_error = e.Move();
+			_result.emplace();
+		}
+		catch( IO::IOException& e ){
+			_error = e.Move();
 		}
 		return true;
 	}
+	Ω unzipped( sv bytes, const fs::path& path, SL sl )ε->string{
+		try{
+			return *Web::Gunzip( bytes, 0, sl );
+		}
+		catch( Exception& e ){
+			e.SetLevel( ELogLevel::Debug );
+			throw IO::IOException{ sl, path, ELogLevel::Error, "can't be unzipped:  {}", string{e.what()} };
+		}
+	}
 	α ArchiveReadAwait::Read()ι->VoidTask{
 		try{
-			let bytes = co_await IO::ReadAwait{ move(_file), {}, Source() };//open, so what the sweep removes now is still read.
+			let path = _file->Path();
+			auto bytes = co_await IO::ReadAwait{ move(_file), {}, Source() };//open, so what the sweep removes now is still read.
+			if( _zipped )
+				bytes = unzipped( bytes, path, Source() );
 			if( !HeadOf(bytes) )
-				throw IO::IOException{ Source(), _path, ELogLevel::Error, "isn't an archive the record layer wrote" };
-			Resume( ParseRecords(bytes, _path, Source()) );
+				throw IO::IOException{ Source(), path, ELogLevel::Error, "isn't an archive the record layer wrote" };
+			Resume( ParseRecords(bytes, path, Source()) );
 		}
 		catch( Exception& e ){
 			ResumeExp( move(e) );

@@ -72,10 +72,13 @@ namespace Jde::App{
 		//Trims each day past an age of _trim to the levels of every age it is past (TrimArchive), under Purge's rules:  a day at a
 		//time under _fileLock, its age from its archive's last write, and none when every day is past the first age.
 		ABSL_LOCKS_EXCLUDED(_mutex) α Trim()ι->AnyVoidTask;
-		//The archive's days before cutoff, oldest first.  None when every day is:  a clock that is ahead, at boot before NTP sets
-		//it, would take them all, so it says none is done, done being what would have been.  A year or a month it can't list is
-		//said at Error and passed over.
-		α PastDays( std::chrono::year_month_day cutoff, sv done )Ε->vector<std::chrono::year_month_day>;
+		//Gzips each day past _zip (ZipArchive), after the trim, which leaves a day it rewrites plain:  a day at a time under
+		//_fileLock, its age from its archive's last write, so one that late entries reach isn't unzipped and zipped each night.
+		ABSL_LOCKS_EXCLUDED(_mutex) α Zip()ι->AnyVoidTask;
+		//The archive's days before cutoff, oldest first.  None when every day is, for what loses some of them:  a clock that is
+		//ahead, at boot before NTP sets it, would take them all, so it says none is done, done being what would have been.  A
+		//year or a month it can't list is said at Error and passed over.
+		α PastDays( std::chrono::year_month_day cutoff, sv done, bool loses=true )Ε->vector<std::chrono::year_month_day>;
 		ABSL_UNLOCK_FUNCTION(_mutex) α Save()ι->VoidAwait::Task;//releases _mutex before its first suspend.
 		ABSL_EXCLUSIVE_LOCKS_REQUIRED(_mutex) α Return( vector<App::Log::FileEntry>&& batch )ι->void;//back into the buffer, ahead of what came since:  its strings precede its entries still.
 		ABSL_EXCLUSIVE_LOCKS_REQUIRED(_mutex) α Size()Ι->uint override{ return _toSaveBytes; }
@@ -95,9 +98,11 @@ namespace Jde::App{
 		std::chrono::year_month_day _today ABSL_GUARDED_BY(_mutex);
 		const optional<Chrono::Period> _retention;//the age past which a day's archive is removed - /logging/proto/retention;  none keeps every day.
 		const vector<App::Log::TrimAge> _trim;//the ages past which a day keeps fewer levels - /logging/proto/trim;  none trims no day.
+		const optional<Chrono::Period> _zip;//the age past which a day's archive is gzipped - /logging/proto/zip;  none zips no day, and leaves one that is.
 		flat_set<std::chrono::year_month_day> _untrimmed;//the days that couldn't be, each said once.  The sweep's alone.
+		flat_set<std::chrono::year_month_day> _unzipped;//and those that couldn't be zipped.
 		TimerCancel _sweepTimer ABSL_GUARDED_BY(_mutex);
-		sp<SweepHold> _sweepHold;//while the sweep runs, there being a _retention or a _trim.
+		sp<SweepHold> _sweepHold;//while the sweep runs, there being a _retention, a _trim or a _zip.
 		const Logging::Threshold _fileSource;//the file id, its String and the line - /logging/proto/file.
 		const Logging::Threshold _functionSource;//the function id and its String - /logging/proto/function.
 		//Each record as the daily file will hold it, in order:  every string a run's entries name, then the entry.

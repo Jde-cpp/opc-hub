@@ -50,10 +50,13 @@ namespace Jde::IO{
 		}
 	}
 	α Records::Days( const fs::path& root, sv fileName, SL sl )ε->vector<Day>{
+		return Days( root, std::span{&fileName, 1}, sl );
+	}
+	α Records::Days( const fs::path& root, std::span<const sv> fileNames, SL sl )ε->vector<Day>{
 		vector<Day> y;
 		Walk( root, sl, [&]( Day day ){
-			std::error_code ec;
-			if( fs::exists(root/DayDirectory(day)/fileName, ec) || ec )//one it can't tell of fails the read that opens it.
+			let dir = root/DayDirectory( day );
+			if( std::ranges::any_of(fileNames, [&]( sv name ){ std::error_code ec; return fs::exists(dir/name, ec) || ec; }) )//one it can't tell of fails the read that opens it.
 				y.push_back( day );
 			return false;
 		});

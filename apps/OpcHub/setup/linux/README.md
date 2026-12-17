@@ -147,6 +147,9 @@ Past a month a day keeps its Information and above, and its exceptions' Debug: t
 `trim: { P1M: { default: "Information", exception: "Debug" } }`. It takes as many ages as wanted, each with the `tags`
 levels a day past it keeps, or `null` to keep every line.
 
+`zip` beside them is off. `zip: "P7D"` gzips each day past a week to `archive.binpb.gz`, which the Logs page reads as it
+did and `zcat` opens.
+
 ## Installed layout
 
 The products' own files are the lines of the source's `apps/OpcHub/setup/files.txt`. `build-deb.sh` adds the rest:

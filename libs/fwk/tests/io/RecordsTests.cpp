@@ -1304,6 +1304,9 @@ namespace Jde::IO::Records::Tests{
 		Walk( Dir, SRCE_CUR, [&]( Day day ){ walked.push_back( day ); return false; } );
 		EXPECT_EQ( walked, (vector<Day>{March7, March6, eve}) );
 		EXPECT_EQ( Days(Dir, "g.binpb"), (vector<Day>{eve, March6}) );
+		save( Dir/DayDirectory(March7)/"g.binpb.gz", "x" );
+		save( Dir/DayDirectory(March6)/"g.binpb.gz", "x" );
+		EXPECT_EQ( Days(Dir, std::array<sv,2>{"g.binpb", "g.binpb.gz"}), (vector<Day>{eve, March6, March7}) );
 		vector<Day> first;
 		Walk( Dir, SRCE_CUR, [&]( Day day ){ first.push_back( day ); return true; } );
 		EXPECT_EQ( first, (vector<Day>{March7}) );

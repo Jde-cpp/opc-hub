@@ -36,18 +36,18 @@ namespace Jde::App{
 		return { file.ShouldLog(e.Level, e.Tags), function.ShouldLog(e.Level, e.Tags) };
 	}
 	//An age in the settings, or dflt when they name none;  null is never.  So is one that can't be read:  the default could
-	//remove what it was meant to keep.
-	Ω age( const jobject& settings, sv key, sv dflt )ι->optional<Chrono::Period>{
+	//remove what it was meant to keep.  does:  what an action with no age does nothing of.
+	Ω age( const jobject& settings, sv key, optional<sv> dflt, sv does )ι->optional<Chrono::Period>{
 		let v = settings.if_contains( key );
-		if( v && v->is_null() )
+		if( v ? v->is_null() : !dflt )
 			return nullopt;
 		try{
 			THROW_IF( v && !v->is_string(), "{} is no string.", serialize(*v) );
-			return Log::ToAge( v ? sv{v->get_string()} : dflt );
+			return Log::ToAge( v ? sv{v->get_string()} : *dflt );
 		}
 		catch( Exception& e ){
 			e.SetLevel( ELogLevel::Debug );
-			ERRT( ELogTags::Settings, "'/logging/proto/{}' can't be read, so it removes nothing:  {}", key, e.what() );
+			ERRT( ELogTags::Settings, "'/logging/proto/{}' can't be read, so it {} nothing:  {}", key, does, e.what() );
 		}
 		return nullopt;
 	}
@@ -68,9 +68,12 @@ namespace Jde::App{
 	}
 	//The day a day's archive ages from:  its own, or the one it was last written on, where that is later.  Entries timed by a
 	//clock that was behind are filed under their own old day, and stay as long as a day written then would.
-	Ω agesFrom( const fs::path& archive, std::chrono::year_month_day day, const std::chrono::time_zone& tz )ι->std::chrono::year_month_day{
+	Ω agesFrom( const fs::path& root, std::chrono::year_month_day day, const std::chrono::time_zone& tz )ι->std::chrono::year_month_day{
+		let archive = ArchiveDayFile( root, day );
 		std::error_code ec;
-		let written = fs::last_write_time( archive, ec );
+		auto written = fs::last_write_time( archive, ec );
+		if( ec )
+			written = fs::last_write_time( ZippedArchive(archive), ec );
 		return ec ? day : std::max( day, Chrono::LocalYMD(Chrono::ToClock<Clock, fs::file_time_type::clock>(written), tz) );
 	}
 	Ω bytesOf( const vector<FileEntry>& records )ι->uint{
@@ -84,8 +87,9 @@ namespace Jde::App{
 		_root{ Json::FindString(settings, "path").value_or((Process::AppDataFolder()/"logs").string()) },
 		_tz{ Json::FindTimeZone(settings, "timeZone", *std::chrono::current_zone()) },
 		_today{ dailyFileDay(DailyFile(), _tz) },//_root and _tz are declared before _today, so both are live here.
-		_retention{ age(settings, "retention", "P1Y") },
+		_retention{ age(settings, "retention", "P1Y", "removes") },
 		_trim{ trimAges(settings) },
+		_zip{ age(settings, "zip", nullopt, "zips") },
 		_fileSource{ "proto.file", Json::FindObject(settings, "file"), jobject{{"default", "Warning"}, {"exception", "Trace"}} },
 		_functionSource{ "proto.function", Json::FindObject(settings, "function"), jobject{{"default", "None"}, {"exception", "Trace"}} }{
 		_file.Path = DailyFile();
@@ -102,7 +106,7 @@ namespace Jde::App{
 		catch( std::filesystem::filesystem_error& e ){
 			throw IO::IOException( move(e) );
 		}
-		if( _retention || _trim.size() ){
+		if( _retention || _trim.size() || _zip ){
 			_sweepHold = ms<SweepHold>( *this );
 			Sweep();
 		}
@@ -398,9 +402,15 @@ namespace Jde::App{
 				}
 				catch( const runtime_error& ){}
 			}
+			if( _zip ){
+				try{
+					co_await Zip();
+				}
+				catch( const runtime_error& ){}
+			}
 		}
 	}
-	α ProtoLog::PastDays( std::chrono::year_month_day cutoff, sv done )Ε->vector<std::chrono::year_month_day>{
+	α ProtoLog::PastDays( std::chrono::year_month_day cutoff, sv done, bool loses )Ε->vector<std::chrono::year_month_day>{
 		optional<std::chrono::year_month_day> newest;
 		vector<std::chrono::year_month_day> past;
 		uint unlisted{};
@@ -418,7 +428,7 @@ namespace Jde::App{
 		});
 		if( unlisted )
 			ERR( "{} directories of the log archive '{}' could not be listed, so none of their days is {}:  {}", unlisted, _root.string(), done, error );
-		if( newest && *newest<cutoff ){
+		if( loses && newest && *newest<cutoff ){
 			WARN( "Every day in the log archive '{}' is before {}, the newest {}:  the clock may be ahead, so none is {}.", _root.string(), std::format("{:%F}", cutoff), std::format("{:%F}", *newest), done );
 			past.clear();
 		}
@@ -437,7 +447,7 @@ namespace Jde::App{
 			if( stopping() )
 				break;
 			try{
-				if( agesFrom(ArchiveDayFile(_root, day), day, _tz)>=cutoff ){
+				if( agesFrom(_root, day, _tz)>=cutoff ){
 					++kept;
 					continue;
 				}
@@ -472,7 +482,7 @@ namespace Jde::App{
 			auto lock = co_await _fileLock.Lock();
 			if( stopping() )
 				break;
-			let from = agesFrom( ArchiveDayFile(_root, day), day, _tz );
+			let from = agesFrom( _root, day, _tz );
 			Log::TrimAges ages;
 			for( let& x : _trim ){
 				if( from<Chrono::Before(today, x.Age) )
@@ -499,6 +509,38 @@ namespace Jde::App{
 			INFO( "Trimmed {} days before {} in the log archive '{}':  {:L} entries, {:L} bytes.", trimmed, before, _root.string(), entries, bytes );
 		if( failed )
 			ERR( "{} days before {} could not be trimmed in the log archive '{}':  {}", failed, before, _root.string(), error );
+	}
+	α ProtoLog::Zip()ι->AnyVoidTask{
+		let cutoff = Chrono::Before( Chrono::LocalYMD(Clock::now(), _tz), *_zip );
+		uint zipped{}, bytes{}, failed{};
+		string error;
+		let stopping = [this]{ ul _{ _mutex }; return Stopping(); };
+		for( let day : PastDays(cutoff, "zipped", false) ){
+			if( stopping() )//as Purge's.
+				break;
+			auto lock = co_await _fileLock.Lock();
+			if( stopping() )
+				break;
+			if( agesFrom(_root, day, _tz)>=cutoff )
+				continue;
+			try{
+				optional<uint> freed;
+				co_await ZipArchive( _root, day, stopping, freed );
+				_unzipped.erase( day );
+				zipped += freed.has_value();
+				bytes += freed.value_or( 0 );
+			}
+			catch( Exception& e ){//as Trim's.
+				e.SetLevel( ELogLevel::Debug );
+				if( _unzipped.insert(day).second && !failed++ )
+					error = e.what();
+			}
+		}
+		let before = std::format( "{:%F}", cutoff );
+		if( zipped )
+			INFO( "Zipped {} days before {} in the log archive '{}':  {:L} bytes saved.", zipped, before, _root.string(), bytes );
+		if( failed )
+			ERR( "{} days before {} could not be zipped in the log archive '{}':  {}", failed, before, _root.string(), error );
 	}
 
 	α ProtoLog::AddString( uuid id, sv str )ι->void{
