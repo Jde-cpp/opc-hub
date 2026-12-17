@@ -43,7 +43,7 @@ namespace Jde::App{
 			return nullopt;
 		try{
 			THROW_IF( v && !v->is_string(), "{} is no string.", serialize(*v) );
-			return Chrono::ToPeriod( v ? sv{v->get_string()} : dflt );
+			return Log::ToAge( v ? sv{v->get_string()} : dflt );
 		}
 		catch( Exception& e ){
 			e.SetLevel( ELogLevel::Debug );
@@ -92,8 +92,9 @@ namespace Jde::App{
 		if( fs::exists(DailyFile()) )
 			_dailyFileStart = TimePoint::min();
 		Process::AddShutdownFunction( [](bool /*terminate*/, SL){	//member Shutdown gets called after timer thread shutdown.
-			if( auto log = Logging::FindLogger<App::ProtoLog>(); log )
-				log->StopTimer();
+			constexpr Duration max{ 5s };//a read, a write or a lock wait:  far less, but for a device that stalls.
+			if( auto log = Logging::FindLogger<App::ProtoLog>(); log && !log->Quiesce(max) )
+				WARN( "The log '{}' had a flush, a round or a sweep still running {} into shutdown:  if the executor stops first, the watchdog ends the process.", log->Root().string(), Chrono::ToString(max) );
 		});
 		try{
 			fs::create_directories( _root );
@@ -119,6 +120,10 @@ namespace Jde::App{
 		ul _{ _mutex };
 		if( _sweepTimer )
 			_sweepTimer.Cancel();
+	}
+	α ProtoLog::Quiesce( Duration max )ι->bool{
+		StopTimer();
+		return Drain( max );
 	}
 	α ProtoLog::Init()ι->void{
 		Logging::Add<ProtoLog>( "proto" );
@@ -381,25 +386,38 @@ namespace Jde::App{
 					co_return;
 				running.emplace( *this );
 			}
-			try{
-				if( _retention )
+			if( _retention ){
+				try{
 					co_await Purge();
-				if( _trim.size() )
-					co_await Trim();
+				}
+				catch( const runtime_error& ){}//its own log line says what;  the next midnight tries again, and the trim still runs.
 			}
-			catch( const runtime_error& ){}//its own log line says what;  the next midnight tries again.
+			if( _trim.size() ){
+				try{
+					co_await Trim();
+				}
+				catch( const runtime_error& ){}
+			}
 		}
 	}
 	α ProtoLog::PastDays( std::chrono::year_month_day cutoff, sv done )Ε->vector<std::chrono::year_month_day>{
 		optional<std::chrono::year_month_day> newest;
 		vector<std::chrono::year_month_day> past;
+		uint unlisted{};
+		string error;
 		IO::Records::Walk( _root, SRCE_CUR, [&]( let day ){
 			if( !newest )
 				newest = day;
 			if( day<cutoff )
 				past.push_back( day );
 			return false;
+		}, [&]( IO::IOException&& e ){//said once for them all, as a day that fails is, and holding none of the others back.
+			e.SetLevel( ELogLevel::Debug );
+			if( !unlisted++ )
+				error = e.what();
 		});
+		if( unlisted )
+			ERR( "{} directories of the log archive '{}' could not be listed, so none of their days is {}:  {}", unlisted, _root.string(), done, error );
 		if( newest && *newest<cutoff ){
 			WARN( "Every day in the log archive '{}' is before {}, the newest {}:  the clock may be ahead, so none is {}.", _root.string(), std::format("{:%F}", cutoff), std::format("{:%F}", *newest), done );
 			past.clear();

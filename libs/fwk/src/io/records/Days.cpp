@@ -26,11 +26,22 @@ namespace Jde::IO{
 	α Records::DayDirectory( Day day )ι->fs::path{
 		return fs::path{ std::to_string((int)day.year()) }/std::to_string( (unsigned)day.month() )/std::to_string( (unsigned)day.day() );
 	}
-	α Records::Walk( const fs::path& root, SL sl, const std::function<bool( Day )>& visit )ε->void{
+	α Records::Walk( const fs::path& root, SL sl, const std::function<bool( Day )>& visit, const std::function<void( IOException&& )>& unlisted )ε->void{
+		let below = [&]( const fs::path& dir, unsigned max )ε->vector<unsigned>{
+			try{
+				return numbered( dir, 1, max, true, sl );
+			}
+			catch( IOException& e ){
+				if( !unlisted )
+					throw;
+				unlisted( move(e) );
+			}
+			return {};
+		};
 		for( let y : numbered(root, 1601, 9999, false, sl) ){//UA's range of dates.
 			let yearDir = root/std::to_string( y );
-			for( let m : numbered(yearDir, 1, 12, true, sl) ){
-				for( let d : numbered(yearDir/std::to_string(m), 1, 31, true, sl) ){
+			for( let m : below(yearDir, 12) ){
+				for( let d : below(yearDir/std::to_string(m), 31) ){
 					const Day day{ year{(int)y}, month{m}, std::chrono::day{d} };
 					if( day.ok() && visit(day) )
 						return;

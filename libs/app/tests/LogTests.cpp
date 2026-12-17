@@ -945,7 +945,7 @@ namespace Jde::App::Tests{
 	TEST_F( RetentionTests, NullAndWhatCantBeReadRemoveNothing ){
 		let old = Plant( {std::chrono::year{1999}, std::chrono::month{12}, std::chrono::day{31}} );
 		Logging::Capture errors{ ELogLevel::Error };
-		for( let& retention : {jvalue{nullptr}, jvalue{"1 year"}, jvalue{"P1.5Y"}, jvalue{"PT24H"}, jvalue{365}} ){
+		for( let& retention : {jvalue{nullptr}, jvalue{"1 year"}, jvalue{"P1.5Y"}, jvalue{"PT24H"}, jvalue{365}, jvalue{"P1D"}, jvalue{"P0D"}} ){
 			Logging::ClearMemory();
 			let log = Make( "PT0.05S", {{"retention", retention}} );
 			EXPECT_FALSE( waitUntil([&]{ return !fs::exists(old); }, 300ms) ) << serialize( retention );
@@ -962,6 +962,19 @@ namespace Jde::App::Tests{
 		let log = Make( "PT0.05S", {{"retention", "P7D"}} );
 		ASSERT_TRUE( waitUntil([&]{ return Said(ELogLevel::Warning, {"the clock may be ahead", _root.string()})==1; }) );
 		EXPECT_TRUE( fs::exists(newest) && fs::exists(older) );
+	}
+
+	//The shortest age:  at midnight the newest archived day is two days back, the day before it still in the daily file, and
+	//the sweep goes on.  An age under it is refused, in NullAndWhatCantBeReadRemoveNothing.
+	TEST_F( RetentionTests, TheShortestAgeRemovesWhileYesterdayIsUnarchived ){
+		let cutoff = Cutoff( "P2D" );
+		let newest = Plant( cutoff ), past = Plant( Earlier(cutoff, 3) );
+		Logging::Capture lines{ ELogLevel::Information };
+		Logging::ClearMemory();
+		let log = Make( "PT0.05S", {{"retention", "P2D"}} );
+		ASSERT_TRUE( waitUntil([&]{ return Said(ELogLevel::Information, {"Removed 1 days", _root.string()})==1; }) );
+		EXPECT_TRUE( fs::exists(newest) );
+		EXPECT_FALSE( fs::exists(past) );
 	}
 
 	//Entries timed by a clock that was behind are filed under their own old day, which stays while its archive was written
@@ -1223,7 +1236,7 @@ namespace Jde::App::Tests{
 		Logging::Capture said{ ELogLevel::Information };
 		let good = jobject{ {"default", "Error"} };
 		for( let& trim : {
-			jvalue{"P7D"}, jvalue{365}, jvalue{{{"1 week", good}}}, jvalue{{{"PT24H", good}}}, jvalue{{{"P7D", "Error"}}}, jvalue{{{"P7D", nullptr}}}, jvalue{{{"P7D", {{"default", "Chatty"}}}}}, jvalue{{{"P7D", {{"default", 4}}}}},
+			jvalue{"P7D"}, jvalue{365}, jvalue{{{"1 week", good}}}, jvalue{{{"PT24H", good}}}, jvalue{{{"P1D", good}}}, jvalue{{{"P7D", "Error"}}}, jvalue{{{"P7D", nullptr}}}, jvalue{{{"P7D", {{"default", "Chatty"}}}}}, jvalue{{{"P7D", {{"default", 4}}}}},
 			jvalue{{{"P7D", {{"default", "Error"}, {"sqll", "Debug"}}}}}, jvalue{{{"P7D", {{"default", "Error"}, {"sql.bogus", "Debug"}}}}}, jvalue{{{"P7D", good}, {"P1M", {{"break", "Error"}}}}}
 		} ){
 			let old = Plant( Earlier(Cutoff("P1Y"), 1) );
@@ -1237,6 +1250,61 @@ namespace Jde::App::Tests{
 		let log = Make( "PT0.05S", {{"retention", nullptr}, {"trim", nullptr}} );
 		EXPECT_FALSE( waitUntil([&]{ return contents(past)!=before; }, 300ms) );
 		EXPECT_EQ( Said(ELogLevel::Error, {}), 0u );
+	}
+
+#ifndef _WIN32
+	//A year or a month the sweep can't list is said once a sweep for each action, and holds no other day back from either.
+	TEST_F( TrimTests, ADirectoryThatCantBeListedHoldsNoOtherBack ){
+		if( !::geteuid() )
+			GTEST_SKIP() << "root lists a directory it has no rights to.";
+		let cutoff = Cutoff( "P7D" );
+		Plant( cutoff );
+		let trimmed = Earlier( cutoff, 40 );
+		let kept = Archive( trimmed, {Line(trimmed, ELogLevel::Debug, 1), Line(trimmed, ELogLevel::Error, 2)} );
+		let past = Plant( Earlier(Cutoff("P1Y"), 40) );
+		let hidden = Plant( Earlier(Cutoff("P1Y"), 100) );
+		let month = hidden.parent_path().parent_path();
+		fs::permissions( month, fs::perms::none );
+		absl::Cleanup listable = [&]{ fs::permissions( month, fs::perms::owner_all ); };
+		Logging::Capture said{ ELogLevel::Information };
+		Logging::ClearMemory();
+		let log = Make( "PT0.05S", {{"retention", "P1Y"}, {"trim", {{"P7D", {{"default", "Error"}}}}}} );
+		ASSERT_TRUE( Swept(ELogLevel::Information, "Trimmed 1 days") );
+		EXPECT_EQ( Said(ELogLevel::Information, {"Removed 1 days"}), 1u );
+		EXPECT_FALSE( fs::exists(past) );
+		EXPECT_EQ( Lines(kept), (vector<uint32>{2}) );
+		EXPECT_EQ( Said(ELogLevel::Error, {"1 directories", "could not be listed", month.string()}), 2u );
+		EXPECT_EQ( Said(ELogLevel::Error, {}), 2u );
+		std::move( listable ).Invoke();
+		EXPECT_TRUE( fs::exists(hidden) );
+	}
+#endif
+
+	//A shutdown's Quiesce waits out the day in hand while the executor still runs:  on terminate, the executor's stop drops a
+	//completion still to run, and ~ProtoLog waited for the sweep it would have resumed until the watchdog ended the process.
+	TEST_F( TrimTests, AShutdownWaitsOutTheDayInHand ){
+		using enum ELogLevel;
+		let cutoff = Cutoff( "P7D" );
+		Plant( cutoff );
+		vector<fs::path> files; vector<string> before;
+		for( int by=1; by<=2; ++by ){//the second, the day in hand once the first is trimmed.
+			let day = Earlier( cutoff, by );
+			vector<Logging::Entry> entries;
+			for( uint32 i=0; i<1'500; ++i )
+				entries.push_back( entry(Noon(day)+std::chrono::milliseconds{i}, i%4 ? Information : Debug, i, "line {}", {Ƒ("{:0>1000}", i)}) );
+			files.push_back( Archive(day, entries) );
+			before.push_back( contents(files.back()) );
+		}
+		auto log = Make( "PT0.05S", {{"retention", nullptr}, {"trim", {{"P7D", {{"default", "Information"}}}}}} );
+		let trimmed = [&]( uint i ){ return fs::file_size( files[i] )<before[i].size(); };
+		ASSERT_TRUE( waitUntil([&]{ return trimmed( files.size()-1 ); }) ) << "the oldest day wasn't trimmed";
+		EXPECT_TRUE( log->Quiesce(5s) ) << "a frame of the log's still ran:  an executor that stopped now would strand it";
+		for( uint i=0; i<files.size(); ++i ){
+			EXPECT_FALSE( fs::exists(fs::path{files[i]}.concat(".tmp")) ) << i;
+			if( !trimmed(i) )
+				EXPECT_EQ( contents(files[i]), before[i] ) << i;
+		}
+		EXPECT_FALSE( trimmed(0) ) << "the sweep went on past the shutdown";
 	}
 
 	//A day that isn't an archive, or is a damaged one, stays as it is, is said in one line, and holds no other back.

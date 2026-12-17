@@ -226,7 +226,9 @@ namespace Jde::IO{
 		TRACE( "[{}] chunks = {}", op->Path.string(), op->ChunksToSend );
 		if( !op->ChunksToSend ){//an empty write that syncs:  the chain alone, on its thread.
 			_syncThread.Post( [op](){
-				if( let syncError = syncBuffers(op->Native().Handle.get(), *op); syncError.Code )
+				let syncError = syncBuffers( op->Native().Handle.get(), *op );
+				op->Native().Handle.reset();//before the resume, as finish closes a registered one:  this lambda's op may outlive the awaiter's, and a rename of the file fails while the handle is open.
+				if( syncError.Code )
 					op->Complete( (uint32)syncError.Code, string{syncError.Message}, true );
 				else
 					op->Complete();

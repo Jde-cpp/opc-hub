@@ -62,6 +62,7 @@ With these, Debug lasts a week, Information three months, and warnings and error
 - The cutoff is today less the years and months, then less the weeks and days. A date the month lacks becomes its last day: March 31 less `P1M` is the end of February.
 - A day before the cutoff is past the age. So `P7D` keeps today and the seven days before it, as the flows' trace does.
 - Today's archive is never past any age.
+- The shortest age is `P2D`. At midnight the newest archived day is two days back, because yesterday is still in the daily file, so a shorter age would put every day past it. A shorter one is refused, as a period that doesn't parse is.
 - `null` turns an action off.
 
 **Trim's levels.** Each value is the shape of a logger's `tags`, read by the same [`Threshold`](../../include/jde/fwk/log/LogLevels.h#L83) and matched by the same rule: the most specific entry wins, and a tie keeps more.
@@ -85,7 +86,7 @@ With these, Debug lasts a week, Information three months, and warnings and error
 
 Since each night compares rather than remembers, a missed night, a changed setting or a failed day is put right by the next sweep.
 
-**Locking.** An archive round rewrites day files under `ProtoLog`'s `_fileLock` ([`ArchiveAwait.cpp:61`](../../libs/app/shared/log/ArchiveAwait.cpp#L61)). The sweep takes the same lock for one day at a time, so a waiting flush is held for one day's work and not the whole sweep. At shutdown it stops after the day in hand.
+**Locking.** An archive round rewrites day files under `ProtoLog`'s `_fileLock` ([`ArchiveAwait.cpp:61`](../../libs/app/shared/log/ArchiveAwait.cpp#L61)). The sweep takes the same lock for one day at a time, so a waiting flush is held for one day's work and not the whole sweep. At shutdown it stops after the read or write in hand. The shutdown function waits for that, up to 5 s, before the executor stops, which would otherwise drop the completion and leave the process to the watchdog.
 
 **Trim.** The day is read twice, a window at a time, so a large one is never held whole: once for the strings its kept entries name, and once to write those and the entries to a temp file that replaces it.
 
@@ -115,7 +116,7 @@ Trim and zip must keep a day's last-write time, or a day they rewrite would stay
 
 **Reads.** The `logs` query lists the days and then opens each in turn ([`LogQLAwait.cpp:32`](../../libs/app/shared/log/LogQLAwait.cpp#L32), [`:44`](../../libs/app/shared/log/LogQLAwait.cpp#L44)). Nothing removes a day today, so a missing file is an error. With a sweep running, a day that has gone is looked for in its other form, then skipped. A trimmed day simply has fewer entries.
 
-**Failures.** A day that can't be read, or isn't the record layer's, is not trimmed or zipped. The sweep says so in one Error line, with a count and the first one's cause, and counts a day once per process. Purge goes by the directory's date and the archive's last write, and removes it all the same; the days it can't remove are one Error line a sweep, with their count and the first one's cause. A sweep logs one Information line for each action that changed anything: the days, and the bytes freed. A day a trim had nothing to drop from is marked and not counted.
+**Failures.** A day that can't be read, or isn't the record layer's, is not trimmed or zipped. The sweep says so in one Error line, with a count and the first one's cause, and counts a day once per process. Purge goes by the directory's date and the archive's last write, and removes it all the same; the days it can't remove are one Error line a sweep, with their count and the first one's cause. A year or a month directory that can't be listed is passed over, in one Error line a sweep for each action, and a purge that fails holds no trim back. A sweep logs one Information line for each action that changed anything: the days, and the bytes freed. A day a trim had nothing to drop from is marked and not counted.
 
 ## Historian
 

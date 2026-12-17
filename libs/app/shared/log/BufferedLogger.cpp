@@ -10,11 +10,16 @@ namespace Jde::App{
 		_maxSize{ maxSize }
 	{}
 	//Unbounded, with C10's caveat: a cancel completion posted to an io_context that has already stopped never runs, and then only
-	//the watchdog ends this.
+	//the watchdog ends this.  ProtoLog's shutdown function drains first, so that is left to a frame that outlasts its Drain.
 	α BufferedLogger::Stop()ι->void{
 		StopTimer();//_delay=min() first, so the cancelled round's continuation arms nothing.
 		while( _running )
 			std::this_thread::sleep_for( 1ms );
+	}
+	α BufferedLogger::Drain( Duration max )ι->bool{
+		for( let end = std::chrono::steady_clock::now()+max; _running && std::chrono::steady_clock::now()<end; )
+			std::this_thread::sleep_for( 1ms );
+		return !_running;
 	}
 	α BufferedLogger::ArmTimer()ι->void{
 		if( _timer || Stopping() )

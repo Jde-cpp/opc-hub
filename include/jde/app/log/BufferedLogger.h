@@ -21,6 +21,9 @@ namespace Jde::App{
 		ABSL_EXCLUSIVE_LOCKS_REQUIRED(_mutex) α ArmTimer()ι->void;//starts a round unless one is running or StopTimer ran.
 		ABSL_EXCLUSIVE_LOCKS_REQUIRED(_mutex) α Cap()ι->bool;//true on the first drop since TakeDropped - the caller warns, outside _mutex.
 		ABSL_EXCLUSIVE_LOCKS_REQUIRED(_mutex) α Delay()Ι->Duration{ return _delay; }
+		//Up to max for every frame that resumes into `this` to end, after StopTimer and while the executor still runs them:
+		//whether they all did.
+		ABSL_LOCKS_EXCLUDED(_mutex) α Drain( Duration max )ι->bool;
 		α MaxSize()Ι->uint{ return _maxSize; }
 		ABSL_EXCLUSIVE_LOCKS_REQUIRED(_mutex) α ResetTimerUnlocked()ι->void;
 		ABSL_LOCKS_EXCLUDED(_mutex) α Stop()ι->void;//first thing in the final class's destructor: Flush and Size dispatch to it.
