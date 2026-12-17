@@ -18,7 +18,7 @@ import { SnackbarService } from '../snackbar/snackbar-service';
 
 //A ViewSet's face, the same over every list (views spec *The view bar*):  the tabs row - a tab per view, the view menu on the
 //active one's chevron, `+ New view` after them, the tabs dragged into order - over the list toolbar, whose zones are the host's
-//own controls left (`[left]`) and, right, Refresh, the host's (`[right]`) and the row count, with the
+//own controls left (`[left]`) and, right, Refresh where the host has it, the host's (`[right]`) and the row count, with the
 //reload bar under it.  `+ New view` and the rename box stand outside the tablist, which may hold tabs alone.  The toolbar changes
 //the set itself and says when a write failed;  the host hears `viewChange` when the view on screen is another, and re-reads unless
 //its rows are a computed of it or the rows it read hold what the view asks (View.answers).  The centre zone is the filter box, where the view
@@ -48,6 +48,7 @@ export class ViewToolbar{
 	tabPanel = input<MatTabNavPanel>();//the host's, around its table:  Material requires one of a tabs row
 	tabs = input<boolean>( true );//false for a pick list
 	paged = input<boolean>( false );//the host reads its rows a page at a time:  the menu has `Page size`
+	refreshable = input<boolean>( true );//false:  no Refresh, for a host that reads nothing again
 	refreshing = input<boolean>( false );
 	count = input<number>();//the rows shown, where that is the whole count - none while a pager carries the range
 	viewChange = output<void>();//the view on screen is another.  Not `change`:  a native change event bubbling out of a projected input would reach the same binding
