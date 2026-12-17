@@ -63,7 +63,7 @@ With these, Debug lasts a week, Information three months, and warnings and error
 - A day before the cutoff is past the age. So `P7D` keeps today and the seven days before it, as the flows' trace does.
 - Today's archive is never past any age.
 - The shortest age is `P2D`. At midnight the newest archived day is two days back, because yesterday is still in the daily file, so a shorter age would put every day past it. A shorter one is refused, as a period that doesn't parse is.
-- `null` turns an action off. Turning `zip` off, or raising its age, leaves the days already zipped as they are.
+- `null` turns an action off. Turning `zip` off, or raising its age, leaves the days already zipped as they are, but for one a late entry reaches (*Late entries*).
 
 **Trim's levels.** Each value is the shape of a logger's `tags`, read by the same [`Threshold`](../../include/jde/fwk/log/LogLevels.h#L83) and matched by the same rule: the most specific entry wins, and a tie keeps more.
 
@@ -102,7 +102,8 @@ Since each night compares rather than remembers, a missed night, a changed setti
 - If a crash leaves both, the plain file is the true one and the other is made again.
 - It goes a window at a time, and each window is read as records before the plain file goes, so a damaged day stays plain.
 - It keeps the archive's last-write time, as the trim does.
-- What rewrites a zipped day, a trim or a round, unzips it first, by temp file and rename, and leaves it plain. A trim runs before the zip, so the same sweep zips the day again.
+- A trim of a zipped day reads it inflated into a temp file, and writes it zipped again. So no change to `zip` unzips a day, and a stop or a crash leaves the `.gz` as it was (the zip review's #1).
+- A round into a zipped day unzips it first, by temp file and rename, and leaves it plain until its write is past `zip`. With `zip` off it stays plain. Zipping it again at each round would unzip and zip each time a clock that is behind files entries under it.
 - The trim reads a zipped day's `Trimmed` mark from its first kilobyte, so a day already at its levels is not unzipped.
 
 **Purge.** It removes the archive, zipped or plain, and a temp file a crash left, then the day, month and year directories if that empties them. A file it doesn't know stays, and so does its directory.

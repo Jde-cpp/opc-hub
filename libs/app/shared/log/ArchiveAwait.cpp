@@ -75,6 +75,7 @@ namespace Jde::App{
 			~Replacement(){ if( !_placed ) IO::RemoveTemp( _temp ); }
 			α Write( string&& part, bool last, SL sl )ι->IO::WriteAwait{//the last one is synced, and can be empty.
 				let first = !std::exchange( _started, true );
+				_ended = last;
 				_bytes += part.size();
 				return IO::WriteAwait{ _temp, move(part), IO::WriteOptions{.Create=first, .Mode=first ? IO::EWriteMode::Truncate : IO::EWriteMode::Append, .Sync=last, .Tags=_tags}, sl };
 			}
@@ -86,26 +87,23 @@ namespace Jde::App{
 				_placed = true;
 			}
 			α Bytes()Ι->uint{ return _bytes; }
+			α Temp()Ι->const fs::path&{ return _temp; }
+			α Ended()Ι->bool{ return _ended; }//its last part is written.
 		private:
 			const fs::path _path, _temp;
 			uint _bytes{};
-			bool _started{}, _placed{};
+			bool _started{}, _ended{}, _placed{};
 		};
-		//Puts a zipped day's archive back as its plain file, for what rewrites it.  Nothing for a day that isn't zipped, or once
-		//stopping says so.  Throws, with unreadable set, for one that isn't an archive gzipped whole, which stays as it is.
-		Ω unzip( const fs::path& path, const std::function<bool()>& stopping, bool& unreadable, SL sl )ι->AnyVoidTask{
-			let zipped = ZippedArchive( path );
-			auto file = Log::OpenArchive( zipped, sl );
-			if( !file )
-				co_return;
+		//A zipped day's archive inflated into plain, which it leaves unplaced, or unfinished once stopping says so.  Throws, with
+		//unreadable set, for one that isn't an archive gzipped whole, which stays as it is.
+		Ω inflate( sp<IO::OpenFile> file, Replacement& plain, const std::function<bool()>& stopping, bool& unreadable, SL sl )ι->AnyVoidTask{
+			let zipped = file->Path();
 			let size = file->Size( sl );
-			let written = lastWrite( zipped, sl );
 			let refuse = [&]( sv why )ε{
 				unreadable = true;
 				throw IO::IOException{ sl, zipped, ELogLevel::Debug, "can't be unzipped, as it {}", string{why} };
 			};
 			Web::Inflater inflater{ sl };
-			Replacement plain{ path };
 			string part;
 			uint offset{};
 			for( bool first{true}; !inflater.Ended(); ){
@@ -130,6 +128,17 @@ namespace Jde::App{
 			}
 			if( offset<size || inflater.Left() )
 				refuse( "goes on past its end" );
+		}
+		//Puts a zipped day's archive back as its plain file, for a round that writes to it.  Nothing for a day that isn't zipped.
+		//Throws as inflate does.
+		Ω unzip( const fs::path& path, bool& unreadable, SL sl )ι->AnyVoidTask{
+			let zipped = ZippedArchive( path );
+			auto file = Log::OpenArchive( zipped, sl );
+			if( !file )
+				co_return;
+			let written = lastWrite( zipped, sl );
+			Replacement plain{ path };
+			co_await inflate( file, plain, []{ return false; }, unreadable, sl );
 			file.reset();
 			plain.Place( written, sl );
 			IO::SyncDirs( path.parent_path(), {}, sl );//the rename, before the removal that counts on it.
@@ -172,7 +181,7 @@ namespace Jde::App{
 				if( !existing ){
 					bool unreadable{};
 					try{
-						co_await unzip( path, []{ return false; }, unreadable, _sl );
+						co_await unzip( path, unreadable, _sl );
 					}
 					catch( const Exception& ){
 						if( !unreadable )
@@ -267,10 +276,11 @@ namespace Jde{
 	α App::TrimArchive( const fs::path& root, year_month_day day, const Log::TrimAges& ages, const std::function<bool()>& stopping, Trimming& y, SL sl )ι->AnyVoidTask{
 		let path = ArchiveDayFile( root, day );
 		let mark = Log::TrimMark( ages );
+		let zipped = ZippedArchive( path );
 		optional<uint> zippedSize;
+		optional<Replacement> plain;//a zipped day inflated, read from there and gzipped again:  no change of zip's unzips a day.
 		auto file = Log::OpenArchive( path, sl );
 		if( !file ){
-			let zipped = ZippedArchive( path );
 			auto zip = Log::OpenArchive( zipped, sl );
 			if( !zip )
 				co_return;
@@ -283,16 +293,18 @@ namespace Jde{
 				throw notArchive( zipped, sl );
 			if( head->Trimmed==mark )//told from its first bytes:  most nights every zipped day is at its levels.
 				co_return;
-			zip.reset();
+			plain.emplace( path );
 			bool unreadable{};
-			co_await unzip( path, stopping, unreadable, sl );
-			if( file = Log::OpenArchive(path, sl); !file )
+			co_await inflate( zip, *plain, stopping, unreadable, sl );
+			if( !plain->Ended() )//stopping said so.
 				co_return;
+			file = ms<IO::OpenFile>( plain->Temp(), sl );
 		}
+		let& source = zippedSize ? zipped : path;//what the day's throws name.
 		let size = file->Size( sl );
 		let head = Log::HeadOf( co_await readHead(file, size, sl) );
 		if( !head )
-			throw notArchive( path, sl );
+			throw notArchive( source, sl );
 		if( head->Trimmed==mark )
 			co_return;
 
@@ -316,7 +328,7 @@ namespace Jde{
 						++dropped;
 				}
 			}
-			checkEnd( path, reader, sl );
+			checkEnd( source, reader, sl );
 		}
 		if( !kept ){
 			file.reset();//Windows keeps a directory while a file in it is open.
@@ -325,7 +337,7 @@ namespace Jde{
 			co_return;
 		}
 
-		let written = lastWrite( path, sl );
+		let written = lastWrite( source, sl );
 		string part;
 		Log::Appender writer{ part, 0 };//never sealed:  an archive carries no checkpoint.
 		auto start = head->Start;
@@ -340,7 +352,10 @@ namespace Jde{
 		trimmed.mutable_trimmed()->set_levels( Protobuf::ToBytes(mark) );
 		writer.Add( move(trimmed) );
 
-		Replacement archive{ path };
+		Replacement archive{ source };
+		optional<Web::Deflater> deflater;
+		if( zippedSize )
+			deflater.emplace( sl );
 		{
 			Log::Reader reader{ wholeRun(size), IO::Records::WindowBytes };
 			for( bool last{}; !last; ){
@@ -352,13 +367,15 @@ namespace Jde{
 					reader.Feed( co_await readNext(file, reader, sl) );
 				}
 				else if( last )
-					checkEnd( path, reader, sl );
+					checkEnd( source, reader, sl );
 				else if( r.has_entry() ? Log::Keeps(ages, r.entry()) : r.has_str() && named.erase(ToGuid(r.str().id())) )
 					writer.Add( move(r) );
 				if( last || part.size()>=IO::Records::PartBytes ){
 					if( stopping() )
 						co_return;
-					co_await archive.Write( std::exchange(part, {}), last, sl );
+					auto out = deflater ? deflater->Add( std::exchange(part, {}), last ) : std::exchange( part, {} );
+					if( out.size() || last )
+						co_await archive.Write( move(out), last, sl );
 				}
 			}
 		}

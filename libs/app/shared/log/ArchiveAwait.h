@@ -35,8 +35,8 @@ namespace Jde::App{
 	//Rewrites a day's archive with the entries ages keep and the strings those name alone, under a Trimmed that says so, keeping
 	//its last write's time, which is what the day ages from.  A day that keeps none is removed, and one whose Trimmed names the
 	//same levels, or that has no archive, is left as it is.  Read twice, a window at a time, so no day is held whole.  A zipped
-	//day is unzipped first, and left plain for the zip after it.  Once stopping says so it gives the day up between one read or
-	//write and the next, for a later sweep.  Throws, at Debug since the sweep says it, for a day that isn't the record layer's,
+	//day is read inflated into a temp, and written zipped again, so no change of the zip's unzips one.  Once stopping says so it
+	//gives the day up between one read or write and the next, for a later sweep.  Throws, at Debug since the sweep says it, for a day that isn't the record layer's,
 	//can't be read through or can't be written, which stays as it was.  Under ProtoLog::_fileLock.
 	α TrimArchive( const fs::path& root, std::chrono::year_month_day day, const Log::TrimAges& ages, const std::function<bool()>& stopping, Trimming& y, SRCE )ι->AnyVoidTask;
 	//Gzips a day's archive to ZippedArchive, which any gzip tool opens, keeping its last write's time, and then removes the plain

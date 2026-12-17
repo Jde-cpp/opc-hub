@@ -1518,7 +1518,7 @@ namespace Jde::App::Tests{
 		{
 			Logging::ClearMemory();
 			let log = Make( "PT0.05S", settings );
-			ASSERT_TRUE( Swept(ELogLevel::Information, "Zipped 3 days") );
+			ASSERT_TRUE( Swept(ELogLevel::Information, "Zipped 2 days") );
 			EXPECT_EQ( Said(ELogLevel::Information, {"Removed 2 days"}), 1u );
 			EXPECT_EQ( Said(ELogLevel::Information, {"Trimmed 2 days", "2 entries"}), 1u );
 		}
@@ -1545,6 +1545,27 @@ namespace Jde::App::Tests{
 		EXPECT_EQ( Said(ELogLevel::Information, {"Trimmed"}), 0u );
 		EXPECT_EQ( Said(ELogLevel::Error, {}), 0u );
 		EXPECT_EQ( (vector<string>{contents(Zipped(plain)), contents(Zipped(zipped))}), were );
+	}
+
+	//A trim writes a zipped day zipped again, so a zip turned off, or whose age goes up, unzips none.
+	TEST_F( ZipTests, ATrimLeavesAZippedDayZipped ){
+		let trim = Cutoff( "P1M" );
+		Day3( Cutoff("P7D") );
+		Logging::Capture said{ ELogLevel::Information };
+		uint32 i{};
+		for( let& zip : {jvalue{}, jvalue{"P1Y"}} ){
+			let file = Day3( Earlier(trim, ++i) );
+			Zip( file );
+			let written = fs::last_write_time( Zipped(file) );
+			Logging::ClearMemory();
+			let log = Make( "PT0.05S", {{"retention", nullptr}, {"trim", {{"P1M", {{"default", "Information"}}}}}, {"zip", zip}} );
+			ASSERT_TRUE( Swept(ELogLevel::Information, "Trimmed 1 days") ) << serialize( zip );
+			EXPECT_FALSE( fs::exists(file) ) << serialize( zip );
+			EXPECT_FALSE( Temps(file) );
+			EXPECT_EQ( Read(file), (vector<uint32>{2, 3}) );
+			EXPECT_EQ( fs::last_write_time(Zipped(file)), written );
+			EXPECT_EQ( Said(ELogLevel::Information, {"Zipped"}), 0u );
+		}
 	}
 
 	//As a plain one does:  entries a clock that was behind filed under an old day stay as long as a day written then.
@@ -1691,8 +1712,8 @@ namespace Jde::App::Tests{
 		EXPECT_EQ( missed, 0u );
 	}
 
-	//A day of many parts, zipped and then trimmed out of its zipped form, stopped at each ask:  one of its two forms is whole
-	//wherever it stops, and neither leaves a temp.
+	//A day of many parts, zipped and then trimmed in its zipped form, stopped at each ask:  it is whole wherever it stops, in
+	//the form it had, and leaves no temp.
 	TEST_F( ZipTests, ADayOfManyPartsIsWholeWhereverItStops ){
 		using enum ELogLevel;
 		constexpr uint32 count{ 3'000 };
@@ -1734,23 +1755,19 @@ namespace Jde::App::Tests{
 			App::Trimming y;
 			run( [&]()->AnyVoidTask{ co_await App::TrimArchive( _root, day, {&ages[0]}, [&]{ return ++asks==stopAt; }, y ); } );
 			EXPECT_FALSE( Temps(file) ) << stopAt;
+			ASSERT_FALSE( fs::exists(file) ) << stopAt << ":  left plain";
+			EXPECT_EQ( fs::last_write_time(Zipped(file)), written ) << stopAt;
 			if( asks<stopAt ){
+				EXPECT_GT( asks, 8u ) << "asked for neither each window nor each part";
 				EXPECT_EQ( y.Entries, count/4 );
-				EXPECT_EQ( y.Bytes, zippedBytes.size()>fs::file_size(file) ? zippedBytes.size()-fs::file_size(file) : 0 ) << "freed is from what the day took on disk";
+				ASSERT_LT( fs::file_size(Zipped(file)), zippedBytes.size() );
+				EXPECT_EQ( y.Bytes, zippedBytes.size()-fs::file_size(Zipped(file)) ) << "freed is from what the day took on disk";
 				break;
 			}
 			EXPECT_EQ( y.Entries, 0u );
-			ASSERT_NE( fs::exists(file), fs::exists(Zipped(file)) ) << stopAt;
-			ASSERT_TRUE( fs::exists(file) ? contents(file)==before : contents(Zipped(file))==zippedBytes ) << stopAt;
-			EXPECT_EQ( fs::last_write_time(fs::exists(file) ? file : Zipped(file)), written ) << stopAt;
-			if( fs::exists(file) ){//from the zipped form each time.
-				save( Zipped(file), zippedBytes );
-				fs::last_write_time( Zipped(file), written );
-				fs::remove( file );
-			}
+			ASSERT_EQ( contents(Zipped(file)), zippedBytes ) << stopAt;
 		}
-		EXPECT_EQ( Lines(file).size(), count-count/4 );
-		EXPECT_FALSE( fs::exists(Zipped(file)) );
+		EXPECT_EQ( Read(file).size(), count-count/4 );
 	}
 
 	//The Logs page's query, over a day a round archived and a sweep then zipped.

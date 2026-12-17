@@ -72,8 +72,8 @@ namespace Jde::App{
 		//Trims each day past an age of _trim to the levels of every age it is past (TrimArchive), under Purge's rules:  a day at a
 		//time under _fileLock, its age from its archive's last write, and none when every day is past the first age.
 		ABSL_LOCKS_EXCLUDED(_mutex) α Trim()ι->AnyVoidTask;
-		//Gzips each day past _zip (ZipArchive), after the trim, which leaves a day it rewrites plain:  a day at a time under
-		//_fileLock, its age from its archive's last write, so one that late entries reach isn't unzipped and zipped each night.
+		//Gzips each day past _zip (ZipArchive), after the trim:  a day at a time under _fileLock, its age from its archive's last
+		//write, so one that late entries reach isn't unzipped and zipped each night.
 		ABSL_LOCKS_EXCLUDED(_mutex) α Zip()ι->AnyVoidTask;
 		//The archive's days before cutoff, oldest first.  None when every day is, for what loses some of them:  a clock that is
 		//ahead, at boot before NTP sets it, would take them all, so it says none is done, done being what would have been.  A
