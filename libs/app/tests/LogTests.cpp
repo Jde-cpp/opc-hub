@@ -5,13 +5,16 @@
 //asynchronous - so they poll rather than assert immediately.
 #include <gtest/gtest.h>
 #include <absl/cleanup/cleanup.h>
+#include <barrier>
 #include <fstream>
 #include <future>
 #include <latch>
+#include <random>
 #include <thread>
 #include <boost/uuid/uuid_io.hpp>
 #include <jde/fwk/chrono.h>
 #include <jde/fwk/co/BlockAwait.h>
+#include <jde/fwk/io/durable.h>
 #include <jde/fwk/io/FileAwait.h>
 #include <jde/fwk/io/records/Scan.h>
 #include <jde/fwk/io/protobuf.h>
@@ -19,6 +22,7 @@
 #include <jde/tests/Capture.h>
 #include <jde/fwk/str.h>
 #include <jde/ql/ql.h>
+#include <jde/web/Gzip.h>
 #include <jde/app/log/ArchiveQuery.h>
 #include <jde/app/log/DailyLoadAwait.h>
 #include <jde/app/log/LogQLAwait.h>
@@ -72,6 +76,25 @@ namespace Jde::App::Tests{
 				return true;
 		}
 		return done();
+	}
+
+	//Runs the AnyVoidTask start makes to its end, throwing what it did.  start is a coroutine itself, so what it passes on lives as long.
+	Ω run( auto&& start )ε->void{
+		up<Exception> error;
+		std::latch done{ 1 };
+		let task = [&]()->VoidTask{
+			try{
+				co_await start();
+			}
+			catch( Exception& e ){
+				error = e.Move();
+			}
+			done.count_down();
+		};
+		task();
+		done.wait();
+		if( error )
+			error->Throw();
 	}
 
 	struct LogTests : ::testing::Test{
@@ -1370,21 +1393,7 @@ namespace Jde::App::Tests{
 		let trim = [&]( uint stopAt )ε->std::pair<uint,App::Trimming>{
 			uint asks{};
 			App::Trimming y;
-			up<Exception> error;
-			std::latch done{ 1 };
-			let run = [&]()->VoidTask{
-				try{
-					co_await App::TrimArchive( _root, day, {&ages[0]}, [&]{ return ++asks==stopAt; }, y );
-				}
-				catch( Exception& e ){
-					error = e.Move();
-				}
-				done.count_down();
-			};
-			run();
-			done.wait();
-			if( error )
-				error->Throw();
+			run( [&]()->AnyVoidTask{ co_await App::TrimArchive( _root, day, {&ages[0]}, [&]{ return ++asks==stopAt; }, y ); } );
 			return { asks, y };
 		};
 		for( uint stopAt=1;; stopAt += 5 ){//in the first read, the second and among its writes.
@@ -1410,5 +1419,378 @@ namespace Jde::App::Tests{
 		EXPECT_EQ( std::ranges::count_if(trimmed, [](let& r){ return r.has_str(); }), 3+(std::ptrdiff_t)kept.size() );
 		ArchiveQuery query{ {}, records(file) };//as the Logs page reads it.
 		EXPECT_EQ( query.EntrySize(), kept.size() );
+	}
+
+	//#719's third piece: past /logging/proto/zip, a day's archive is gzipped, and reads as it did.
+	struct ZipTests : TrimTests{
+	protected:
+		Ω Zipped( const fs::path& archive )ι->fs::path{ return App::ZippedArchive( archive ); }
+		Ω Unzipped( const fs::path& archive )ε->string{ return *Web::Gunzip( contents(Zipped(archive)) ); }
+		//An archive in its zipped form alone, as a sweep left it.
+		Ω Zip( const fs::path& archive )ε->void{
+			Web::Deflater deflater;
+			let written = fs::last_write_time( archive );
+			save( Zipped(archive), deflater.Add(contents(archive), true) );
+			fs::last_write_time( Zipped(archive), written );
+			fs::remove( archive );
+		}
+		//The lines a query of the day reads, whichever form it has.
+		Ω Read( const fs::path& archive )ε->vector<uint32>{
+			vector<uint32> y;
+			let found = BlockAwait( Log::ArchiveReadAwait{archive} );
+			if( !found )
+				return y;
+			for( let& r : *found ){
+				if( r.has_entry() )
+					y.push_back( r.entry().line() );
+			}
+			return y;
+		}
+		Ω Temps( const fs::path& archive )ι->bool{ return fs::exists( fs::path{archive}.concat(".tmp") ) || fs::exists( Zipped(archive).concat(".tmp") ); }
+		α Day3( Day day )ε->fs::path{ return Archive( day, {Line(day, ELogLevel::Debug, 1), Line(day, ELogLevel::Information, 2), Line(day, ELogLevel::Error, 3)} ); }
+	};
+
+	TEST_F( ZipTests, ADayPastItIsZippedAndReadsAsItDid ){
+		let cutoff = Cutoff( "P7D" );
+		let within = Day3( cutoff ), past = Day3( Earlier(cutoff, 1) ), old = Day3( Earlier(cutoff, 60) );
+		save( Zipped(past).concat(".tmp"), string(100'000, 'x') );//a crash's.
+		let bytes = contents( past );
+		let written = fs::last_write_time( past );
+		let size = fs::file_size( past )+fs::file_size( old );
+		Logging::Capture said{ ELogLevel::Information };
+		Logging::ClearMemory();
+		let log = Make( "PT0.2S", {{"retention", nullptr}, {"zip", "P7D"}} );
+		EXPECT_TRUE( fs::exists(past) ) << "the sweep ran before its delay";
+		ASSERT_TRUE( Swept(ELogLevel::Information, "Zipped 2 days") );
+		EXPECT_EQ( Said(ELogLevel::Information, {Ƒ("{} bytes saved", size-fs::file_size(Zipped(past))-fs::file_size(Zipped(old)))}), 1u );
+
+		EXPECT_FALSE( fs::exists(past) );
+		EXPECT_EQ( Unzipped(past), bytes );
+		EXPECT_EQ( fs::last_write_time(Zipped(past)), written ) << "the day would stay for another retention";
+		EXPECT_FALSE( Temps(past) );
+		EXPECT_EQ( Read(past), (vector<uint32>{1, 2, 3}) );
+		EXPECT_TRUE( fs::exists(within) && !fs::exists(Zipped(within)) ) << "a day within the age was zipped";
+		let days = App::ArchiveDayFiles( _root );
+		EXPECT_EQ( days.size(), 3u ) << "a query lists the plain days alone";
+		EXPECT_TRUE( days.contains(Earlier(cutoff, 1)) );
+	}
+
+	//None is the default, and one that can't be read is said once.
+	TEST_F( ZipTests, WhatCantBeReadZipsNothing ){
+		let past = Day3( Earlier(Cutoff("P7D"), 400) );
+		Logging::Capture errors{ ELogLevel::Error };
+		let check = [&]( jobject settings, uint expected ){
+			let name = serialize( settings );
+			settings.emplace( "retention", nullptr );
+			Logging::ClearMemory();
+			let log = Make( "PT0.05S", settings );
+			EXPECT_FALSE( waitUntil([&]{ return !fs::exists(past); }, 200ms) ) << name;
+			EXPECT_EQ( Said(ELogLevel::Error, {"/logging/proto/zip", "zips nothing"}), expected ) << name;
+		};
+		check( {}, 0 );
+		check( {{"zip", nullptr}}, 0 );
+		for( let& zip : {jvalue{"1 week"}, jvalue{"PT24H"}, jvalue{7}, jvalue{true}, jvalue{"P1D"}} )
+			check( {{"zip", zip}}, 1 );
+	}
+
+	//A zip loses nothing, so it trusts the clock, where the purge and the trim leave a log whose every day is past their age.
+	TEST_F( ZipTests, EveryDayPastItIsZipped ){
+		let newest = Day3( Earlier(Cutoff("P7D"), 1) );
+		Logging::Capture said{ ELogLevel::Information };
+		Logging::ClearMemory();
+		let log = Make( "PT0.05S", {{"retention", nullptr}, {"zip", "P7D"}} );
+		ASSERT_TRUE( Swept(ELogLevel::Information, "Zipped 1 days") );
+		EXPECT_TRUE( fs::exists(Zipped(newest)) );
+		EXPECT_EQ( Said(ELogLevel::Warning, {}), 0u );
+	}
+
+	//All three in one sweep, over plain days and zipped ones.
+	TEST_F( ZipTests, ZippedDaysAreTrimmedAndRemoved ){
+		let zip = Cutoff( "P7D" ), trim = Cutoff( "P1M" ), gone = Cutoff( "P1Y" );
+		Day3( zip );
+		let young = Day3( Earlier(zip, 1) ), plain = Day3( Earlier(trim, 1) ), zipped = Day3( Earlier(trim, 2) ), oldPlain = Day3( Earlier(gone, 1) ), oldZipped = Day3( Earlier(gone, 2) );
+		Zip( zipped );
+		Zip( oldZipped );
+		let before = fs::file_size( Zipped(zipped) );
+		let written = fs::last_write_time( Zipped(zipped) );
+		Logging::Capture said{ ELogLevel::Information };
+		let settings = jobject{ {"retention", "P1Y"}, {"trim", {{"P1M", {{"default", "Information"}}}}}, {"zip", "P7D"} };
+		{
+			Logging::ClearMemory();
+			let log = Make( "PT0.05S", settings );
+			ASSERT_TRUE( Swept(ELogLevel::Information, "Zipped 2 days") );
+			EXPECT_EQ( Said(ELogLevel::Information, {"Removed 2 days"}), 1u );
+			EXPECT_EQ( Said(ELogLevel::Information, {"Trimmed 2 days", "2 entries"}), 1u );
+		}
+		EXPECT_FALSE( fs::exists(oldPlain.parent_path()) || fs::exists(oldZipped.parent_path()) );
+		for( let& day : {young, plain, zipped} )
+			EXPECT_TRUE( !fs::exists(day) && fs::exists(Zipped(day)) && !Temps(day) ) << day;
+		EXPECT_EQ( Read(young), (vector<uint32>{1, 2, 3}) );
+		EXPECT_EQ( Read(plain), (vector<uint32>{2, 3}) );
+		EXPECT_EQ( Read(zipped), (vector<uint32>{2, 3}) );
+		EXPECT_LT( fs::file_size(Zipped(zipped)), before );
+		EXPECT_EQ( fs::last_write_time(Zipped(zipped)), written );
+
+		//The next night finds each as it should be:  a zipped day's mark is read from its first bytes.
+		let other = Day3( Earlier(zip, 2) );
+		vector<string> were{ contents(Zipped(plain)), contents(Zipped(zipped)) };
+		fs::permissions( plain.parent_path(), fs::perms::owner_read | fs::perms::owner_exec );//what would write there fails, and says so.
+		Logging::ClearMemory();
+		{
+			let log = Make( "PT0.05S", settings );
+			EXPECT_TRUE( Swept(ELogLevel::Information, "Zipped 1 days") );
+		}
+		fs::permissions( plain.parent_path(), fs::perms::owner_all );
+		EXPECT_TRUE( fs::exists(Zipped(other)) );
+		EXPECT_EQ( Said(ELogLevel::Information, {"Trimmed"}), 0u );
+		EXPECT_EQ( Said(ELogLevel::Error, {}), 0u );
+		EXPECT_EQ( (vector<string>{contents(Zipped(plain)), contents(Zipped(zipped))}), were );
+	}
+
+	//A trim writes a zipped day zipped again, so a zip turned off, or whose age goes up, unzips none.
+	TEST_F( ZipTests, ATrimLeavesAZippedDayZipped ){
+		let trim = Cutoff( "P1M" );
+		Day3( Cutoff("P7D") );
+		Logging::Capture said{ ELogLevel::Information };
+		uint32 i{};
+		for( let& zip : {jvalue{}, jvalue{"P1Y"}} ){
+			let file = Day3( Earlier(trim, ++i) );
+			Zip( file );
+			let written = fs::last_write_time( Zipped(file) );
+			Logging::ClearMemory();
+			let log = Make( "PT0.05S", {{"retention", nullptr}, {"trim", {{"P1M", {{"default", "Information"}}}}}, {"zip", zip}} );
+			ASSERT_TRUE( Swept(ELogLevel::Information, "Trimmed 1 days") ) << serialize( zip );
+			EXPECT_FALSE( fs::exists(file) ) << serialize( zip );
+			EXPECT_FALSE( Temps(file) );
+			EXPECT_EQ( Read(file), (vector<uint32>{2, 3}) );
+			EXPECT_EQ( fs::last_write_time(Zipped(file)), written );
+			EXPECT_EQ( Said(ELogLevel::Information, {"Zipped"}), 0u );
+		}
+	}
+
+	//As a plain one does:  entries a clock that was behind filed under an old day stay as long as a day written then.
+	TEST_F( ZipTests, AZippedDayAgesFromItsLastWrite ){
+		let old = Cutoff( "P2Y" );
+		Day3( Cutoff("P7D") );
+		let late = Day3( old ), gone = Day3( Earlier(old, 1) );
+		fs::last_write_time( late, Chrono::ToClock<fs::file_time_type::clock, Clock>(Noon(Earlier(Cutoff("P7D"), 30))) );
+		Zip( late );
+		Zip( gone );
+		Logging::Capture said{ ELogLevel::Information };
+		Logging::ClearMemory();
+		let log = Make( "PT0.05S", {{"retention", "P1Y"}} );
+		ASSERT_TRUE( Swept(ELogLevel::Information, "Removed 1 days") );
+		EXPECT_TRUE( fs::exists(Zipped(late)) );
+		EXPECT_FALSE( fs::exists(gone.parent_path()) );
+	}
+
+	//A round into a zipped day merges with what it held and leaves it plain, until that write is past the age.
+	TEST_F( ZipTests, ARoundIntoAZippedDayUnzipsIt ){
+		let day = Earlier( Cutoff("P7D"), 1 );
+		let past = Day3( day );
+		Zip( past );
+		let log = Make( "PT0.2S", {{"retention", nullptr}, {"zip", "P7D"}} );
+		log->Write( Line(day, ELogLevel::Information, 9) );
+		ASSERT_TRUE( waitUntil([&]{ return fs::exists(past) && !fs::exists(File()); }) );
+		EXPECT_FALSE( fs::exists(Zipped(past)) );
+		EXPECT_EQ( Lines(past), (vector<uint32>{1, 2, 3, 9}) );
+		let head = Log::HeadOf( contents(past) );
+		ASSERT_TRUE( head );
+		EXPECT_EQ( head->Start.generation(), 4u );
+		{
+			Logging::Capture said{ ELogLevel::Information };
+			Logging::ClearMemory();
+			let other = Day3( Earlier(day, 1) );
+			let sweeping = Make( "PT0.05S", {{"retention", nullptr}, {"zip", "P7D"}} );
+			ASSERT_TRUE( Swept(ELogLevel::Information, "Zipped 1 days") );
+			EXPECT_TRUE( fs::exists(past) ) << "a day written today was zipped again tonight";
+		}
+		fs::last_write_time( past, Chrono::ToClock<fs::file_time_type::clock, Clock>(Noon(day)) );
+		let sweeping = Make( "PT0.05S", {{"retention", nullptr}, {"zip", "P7D"}} );
+		EXPECT_TRUE( waitUntil([&]{ return !fs::exists(past); }) );
+		EXPECT_EQ( Read(past), (vector<uint32>{1, 2, 3, 9}) );
+	}
+
+	//A damaged .gz keeps no other day from the round, as a damaged archive doesn't, and is left for whoever can repair it.
+	TEST_F( ZipTests, ARoundIntoADamagedZippedDayDropsItsEntries ){
+		let day = Earlier( Cutoff("P7D"), 1 );
+		let whole = [&]{ let file = Day3( day ); Zip( file ); return contents( Zipped(file) ); }();
+		string flipped{ whole };
+		flipped[flipped.size()/2] ^= 0x55;
+		Web::Deflater deflater;
+		let foreign = deflater.Add( "not an archive", true );
+		for( let& bytes : {whole.substr(0, whole.size()-9), flipped, whole+whole, "not a gzip"s, foreign, ""s} ){
+			let file = Zipped( App::ArchiveDayFile(_root, day) );
+			save( file, bytes );
+			let other = App::ArchiveDayFile( _root, Earlier(day, 1) );
+			fs::remove( other );
+			Logging::Capture errors{ ELogLevel::Error };
+			Logging::ClearMemory();
+			let log = Make( "PT0.1S" );
+			log->Write( Line(day, ELogLevel::Information, 8) );
+			log->Write( Line(Earlier(day, 1), ELogLevel::Information, 9) );
+			ASSERT_TRUE( waitUntil([&]{ return fs::exists(other) && !fs::exists(File()); }) ) << bytes.size();
+			EXPECT_EQ( Said(ELogLevel::Error, {file.string(), "its 1 entries"}), 1u ) << bytes.size();
+			EXPECT_EQ( contents(file), bytes );
+			EXPECT_FALSE( fs::exists(App::ArchiveDayFile(_root, day)) ) << "a damaged day was put back as if it were whole";
+			EXPECT_FALSE( Temps(App::ArchiveDayFile(_root, day)) );
+			EXPECT_THROW( Read(App::ArchiveDayFile(_root, day)), IO::IOException ) << bytes.size();
+		}
+	}
+
+	//A crash between the two files leaves both:  the plain one is the day's, and the other is made again.
+	TEST_F( ZipTests, WhereBothAreThereThePlainOneIsTheDays ){
+		let day = Earlier( Cutoff("P7D"), 1 );
+		Zip( Archive(day, {Line(day, ELogLevel::Information, 1)}) );
+		let file = Day3( day );
+		EXPECT_EQ( Read(file), (vector<uint32>{1, 2, 3}) );
+		Logging::Capture said{ ELogLevel::Information };
+		Logging::ClearMemory();
+		let log = Make( "PT0.05S", {{"retention", nullptr}, {"zip", "P7D"}} );
+		ASSERT_TRUE( Swept(ELogLevel::Information, "Zipped 1 days") );
+		EXPECT_FALSE( fs::exists(file) );
+		EXPECT_EQ( Read(file), (vector<uint32>{1, 2, 3}) );
+	}
+
+	//What can't be read through is neither zipped nor trimmed, in either form, is said in one line each, and holds no other back.
+	TEST_F( ZipTests, ADamagedDayStaysAndHoldsNoOtherBack ){
+		let cutoff = Cutoff( "P7D" );
+		let foreign = Plant( Earlier(cutoff, 30) );
+		let torn = Day3( Earlier(cutoff, 20) );
+		let tornBytes = contents( torn )+"not a protobuf";
+		Plant( Earlier(cutoff, 20), tornBytes );
+		let cut = Day3( Earlier(cutoff, 15) );
+		Zip( cut );
+		let cutBytes = contents( Zipped(cut) ).substr( 0, fs::file_size(Zipped(cut))-9 );
+		save( Zipped(cut), cutBytes );
+		fs::last_write_time( Zipped(cut), Chrono::ToClock<fs::file_time_type::clock, Clock>(Noon(Earlier(cutoff, 15))) );
+		let empty = Plant( Earlier(cutoff, 12), "" );
+		let whole = Day3( Earlier(cutoff, 10) );
+		Plant( cutoff );
+		Logging::Capture said{ ELogLevel::Information };
+		Logging::ClearMemory();
+		let log = Make( "PT0.05S", {{"retention", nullptr}, {"trim", {{"P7D", {{"default", "Error"}}}}}, {"zip", "P7D"}} );
+		ASSERT_TRUE( Swept(ELogLevel::Error, "3 days") );
+		EXPECT_EQ( Said(ELogLevel::Error, {"4 days", "could not be trimmed", foreign.string()}), 1u );
+		EXPECT_EQ( Said(ELogLevel::Error, {"3 days", "could not be zipped", foreign.string()}), 1u );
+		EXPECT_EQ( Said(ELogLevel::Error, {}), 2u );
+		EXPECT_EQ( Said(ELogLevel::Information, {"Zipped 1 days"}), 1u );
+		EXPECT_EQ( Read(whole), (vector<uint32>{3}) );
+		EXPECT_EQ( contents(foreign), "an archive's bytes" );
+		EXPECT_EQ( contents(torn), tornBytes );
+		EXPECT_EQ( contents(empty), "" );
+		EXPECT_EQ( contents(Zipped(cut)), cutBytes );
+		EXPECT_FALSE( fs::exists(cut) );
+		for( let& file : {foreign, torn, cut, empty, whole} )
+			EXPECT_FALSE( Temps(file) ) << file;
+	}
+
+	//A read that meets the day as it changes its form, either way, finds it.
+	TEST_F( ZipTests, AReadFindsADayThatIsChangingItsForm ){
+		let file = Day3( Earlier(Cutoff("P7D"), 1) );
+		let plain = contents( file );
+		Web::Deflater deflater;
+		let zipped = deflater.Add( plain, true );
+		constexpr uint count{ 2'000 };
+		std::barrier together{ 2 };//a change to a read, as one sweep makes no other of the day.
+		std::jthread changing{ [&]{
+			for( uint i=0; i<count; ++i ){
+				let from = i%2 ? Zipped( file ) : file, to = i%2 ? file : Zipped( file );
+				save( _root/"next", i%2 ? plain : zipped );
+				together.arrive_and_wait();
+				IO::Replace( _root/"next", to );
+				fs::remove( from );
+				together.arrive_and_wait();
+			}
+		} };
+		uint missed{};
+		for( uint i=0; i<count; ++i ){
+			together.arrive_and_wait();
+			missed += Read( file ).size()!=3;
+			together.arrive_and_wait();
+		}
+		EXPECT_EQ( missed, 0u );
+	}
+
+	//A day of many parts, zipped and then trimmed in its zipped form, stopped at each ask:  it is whole wherever it stops, in
+	//the form it had, and leaves no temp.
+	TEST_F( ZipTests, ADayOfManyPartsIsWholeWhereverItStops ){
+		using enum ELogLevel;
+		constexpr uint32 count{ 3'000 };
+		let day = Earlier( Cutoff("P7D"), 1 );
+		vector<Logging::Entry> entries;
+		std::mt19937_64 random{ 719 };//so the zipped day is of several windows too.
+		for( uint32 i=0; i<count; ++i ){
+			string text;
+			while( text.size()<1'000 )
+				text += std::to_string( random() );
+			entries.push_back( entry(Noon(day)+std::chrono::milliseconds{i}, i%4 ? Information : Debug, i, "line {}", {move(text)}) );
+		}
+		let file = Archive( day, entries );
+		let before = contents( file );
+		let written = fs::last_write_time( file );
+		ASSERT_GT( before.size(), 3*IO::Records::PartBytes );
+		for( uint stopAt=1;; ++stopAt ){
+			uint asks{};
+			optional<uint> freed;
+			run( [&]()->AnyVoidTask{ co_await App::ZipArchive( _root, day, [&]{ return ++asks==stopAt; }, freed ); } );
+			EXPECT_FALSE( Temps(file) ) << stopAt;
+			if( asks<stopAt ){
+				EXPECT_GT( asks, 4u ) << "asked for neither each window nor each part";
+				ASSERT_TRUE( freed );
+				EXPECT_EQ( *freed, before.size()-fs::file_size(Zipped(file)) );
+				break;
+			}
+			ASSERT_FALSE( freed );
+			ASSERT_TRUE( !fs::exists(Zipped(file)) && contents(file)==before ) << stopAt;
+		}
+		EXPECT_FALSE( fs::exists(file) );
+		EXPECT_EQ( Unzipped(file), before );
+		ASSERT_GT( fs::file_size(Zipped(file)), IO::Records::PartBytes );
+
+		let zippedBytes = contents( Zipped(file) );
+		let ages = Log::ParseTrim( {{"P7D", {{"default", "Information"}}}} );
+		for( uint stopAt=1;; ++stopAt ){
+			uint asks{};
+			App::Trimming y;
+			run( [&]()->AnyVoidTask{ co_await App::TrimArchive( _root, day, {&ages[0]}, [&]{ return ++asks==stopAt; }, y ); } );
+			EXPECT_FALSE( Temps(file) ) << stopAt;
+			ASSERT_FALSE( fs::exists(file) ) << stopAt << ":  left plain";
+			EXPECT_EQ( fs::last_write_time(Zipped(file)), written ) << stopAt;
+			if( asks<stopAt ){
+				EXPECT_GT( asks, 8u ) << "asked for neither each window nor each part";
+				EXPECT_EQ( y.Entries, count/4 );
+				ASSERT_LT( fs::file_size(Zipped(file)), zippedBytes.size() );
+				EXPECT_EQ( y.Bytes, zippedBytes.size()-fs::file_size(Zipped(file)) ) << "freed is from what the day took on disk";
+				break;
+			}
+			EXPECT_EQ( y.Entries, 0u );
+			ASSERT_EQ( contents(Zipped(file)), zippedBytes ) << stopAt;
+		}
+		EXPECT_EQ( Read(file).size(), count-count/4 );
+	}
+
+	//The Logs page's query, over a day a round archived and a sweep then zipped.
+	TEST_F( LogTests, AZippedDayAnswersTheQuery ){
+		let file = DayArchivePath( 9 );
+		fs::remove( file );
+		fs::remove( App::ZippedArchive(file) );
+		let text = Ƒ( "zipped day {}", ToIsoString(Clock::now()) );
+		let id = Round( 9, text, 100 );
+		ASSERT_TRUE( WaitForFile(file) );
+		optional<uint> freed;
+		{
+			CoGuard lock;
+			ASSERT_TRUE( waitUntil([&]{ lock = Log().TryLockDailyFile(); return (bool)lock; }) );
+			run( [&]()->AnyVoidTask{ co_await App::ZipArchive( Log().Root(), {std::chrono::year{2025}, std::chrono::month{1}, std::chrono::day{9}}, []{ return false; }, freed ); } );
+		}
+		ASSERT_TRUE( freed && !fs::exists(file) );
+		constexpr auto q = "logs( text: {eq: $text} ){ entries{templateId} }";
+		let logs = BlockAwait( App::LogQLAwait{move(QL::Parse(q, {{"text", text}}, {}).Queries()[0])} );
+		uint matched{};
+		for( let& log : logs.at("entries").as_array() )
+			matched += ToUuid( log.at("templateId").as_string() )==id;
+		EXPECT_EQ( matched, 1u );
+		fs::remove( App::ZippedArchive(file) );
 	}
 }

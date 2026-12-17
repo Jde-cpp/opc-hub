@@ -6,8 +6,11 @@
 namespace Jde::App{
 	//ArchiveQuery, below, is a logs query's result read out of the daily file and the day archives, both files of
 	//FileEntry records (Log.proto).
-	//The on-disk layout - <root>/<year>/<month>/<day>/archive.binpb, one file per local day - and its inverse: every day that has one.
+	//The on-disk layout - <root>/<year>/<month>/<day>/archive.binpb, one file per local day - and its inverse: every day that has one, plain or zipped.
 	α ArchiveDayFile( const fs::path& root, std::chrono::year_month_day ymd )ι->fs::path;
+	//The archive gzipped, beside it and in its place once the day is past /logging/proto/zip.  Where a crash left both, the
+	//plain one is the day's.
+	α ZippedArchive( const fs::path& archive )ι->fs::path;
 	α ArchiveDayFiles( const fs::path& root )ε->flat_map<std::chrono::year_month_day, fs::path>;
 	//A logs query's time bounds, from its filter's `time` criteria:  what today's log is read for.
 	struct Bounds final{ optional<TimePoint> Start; optional<TimePoint> End; };

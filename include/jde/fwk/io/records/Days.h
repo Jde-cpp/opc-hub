@@ -16,6 +16,7 @@ namespace Jde::IO::Records{
 	//days opens only those that are there.  A day whose file it can't tell of, in a directory it can't search say, is
 	//among them, so a read that reaches it fails as it opens it.
 	Φ Days( const fs::path& root, sv fileName, SRCE )ε->vector<Day>;
+	Φ Days( const fs::path& root, std::span<const sv> fileNames, SRCE )ε->vector<Day>;//one of fileNames, for a file that has several forms.
 	//Removes a day from root:  the files of fileNames it holds, then its day, month and year directories where that leaves
 	//them empty, so a file of another name stays, and its directories with it.  The bytes removed, none when it held no
 	//such file.  Throws, at Error, for a file that can't be removed.
