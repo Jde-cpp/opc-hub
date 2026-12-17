@@ -294,4 +294,52 @@ namespace Jde::Tests{
 		EXPECT_EQ( local.substr(6,2), "05" ) << "seconds are zone-invariant: " << local;
 		EXPECT_NE( local.find(".123"), string::npos ) << "the milli in LocalTimeMilli: " << local;
 	}
+
+	//Havana changes at midnight itself:  in March 00:00 never happens, and in November it happens twice.  The November is
+	//2025's, a change already made, so no tzdata rewrites it:  2026f has Cuba keep -04 from March 2026 through 2027-11-07.
+	TEST( ChronoTests, MidnightSkippedAndRepeated ){
+		let& tz = *locate_zone( "America/Havana" );
+		let skipped = Chrono::DayStart( 2026y/March/8, tz );
+		EXPECT_EQ( skipped, sys_days{2026y/March/8}+5h );//the change itself, 01:00 CDT.
+		EXPECT_EQ( floor<seconds>(tz.to_local(skipped)), local_days{2026y/March/8}+1h );
+		EXPECT_EQ( Chrono::LocalYMD(skipped, tz), 2026y/March/8 );
+		EXPECT_EQ( Chrono::LocalYMD(skipped-1s, tz), 2026y/March/7 );
+		EXPECT_EQ( Chrono::DayStart(2026y/March/9, tz)-skipped, 23h );
+
+		let repeated = Chrono::DayStart( 2025y/November/2, tz );
+		EXPECT_EQ( repeated, sys_days{2025y/November/2}+4h );//the first 00:00, CDT.
+		EXPECT_EQ( Chrono::LocalYMD(repeated-1s, tz), 2025y/November/1 );
+		EXPECT_EQ( Chrono::LocalYMD(repeated+90min, tz), 2025y/November/2 );//00:30 CST, the second time round.
+		EXPECT_EQ( Chrono::DayStart(2025y/November/3, tz)-repeated, 25h );
+		EXPECT_EQ( Chrono::NextDayStart(repeated-1s, tz), repeated );
+	}
+
+	//An age is whole years, months, weeks and days, each at most once and in that order.
+	TEST( ChronoTests, PeriodReadsDateParts ){
+		using Chrono::Period;
+		EXPECT_EQ( Chrono::ToPeriod("P90D"), (Period{months{0}, days{90}}) );
+		EXPECT_EQ( Chrono::ToPeriod("P2W"), (Period{months{0}, days{14}}) );
+		EXPECT_EQ( Chrono::ToPeriod("P6M"), (Period{months{6}, days{0}}) );
+		EXPECT_EQ( Chrono::ToPeriod("P1Y"), (Period{months{12}, days{0}}) );
+		EXPECT_EQ( Chrono::ToPeriod("P1Y2M3W4D"), (Period{months{14}, days{25}}) );
+		EXPECT_EQ( Chrono::ToPeriod("P0D"), Period{} );
+		EXPECT_EQ( Chrono::ToPeriod("P9999Y"), (Period{months{119'988}, days{0}}) );
+		for( let bad : {"", "P", "90D", "1 year", "P1", "PD", "P1.5Y", "P-1D", "P+1D", "PT24H", "P1DT1H", "P1D1D", "P1D1M", "P1y", "P1H", "P10000Y", "P99999999999D", "P4000000D", "P1Y "} )
+			EXPECT_THROW( Chrono::ToPeriod(bad), Exception ) << "'" << bad << "'";
+	}
+
+	//The months first, to the month's last day where it has no such day, then the days.
+	TEST( ChronoTests, BeforeCountsOnTheCalendar ){
+		let before = []( year_month_day day, sv age ){ return Chrono::Before( day, Chrono::ToPeriod(age) ); };
+		EXPECT_EQ( before(2026y/December/17, "P7D"), 2026y/December/10 );
+		EXPECT_EQ( before(2026y/January/3, "P7D"), 2025y/December/27 );
+		EXPECT_EQ( before(2026y/March/31, "P1M"), 2026y/February/28 );
+		EXPECT_EQ( before(2028y/March/31, "P1M"), 2028y/February/29 );
+		EXPECT_EQ( before(2028y/February/29, "P1Y"), 2027y/February/28 );
+		EXPECT_EQ( before(2028y/February/29, "P4Y"), 2024y/February/29 );
+		EXPECT_EQ( before(2026y/January/15, "P1Y2M"), 2024y/November/15 );
+		EXPECT_EQ( before(2026y/March/31, "P1M1D"), 2026y/February/27 );
+		EXPECT_EQ( before(2026y/December/17, "P0D"), 2026y/December/17 );
+		EXPECT_TRUE( before(2026y/December/17, "P9999Y3652059D").ok() );
+	}
 }

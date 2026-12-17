@@ -29,10 +29,6 @@ namespace Jde::App{
 			std::map<uuid,FileEntry> Strings;
 			std::map<year_month_day,vector<std::pair<uint,FileEntry>>> Days;
 		};
-		//The day's start in tz, ns since the epoch:  the archive's FileStart ts.
-		Ω dayStart( year_month_day day, const time_zone& tz )ι->int64_t{
-			return Log::Ns( TimePoint{tz.to_sys(local_days{day}, choose::earliest)} );
-		}
 		//The rewrite's head:  the archive's strings and its Merged, which the new Merged in the prologue replaces.  The
 		//strings stay, each once, and the day's new ones follow them.
 		Ω hooks( std::map<uuid,FileEntry>& strings )ι->Log::Rewrite::Hooks{
@@ -122,7 +118,7 @@ namespace Jde::App{
 				}
 				std::ranges::stable_sort( late, {}, []( let& r ){ return *Log::Time( r ); } );
 				IO::Proto::FileStart start;
-				start.set_ts( dayStart(day, _log.TimeZone()) );
+				start.set_ts( Log::Ns(Chrono::DayStart(day, _log.TimeZone())) );
 				start.set_generation( (head ? head->Start.generation() : 0)+1 );
 				FileEntry merged;
 				merged.mutable_merged()->set_daily( snapshot.Identity );
@@ -160,6 +156,7 @@ namespace Jde::App{
 		Resume();
 	}
 	constexpr sv archiveFileName{ "archive.binpb" };
+	constexpr std::array<sv,2> archiveFileNames{ archiveFileName, "archive.binpb.tmp" };//the temp is what Execute names it.
 }
 namespace Jde{
 	α App::ArchiveDayFile( const fs::path& root, year_month_day ymd )ι->fs::path{
@@ -170,5 +167,8 @@ namespace Jde{
 		for( let day : IO::Records::Days(root, archiveFileName) )
 			y.emplace( day, ArchiveDayFile(root, day) );
 		return y;
+	}
+	α App::RemoveArchiveDay( const fs::path& root, year_month_day day, SL sl )ε->optional<uint>{
+		return IO::Records::RemoveDay( root, day, archiveFileNames, sl );
 	}
 }

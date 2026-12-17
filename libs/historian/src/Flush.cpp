@@ -96,7 +96,7 @@ namespace Jde::Opc::Hist{
 	α Group::ScheduleMidnight()ι->IClock::TimerId{
 		auto& clock = *_store->Time;
 		let delay = _store->Config.Delay;
-		return clock.Schedule( NextDayStart(clock.Now()-delay, *_store->Config.TimeZone)+delay, [weak=weak_from_this()]{
+		return clock.Schedule( Chrono::NextDayStart(clock.Now()-delay, *_store->Config.TimeZone)+delay, [weak=weak_from_this()]{
 			if( auto group = weak.lock() )
 				group->Midnight();
 		});

@@ -284,9 +284,9 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
       and the bytes that stay. One that removes none writes nothing.
     - A replay's trace is written into the days it replays. A run over days older than the seven loses its trace at the
       next roll, a midnight or a start, and stays listed on the flow's pages with none.
-- **The log's archive**, the Logs page's, under `/var/lib/Jde-Cpp/OpcHub/opc-hub`, a directory a day, is trimmed by
-  nothing ([#724](https://github.com/Jde-cpp/opc-hub/issues/724)). `Opc.Hub.log` rolls at a start and at 10 MB,
-  and keeps three.
+- **The log's archive**, the Logs page's, under `/var/lib/Jde-Cpp/OpcHub/opc-hub`, a directory a day, keeps a
+  year of days, the default of `retention` under `logging.proto`. The demo's overlay sets no age of its own
+  ([#724](https://github.com/Jde-cpp/opc-hub/issues/724)). `Opc.Hub.log` rolls at a start and at 10 MB, and keeps three.
 - **nginx's access log** holds each visitor's address. The nginx package's logrotate file keeps it daily for 14 days:
   `install-demo.sh` checks that file and `logrotate.timer`, and replaces neither.
 - **The hub's files.** The drop-in gives the hub 65,536 open files. A visitor is two sockets, and one on a PLC's node

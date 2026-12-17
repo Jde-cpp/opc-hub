@@ -1,9 +1,9 @@
 #include <jde/app/log/ProtoLog.h>
-#include <jde/fwk/chrono.h>
 #include <jde/fwk/io/durable.h>
 #include <jde/fwk/io/file.h>
 #include <jde/fwk/io/FileAwait.h>
 #include <jde/fwk/io/protobuf.h>
+#include <jde/fwk/io/records/Days.h>
 #include <jde/fwk/io/records/Scan.h>
 #include <jde/app/proto/app.FromClient.h>
 #include <jde/app/proto/LogProto.h>
@@ -34,6 +34,22 @@ namespace Jde::App{
 	Ω source( const Logging::Threshold& file, const Logging::Threshold& function, const Logging::Entry& e )ι->LogProto::SourceFields{
 		return { file.ShouldLog(e.Level, e.Tags), function.ShouldLog(e.Level, e.Tags) };
 	}
+	//An age in the settings, or dflt when they name none;  null is never.  So is one that can't be read:  the default could
+	//remove what it was meant to keep.
+	Ω age( const jobject& settings, sv key, sv dflt )ι->optional<Chrono::Period>{
+		let v = settings.if_contains( key );
+		if( v && v->is_null() )
+			return nullopt;
+		try{
+			THROW_IF( v && !v->is_string(), "{} is no string.", serialize(*v) );
+			return Chrono::ToPeriod( v ? sv{v->get_string()} : dflt );
+		}
+		catch( Exception& e ){
+			e.SetLevel( ELogLevel::Debug );
+			ERRT( ELogTags::Settings, "'/logging/proto/{}' can't be read, so it removes nothing:  {}", key, e.what() );
+		}
+		return nullopt;
+	}
 	Ω bytesOf( const vector<FileEntry>& records )ι->uint{
 		uint y{};
 		for( let& r : records )
@@ -45,6 +61,7 @@ namespace Jde::App{
 		_root{ Json::FindString(settings, "path").value_or((Process::AppDataFolder()/"logs").string()) },
 		_tz{ Json::FindTimeZone(settings, "timeZone", *std::chrono::current_zone()) },
 		_today{ dailyFileDay(DailyFile(), _tz) },//_root and _tz are declared before _today, so both are live here.
+		_retention{ age(settings, "retention", "P1Y") },
 		_fileSource{ "proto.file", Json::FindObject(settings, "file"), jobject{{"default", "Warning"}, {"exception", "Trace"}} },
 		_functionSource{ "proto.function", Json::FindObject(settings, "function"), jobject{{"default", "None"}, {"exception", "Trace"}} }{
 		_file.Path = DailyFile();
@@ -60,9 +77,18 @@ namespace Jde::App{
 		catch( std::filesystem::filesystem_error& e ){
 			throw IO::IOException( move(e) );
 		}
+		if( _retention )
+			Sweep();
 	}
 	ProtoLog::~ProtoLog(){
+		StopTimer();//the sweep's too, which Stop waits for.
 		Stop();
+	}
+	α ProtoLog::StopTimer()ι->void{
+		BufferedLogger::StopTimer();//first, so the sweep arms no other timer.
+		ul _{ _mutex };
+		if( _sweepTimer )
+			_sweepTimer.Cancel();
 	}
 	α ProtoLog::Init()ι->void{
 		Logging::Add<ProtoLog>( "proto" );
@@ -303,6 +329,60 @@ namespace Jde::App{
 			if( let x = dynamic_cast<const Exception*>(&e); x )
 				x->SetLevel( failedBefore ? ELogLevel::Debug : ELogLevel::Error );
 		}
+	}
+	α ProtoLog::Sweep()ι->VoidTask{
+		Running _{ *this };
+		optional<DurationTimer> timer;
+		for( bool first{true};; first = false ){
+			{
+				ul _{ _mutex };
+				if( Stopping() )
+					co_return;
+				let now = Clock::now();
+				_sweepTimer = timer.emplace( first ? Delay() : Duration{Chrono::NextDayStart(now, _tz)-now} ).Canceller();
+			}
+			if( !co_await *timer )
+				co_return;
+			try{
+				co_await Purge();
+			}
+			catch( const runtime_error& ){}//its own log line says what;  the next midnight tries again.
+		}
+	}
+	α ProtoLog::Purge()ι->AnyVoidTask{
+		let cutoff = Chrono::Before( Chrono::LocalYMD(Clock::now(), _tz), *_retention );
+		vector<std::chrono::year_month_day> past;
+		IO::Records::Walk( _root, SRCE_CUR, [&]( let day ){
+			if( day<cutoff )
+				past.push_back( day );
+			return false;
+		});
+		uint removed{}, bytes{}, failed{};
+		string error;
+		for( let day : past | std::views::reverse ){
+			auto lock = co_await _fileLock.Lock();
+			{
+				ul _{ _mutex };
+				if( Stopping() )
+					break;
+			}
+			try{
+				if( let size = RemoveArchiveDay(_root, day); size ){
+					++removed;
+					bytes += *size;
+				}
+			}
+			catch( IO::IOException& e ){//said once for them all:  a cause that lasts holds every day back.
+				e.SetLevel( ELogLevel::Debug );
+				if( !failed++ )
+					error = e.what();
+			}
+		}
+		let before = std::format( "{:%F}", cutoff );
+		if( removed )
+			INFO( "Removed {} days before {} from the log archive '{}':  {:L} bytes.", removed, before, _root.string(), bytes );
+		if( failed )
+			ERR( "{} days before {} could not be removed from the log archive '{}':  {}", failed, before, _root.string(), error );
 	}
 
 	α ProtoLog::AddString( uuid id, sv str )ι->void{

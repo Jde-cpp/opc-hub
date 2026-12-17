@@ -309,4 +309,30 @@ namespace Jde::App::Log{
 			ResumeExp( move(e) );
 		}
 	}
+	α ArchiveReadAwait::Read()ι->VoidTask{
+		try{
+			optional<string> bytes;
+			try{
+				bytes = co_await IO::ReadAwait{ _path };
+			}
+			catch( IO::IOException& e ){
+				if( e.Error!=IO::EIOError::NotFound )
+					throw;
+				e.SetLevel( ELogLevel::Debug );
+			}
+			optional<vector<FileEntry>> y;
+			if( bytes ){
+				if( !HeadOf(*bytes) )
+					throw IO::IOException{ Source(), _path, ELogLevel::Error, "isn't an archive the record layer wrote" };
+				y = ParseRecords( *bytes, _path, Source() );
+			}
+			Resume( move(y) );
+		}
+		catch( Exception& e ){
+			ResumeExp( move(e) );
+		}
+		catch( std::runtime_error& e ){
+			ResumeExp( move(e) );
+		}
+	}
 }

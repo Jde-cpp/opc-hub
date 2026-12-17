@@ -13,6 +13,45 @@ namespace Jde{
 			THROWSL( "Failed to convert time point to local time: {} - {}", ToIsoString(time), e.what() );
 		}
 	}
+	α Chrono::DayStart( year_month_day day, const time_zone& tz )ι->TimePoint{
+		return tz.to_sys( local_days{day}, choose::earliest );
+	}
+	α Chrono::NextDayStart( TimePoint t, const time_zone& tz )ι->TimePoint{
+		return DayStart( year_month_day{local_days{LocalYMD(t, tz)}+days{1}}, tz );
+	}
+
+	α Chrono::ToPeriod( sv iso, SL sl )ε->Period{
+		struct Unit final{ char Designator; months Months; days Days; };
+		constexpr std::array<Unit,4> units{ Unit{'Y', years{1}, {}}, Unit{'M', months{1}, {}}, Unit{'W', {}, weeks{1}}, Unit{'D', {}, days{1}} };
+		constexpr Period longest{ years{9'999}, days{3'652'059} };//9,999 years either way, so Before stays within chrono's years.
+		THROW_IFSL( !iso.starts_with('P') || iso.size()==1, "'{}' is not an age:  P, then years, months, weeks and days, as P1Y6M or P90D.", iso );
+		Period y;
+		uint next{};//the first of units a part may still name.
+		for( uint i=1; i<iso.size(); ++i ){
+			let start = i;
+			while( i<iso.size() && iso[i]>='0' && iso[i]<='9' )
+				++i;
+			int32_t count;
+			THROW_IFSL( i==iso.size() || !absl::SimpleAtoi(iso.substr(start, i-start), &count), "'{}' is not an age:  a whole number and its Y, M, W or D expected at {}.", iso, start );
+			let unit = std::ranges::find( units, iso[i], &Unit::Designator );
+			THROW_IFSL( unit==units.end(), "'{}' is not an age:  '{}' at {} is none of Y, M, W and D.", iso, iso[i], i );
+			let index = (uint)( unit-units.begin() );
+			THROW_IFSL( index<next, "'{}' is not an age:  '{}' at {} is repeated or out of order, Y M W D.", iso, iso[i], i );
+			next = index+1;
+			THROW_IFSL( count>longest.Days.count(), "'{}' is longer than 9,999 years.", iso );//before the product, which then fits.
+			y.Months += unit->Months*count;
+			y.Days += unit->Days*count;
+		}
+		THROW_IFSL( y.Months>longest.Months || y.Days>longest.Days, "'{}' is longer than 9,999 years.", iso );
+		return y;
+	}
+	α Chrono::Before( year_month_day day, const Period& age )ι->year_month_day{
+		auto y = day-age.Months;
+		if( !y.ok() )//the month has no such day.
+			y = y.year()/y.month()/last;
+		return sys_days{ y }-age.Days;
+	}
+
 	//ISO 8601:  P, the date designators in order, then T and the time ones, each at most once and a T followed by one;  a sign
 	//on a component, as ToString writes a negative.  Every component converts exactly, a month the ~730.5h ToString writes,
 	//and one past Duration's range fails rather than wrapping.

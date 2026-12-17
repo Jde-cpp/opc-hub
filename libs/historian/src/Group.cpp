@@ -77,7 +77,7 @@ namespace Jde::Opc::Hist{
 		_publishingInterval{ _config.PublishingInterval }{
 		let now = _store->Time->Now();
 		let& tz = *_store->Config.TimeZone;
-		_files = mu<GroupFiles>( _store->Config.Path, _config.Name, tz, _store->Config.Delay, DayOf(now, tz), sl );
+		_files = mu<GroupFiles>( _store->Config.Path, _config.Name, tz, _store->Config.Delay, Chrono::LocalYMD(now, tz), sl );
 		let restored = _files->TakeRestored();
 		if( let& edited = _files->Edited(); !edited.empty() ){//the newest of a node an edit names may have moved:  read through the edits.
 			absl::flat_hash_set<NodeIndex> named;

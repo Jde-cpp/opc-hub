@@ -1355,7 +1355,7 @@ namespace Jde::Opc::Hist{
 
 	α Group::Earliest( SL sl )Ε->optional<TimePoint>{
 		let days = Days( _store->Config.Path, Name(), false, sl );
-		return days.empty() ? optional<TimePoint>{} : DayStart( days.front(), *_store->Config.TimeZone );
+		return days.empty() ? optional<TimePoint>{} : Chrono::DayStart( days.front(), *_store->Config.TimeZone );
 	}
 }
 namespace Jde::Opc{

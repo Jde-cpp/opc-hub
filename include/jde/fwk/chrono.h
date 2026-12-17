@@ -18,6 +18,18 @@ namespace Jde::Chrono{
 	Ξ Epoch()ι->TimePoint{ return Clock::from_time_t(0); }
 	Φ LocalTimeMilli( TimePoint time, SRCE )ε->string;
 	Ξ LocalYMD( TimePoint time, const time_zone& tz )ι->year_month_day{ return year_month_day{floor<days>(tz.to_local(time))}; };
+	//When day starts in tz:  its local midnight, or the DST change itself when the change skips midnight.  A midnight
+	//that occurs twice is its first occurrence.
+	Φ DayStart( year_month_day day, const time_zone& tz )ι->TimePoint;
+	Φ NextDayStart( TimePoint t, const time_zone& tz )ι->TimePoint;//the day after t's.
+	//An age counted on the calendar, where ToDuration's month is ~730.5 hours.
+	struct Period final{
+		months Months{};//years included.
+		days Days{};//weeks included.
+		α operator==( const Period& )Ι->bool=default;
+	};
+	Φ ToPeriod( sv iso, SRCE )ε->Period;//ISO 8601's date parts, whole and unsigned, P1Y6M or P90D, up to 9,999 years:  anything else throws.
+	Φ Before( year_month_day day, const Period& age )ι->year_month_day;//day less the months, the month's last day where it has no such day, then less the days.
 	Φ ToDuration( sv iso, SRCE )ε->Duration;//ISO 8601, as ToString writes it:  anything else throws.
 	Φ TryToDuration( sv iso, ELogLevel level=ELogLevel::Debug, SRCE )ι->std::expected<Duration,Exception>;
 	Φ ToTimePoint( string iso, SRCE )ε->TimePoint;//a time with 'Z' or an offset is the instant it names;  one with neither reads as UTC.

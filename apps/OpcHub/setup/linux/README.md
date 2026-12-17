@@ -138,7 +138,10 @@ sudo apt install ./jde-opchub_<version>_amd64.deb
   The file is not a conffile. An upgrade never replaces it, and `apt purge` keeps it while it sets a passcode, since
   it keeps the keys that passcode opens.
 
-The log is the journal - `journalctl -u jde-opchub -f` - and the files under the product dir.
+The log is the journal - `journalctl -u jde-opchub -f` - and the files under the product dir. The Web UI's Logs page
+reads `opc-hub/`, or `opc-server/` for the OpcServer, which keeps a year of days: the hidden `retention:: "P1Y"`
+under `logging.proto`, in `Opc.Gateway.jsonnet` for the hub and `Opc.Server.jsonnet` for the OpcServer. Un-hide it to
+change it, `retention: "P90D"`, `"P6M"` or `"P2Y"`, or `null` to keep every day, and restart the service.
 
 ## Installed layout
 

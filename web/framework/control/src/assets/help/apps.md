@@ -82,6 +82,8 @@ The entries this instance has logged, newest first, a page at a time. There is n
 
 The hub's log also holds the lines each connected application sends it.
 
+A day's entries are kept for a year, unless the `retention` under `logging.proto` in the instance's settings file says otherwise.
+
 You see only the lines of applications whose log you may read, once that application's `logs` resource is enforced. For the hub it is `app/logs` on the Resources page.
 
 The tabs above the toolbar switch between saved views. The toolbar holds:

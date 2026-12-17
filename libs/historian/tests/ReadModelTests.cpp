@@ -657,7 +657,7 @@ namespace Jde::Opc::Hist::Tests{
 		α AnyNode()ι->NodeIndex{ return Indexes[std::uniform_int_distribution<uint>{0, (uint)Indexes.size()-1}(Rng)]; }
 		α Value()ι->double{ return (double)++_value; }
 		//A value sampled up to a few seconds ago, in whole seconds so times repeat, and never before the day began.
-		α Sampled()ι->TimePoint{ return std::max<TimePoint>( floor<seconds>(Time->Now())-Seconds(3), DayStart(DayOf(Time->Now(), utc()), utc()) ); }
+		α Sampled()ι->TimePoint{ return std::max<TimePoint>( floor<seconds>(Time->Now())-Seconds(3), Chrono::DayStart(Chrono::LocalYMD(Time->Now(), utc()), utc()) ); }
 
 		α Step()ε->void{
 			let roll = std::uniform_int_distribution<uint>{ 1, 100 }( Rng );
@@ -675,7 +675,7 @@ namespace Jde::Opc::Hist::Tests{
 			}
 			else if( roll<=52 ){//a late record:  in the day of the node's newest, or up to two days before it, which the later files' start values follow.
 				if( let newest = Model.Newest(node); newest && !Pump->FindBreak(node) ){
-					let newestDay = DayStart( DayOf(UADateTime{*newest}.Time(), utc()), utc() );
+					let newestDay = Chrono::DayStart( Chrono::LocalYMD(UADateTime{*newest}.Time(), utc()), utc() );
 					let back = days{ std::uniform_int_distribution<int>{0, 2}(Rng) };
 					let span = back.count() ? 86'399 : duration_cast<seconds>( UADateTime{*newest}.Time()-newestDay ).count();
 					DataChange( *Pump, node, Value(), newestDay-back+seconds{ std::uniform_int_distribution<int64_t>{0, std::max<int64_t>(span, 0)}(Rng) } );
@@ -683,7 +683,7 @@ namespace Jde::Opc::Hist::Tests{
 			}
 			else if( roll<=68 ){//the clock, now and then past midnight and its rewrite.
 				if( Chance(10) )
-					Advance( NextDayStart(Time->Now(), utc())+1min+Seconds(30) );
+					Advance( Chrono::NextDayStart(Time->Now(), utc())+1min+Seconds(30) );
 				else
 					Advance( Time->Now()+Seconds(600)+1s );
 			}

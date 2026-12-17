@@ -1,5 +1,5 @@
-//The injected clock:  ManualClock runs midnight, delay and heartbeats without waiting, and the day helpers put midnight
-//where an IANA zone does, across both DST changes.  SystemClock is the one test here that waits, briefly.
+//The injected clock:  ManualClock runs midnight, delay and heartbeats without waiting, midnight where an IANA zone puts it
+//across both DST changes.  SystemClock is the one test here that waits, briefly.
 #include <latch>
 #include <thread>
 #include <jde/historian/Clock.h>
@@ -95,9 +95,9 @@ namespace Jde::Opc::Hist::Tests{
 		vector<TimePoint> midnights;
 		std::function<void()> midnight = [&]{
 			midnights.push_back( clock.Now() );
-			clock.Schedule( NextDayStart(clock.Now(), tz), [&]{ midnight(); } );
+			clock.Schedule( Chrono::NextDayStart(clock.Now(), tz), [&]{ midnight(); } );
 		};
-		clock.Schedule( NextDayStart(clock.Now(), tz), [&]{ midnight(); } );
+		clock.Schedule( Chrono::NextDayStart(clock.Now(), tz), [&]{ midnight(); } );
 		clock.Advance( days{3} );
 		ASSERT_EQ( midnights.size(), 3 );
 		EXPECT_EQ( midnights[0], sys_days{2026y/March/8}+5h );//00:00 EST.
@@ -106,27 +106,8 @@ namespace Jde::Opc::Hist::Tests{
 		for( let& m : midnights )
 			EXPECT_EQ( local(m, tz).time_since_epoch()%days{1}, seconds::zero() );
 
-		let fallBack = DayStart( 2026y/November/1, tz );
+		let fallBack = Chrono::DayStart( 2026y/November/1, tz );
 		EXPECT_EQ( fallBack, sys_days{2026y/November/1}+4h );
-		EXPECT_EQ( DayStart(2026y/November/2, tz)-fallBack, 25h );
-	}
-
-	//Havana changes at midnight itself:  in March 00:00 never happens, and in November it happens twice.  The November is
-	//2025's, a change already made, so no tzdata rewrites it:  2026f has Cuba keep -04 from March 2026 through 2027-11-07.
-	TEST( ClockTests, MidnightSkippedAndRepeated ){
-		let& tz = *locate_zone( "America/Havana" );
-		let skipped = DayStart( 2026y/March/8, tz );
-		EXPECT_EQ( skipped, sys_days{2026y/March/8}+5h );//the change itself, 01:00 CDT.
-		EXPECT_EQ( local(skipped, tz), local_days{2026y/March/8}+1h );
-		EXPECT_EQ( DayOf(skipped, tz), 2026y/March/8 );
-		EXPECT_EQ( DayOf(skipped-1s, tz), 2026y/March/7 );
-		EXPECT_EQ( DayStart(2026y/March/9, tz)-skipped, 23h );
-
-		let repeated = DayStart( 2025y/November/2, tz );
-		EXPECT_EQ( repeated, sys_days{2025y/November/2}+4h );//the first 00:00, CDT.
-		EXPECT_EQ( DayOf(repeated-1s, tz), 2025y/November/1 );
-		EXPECT_EQ( DayOf(repeated+90min, tz), 2025y/November/2 );//00:30 CST, the second time round.
-		EXPECT_EQ( DayStart(2025y/November/3, tz)-repeated, 25h );
-		EXPECT_EQ( NextDayStart(repeated-1s, tz), repeated );
+		EXPECT_EQ( Chrono::DayStart(2026y/November/2, tz)-fallBack, 25h );
 	}
 }
