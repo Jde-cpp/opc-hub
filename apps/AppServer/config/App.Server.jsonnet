@@ -114,6 +114,7 @@ function( sync=false )
 			//no timeZone:  the archive's day directories (<path>/<yyyy>/<m>/<d>) follow the machine's zone, ProtoLog's default - a developer's "America/New_York" here shipped to every install (reviews/m4-closing.md #14).  An IANA name pins them.
 			delay: "PT1M",
 			retention:: "P1Y",//the archive's days older than this are removed, `delay` after start and at each midnight of its zone:  whole years, months, weeks and days, as P1Y6M or P90D;  null keeps every day.
+			trim:: { P1M: { default: "Information", exception: "Debug" } },//a day older than an age here, written as retention's, keeps only what a logger at its `tags` levels would have written, and one past several only what they all keep.  With no default, a tag it doesn't name is kept whole.  null trims no day.
 			file:: { default: "Warning", exception: "Trace" },//which entries keep their file and line in the log files, a logger's `tags` shape:  warnings, errors and exceptions.
 			"function":: { default: "None", exception: "Trace" },//...and their function:  exceptions.
 			tags: {

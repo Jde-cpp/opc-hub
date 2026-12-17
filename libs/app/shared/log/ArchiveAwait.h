@@ -1,5 +1,6 @@
 #pragma once
-#include <jde/fwk/co/Await.h>
+#include <jde/fwk/co/AnyAwait.h>
+#include <jde/app/log/Trim.h>
 
 namespace Jde::App{
 	struct ProtoLog;
@@ -24,4 +25,17 @@ namespace Jde::App{
 	//Removes a day from the archives under root, with a temp file a round left there (IO::Records::RemoveDay).  Under
 	//ProtoLog::_fileLock, as a round's writes of the day are.
 	α RemoveArchiveDay( const fs::path& root, std::chrono::year_month_day day, SRCE )ε->optional<uint>;
+
+	//What TrimArchive did:  the entries it dropped, and the bytes that freed.
+	struct Trimming final{
+		uint Entries{};
+		uint Bytes{};
+	};
+	//Rewrites a day's archive with the entries ages keep and the strings those name alone, under a Trimmed that says so, keeping
+	//its last write's time, which is what the day ages from.  A day that keeps none is removed, and one whose Trimmed names the
+	//same levels, or that has no archive, is left as it is.  Read twice, a window at a time, so no day is held whole.  Once
+	//stopping says so it gives the day up between one read or write and the next, for a later sweep.  Throws, at Debug since the
+	//sweep says it, for a day that isn't the record layer's, can't be read through or can't be written, which stays as it was.
+	//Under ProtoLog::_fileLock.
+	α TrimArchive( const fs::path& root, std::chrono::year_month_day day, const Log::TrimAges& ages, const std::function<bool()>& stopping, Trimming& y, SRCE )ι->AnyVoidTask;
 }

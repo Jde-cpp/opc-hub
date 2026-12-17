@@ -82,7 +82,7 @@ The entries this instance has logged, newest first, a page at a time. There is n
 
 The hub's log also holds the lines each connected application sends it.
 
-A day's entries are kept for a year, unless the `retention` under `logging.proto` in the instance's settings file says otherwise.
+A day's entries are kept for a year, and after a month only those at Information or above, with an exception's Debug, unless the `retention` and the `trim` under `logging.proto` in the instance's settings file say otherwise.
 
 You see only the lines of applications whose log you may read, once that application's `logs` resource is enforced. For the hub it is `app/logs` on the Resources page.
 

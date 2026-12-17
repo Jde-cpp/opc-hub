@@ -5,6 +5,7 @@
 #include <jde/fwk/co/CoMutex.h>
 #include <jde/app/log/BufferedLogger.h>
 #include <jde/app/log/Records.h>
+#include <jde/app/log/Trim.h>
 #include <jde/app/usings.h>
 
 namespace Jde::App{
@@ -37,7 +38,12 @@ namespace Jde::App{
 		α TimeZone()Ι->const std::chrono::time_zone&{ return _tz; }
 		α Today()Ι->std::chrono::year_month_day{ ul _{_mutex}; return _today; }
 		α Write( const Logging::Record& r )ι->void override;
-		ABSL_LOCKS_EXCLUDED(_mutex) α StopTimer()ι->void;//the shutdown function's, before the executor stops:  no round, size flush or sweep starts again.
+		ABSL_LOCKS_EXCLUDED(_mutex) α StopTimer()ι->void;//no round, size flush or sweep starts again.
+		//The shutdown function's, before the executor stops:  StopTimer, then up to max for each frame that resumes into the log,
+		//a sweep's day in hand among them, to reach its next Stopping check and end while the executor still runs it.  On
+		//terminate the executor's stop drops a completion still to run, and ~ProtoLog would wait for its frame until the watchdog
+		//ended the process.  Whether they all ended.
+		ABSL_LOCKS_EXCLUDED(_mutex) α Quiesce( Duration max )ι->bool;
 	private:
 		friend struct ArchiveAwait;
 		friend struct DailyLoadAwait;
@@ -63,6 +69,13 @@ namespace Jde::App{
 		//Once StopTimer has run it waits for no other.  A day whose archive was written within _retention stays, and none goes
 		//when every day is past it.
 		ABSL_LOCKS_EXCLUDED(_mutex) α Purge()ι->AnyVoidTask;
+		//Trims each day past an age of _trim to the levels of every age it is past (TrimArchive), under Purge's rules:  a day at a
+		//time under _fileLock, its age from its archive's last write, and none when every day is past the first age.
+		ABSL_LOCKS_EXCLUDED(_mutex) α Trim()ι->AnyVoidTask;
+		//The archive's days before cutoff, oldest first.  None when every day is:  a clock that is ahead, at boot before NTP sets
+		//it, would take them all, so it says none is done, done being what would have been.  A year or a month it can't list is
+		//said at Error and passed over.
+		α PastDays( std::chrono::year_month_day cutoff, sv done )Ε->vector<std::chrono::year_month_day>;
 		ABSL_UNLOCK_FUNCTION(_mutex) α Save()ι->VoidAwait::Task;//releases _mutex before its first suspend.
 		ABSL_EXCLUSIVE_LOCKS_REQUIRED(_mutex) α Return( vector<App::Log::FileEntry>&& batch )ι->void;//back into the buffer, ahead of what came since:  its strings precede its entries still.
 		ABSL_EXCLUSIVE_LOCKS_REQUIRED(_mutex) α Size()Ι->uint override{ return _toSaveBytes; }
@@ -81,8 +94,10 @@ namespace Jde::App{
 		const std::chrono::time_zone& _tz;
 		std::chrono::year_month_day _today ABSL_GUARDED_BY(_mutex);
 		const optional<Chrono::Period> _retention;//the age past which a day's archive is removed - /logging/proto/retention;  none keeps every day.
+		const vector<App::Log::TrimAge> _trim;//the ages past which a day keeps fewer levels - /logging/proto/trim;  none trims no day.
+		flat_set<std::chrono::year_month_day> _untrimmed;//the days that couldn't be, each said once.  The sweep's alone.
 		TimerCancel _sweepTimer ABSL_GUARDED_BY(_mutex);
-		sp<SweepHold> _sweepHold;//while the sweep runs, there being a _retention.
+		sp<SweepHold> _sweepHold;//while the sweep runs, there being a _retention or a _trim.
 		const Logging::Threshold _fileSource;//the file id, its String and the line - /logging/proto/file.
 		const Logging::Threshold _functionSource;//the function id and its String - /logging/proto/function.
 		//Each record as the daily file will hold it, in order:  every string a run's entries name, then the entry.

@@ -1,6 +1,6 @@
 # Retention spec
 
-2026-12-17, for [#719](https://github.com/Jde-cpp/opc-hub/issues/719), widened from that issue's one setting to three actions. The six open questions were ruled the same day, each as recommended. The purge, piece 1, is built on branch `719-purge-logs`; nothing else here is. Line numbers cite `b571fd48`.
+2026-12-17, for [#719](https://github.com/Jde-cpp/opc-hub/issues/719), widened from that issue's one setting to three actions. The six open questions were ruled the same day, each as recommended. The purge and the trim, pieces 1 and 2, are built; the zip and the historian's part are not. Line numbers cite `b571fd48`.
 
 ## Overview
 
@@ -62,6 +62,7 @@ With these, Debug lasts a week, Information three months, and warnings and error
 - The cutoff is today less the years and months, then less the weeks and days. A date the month lacks becomes its last day: March 31 less `P1M` is the end of February.
 - A day before the cutoff is past the age. So `P7D` keeps today and the seven days before it, as the flows' trace does.
 - Today's archive is never past any age.
+- The shortest age is `P2D`. At midnight the newest archived day is two days back, because yesterday is still in the daily file, so a shorter age would put every day past it. A shorter one is refused, as a period that doesn't parse is.
 - `null` turns an action off.
 
 **Trim's levels.** Each value is the shape of a logger's `tags`, read by the same [`Threshold`](../../include/jde/fwk/log/LogLevels.h#L83) and matched by the same rule: the most specific entry wins, and a tie keeps more.
@@ -85,35 +86,37 @@ With these, Debug lasts a week, Information three months, and warnings and error
 
 Since each night compares rather than remembers, a missed night, a changed setting or a failed day is put right by the next sweep.
 
-**Locking.** An archive round rewrites day files under `ProtoLog`'s `_fileLock` ([`ArchiveAwait.cpp:61`](../../libs/app/shared/log/ArchiveAwait.cpp#L61)). The sweep takes the same lock for one day at a time, so a waiting flush is held for one day's work and not the whole sweep. At shutdown it stops after the day in hand.
+**Locking.** An archive round rewrites day files under `ProtoLog`'s `_fileLock` ([`ArchiveAwait.cpp:61`](../../libs/app/shared/log/ArchiveAwait.cpp#L61)). The sweep takes the same lock for one day at a time, so a waiting flush is held for one day's work and not the whole sweep. At shutdown it stops after the read or write in hand. The shutdown function waits for that, up to 5 s, before the executor stops, which would otherwise drop the completion and leave the process to the watchdog.
 
-**Trim.** The day is read whole, as a query reads it, and written to a temp file that replaces it.
+**Trim.** The day is read twice, a window at a time, so a large one is never held whole: once for the strings its kept entries name, and once to write those and the entries to a temp file that replaces it.
 
 - It keeps the entries that pass, and only the strings they name. On one day above, strings were 83% of the file.
 - It keeps the `Merged` record ([`Log.proto:106`](../../libs/app/shared/proto/Log.proto#L106)), which stops a retried round adding the same entries twice.
-- It adds a `Trimmed` record, a new member of `FileEntry`'s oneof, holding a hash of the levels applied. Step 3 reads it.
+- It adds a `Trimmed` record, a new member of `FileEntry`'s oneof, holding a hash of the levels applied, not of their ages: an age that changes alone rewrites no day. Step 3 reads it.
+- It keeps the archive's last-write time, which is what the day ages from.
 - A day left with no entries is removed.
+- A shutdown gives the day up between one read or write and the next, and the next sweep does it.
 
 **Zip.** `archive.binpb` becomes `archive.binpb.gz` beside it, by temp file and rename, and then the plain file goes. Any gzip tool opens it. If a crash leaves both, the plain file is the true one and the other is made again. Jde.App.Shared already links zlib, through the web client whose [`Gunzip`](../../include/jde/web/Gzip.h#L6) the reads use.
 
 **Purge.** It removes the archive, zipped or plain, and a temp file a crash left, then the day, month and year directories if that empties them. A file it doesn't know stays, and so does its directory.
 
-Two checks keep it from trusting a wrong clock (ruled 2026-12-17, the review's #1 and #2):
+Two checks keep it, and the trim, from trusting a wrong clock (ruled 2026-12-17, the purge review's #1 and #2):
 
-- **Every day past the age.** When even the newest day is past `retention`, the sweep removes nothing and says so at Warning. A clock that is ahead, at boot before NTP sets it, would otherwise empty the archive.
-- **Written within the age.** A day whose archive was last written within `retention` stays, whatever its date. An app whose clock is behind files its entries under their own old day, and they stay as long as entries written that day would. A normal day's archive is written just after it ends, so it goes a day later than its date alone would say.
+- **Every day past the age.** When even the newest day is past `retention`, the sweep removes nothing and says so at Warning. When it is past the trim's first age, the sweep trims nothing, and says that. A clock that is ahead, at boot before NTP sets it, would otherwise empty the archive.
+- **Written within the age.** A day whose archive was last written within `retention` stays, whatever its date, and one written within a trim's age keeps its levels. An app whose clock is behind files its entries under their own old day, and they stay as long as entries written that day would. A normal day's archive is written just after it ends, so it goes a day later than its date alone would say.
 
 Trim and zip must keep a day's last-write time, or a day they rewrite would stay for another `retention`.
 
 **Late entries.** A round can write to an old day, from a process that was down for a week or a line forwarded late.
 
 - Into a zipped day: the round unzips it first, then merges as it does today.
-- Into a trimmed day: the rewrite drops the `Trimmed` record, so the next sweep trims it again.
+- Into a trimmed day: the rewrite drops the `Trimmed` record, so the day is trimmed again once that write is past the age.
 - Into a purged day: the file is made again, and stays until its write is past `retention`.
 
 **Reads.** The `logs` query lists the days and then opens each in turn ([`LogQLAwait.cpp:32`](../../libs/app/shared/log/LogQLAwait.cpp#L32), [`:44`](../../libs/app/shared/log/LogQLAwait.cpp#L44)). Nothing removes a day today, so a missing file is an error. With a sweep running, a day that has gone is looked for in its other form, then skipped. A trimmed day simply has fewer entries.
 
-**Failures.** A day that can't be read, or isn't the record layer's, is not trimmed or zipped, and says so at Error once per process. Purge goes by the directory's date and the archive's last write, and removes it all the same; the days it can't remove are one Error line a sweep, with their count and the first one's cause. A sweep that changed anything logs one Information line: days purged, trimmed and zipped, and bytes freed.
+**Failures.** A day that can't be read, or isn't the record layer's, is not trimmed or zipped. The sweep says so in one Error line, with a count and the first one's cause, and counts a day once per process. Purge goes by the directory's date and the archive's last write, and removes it all the same; the days it can't remove are one Error line a sweep, with their count and the first one's cause. A year or a month directory that can't be listed is passed over, in one Error line a sweep for each action, and a purge that fails holds no trim back. A sweep logs one Information line for each action that changed anything: the days, and the bytes freed. A day a trim had nothing to drop from is marked and not counted.
 
 ## Historian
 

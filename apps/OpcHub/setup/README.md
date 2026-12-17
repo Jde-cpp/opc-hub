@@ -347,8 +347,11 @@ three together.
   earlier day's entries move to `<yyyy>\<m>\<d>\archive.binpb` beside it, and a day goes once it is a year old,
   the hidden `retention:: "P1Y"` under `logging.proto`, in `Opc.Gateway.jsonnet` for the hub and `Opc.Server.jsonnet`
   for the OpcServer.  Un-hide it to change it, `retention: "P90D"`, `"P6M"` or `"P2Y"`, or `null` to keep every day, and
-  restart the service.  A service has no console, so a failure before logging is up shows only in the Windows event log.  A
-  running service's log lists as 0 bytes in `dir` and Explorer until it is opened - read it, do not trust the listing.
+  restart the service.  Past a month a day keeps its Information and above, and its exceptions' Debug:  the hidden
+  `trim` beside it, `trim: { P1M: { default: "Information", exception: "Debug" } }`.  It takes as many ages as
+  wanted, each with the `tags` levels a day past it keeps, or `null` to keep every line.  A service has no
+  console, so a failure before logging is up shows only in the Windows event log.  A running service's log lists as 0
+  bytes in `dir` and Explorer until it is opened - read it, do not trust the listing.
 - The OpcServer waits for the hub: started before the hub listens, or before a first start of the hub has written the
   certificate it anchors, it logs a warning and retries every 5 seconds (`/server/reconnectWait`) until the hub answers.
 - `JDE_PASSCODE` (the private keys' passphrase, `$(JDE_PASSCODE)` in the configs) is unset for a service under Local

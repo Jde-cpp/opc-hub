@@ -145,23 +145,21 @@ namespace App{
 	//match, ToJson reported it back to the ui as a "none" tag, and the typo went on to updateInstanceTagLevel to be persisted as tag
 	//0 - the row "default" uses.  Component-wise, because ToLogTags splits on TagSeparator and ORs the parts it knows: "socket.bogus"
 	//resolved to a plain socket override, wider than what was asked for, with nothing to say so.
-	α App::ValidateTagKeys( const jobject& args )ε->void{
+	α App::ValidateTagKey( sv key )ε->void{
 		let catalogue = Logging::Tags( true );//the catalogue the logSetting query answers with - a name the ui was offered must not then be refused.
+		let parts = Str::Split( key, TagSeparator );
+		THROW_IF( parts.empty(), "'{}' is not a log tag.", key );
+		for( let& part : parts )
+			THROW_IF( !catalogue.contains(string{part}), "'{}' is not a log tag{}.", part, part==key ? string{} : Ƒ(" - in '{}'", key) );
+	}
+	α App::ValidateTagKeys( const jobject& args )ε->void{
 		ForEachLogTarget( [&](sv column, LogLevels*){
 			let group = args.if_contains( column );
 			if( !group || !group->is_object() )
 				return;
 			for( let& [key, _] : group->get_object() ){
-				if( key==Logging::BreakTag || key=="default" )//neither is an ELogTags; UpdateRuntime handles both ahead of ToLogTags.
-					continue;
-				let name = string{ key };
-				let parts = Str::Split( sv{name}, TagSeparator );
-				THROW_IF( parts.empty(), "'{}' is not a log tag.", name );
-				for( let& part : parts ){
-					if( catalogue.contains(string{part}) )
-						continue;
-					THROW( "'{}' is not a log tag{}.", part, part==name ? string{} : Ƒ(" - in '{}'", name) );
-				}
+				if( key!=Logging::BreakTag && key!="default" )//neither is an ELogTags; UpdateRuntime handles both ahead of ToLogTags.
+					ValidateTagKey( key );
 			}
 		});
 	}

@@ -9,8 +9,9 @@ namespace Jde::IO::Records{
 	//<yyyy>/<m>/<d>, as the log's archive names a day.
 	Φ DayDirectory( Day day )ι->fs::path;
 	//Each day that has a directory under root, newest first, until visit returns true.  Throws when a directory can't be
-	//listed, but for a year's or a month's that is gone by then, its days removed meanwhile.
-	Φ Walk( const fs::path& root, SL sl, const std::function<bool( Day )>& visit )ε->void;
+	//listed, but for a year's or a month's that is gone by then, its days removed meanwhile.  With unlisted, a year's or a
+	//month's that can't be listed goes to it instead, and the walk passes over its days.
+	Φ Walk( const fs::path& root, SL sl, const std::function<bool( Day )>& visit, const std::function<void( IOException&& )>& unlisted={} )ε->void;
 	//Every day under root whose directory holds fileName, oldest first:  the directory walk, so a read asked for a range of
 	//days opens only those that are there.  A day whose file it can't tell of, in a directory it can't search say, is
 	//among them, so a read that reaches it fails as it opens it.

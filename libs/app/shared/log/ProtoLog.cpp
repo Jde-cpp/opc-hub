@@ -43,7 +43,7 @@ namespace Jde::App{
 			return nullopt;
 		try{
 			THROW_IF( v && !v->is_string(), "{} is no string.", serialize(*v) );
-			return Chrono::ToPeriod( v ? sv{v->get_string()} : dflt );
+			return Log::ToAge( v ? sv{v->get_string()} : dflt );
 		}
 		catch( Exception& e ){
 			e.SetLevel( ELogLevel::Debug );
@@ -51,12 +51,27 @@ namespace Jde::App{
 		}
 		return nullopt;
 	}
-	//Whether a day's archive was last written on or after cutoff:  entries timed by a clock that was behind are filed under
-	//their own old day, and stay as long as a day written then would.
-	Ω writtenSince( const fs::path& archive, std::chrono::year_month_day cutoff, const std::chrono::time_zone& tz )ι->bool{
+	//The ages in the settings, as age has them:  the levels the shipped configs write, where they name none.
+	Ω trimAges( const jobject& settings )ι->vector<Log::TrimAge>{
+		let v = settings.if_contains( "trim" );
+		if( v && v->is_null() )
+			return {};
+		try{
+			THROW_IF( v && !v->is_object(), "{} is no object.", serialize(*v) );
+			return Log::ParseTrim( v ? v->get_object() : jobject{{"P1M", {{"default", "Information"}, {"exception", "Debug"}}}} );
+		}
+		catch( Exception& e ){
+			e.SetLevel( ELogLevel::Debug );
+			ERRT( ELogTags::Settings, "'/logging/proto/trim' can't be read, so it trims nothing:  {}", e.what() );
+		}
+		return {};
+	}
+	//The day a day's archive ages from:  its own, or the one it was last written on, where that is later.  Entries timed by a
+	//clock that was behind are filed under their own old day, and stay as long as a day written then would.
+	Ω agesFrom( const fs::path& archive, std::chrono::year_month_day day, const std::chrono::time_zone& tz )ι->std::chrono::year_month_day{
 		std::error_code ec;
 		let written = fs::last_write_time( archive, ec );
-		return !ec && Chrono::LocalYMD( Chrono::ToClock<Clock, fs::file_time_type::clock>(written), tz )>=cutoff;
+		return ec ? day : std::max( day, Chrono::LocalYMD(Chrono::ToClock<Clock, fs::file_time_type::clock>(written), tz) );
 	}
 	Ω bytesOf( const vector<FileEntry>& records )ι->uint{
 		uint y{};
@@ -70,14 +85,16 @@ namespace Jde::App{
 		_tz{ Json::FindTimeZone(settings, "timeZone", *std::chrono::current_zone()) },
 		_today{ dailyFileDay(DailyFile(), _tz) },//_root and _tz are declared before _today, so both are live here.
 		_retention{ age(settings, "retention", "P1Y") },
+		_trim{ trimAges(settings) },
 		_fileSource{ "proto.file", Json::FindObject(settings, "file"), jobject{{"default", "Warning"}, {"exception", "Trace"}} },
 		_functionSource{ "proto.function", Json::FindObject(settings, "function"), jobject{{"default", "None"}, {"exception", "Trace"}} }{
 		_file.Path = DailyFile();
 		if( fs::exists(DailyFile()) )
 			_dailyFileStart = TimePoint::min();
 		Process::AddShutdownFunction( [](bool /*terminate*/, SL){	//member Shutdown gets called after timer thread shutdown.
-			if( auto log = Logging::FindLogger<App::ProtoLog>(); log )
-				log->StopTimer();
+			constexpr Duration max{ 5s };//a read, a write or a lock wait:  far less, but for a device that stalls.
+			if( auto log = Logging::FindLogger<App::ProtoLog>(); log && !log->Quiesce(max) )
+				WARN( "The log '{}' had a flush, a round or a sweep still running {} into shutdown:  if the executor stops first, the watchdog ends the process.", log->Root().string(), Chrono::ToString(max) );
 		});
 		try{
 			fs::create_directories( _root );
@@ -85,7 +102,7 @@ namespace Jde::App{
 		catch( std::filesystem::filesystem_error& e ){
 			throw IO::IOException( move(e) );
 		}
-		if( _retention ){
+		if( _retention || _trim.size() ){
 			_sweepHold = ms<SweepHold>( *this );
 			Sweep();
 		}
@@ -103,6 +120,10 @@ namespace Jde::App{
 		ul _{ _mutex };
 		if( _sweepTimer )
 			_sweepTimer.Cancel();
+	}
+	α ProtoLog::Quiesce( Duration max )ι->bool{
+		StopTimer();
+		return Drain( max );
 	}
 	α ProtoLog::Init()ι->void{
 		Logging::Add<ProtoLog>( "proto" );
@@ -365,39 +386,58 @@ namespace Jde::App{
 					co_return;
 				running.emplace( *this );
 			}
-			try{
-				co_await Purge();
+			if( _retention ){
+				try{
+					co_await Purge();
+				}
+				catch( const runtime_error& ){}//its own log line says what;  the next midnight tries again, and the trim still runs.
 			}
-			catch( const runtime_error& ){}//its own log line says what;  the next midnight tries again.
+			if( _trim.size() ){
+				try{
+					co_await Trim();
+				}
+				catch( const runtime_error& ){}
+			}
 		}
 	}
-	α ProtoLog::Purge()ι->AnyVoidTask{
-		let cutoff = Chrono::Before( Chrono::LocalYMD(Clock::now(), _tz), *_retention );
-		let before = std::format( "{:%F}", cutoff );
+	α ProtoLog::PastDays( std::chrono::year_month_day cutoff, sv done )Ε->vector<std::chrono::year_month_day>{
 		optional<std::chrono::year_month_day> newest;
 		vector<std::chrono::year_month_day> past;
+		uint unlisted{};
+		string error;
 		IO::Records::Walk( _root, SRCE_CUR, [&]( let day ){
 			if( !newest )
 				newest = day;
 			if( day<cutoff )
 				past.push_back( day );
 			return false;
+		}, [&]( IO::IOException&& e ){//said once for them all, as a day that fails is, and holding none of the others back.
+			e.SetLevel( ELogLevel::Debug );
+			if( !unlisted++ )
+				error = e.what();
 		});
-		if( newest && *newest<cutoff ){//a clock that is ahead, at boot before NTP sets it, would remove them all.
-			WARN( "Every day in the log archive '{}' is before {}, the newest {}:  the clock may be ahead, so none is removed.", _root.string(), before, std::format("{:%F}", *newest) );
-			co_return;
+		if( unlisted )
+			ERR( "{} directories of the log archive '{}' could not be listed, so none of their days is {}:  {}", unlisted, _root.string(), done, error );
+		if( newest && *newest<cutoff ){
+			WARN( "Every day in the log archive '{}' is before {}, the newest {}:  the clock may be ahead, so none is {}.", _root.string(), std::format("{:%F}", cutoff), std::format("{:%F}", *newest), done );
+			past.clear();
 		}
+		std::ranges::reverse( past );
+		return past;
+	}
+	α ProtoLog::Purge()ι->AnyVoidTask{
+		let cutoff = Chrono::Before( Chrono::LocalYMD(Clock::now(), _tz), *_retention );
 		uint removed{}, bytes{}, failed{}, kept{};
 		string error;
 		let stopping = [this]{ ul _{ _mutex }; return Stopping(); };
-		for( let day : past | std::views::reverse ){
+		for( let day : PastDays(cutoff, "removed") ){
 			if( stopping() )//before the wait too:  CoMutex posts its waiter, and an executor that stops first drops it.
 				break;
 			auto lock = co_await _fileLock.Lock();
 			if( stopping() )
 				break;
 			try{
-				if( writtenSince(ArchiveDayFile(_root, day), cutoff, _tz) ){
+				if( agesFrom(ArchiveDayFile(_root, day), day, _tz)>=cutoff ){
 					++kept;
 					continue;
 				}
@@ -412,12 +452,53 @@ namespace Jde::App{
 					error = e.what();
 			}
 		}
+		let before = std::format( "{:%F}", cutoff );
 		if( kept )
 			DBG( "Kept {} days before {} in the log archive '{}':  each was written since.", kept, before, _root.string() );
 		if( removed )
 			INFO( "Removed {} days before {} from the log archive '{}':  {:L} bytes.", removed, before, _root.string(), bytes );
 		if( failed )
 			ERR( "{} days before {} could not be removed from the log archive '{}':  {}", failed, before, _root.string(), error );
+	}
+	α ProtoLog::Trim()ι->AnyVoidTask{
+		let today = Chrono::LocalYMD( Clock::now(), _tz );
+		let cutoff = std::ranges::max( _trim | std::views::transform([&]( let& x ){ return Chrono::Before( today, x.Age ); }) );
+		uint trimmed{}, entries{}, bytes{}, failed{};
+		string error;
+		let stopping = [this]{ ul _{ _mutex }; return Stopping(); };
+		for( let day : PastDays(cutoff, "trimmed") ){
+			if( stopping() )//as Purge's.
+				break;
+			auto lock = co_await _fileLock.Lock();
+			if( stopping() )
+				break;
+			let from = agesFrom( ArchiveDayFile(_root, day), day, _tz );
+			Log::TrimAges ages;
+			for( let& x : _trim ){
+				if( from<Chrono::Before(today, x.Age) )
+					ages.push_back( &x );
+			}
+			if( ages.empty() )
+				continue;
+			try{
+				Trimming y;
+				co_await TrimArchive( _root, day, ages, stopping, y );
+				_untrimmed.erase( day );
+				trimmed += y.Entries!=0;//a day that had nothing to drop is only marked.
+				entries += y.Entries;
+				bytes += y.Bytes;
+			}
+			catch( Exception& e ){//said once for them all, as Purge's, and once for a day:  a damaged one is tried every night until it is repaired.
+				e.SetLevel( ELogLevel::Debug );
+				if( _untrimmed.insert(day).second && !failed++ )
+					error = e.what();
+			}
+		}
+		let before = std::format( "{:%F}", cutoff );
+		if( trimmed )
+			INFO( "Trimmed {} days before {} in the log archive '{}':  {:L} entries, {:L} bytes.", trimmed, before, _root.string(), entries, bytes );
+		if( failed )
+			ERR( "{} days before {} could not be trimmed in the log archive '{}':  {}", failed, before, _root.string(), error );
 	}
 
 	α ProtoLog::AddString( uuid id, sv str )ι->void{
