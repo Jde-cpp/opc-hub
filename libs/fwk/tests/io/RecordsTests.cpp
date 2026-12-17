@@ -1324,6 +1324,27 @@ namespace Jde::IO::Records::Tests{
 		EXPECT_EQ( walked, (vector<Day>{March6}) );
 		EXPECT_THROW( Walk(Dir/"none", SRCE_CUR, []( Day ){ return false; }), IOException );
 	}
+#ifndef _WIN32
+	//An entry that names nothing by the time its type is asked, as a day the sweep removed does where the listing has no
+	//types (NFS), is passed over, and the rest of its month still listed:  here dangling links, which ask it on any filesystem.
+	TEST_F( LayerTests, WalkPassesOverAnEntryGoneWhileListed ){
+		let month = Dir/"2026"/"3";
+		fs::create_directories( month );
+		vector<Day> expected;
+		for( unsigned d=1; d<=30; ++d ){
+			if( d%2 )
+				fs::create_directory_symlink( Dir/"gone", month/std::to_string(d) );
+			else{
+				fs::create_directory( month/std::to_string(d) );
+				expected.push_back( 2026y/March/std::chrono::day{d} );
+			}
+		}
+		std::ranges::reverse( expected );
+		vector<Day> walked;
+		Walk( Dir, SRCE_CUR, [&]( Day day ){ walked.push_back( day ); return false; } );
+		EXPECT_EQ( walked, expected );
+	}
+#endif
 
 	//A day's files go with the directories that leaves empty, and the root, a file of another name and its directories stay.
 	TEST_F( LayerTests, RemoveDayTakesItsFilesAndEmptyDirectories ){

@@ -6,6 +6,8 @@
 #include <gtest/gtest.h>
 #include <absl/cleanup/cleanup.h>
 #include <fstream>
+#include <future>
+#include <latch>
 #include <thread>
 #include <boost/uuid/uuid_io.hpp>
 #include <jde/fwk/chrono.h>
@@ -13,6 +15,7 @@
 #include <jde/fwk/io/FileAwait.h>
 #include <jde/fwk/io/records/Scan.h>
 #include <jde/fwk/io/protobuf.h>
+#include <jde/fwk/process/execution.h>
 #include <jde/tests/Capture.h>
 #include <jde/fwk/str.h>
 #include <jde/ql/ql.h>
@@ -887,10 +890,13 @@ namespace Jde::App::Tests{
 		using Day = std::chrono::year_month_day;
 		α Cutoff( sv age )ε->Day{ return Chrono::Before( Chrono::LocalYMD(Clock::now(), *std::chrono::locate_zone("America/New_York")), Chrono::ToPeriod(age) ); }
 		Ω Earlier( Day day, int by )ι->Day{ return std::chrono::sys_days{ day }-std::chrono::days{ by }; }
+		//A day's archive, written at its noon, as a round writes one soon after its day.
 		α Plant( Day day, sv bytes="an archive's bytes" )ε->fs::path{
 			let file = App::ArchiveDayFile( _root, day );
 			fs::create_directories( file.parent_path() );
 			save( file, bytes );
+			let noon = Chrono::DayStart( day, *std::chrono::locate_zone("America/New_York") )+12h;
+			fs::last_write_time( file, Chrono::ToClock<fs::file_time_type::clock, Clock>(noon) );
 			return file;
 		}
 		//How many lines at level hold each of parts.
@@ -923,6 +929,7 @@ namespace Jde::App::Tests{
 
 	//A round writes the day files under the daily file's lock, so the sweep takes it for each day it removes.
 	TEST_F( RetentionTests, ADayWaitsForTheDailyFilesLock ){
+		Plant( Cutoff("P1M") );
 		let past = Plant( Earlier(Cutoff("P1M"), 1) );
 		let log = Make( "PT0.2S", {{"retention", "P1M"}} );
 		{
@@ -944,12 +951,57 @@ namespace Jde::App::Tests{
 		}
 	}
 
+	//A clock that is ahead, at boot before NTP sets it, puts every day past the age:  none goes, where they all would.
+	TEST_F( RetentionTests, AClockAheadRemovesNoDay ){
+		let cutoff = Cutoff( "P7D" );
+		let newest = Plant( Earlier(cutoff, 1) ), older = Plant( Earlier(cutoff, 30) );
+		Logging::Capture warnings{ ELogLevel::Warning };
+		Logging::ClearMemory();
+		let log = Make( "PT0.05S", {{"retention", "P7D"}} );
+		ASSERT_TRUE( waitUntil([&]{ return Said(ELogLevel::Warning, {"the clock may be ahead", _root.string()})==1; }) );
+		EXPECT_TRUE( fs::exists(newest) && fs::exists(older) );
+	}
+
+	//Entries timed by a clock that was behind are filed under their own old day, which stays while its archive was written
+	//within the age.
+	TEST_F( RetentionTests, ADayWrittenWithinItStays ){
+		let cutoff = Cutoff( "P7D" );
+		Plant( cutoff );
+		let late = Plant( Earlier(cutoff, 9000) ), old = Plant( Earlier(cutoff, 8000) );
+		fs::last_write_time( late, fs::file_time_type::clock::now() );
+		Logging::Capture lines{ ELogLevel::Information };
+		Logging::ClearMemory();
+		let log = Make( "PT0.05S", {{"retention", "P7D"}} );
+		ASSERT_TRUE( waitUntil([&]{ return Said(ELogLevel::Information, {"Removed 1 days", _root.string()})==1; }) );
+		EXPECT_FALSE( fs::exists(old) );
+		EXPECT_TRUE( fs::exists(late) ) << "a day written today went by its date";
+	}
+
+	//The sweep's wait holds no ~ProtoLog back:  the cancel's completion is posted, and an executor that stops first never runs
+	//it.  Here every executor thread is busy until the log is gone.
+	TEST_F( RetentionTests, TheSweepsWaitHoldsNoDestructorBack ){
+		auto log = Make( "PT1H", {} );//the default's retention, its first sweep an hour off.
+		let threads = ThreadCount();
+		std::latch busy{ (std::ptrdiff_t)threads };
+		std::promise<void> release;
+		std::shared_future<void> released = release.get_future().share();
+		for( unsigned i=0; i<threads; ++i )
+			Post( [&busy, released]{ busy.count_down(); released.wait(); } );
+		busy.wait();
+		auto destroyed = std::async( std::launch::async, [&]{ log.reset(); } );
+		let ended = destroyed.wait_for( 5s )==std::future_status::ready;
+		release.set_value();
+		destroyed.wait();
+		EXPECT_TRUE( ended ) << "~ProtoLog waited for the sweep's cancel to run";
+	}
+
 #ifndef _WIN32
 	//The days that can't be removed are said once for them all, and hold none of the others back.
 	TEST_F( RetentionTests, ADayThatStaysHoldsNoOtherBack ){
 		if( !::geteuid() )
 			GTEST_SKIP() << "root removes a file from a read-only directory.";
 		let cutoff = Cutoff( "P7D" );
+		Plant( cutoff );
 		let first = Plant( Earlier(cutoff, 900) ), second = Plant( Earlier(cutoff, 500) ), last = Plant( Earlier(cutoff, 1) );
 		let readOnly = [&]( bool on ){
 			for( let& file : {first, second} )
@@ -974,5 +1026,8 @@ namespace Jde::App::Tests{
 		EXPECT_THROW( BlockAwait(Log::ArchiveReadAwait{file}), Exception );
 		fs::remove( file );
 		EXPECT_FALSE( BlockAwait(Log::ArchiveReadAwait{file}) );
+		Log::ArchiveReadAwait gone{ file };
+		ASSERT_TRUE( gone.await_ready() ) << "a day that is gone suspends, so a query resumes from inside the read, a frame deeper for each";
+		EXPECT_FALSE( gone.await_resume() );
 	}
 }

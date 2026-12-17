@@ -98,15 +98,22 @@ Since each night compares rather than remembers, a missed night, a changed setti
 
 **Purge.** It removes the archive, zipped or plain, and a temp file a crash left, then the day, month and year directories if that empties them. A file it doesn't know stays, and so does its directory.
 
+Two checks keep it from trusting a wrong clock (ruled 2026-12-17, the review's #1 and #2):
+
+- **Every day past the age.** When even the newest day is past `retention`, the sweep removes nothing and says so at Warning. A clock that is ahead, at boot before NTP sets it, would otherwise empty the archive.
+- **Written within the age.** A day whose archive was last written within `retention` stays, whatever its date. An app whose clock is behind files its entries under their own old day, and they stay as long as entries written that day would. A normal day's archive is written just after it ends, so it goes a day later than its date alone would say.
+
+Trim and zip must keep a day's last-write time, or a day they rewrite would stay for another `retention`.
+
 **Late entries.** A round can write to an old day, from a process that was down for a week or a line forwarded late.
 
 - Into a zipped day: the round unzips it first, then merges as it does today.
 - Into a trimmed day: the rewrite drops the `Trimmed` record, so the next sweep trims it again.
-- Into a purged day: the file is made again, and the next sweep removes it.
+- Into a purged day: the file is made again, and stays until its write is past `retention`.
 
 **Reads.** The `logs` query lists the days and then opens each in turn ([`LogQLAwait.cpp:32`](../../libs/app/shared/log/LogQLAwait.cpp#L32), [`:44`](../../libs/app/shared/log/LogQLAwait.cpp#L44)). Nothing removes a day today, so a missing file is an error. With a sweep running, a day that has gone is looked for in its other form, then skipped. A trimmed day simply has fewer entries.
 
-**Failures.** A day that can't be read, or isn't the record layer's, is not trimmed or zipped, and says so at Error once per process. Purge goes by the directory's date and removes it all the same; the days it can't remove are one Error line a sweep, with their count and the first one's cause. A sweep that changed anything logs one Information line: days purged, trimmed and zipped, and bytes freed.
+**Failures.** A day that can't be read, or isn't the record layer's, is not trimmed or zipped, and says so at Error once per process. Purge goes by the directory's date and the archive's last write, and removes it all the same; the days it can't remove are one Error line a sweep, with their count and the first one's cause. A sweep that changed anything logs one Information line: days purged, trimmed and zipped, and bytes freed.
 
 ## Historian
 
