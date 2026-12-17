@@ -96,7 +96,7 @@ namespace Jde::Opc::Flows{
 			return {};
 		return IO::Records::Days( dir, TraceFileName, sl );
 	}
-	Ω dayOf( TimePoint t, const time_zone& tz )ι->Day{ return Hist::DayOf( t, tz ); }
+	Ω dayOf( TimePoint t, const time_zone& tz )ι->Day{ return Chrono::LocalYMD( t, tz ); }
 	Ω secondsOf( MessageId id )ι->TimePoint{ return TimePoint{ seconds{(int64_t)(id>>32)} }; }//the gateway's start, which a run's ids carry (MessageIds).
 
 	//A file's first-open scan, read now:  none for a file that isn't there.  Throws when it is there and can't be read through.
@@ -185,7 +185,7 @@ namespace Jde::Opc::Flows{
 		optional<IO::Records::Opening<Proto::FlowRecord>> opening;
 		if( !known.Size ){
 			IO::Proto::FileStart first;
-			first.set_ts( Ns(Hist::DayStart(day, impl.Zone)) );
+			first.set_ts( Ns(Chrono::DayStart(day, impl.Zone)) );
 			opening.emplace( first, vector<Proto::FlowRecord>{}, vector<Proto::FlowRecord>{} );
 		}
 		auto built = IO::Records::BuildAppend<Proto::FlowRecord>( known.Size, known.Chain, move(opening), vector<Proto::FlowRecord>{records.begin(), records.end()}, {} );//a copy:  a write that fails puts records back.
@@ -570,7 +570,7 @@ namespace Jde::Opc::Flows{
 		lg _{ _impl->Mutex };
 		if( _impl->Stopped )
 			return;
-		_impl->RollTimer = _impl->Clock->Schedule( Hist::NextDayStart(_impl->Clock->Now(), _impl->Zone), [weak=weak_from_this()]{
+		_impl->RollTimer = _impl->Clock->Schedule( Chrono::NextDayStart(_impl->Clock->Now(), _impl->Zone), [weak=weak_from_this()]{
 			if( auto self = weak.lock() )
 				self->Rolling();
 		} );

@@ -1309,6 +1309,72 @@ namespace Jde::IO::Records::Tests{
 		EXPECT_EQ( first, (vector<Day>{March7}) );
 	}
 
+	//A year or a month that goes while the walk is on another is one with no days left, where the root's absence still throws.
+	TEST_F( LayerTests, WalkPassesOverDaysRemovedMeanwhile ){
+		constexpr Day eve{ 2025y/December/31 }, february{ 2026y/February/1 };
+		for( let& day : {March6, february, eve} )
+			fs::create_directories( Dir/DayDirectory(day) );
+		vector<Day> walked;
+		Walk( Dir, SRCE_CUR, [&]( Day day ){
+			walked.push_back( day );
+			fs::remove_all( Dir/"2025" );
+			fs::remove_all( Dir/"2026"/"2" );
+			return false;
+		});
+		EXPECT_EQ( walked, (vector<Day>{March6}) );
+		EXPECT_THROW( Walk(Dir/"none", SRCE_CUR, []( Day ){ return false; }), IOException );
+	}
+#ifndef _WIN32
+	//An entry that names nothing by the time its type is asked, as a day the sweep removed does where the listing has no
+	//types (NFS), is passed over, and the rest of its month still listed:  here dangling links, which ask it on any filesystem.
+	TEST_F( LayerTests, WalkPassesOverAnEntryGoneWhileListed ){
+		let month = Dir/"2026"/"3";
+		fs::create_directories( month );
+		vector<Day> expected;
+		for( unsigned d=1; d<=30; ++d ){
+			if( d%2 )
+				fs::create_directory_symlink( Dir/"gone", month/std::to_string(d) );
+			else{
+				fs::create_directory( month/std::to_string(d) );
+				expected.push_back( 2026y/March/std::chrono::day{d} );
+			}
+		}
+		std::ranges::reverse( expected );
+		vector<Day> walked;
+		Walk( Dir, SRCE_CUR, [&]( Day day ){ walked.push_back( day ); return false; } );
+		EXPECT_EQ( walked, expected );
+	}
+#endif
+
+	//A day's files go with the directories that leaves empty, and the root, a file of another name and its directories stay.
+	TEST_F( LayerTests, RemoveDayTakesItsFilesAndEmptyDirectories ){
+		constexpr std::array<sv,2> names{ "g.binpb", "g.binpb.tmp" };
+		constexpr Day eve{ 2025y/December/31 };
+		for( let& day : {March6, March7, eve} ){
+			fs::create_directories( Dir/DayDirectory(day) );
+			save( Dir/DayDirectory(day)/"g.binpb", "four" );
+		}
+		save( Dir/DayDirectory(March6)/"g.binpb.tmp", "x" );
+		save( Dir/DayDirectory(March7)/"notes.txt", "x" );
+
+		EXPECT_EQ( RemoveDay(Dir, March6, names), optional<uint>{5} );
+		EXPECT_FALSE( fs::exists(Dir/"2026"/"3"/"6") );
+		EXPECT_EQ( RemoveDay(Dir, March7, names), optional<uint>{4} );
+		EXPECT_TRUE( fs::exists(Dir/DayDirectory(March7)/"notes.txt") );
+		EXPECT_FALSE( fs::exists(Dir/DayDirectory(March7)/"g.binpb") );
+		EXPECT_EQ( RemoveDay(Dir, March7, names), nullopt ) << "none of its files was left";
+		EXPECT_EQ( RemoveDay(Dir, 2024y/May/1, names), nullopt ) << "a day that isn't there";
+
+		fs::remove_all( Dir/"2026" );
+		EXPECT_EQ( RemoveDay(Dir/"", eve, names), optional<uint>{4} );//a root that ends in a separator.
+		EXPECT_FALSE( fs::exists(Dir/"2025") );
+		EXPECT_TRUE( fs::exists(Dir) ) << "the root went with its last day";
+
+		fs::create_directories( Dir/DayDirectory(eve)/"g.binpb" );//a directory of the name isn't the day's file.
+		EXPECT_EQ( RemoveDay(Dir, eve, names), nullopt );
+		EXPECT_TRUE( fs::exists(Dir/DayDirectory(eve)/"g.binpb") );
+	}
+
 	//The OS primitives:  a lock one holder has, a rename over a file and the directory syncs, and a temp file's removal.
 	TEST_F( LayerTests, LockReplaceSync ){
 		auto lock = PathLock::TryLock( Dir, "test.lock" );

@@ -320,7 +320,7 @@ namespace Jde::Opc::Server{
 	α UAHistory::PublishArchive()ι->void{ Write( _host->ArchiveStarts() ); }
 	α UAHistory::Write( std::span<const IHistoryHost::ArchiveStart> archiveStarts )ι->void{
 		let& tz = *_historian->Config().TimeZone;
-		let today = Hist::DayStart( Hist::DayOf(_historian->Time().Now(), tz), tz );
+		let today = Chrono::DayStart( Chrono::LocalYMD(_historian->Time().Now(), tz), tz );
 		flat_map<Hist::Group*,UA_UtcTime> starts;//each group's, asked once.
 		for( let& [property, group] : archiveStarts ){
 			auto p = starts.find( group.get() );
@@ -339,7 +339,7 @@ namespace Jde::Opc::Server{
 		}
 	}
 	α UAHistory::ScheduleMidnight()ι->void{
-		let due = Hist::NextDayStart( _historian->Time().Now(), *_historian->Config().TimeZone )+_historian->Config().Delay;//with the group's rewrite of the day.
+		let due = Chrono::NextDayStart( _historian->Time().Now(), *_historian->Config().TimeZone )+_historian->Config().Delay;//with the group's rewrite of the day.
 		_publishing->Midnight = _historian->Time().Schedule( due, [this, publishing=_publishing]{
 			ul _{ publishing->Mutex };
 			if( !publishing->Ua )

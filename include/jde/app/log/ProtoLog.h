@@ -1,5 +1,6 @@
 #pragma once
 #include <chrono>
+#include <jde/fwk/chrono.h>
 #include <jde/fwk/settings.h>
 #include <jde/fwk/co/CoMutex.h>
 #include <jde/app/log/BufferedLogger.h>
@@ -36,7 +37,7 @@ namespace Jde::App{
 		α TimeZone()Ι->const std::chrono::time_zone&{ return _tz; }
 		α Today()Ι->std::chrono::year_month_day{ ul _{_mutex}; return _today; }
 		α Write( const Logging::Record& r )ι->void override;
-		using BufferedLogger::StopTimer;//the shutdown function's, before the executor stops:  no round or size flush starts again.
+		ABSL_LOCKS_EXCLUDED(_mutex) α StopTimer()ι->void;//the shutdown function's, before the executor stops:  no round, size flush or sweep starts again.
 	private:
 		friend struct ArchiveAwait;
 		friend struct DailyLoadAwait;
@@ -49,6 +50,19 @@ namespace Jde::App{
 		ABSL_EXCLUSIVE_LOCKS_REQUIRED(_mutex) α AddArguments( const vector<Logging::Argument>& args, const ::google::protobuf::RepeatedPtrField<App::Log::Proto::Arg>& stored )ι->void;//L2: by reference - it was copying the whole field per entry.
 		ABSL_EXCLUSIVE_LOCKS_REQUIRED(_mutex) α Drop()ι->uint override;//whole records, down to half the cap; returns the bytes dropped.
 		ABSL_UNLOCK_FUNCTION(_mutex) α Flush()ι->void override{ Save(); }
+		//The sweep's way back to the log once a wait ends.  It waits uncounted (Running), since a completion that an executor
+		//stopped first drops would hold ~ProtoLog until the watchdog ends the process, so it finds the log gone here instead.
+		struct SweepHold final{
+			SweepHold( ProtoLog& log )ι:Log{ &log }{}
+			absl::Mutex Mutex;
+			ProtoLog* Log ABSL_GUARDED_BY(Mutex);
+		};
+		//The archives' sweep, Delay() after start, then at each midnight of their zone, until StopTimer.
+		ABSL_LOCKS_EXCLUDED(_mutex) α Sweep()ι->VoidTask;
+		//Removes each day past _retention, oldest first, _fileLock taken for one at a time, so a flush waits for one day's work.
+		//Once StopTimer has run it waits for no other.  A day whose archive was written within _retention stays, and none goes
+		//when every day is past it.
+		ABSL_LOCKS_EXCLUDED(_mutex) α Purge()ι->AnyVoidTask;
 		ABSL_UNLOCK_FUNCTION(_mutex) α Save()ι->VoidAwait::Task;//releases _mutex before its first suspend.
 		ABSL_EXCLUSIVE_LOCKS_REQUIRED(_mutex) α Return( vector<App::Log::FileEntry>&& batch )ι->void;//back into the buffer, ahead of what came since:  its strings precede its entries still.
 		ABSL_EXCLUSIVE_LOCKS_REQUIRED(_mutex) α Size()Ι->uint override{ return _toSaveBytes; }
@@ -66,6 +80,9 @@ namespace Jde::App{
 		fs::path _root;
 		const std::chrono::time_zone& _tz;
 		std::chrono::year_month_day _today ABSL_GUARDED_BY(_mutex);
+		const optional<Chrono::Period> _retention;//the age past which a day's archive is removed - /logging/proto/retention;  none keeps every day.
+		TimerCancel _sweepTimer ABSL_GUARDED_BY(_mutex);
+		sp<SweepHold> _sweepHold;//while the sweep runs, there being a _retention.
 		const Logging::Threshold _fileSource;//the file id, its String and the line - /logging/proto/file.
 		const Logging::Threshold _functionSource;//the function id and its String - /logging/proto/function.
 		//Each record as the daily file will hold it, in order:  every string a run's entries name, then the entry.

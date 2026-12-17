@@ -139,6 +139,20 @@ namespace Jde::App::Log{//after the traits, which the layer's templates are cons
 	//Every record of bytes, a whole file read already, the layer's two records left out.  Throws as RunsReadAwait does.
 	α ParseRecords( sv bytes, const fs::path& path, SRCE )ε->vector<FileEntry>;
 
+	//A day's archive, whole:  ParseRecords of its bytes.  None when the file is gone, the sweep having removed its day since it
+	//was listed.  Throws, at Error, for a file the layer didn't write, and as ParseRecords does.
+	struct ArchiveReadAwait final : AnyAwait<optional<vector<FileEntry>>>{
+		ArchiveReadAwait( fs::path path, SRCE )ι:AnyAwait<optional<vector<FileEntry>>>{ sl }, _path{ move(path) }{}
+		//Opens:  a file that is gone, or can't be opened, completes here, so a query that meets a run of removed days carries on
+		//without suspending, where a resume from inside the read would nest a frame for each.
+		α await_ready()ι->bool override;
+		α Suspend()ι->void override{ Read(); }
+	private:
+		α Read()ι->VoidTask;
+		fs::path _path;
+		sp<IO::OpenFile> _file;
+	};
+
 	//What an archive opens with:  its FileStart, and the Merged after it.
 	struct ArchiveHead final{
 		IO::Proto::FileStart Start;

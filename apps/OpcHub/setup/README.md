@@ -343,7 +343,11 @@ three together.
   previous run aside as `Opc.Hub.1.log` … `.3.log` rather than erasing it, and a file rolls at 10 MB - `logFile` in the
   args; the tags' levels and `flushOn` under each config's `logging.spd` - the shipped `flushOn: "Information"` writes
   a line at Information or above through at once, so lower it along with a tag raised to Debug or Trace), and
-  `OpcHub\opc-hub\log.binpb` / `OpcServer\opc-server\log.binpb` the binary ones the Web UI's Logs page reads.  A service has no console, so a failure before logging is up shows only in the Windows event log.  A
+  `OpcHub\opc-hub\log.binpb` / `OpcServer\opc-server\log.binpb` the binary ones the Web UI's Logs page reads.  Each
+  earlier day's entries move to `<yyyy>\<m>\<d>\archive.binpb` beside it, and a day goes once it is a year old,
+  the hidden `retention:: "P1Y"` under `logging.proto`, in `Opc.Gateway.jsonnet` for the hub and `Opc.Server.jsonnet`
+  for the OpcServer.  Un-hide it to change it, `retention: "P90D"`, `"P6M"` or `"P2Y"`, or `null` to keep every day, and
+  restart the service.  A service has no console, so a failure before logging is up shows only in the Windows event log.  A
   running service's log lists as 0 bytes in `dir` and Explorer until it is opened - read it, do not trust the listing.
 - The OpcServer waits for the hub: started before the hub listens, or before a first start of the hub has written the
   certificate it anchors, it logs a warning and retries every 5 seconds (`/server/reconnectWait`) until the hub answers.

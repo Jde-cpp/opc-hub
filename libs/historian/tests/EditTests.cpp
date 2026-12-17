@@ -209,7 +209,7 @@ namespace Jde::Opc::Hist::Tests{
 		EXPECT_EQ( Start(day, Speed), NoStart );//nothing before it.
 		EXPECT_EQ( Start(day, Temp), NoStart );
 		EXPECT_EQ( doubles(All({.Nodes={Speed}, .Start=ticks(sys_days{day}), .End=ticks(Eighth+5min)})), (vector<double>{0.5, 1, 2, 3, 4}) );
-		EXPECT_EQ( Pump->Earliest(), DayStart(day, utc()) );
+		EXPECT_EQ( Pump->Earliest(), Chrono::DayStart(day, utc()) );
 		EXPECT_EQ( generation(File(*Pump, March7)), 2 );//its start value for speed was none, and is now the 5th's record.
 		EXPECT_EQ( Start(March7, Speed), StartValue{0.5} );
 		EXPECT_EQ( Start(March7, Temp), NoStart );

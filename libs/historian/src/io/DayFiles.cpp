@@ -57,11 +57,11 @@ namespace Jde::Opc::Hist{
 
 	//Clock.cpp's rules, which its tests cover, for UA's ticks.
 	α DayOf( Ticks t, const time_zone& tz )ι->Day{
-		return DayOf( TimePoint{sys_seconds{seconds{std::clamp<Ticks>(t, 0, Latest)/PerSecond-EpochSeconds}}}, tz );
+		return Chrono::LocalYMD( TimePoint{sys_seconds{seconds{std::clamp<Ticks>(t, 0, Latest)/PerSecond-EpochSeconds}}}, tz );
 	}
 	α Fileable( Ticks t )ι->bool{ return t>=0 && t<Latest+PerSecond; }
 	α StartOf( Day day, const time_zone& tz )ι->Ticks{
-		return ( duration_cast<seconds>(DayStart(day, tz).time_since_epoch()).count()+EpochSeconds )*PerSecond;
+		return ( duration_cast<seconds>(Chrono::DayStart(day, tz).time_since_epoch()).count()+EpochSeconds )*PerSecond;
 	}
 
 	GroupFiles::GroupFiles( fs::path root, string name, const time_zone& tz, Duration delay, Day today, SL sl )ε:
@@ -689,7 +689,7 @@ namespace Jde::Opc::Hist{
 	}
 
 	α GroupFiles::Past( Day day, TimePoint now )Ι->bool{
-		return now>=DayStart( Day{sys_days{day}+days{1}}, _tz )+_delay;
+		return now>=Chrono::DayStart( Day{sys_days{day}+days{1}}, _tz )+_delay;
 	}
 	α GroupFiles::File( Day day )Ι->fs::path{ return _root/DayDirectory( day )/( _name+".binpb" ); }
 	α GroupFiles::ModsFile( Day day )Ι->fs::path{ return _root/DayDirectory( day )/( _name+".mods.binpb" ); }
@@ -722,7 +722,7 @@ namespace Jde::Opc::Hist{
 		_recover.insert( _unarchived.begin(), _unarchived.end() );
 	}
 	α GroupFiles::RecoverFrom( TimePoint flushed )Ι->Day{
-		const Day before{ sys_days{DayOf(flushed, _tz)}-days{1} };
+		const Day before{ sys_days{Chrono::LocalYMD(flushed, _tz)}-days{1} };
 		return _unarchived.empty() ? before : std::min( before, *_unarchived.begin() );
 	}
 	α GroupFiles::Deferred( Day day, TimePoint now )Ι->bool{

@@ -6,6 +6,8 @@
 #include <gtest/gtest.h>
 #include <absl/cleanup/cleanup.h>
 #include <fstream>
+#include <future>
+#include <latch>
 #include <thread>
 #include <boost/uuid/uuid_io.hpp>
 #include <jde/fwk/chrono.h>
@@ -13,6 +15,7 @@
 #include <jde/fwk/io/FileAwait.h>
 #include <jde/fwk/io/records/Scan.h>
 #include <jde/fwk/io/protobuf.h>
+#include <jde/fwk/process/execution.h>
 #include <jde/tests/Capture.h>
 #include <jde/fwk/str.h>
 #include <jde/ql/ql.h>
@@ -553,10 +556,13 @@ namespace Jde::App::Tests{
 	//Scratch loggers over a root of their own, as DailyFileDayTests, with a short delay so the timer flushes.
 	struct DailyFileLayerTests : DailyFileDayTests{
 	protected:
-		//Every entry keeps its source:  these tests tell entries apart by line.
-		α Make( sv delay )ε->up<App::ProtoLog>{
+		//Every entry keeps its source:  these tests tell entries apart by line.  Every day is kept too, but by settings' leave:
+		//they archive days of 2025, which the default retention would remove.
+		α Make( sv delay, jobject settings={{"retention", nullptr}} )ε->up<App::ProtoLog>{
 			let every = jobject{ {"default", "Trace"} };
-			return mu<App::ProtoLog>( jobject{{"path", _root.string()}, {"delay", string{delay}}, {"timeZone", "America/New_York"}, {"file", every}, {"function", every}} );
+			for( auto&& [key, value] : jobject{{"path", _root.string()}, {"delay", string{delay}}, {"timeZone", "America/New_York"}, {"file", every}, {"function", every}} )
+				settings[key] = value;
+			return mu<App::ProtoLog>( settings );
 		}
 		α File()Ι->fs::path{ return _root/"log.binpb"; }
 		α Size()Ι->uint{ std::error_code ec; return fs::exists(File(), ec) ? (uint)fs::file_size(File(), ec) : 0; }
@@ -876,5 +882,152 @@ namespace Jde::App::Tests{
 		let said = Logging::Find( [&]( const Logging::Entry& e ){ return e.Level==ELogLevel::Error && e.Message().contains(five.string()) && e.Message().contains("entries for"); } );
 		ASSERT_EQ( said.size(), 1u ) << "the dropped day went unsaid";
 		EXPECT_TRUE( said.front().Message().contains("its 1 entries") ) << said.front().Message();
+	}
+
+	//#719: the sweep removes each day's archive past /logging/proto/retention while the process runs.
+	struct RetentionTests : DailyFileLayerTests{
+	protected:
+		using Day = std::chrono::year_month_day;
+		α Cutoff( sv age )ε->Day{ return Chrono::Before( Chrono::LocalYMD(Clock::now(), *std::chrono::locate_zone("America/New_York")), Chrono::ToPeriod(age) ); }
+		Ω Earlier( Day day, int by )ι->Day{ return std::chrono::sys_days{ day }-std::chrono::days{ by }; }
+		//A day's archive, written at its noon, as a round writes one soon after its day.
+		α Plant( Day day, sv bytes="an archive's bytes" )ε->fs::path{
+			let file = App::ArchiveDayFile( _root, day );
+			fs::create_directories( file.parent_path() );
+			save( file, bytes );
+			let noon = Chrono::DayStart( day, *std::chrono::locate_zone("America/New_York") )+12h;
+			fs::last_write_time( file, Chrono::ToClock<fs::file_time_type::clock, Clock>(noon) );
+			return file;
+		}
+		//How many lines at level hold each of parts.
+		Ω Said( ELogLevel level, vector<string> parts )ι->uint{
+			return Logging::Find( [&]( const Logging::Entry& e ){
+				return e.Level==level && std::ranges::all_of( parts, [&]( let& part ){ return e.Message().contains(part); } );
+			} ).size();
+		}
+	};
+
+	TEST_F( RetentionTests, DaysPastItGoWhileTheProcessRuns ){
+		let cutoff = Cutoff( "P1Y" );//the default's.
+		let kept = Plant( cutoff );
+		let past = Plant( Earlier(cutoff, 1) );
+		let old = Plant( Earlier(cutoff, 800) );
+		save( fs::path{old}.concat(".tmp"), "a round's" );
+		let shared = Plant( Earlier(cutoff, 400) );
+		save( shared.parent_path()/"notes.txt", "an operator's" );
+		Logging::Capture lines{ ELogLevel::Information };
+		Logging::ClearMemory();
+		let log = Make( "PT0.2S", {} );
+		EXPECT_TRUE( fs::exists(past) ) << "the sweep ran before its delay";
+		ASSERT_TRUE( waitUntil([&]{ return Said(ELogLevel::Information, {"Removed 3 days", _root.string()})==1; }) );
+		EXPECT_TRUE( fs::exists(kept) ) << "the day a year back is within the year";
+		EXPECT_FALSE( fs::exists(past) );
+		EXPECT_FALSE( fs::exists(old.parent_path().parent_path()) ) << "the month it emptied stayed";
+		EXPECT_FALSE( fs::exists(shared) );
+		EXPECT_TRUE( fs::exists(shared.parent_path()/"notes.txt") ) << "a file that isn't the log's went with the day";
+	}
+
+	//A round writes the day files under the daily file's lock, so the sweep takes it for each day it removes.
+	TEST_F( RetentionTests, ADayWaitsForTheDailyFilesLock ){
+		Plant( Cutoff("P1M") );
+		let past = Plant( Earlier(Cutoff("P1M"), 1) );
+		let log = Make( "PT0.2S", {{"retention", "P1M"}} );
+		{
+			auto lock = log->TryLockDailyFile();
+			ASSERT_TRUE( lock );
+			EXPECT_FALSE( waitUntil([&]{ return !fs::exists(past); }, 1s) ) << "a day went while another held the lock";
+		}
+		EXPECT_TRUE( waitUntil([&]{ return !fs::exists(past); }) );
+	}
+
+	TEST_F( RetentionTests, NullAndWhatCantBeReadRemoveNothing ){
+		let old = Plant( {std::chrono::year{1999}, std::chrono::month{12}, std::chrono::day{31}} );
+		Logging::Capture errors{ ELogLevel::Error };
+		for( let& retention : {jvalue{nullptr}, jvalue{"1 year"}, jvalue{"P1.5Y"}, jvalue{"PT24H"}, jvalue{365}} ){
+			Logging::ClearMemory();
+			let log = Make( "PT0.05S", {{"retention", retention}} );
+			EXPECT_FALSE( waitUntil([&]{ return !fs::exists(old); }, 300ms) ) << serialize( retention );
+			EXPECT_EQ( Said(ELogLevel::Error, {"/logging/proto/retention"}), retention.is_null() ? 0u : 1u ) << serialize( retention );
+		}
+	}
+
+	//A clock that is ahead, at boot before NTP sets it, puts every day past the age:  none goes, where they all would.
+	TEST_F( RetentionTests, AClockAheadRemovesNoDay ){
+		let cutoff = Cutoff( "P7D" );
+		let newest = Plant( Earlier(cutoff, 1) ), older = Plant( Earlier(cutoff, 30) );
+		Logging::Capture warnings{ ELogLevel::Warning };
+		Logging::ClearMemory();
+		let log = Make( "PT0.05S", {{"retention", "P7D"}} );
+		ASSERT_TRUE( waitUntil([&]{ return Said(ELogLevel::Warning, {"the clock may be ahead", _root.string()})==1; }) );
+		EXPECT_TRUE( fs::exists(newest) && fs::exists(older) );
+	}
+
+	//Entries timed by a clock that was behind are filed under their own old day, which stays while its archive was written
+	//within the age.
+	TEST_F( RetentionTests, ADayWrittenWithinItStays ){
+		let cutoff = Cutoff( "P7D" );
+		Plant( cutoff );
+		let late = Plant( Earlier(cutoff, 9000) ), old = Plant( Earlier(cutoff, 8000) );
+		fs::last_write_time( late, fs::file_time_type::clock::now() );
+		Logging::Capture lines{ ELogLevel::Information };
+		Logging::ClearMemory();
+		let log = Make( "PT0.05S", {{"retention", "P7D"}} );
+		ASSERT_TRUE( waitUntil([&]{ return Said(ELogLevel::Information, {"Removed 1 days", _root.string()})==1; }) );
+		EXPECT_FALSE( fs::exists(old) );
+		EXPECT_TRUE( fs::exists(late) ) << "a day written today went by its date";
+	}
+
+	//The sweep's wait holds no ~ProtoLog back:  the cancel's completion is posted, and an executor that stops first never runs
+	//it.  Here every executor thread is busy until the log is gone.
+	TEST_F( RetentionTests, TheSweepsWaitHoldsNoDestructorBack ){
+		auto log = Make( "PT1H", {} );//the default's retention, its first sweep an hour off.
+		let threads = ThreadCount();
+		std::latch busy{ (std::ptrdiff_t)threads };
+		std::promise<void> release;
+		std::shared_future<void> released = release.get_future().share();
+		for( unsigned i=0; i<threads; ++i )
+			Post( [&busy, released]{ busy.count_down(); released.wait(); } );
+		busy.wait();
+		auto destroyed = std::async( std::launch::async, [&]{ log.reset(); } );
+		let ended = destroyed.wait_for( 5s )==std::future_status::ready;
+		release.set_value();
+		destroyed.wait();
+		EXPECT_TRUE( ended ) << "~ProtoLog waited for the sweep's cancel to run";
+	}
+
+#ifndef _WIN32
+	//The days that can't be removed are said once for them all, and hold none of the others back.
+	TEST_F( RetentionTests, ADayThatStaysHoldsNoOtherBack ){
+		if( !::geteuid() )
+			GTEST_SKIP() << "root removes a file from a read-only directory.";
+		let cutoff = Cutoff( "P7D" );
+		Plant( cutoff );
+		let first = Plant( Earlier(cutoff, 900) ), second = Plant( Earlier(cutoff, 500) ), last = Plant( Earlier(cutoff, 1) );
+		let readOnly = [&]( bool on ){
+			for( let& file : {first, second} )
+				fs::permissions( file.parent_path(), fs::perms::owner_write, on ? fs::perm_options::remove : fs::perm_options::add );
+		};
+		absl::Cleanup writable = [&]{ readOnly( false ); };
+		readOnly( true );
+		Logging::Capture errors{ ELogLevel::Error };
+		Logging::ClearMemory();
+		let log = Make( "PT0.2S", {{"retention", "P7D"}} );
+		ASSERT_TRUE( waitUntil([&]{ return Said(ELogLevel::Error, {"2 days", "could not be removed", first.string()})==1; }) );
+		EXPECT_TRUE( fs::exists(first) && fs::exists(second) );
+		EXPECT_FALSE( fs::exists(last) );
+		EXPECT_EQ( Said(ELogLevel::Error, {}), 1u );
+	}
+#endif
+
+	//A query lists the days, then opens each:  one the sweep removed in between is none, where a file that is no archive
+	//fails the read.
+	TEST_F( RetentionTests, AnArchiveThatIsGoneReadsAsNone ){
+		let file = Plant( {std::chrono::year{2025}, std::chrono::month{3}, std::chrono::day{5}} );
+		EXPECT_THROW( BlockAwait(Log::ArchiveReadAwait{file}), Exception );
+		fs::remove( file );
+		EXPECT_FALSE( BlockAwait(Log::ArchiveReadAwait{file}) );
+		Log::ArchiveReadAwait gone{ file };
+		ASSERT_TRUE( gone.await_ready() ) << "a day that is gone suspends, so a query resumes from inside the read, a frame deeper for each";
+		EXPECT_FALSE( gone.await_resume() );
 	}
 }

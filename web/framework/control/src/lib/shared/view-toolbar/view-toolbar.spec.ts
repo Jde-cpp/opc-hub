@@ -23,7 +23,7 @@ const stored = ( views:View[] )=>Object.fromEntries( [["things/views", views.map
 
 @Component({
 	imports: [MatTabNavPanel, ViewToolbar],
-	template: `<view-toolbar [views]="views" [tabPanel]="panel" [tabs]="tabs()" [paged]="paged()" [columns]="columns()" [selectable]="selectable()" [refreshing]="refreshing()" [count]="count()" (viewChange)="changes=changes+1" (refresh)="refreshes=refreshes+1">
+	template: `<view-toolbar [views]="views" [tabPanel]="panel" [tabs]="tabs()" [paged]="paged()" [columns]="columns()" [selectable]="selectable()" [refreshable]="refreshable()" [refreshing]="refreshing()" [count]="count()" (viewChange)="changes=changes+1" (refresh)="refreshes=refreshes+1">
 		<button left id="add">Add</button>
 		<span right id="extra">extra</span>
 	</view-toolbar>
@@ -35,6 +35,7 @@ class Host{
 	paged = signal( false );
 	columns = signal<Record<string,string>>( {} );
 	selectable = signal( false );
+	refreshable = signal( true );
 	refreshing = signal( false );
 	count = signal<number|undefined>( 3 );
 	changes = 0;
@@ -856,6 +857,14 @@ describe( 'ViewToolbar', ()=>{
 			fixture.detectChanges();
 			expect( refresh.disabled ).toBe( true );
 			expect( bar.classList.contains( "mdc-linear-progress--indeterminate" ) ).toBe( true );
+		} );
+
+		it( 'has no Refresh where the host reads nothing again', async ()=>{
+			const { fixture, element, host } = await create();
+			host.refreshable.set( false );
+			fixture.detectChanges();
+			expect( element.querySelector( 'button[aria-label="Refresh"]' ) ).toBeNull();
+			expect( [...element.querySelector( '.bar-right' )!.children].map( c=>c.id || c.className ) ).toEqual( ["extra", "row-count"] );
 		} );
 
 		it( 'counts the rows, and says nothing where the host gives no count', async ()=>{

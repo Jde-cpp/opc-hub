@@ -21,11 +21,4 @@ namespace Jde::Opc::Hist{
 	};
 	//Clock::now(), with timers on the process's executor:  a system_timer for a time, a steady_timer for an interval.
 	α SystemClock()ι->sp<IClock>;
-
-	//The day t falls on in tz - the day whose file a record with that source time goes in.
-	α DayOf( TimePoint t, const std::chrono::time_zone& tz )ι->std::chrono::year_month_day;
-	//When day starts in tz:  its local midnight, or the DST change itself when the change skips midnight.  A midnight
-	//that occurs twice is its first occurrence.
-	α DayStart( std::chrono::year_month_day day, const std::chrono::time_zone& tz )ι->TimePoint;
-	α NextDayStart( TimePoint t, const std::chrono::time_zone& tz )ι->TimePoint;
 }

@@ -21,4 +21,7 @@ namespace Jde::App{
 		α Execute()ι->VoidAwait::Task;
 		ProtoLog& _log;
 	};
+	//Removes a day from the archives under root, with a temp file a round left there (IO::Records::RemoveDay).  Under
+	//ProtoLog::_fileLock, as a round's writes of the day are.
+	α RemoveArchiveDay( const fs::path& root, std::chrono::year_month_day day, SRCE )ε->optional<uint>;
 }

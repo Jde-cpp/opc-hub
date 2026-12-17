@@ -1,10 +1,11 @@
 #include <jde/app/log/ProtoLog.h>
-#include <jde/fwk/chrono.h>
 #include <jde/fwk/io/durable.h>
 #include <jde/fwk/io/file.h>
 #include <jde/fwk/io/FileAwait.h>
 #include <jde/fwk/io/protobuf.h>
+#include <jde/fwk/io/records/Days.h>
 #include <jde/fwk/io/records/Scan.h>
+#include <jde/app/log/ArchiveQuery.h>
 #include <jde/app/proto/app.FromClient.h>
 #include <jde/app/proto/LogProto.h>
 #include "ArchiveAwait.h"
@@ -34,6 +35,29 @@ namespace Jde::App{
 	Ω source( const Logging::Threshold& file, const Logging::Threshold& function, const Logging::Entry& e )ι->LogProto::SourceFields{
 		return { file.ShouldLog(e.Level, e.Tags), function.ShouldLog(e.Level, e.Tags) };
 	}
+	//An age in the settings, or dflt when they name none;  null is never.  So is one that can't be read:  the default could
+	//remove what it was meant to keep.
+	Ω age( const jobject& settings, sv key, sv dflt )ι->optional<Chrono::Period>{
+		let v = settings.if_contains( key );
+		if( v && v->is_null() )
+			return nullopt;
+		try{
+			THROW_IF( v && !v->is_string(), "{} is no string.", serialize(*v) );
+			return Chrono::ToPeriod( v ? sv{v->get_string()} : dflt );
+		}
+		catch( Exception& e ){
+			e.SetLevel( ELogLevel::Debug );
+			ERRT( ELogTags::Settings, "'/logging/proto/{}' can't be read, so it removes nothing:  {}", key, e.what() );
+		}
+		return nullopt;
+	}
+	//Whether a day's archive was last written on or after cutoff:  entries timed by a clock that was behind are filed under
+	//their own old day, and stay as long as a day written then would.
+	Ω writtenSince( const fs::path& archive, std::chrono::year_month_day cutoff, const std::chrono::time_zone& tz )ι->bool{
+		std::error_code ec;
+		let written = fs::last_write_time( archive, ec );
+		return !ec && Chrono::LocalYMD( Chrono::ToClock<Clock, fs::file_time_type::clock>(written), tz )>=cutoff;
+	}
 	Ω bytesOf( const vector<FileEntry>& records )ι->uint{
 		uint y{};
 		for( let& r : records )
@@ -45,6 +69,7 @@ namespace Jde::App{
 		_root{ Json::FindString(settings, "path").value_or((Process::AppDataFolder()/"logs").string()) },
 		_tz{ Json::FindTimeZone(settings, "timeZone", *std::chrono::current_zone()) },
 		_today{ dailyFileDay(DailyFile(), _tz) },//_root and _tz are declared before _today, so both are live here.
+		_retention{ age(settings, "retention", "P1Y") },
 		_fileSource{ "proto.file", Json::FindObject(settings, "file"), jobject{{"default", "Warning"}, {"exception", "Trace"}} },
 		_functionSource{ "proto.function", Json::FindObject(settings, "function"), jobject{{"default", "None"}, {"exception", "Trace"}} }{
 		_file.Path = DailyFile();
@@ -60,9 +85,24 @@ namespace Jde::App{
 		catch( std::filesystem::filesystem_error& e ){
 			throw IO::IOException( move(e) );
 		}
+		if( _retention ){
+			_sweepHold = ms<SweepHold>( *this );
+			Sweep();
+		}
 	}
 	ProtoLog::~ProtoLog(){
+		if( _sweepHold ){//first:  a sweep whose wait ends from now on leaves the log be, and Stop waits for one that ended before.
+			ul _{ _sweepHold->Mutex };
+			_sweepHold->Log = nullptr;
+		}
+		StopTimer();
 		Stop();
+	}
+	α ProtoLog::StopTimer()ι->void{
+		BufferedLogger::StopTimer();//first, so the sweep arms no other timer.
+		ul _{ _mutex };
+		if( _sweepTimer )
+			_sweepTimer.Cancel();
 	}
 	α ProtoLog::Init()ι->void{
 		Logging::Add<ProtoLog>( "proto" );
@@ -303,6 +343,81 @@ namespace Jde::App{
 			if( let x = dynamic_cast<const Exception*>(&e); x )
 				x->SetLevel( failedBefore ? ELogLevel::Debug : ELogLevel::Error );
 		}
+	}
+	α ProtoLog::Sweep()ι->VoidTask{
+		let hold = _sweepHold;
+		optional<Running> running;//M9's, but not across the wait:  its completion is posted, and dropped by an executor that stops first.
+		optional<DurationTimer> timer;
+		for( bool first{true};; first = false ){
+			{
+				ul _{ _mutex };
+				if( Stopping() )
+					co_return;
+				let now = Clock::now();
+				_sweepTimer = timer.emplace( first ? Delay() : Duration{Chrono::NextDayStart(now, _tz)-now} ).Canceller();
+			}
+			running.reset();//nothing of `this` from here until the hold says it is still there.
+			if( !co_await *timer )
+				co_return;
+			{
+				ul _{ hold->Mutex };
+				if( !hold->Log )
+					co_return;
+				running.emplace( *this );
+			}
+			try{
+				co_await Purge();
+			}
+			catch( const runtime_error& ){}//its own log line says what;  the next midnight tries again.
+		}
+	}
+	α ProtoLog::Purge()ι->AnyVoidTask{
+		let cutoff = Chrono::Before( Chrono::LocalYMD(Clock::now(), _tz), *_retention );
+		let before = std::format( "{:%F}", cutoff );
+		optional<std::chrono::year_month_day> newest;
+		vector<std::chrono::year_month_day> past;
+		IO::Records::Walk( _root, SRCE_CUR, [&]( let day ){
+			if( !newest )
+				newest = day;
+			if( day<cutoff )
+				past.push_back( day );
+			return false;
+		});
+		if( newest && *newest<cutoff ){//a clock that is ahead, at boot before NTP sets it, would remove them all.
+			WARN( "Every day in the log archive '{}' is before {}, the newest {}:  the clock may be ahead, so none is removed.", _root.string(), before, std::format("{:%F}", *newest) );
+			co_return;
+		}
+		uint removed{}, bytes{}, failed{}, kept{};
+		string error;
+		let stopping = [this]{ ul _{ _mutex }; return Stopping(); };
+		for( let day : past | std::views::reverse ){
+			if( stopping() )//before the wait too:  CoMutex posts its waiter, and an executor that stops first drops it.
+				break;
+			auto lock = co_await _fileLock.Lock();
+			if( stopping() )
+				break;
+			try{
+				if( writtenSince(ArchiveDayFile(_root, day), cutoff, _tz) ){
+					++kept;
+					continue;
+				}
+				if( let size = RemoveArchiveDay(_root, day); size ){
+					++removed;
+					bytes += *size;
+				}
+			}
+			catch( IO::IOException& e ){//said once for them all:  a cause that lasts holds every day back.
+				e.SetLevel( ELogLevel::Debug );
+				if( !failed++ )
+					error = e.what();
+			}
+		}
+		if( kept )
+			DBG( "Kept {} days before {} in the log archive '{}':  each was written since.", kept, before, _root.string() );
+		if( removed )
+			INFO( "Removed {} days before {} from the log archive '{}':  {:L} bytes.", removed, before, _root.string(), bytes );
+		if( failed )
+			ERR( "{} days before {} could not be removed from the log archive '{}':  {}", failed, before, _root.string(), error );
 	}
 
 	α ProtoLog::AddString( uuid id, sv str )ι->void{

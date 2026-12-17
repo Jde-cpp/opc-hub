@@ -56,7 +56,7 @@ namespace Jde::Opc::Hist::Tests{
 		let& tz = *locate_zone( "America/Havana" );
 		for( let day : {Day{2026y/March/8}, Day{2025y/November/2}} ){
 			let start = StartOf( day, tz );
-			EXPECT_EQ( start, ticks(DayStart(day, tz)) );
+			EXPECT_EQ( start, ticks(Chrono::DayStart(day, tz)) );
 			EXPECT_EQ( DayOf(start, tz), day );
 			EXPECT_EQ( DayOf(start-1, tz), Day{sys_days{day}-days{1}} );
 		}

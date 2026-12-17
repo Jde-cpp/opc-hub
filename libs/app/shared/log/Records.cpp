@@ -309,4 +309,33 @@ namespace Jde::App::Log{
 			ResumeExp( move(e) );
 		}
 	}
+	α ArchiveReadAwait::await_ready()ι->bool{
+		try{
+			_file = ms<IO::OpenFile>( _path, Source() );
+			return false;
+		}
+		catch( IO::IOException& e ){
+			if( e.Error==IO::EIOError::NotFound ){
+				e.SetLevel( ELogLevel::Debug );
+				_result.emplace();
+			}
+			else
+				_error = e.Move();
+		}
+		return true;
+	}
+	α ArchiveReadAwait::Read()ι->VoidTask{
+		try{
+			let bytes = co_await IO::ReadAwait{ move(_file), {}, Source() };//open, so what the sweep removes now is still read.
+			if( !HeadOf(bytes) )
+				throw IO::IOException{ Source(), _path, ELogLevel::Error, "isn't an archive the record layer wrote" };
+			Resume( ParseRecords(bytes, _path, Source()) );
+		}
+		catch( Exception& e ){
+			ResumeExp( move(e) );
+		}
+		catch( std::runtime_error& e ){
+			ResumeExp( move(e) );
+		}
+	}
 }

@@ -1,7 +1,6 @@
 #include <jde/app/log/LogQLAwait.h>
 #include <jde/fwk/chrono.h>
 #include <jde/fwk/co/AnyAwait.h>
-#include <jde/fwk/io/FileAwait.h>
 #include <jde/fwk/io/protobuf.h>
 #include <jde/fwk/log/log.h>
 #include <jde/app/log/DailyLoadAwait.h>
@@ -41,10 +40,10 @@ namespace Jde::App{
 				if( !timeAsc )
 					std::ranges::reverse( days );
 				for( let& file : days ){
-					auto bytes = co_await IO::ReadAwait{ file };
-					if( !Log::HeadOf(bytes) )
-						throw IO::IOException{ _sl, file, ELogLevel::Error, "isn't an archive the record layer wrote" };
-					archive.Append( _ql, Log::ParseRecords(bytes, file) );
+					auto records = co_await Log::ArchiveReadAwait{ file, _sl };
+					if( !records )
+						continue;
+					archive.Append( _ql, move(*records) );
 					if( archive.IsComplete(_ql) )
 						break;
 				}

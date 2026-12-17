@@ -81,14 +81,4 @@ namespace Jde::Opc::Hist{
 		};
 	}
 	α SystemClock()ι->sp<IClock>{ return ms<System>(); }
-
-	α DayOf( TimePoint t, const time_zone& tz )ι->year_month_day{
-		return Chrono::LocalYMD( t, tz );
-	}
-	α DayStart( year_month_day day, const time_zone& tz )ι->TimePoint{
-		return tz.to_sys( local_days{day}, choose::earliest );
-	}
-	α NextDayStart( TimePoint t, const time_zone& tz )ι->TimePoint{
-		return DayStart( year_month_day{local_days{DayOf(t, tz)}+days{1}}, tz );
-	}
 }
