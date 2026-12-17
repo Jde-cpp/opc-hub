@@ -22,7 +22,7 @@ namespace Jde::App::Log{
 	//The layer's time for the log:  ns since the epoch.
 	Ξ Ns( TimePoint t )ι->int64_t{ return std::chrono::duration_cast<std::chrono::nanoseconds>( t.time_since_epoch() ).count(); }
 	Ξ Ns( const google::protobuf::Timestamp& t )ι->int64_t{ return t.seconds()*1'000'000'000+t.nanos(); }
-	//A record's time:  an entry's, and none for a String, a Merged or one of the layer's.
+	//A record's time:  an entry's, and none for a String, a Merged, a Trimmed or one of the layer's.
 	α Time( const FileEntry& r )ι->optional<int64_t>;
 }
 namespace Jde::IO::Records{
@@ -30,7 +30,7 @@ namespace Jde::IO::Records{
 		using R = App::Log::FileEntry;
 		static constexpr uint32_t StartField{ App::Log::StartField };
 		static constexpr uint32_t CheckpointField{ App::Log::CheckpointField };
-		Ω Known( uint32_t field )ι->bool{ return field==R::kEntry || (field>=R::kStr && field<=R::kMerged); }
+		Ω Known( uint32_t field )ι->bool{ return field==R::kEntry || (field>=R::kStr && field<=R::kTrimmed); }
 		Ω Time( const R& r )ι->optional<Records::Time>{ return App::Log::Time( r ); }
 		Ω ToDisk( R&, State& )ι->void{}//the log's times are absolute on disk.
 		Ω ToMemory( R&, State& )ι->void{}
@@ -153,12 +153,13 @@ namespace Jde::App::Log{//after the traits, which the layer's templates are cons
 		sp<IO::OpenFile> _file;
 	};
 
-	//What an archive opens with:  its FileStart, and the Merged after it.
+	//What an archive opens with:  its FileStart, and the Merged and the Trimmed after it.
 	struct ArchiveHead final{
 		IO::Proto::FileStart Start;
 		optional<Proto::Merged> Merged;
+		optional<uuid> Trimmed;//the levels it was trimmed to.
 	};
-	constexpr uint ArchiveHeadBytes{ 64 };//holds both at their widest.
+	constexpr uint ArchiveHeadBytes{ 96 };//holds the three at their widest.
 	//From a file's first bytes:  none for one that isn't the layer's.
 	α HeadOf( sv bytes )ι->optional<ArchiveHead>;
 }

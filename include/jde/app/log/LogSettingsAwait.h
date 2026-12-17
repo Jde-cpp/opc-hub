@@ -10,6 +10,7 @@ namespace Jde::App{
 	α ForEachLogTarget( const function<void(sv column, LogLevels* tags)>& f )ε->void;
 	α SetLogTarget( sv column, LogLevels*(*find)()ι )ι->void;//RemoteLog::Init plugs in `appServer`, which the shared library cannot name.
 	α ValidateTagKeys( const jobject& args )ε->void;
+	α ValidateTagKey( sv key )ε->void;//throws unless every part of key, '.'-separated, names a log tag.
 	//The two wire shapes that carry tags as values, flattened to the tag->level map LogLevels::SetLevels and the config file use:
 	α ToTagLevels( const jobject& levelTags )ι->jobject;//instanceTagLevel's answer - {"Debug":["sql",["socket","client","read"]]}
 	α ToTagLevels( const jarray& tagLevels )ι->jobject;//updateInstanceTagLevel's argument - [{tags:["socket","client","read"],level:"Debug"}]

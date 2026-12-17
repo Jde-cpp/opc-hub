@@ -31,7 +31,7 @@ local logsDir = std.extVar("logsDir");
 			path: logsDir + "/app-tests",
 			timeZone: "America/New_York", //explicit: LogTests asserts the <root>/2025/1/<day> archive folders, which are local dates.
 			delay: "PT1M",
-			retention: null,//LogTests archives days of 2025, which the default would remove.
+			retention: null, trim: null,//LogTests archives days of 2025, which the defaults would remove and trim.
 			file: { default: "Trace" },//every entry keeps its source:  LogProtoTests, ArchiveQueryTests and LogTests assert files, functions and lines.
 			"function": { default: "Trace" },
 			tags: {

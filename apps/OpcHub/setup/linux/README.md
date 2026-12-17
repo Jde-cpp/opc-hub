@@ -143,6 +143,10 @@ reads `opc-hub/`, or `opc-server/` for the OpcServer, which keeps a year of days
 under `logging.proto`, in `Opc.Gateway.jsonnet` for the hub and `Opc.Server.jsonnet` for the OpcServer. Un-hide it to
 change it, `retention: "P90D"`, `"P6M"` or `"P2Y"`, or `null` to keep every day, and restart the service.
 
+Past a month a day keeps its Information and above, and its exceptions' Debug: the hidden `trim` beside it,
+`trim: { P1M: { default: "Information", exception: "Debug" } }`. It takes as many ages as wanted, each with the `tags`
+levels a day past it keeps, or `null` to keep every line.
+
 ## Installed layout
 
 The products' own files are the lines of the source's `apps/OpcHub/setup/files.txt`. `build-deb.sh` adds the rest:

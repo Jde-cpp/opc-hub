@@ -1,16 +1,16 @@
 #include "ArchiveAwait.h"
 #include <chrono>
 #include <filesystem>
+#include <absl/cleanup/cleanup.h>
+#include <absl/container/flat_hash_set.h>
+#include <boost/uuid/uuid_io.hpp>
 #include <jde/fwk/chrono.h>
-#include <jde/fwk/co/AnyAwait.h>
 #include <jde/fwk/io/durable.h>
 #include <jde/fwk/io/FileAwait.h>
 #include <jde/fwk/io/protobuf.h>
 #include <jde/fwk/io/records/Days.h>
 #include <jde/app/log/ArchiveQuery.h>
 #include <jde/app/log/ProtoLog.h>
-
-#include <boost/uuid/uuid_io.hpp>
 
 #define let const auto
 
@@ -29,11 +29,11 @@ namespace Jde::App{
 			std::map<uuid,FileEntry> Strings;
 			std::map<year_month_day,vector<std::pair<uint,FileEntry>>> Days;
 		};
-		//The rewrite's head:  the archive's strings and its Merged, which the new Merged in the prologue replaces.  The
-		//strings stay, each once, and the day's new ones follow them.
+		//The rewrite's head:  the archive's strings, its Merged, which the new Merged in the prologue replaces, and its Trimmed,
+		//which goes, the day's new entries being untrimmed.  The strings stay, each once, and the day's new ones follow them.
 		Ω hooks( std::map<uuid,FileEntry>& strings )ι->Log::Rewrite::Hooks{
 			return {
-				.IsHead=[]( const FileEntry& r ){ return r.has_str() || r.has_merged(); },
+				.IsHead=[]( const FileEntry& r ){ return r.has_str() || r.has_merged() || r.has_trimmed(); },
 				.FoldHead=[&strings]( vector<FileEntry>& head ){
 					vector<FileEntry> folded;
 					flat_set<uuid> seen;
@@ -49,6 +49,23 @@ namespace Jde::App{
 				}
 			};
 		}
+		//A day's archive, none when it has none.
+		Ω openArchive( const fs::path& path, SL sl )ε->sp<IO::OpenFile>{
+			try{
+				return ms<IO::OpenFile>( path, sl );
+			}
+			catch( IO::IOException& e ){
+				if( e.Error!=IO::EIOError::NotFound )
+					throw;
+				e.SetLevel( ELogLevel::Debug );
+			}
+			return {};
+		}
+		Ω readHead( sp<IO::OpenFile> file, uint size, SL sl )ι->IO::ReadAwait{
+			return IO::ReadAwait{ move(file), IO::ReadOptions{.Offset=0, .Size=std::min<uint>(size, Log::ArchiveHeadBytes), .Tags=_tags}, sl };
+		}
+		//An archive is one run, read from its start, before a day's new entries at any one time.
+		Ω wholeRun( uint size )ι->Log::Run{ return { .Offset=0, .End=size, .Chain=0, .First=std::numeric_limits<int64_t>::min(), .Last=std::numeric_limits<int64_t>::max() }; }
 	}
 	α ArchiveAwait::Execute()ι->VoidAwait::Task{
 		CoGuard lock;
@@ -81,28 +98,19 @@ namespace Jde::App{
 				let path = ArchiveDayFile( _log.Root(), day );
 				let temp = fs::path{ path }.concat( ".tmp" );
 				fs::create_directories( path.parent_path() );
-				sp<IO::OpenFile> existing;
-				try{
-					existing = ms<IO::OpenFile>( path, _sl );
-				}
-				catch( IO::IOException& e ){
-					if( e.Error!=IO::EIOError::NotFound )
-						throw;
-					e.SetLevel( ELogLevel::Debug );
-				}
+				auto existing = openArchive( path, _sl );
 				optional<Log::ArchiveHead> head;
 				vector<Log::Run> runs;
 				vector<FileEntry> late;
 				std::map<uuid,FileEntry> strings;//the day's new entries'.
 				if( existing ){
 					let size = existing->Size( _sl );
-					head = Log::HeadOf( co_await IO::ReadAwait{existing, IO::ReadOptions{.Offset=0, .Size=std::min<uint>(size, Log::ArchiveHeadBytes), .Tags=_tags}} );
+					head = Log::HeadOf( co_await readHead(existing, size, _sl) );
 					if( !head ){//as the historian leaves a file that isn't its own:  with the records for it dropped.
 						ERR( "'{}' isn't an archive the record layer wrote:  its {} entries for {} are dropped, and the log won't write to it until it is repaired or removed.", path.string(), entries.size(), IO::Records::DayDirectory(day).string() );
 						continue;
 					}
-					//an archive is one run, read from its start, before the day's new entries at any one time.
-					runs = { Log::Run{.Offset=0, .End=size, .Chain=0, .First=std::numeric_limits<int64_t>::min(), .Last=std::numeric_limits<int64_t>::max()} };
+					runs = { wholeRun(size) };
 					if( head->Merged && head->Merged->daily()==snapshot.Identity )
 						std::erase_if( entries, [&]( let& e ){ return e.first<=head->Merged->through(); } );
 					if( entries.empty() )
@@ -170,5 +178,106 @@ namespace Jde{
 	}
 	α App::RemoveArchiveDay( const fs::path& root, year_month_day day, SL sl )ε->optional<uint>{
 		return IO::Records::RemoveDay( root, day, archiveFileNames, sl );
+	}
+	α App::TrimArchive( const fs::path& root, year_month_day day, const Log::TrimAges& ages, const std::function<bool()>& stopping, Trimming& y, SL sl )ι->AnyVoidTask{
+		let path = ArchiveDayFile( root, day );
+		auto file = openArchive( path, sl );
+		if( !file )
+			co_return;
+		let size = file->Size( sl );
+		let head = Log::HeadOf( co_await readHead(file, size, sl) );
+		if( !head )
+			throw IO::IOException{ sl, path, ELogLevel::Debug, "isn't an archive the record layer wrote" };
+		let mark = Log::TrimMark( ages );
+		if( head->Trimmed==mark )
+			co_return;
+
+		let window = [&]( const Log::Reader& reader ){
+			let w = *reader.Wants();
+			return IO::ReadAwait{ file, IO::ReadOptions{.Offset=w.Offset, .Size=w.Size, .Tags=_tags}, sl };
+		};
+		let checkEnd = [&]( const Log::Reader& reader )ε{
+			if( let stop = *reader.Stop(); stop!=Log::EStop::End )
+				throw IO::IOException{ sl, path, ELogLevel::Debug, "reads {} at byte {}, so it can't be read through", IO::Records::ToString(stop), reader.Offset() };
+		};
+		absl::flat_hash_set<uuid,std::hash<uuid>> named;//the strings the entries kept name, which come before any entry.
+		uint kept{}, dropped{};
+		FileEntry r;
+		{
+			Log::Reader reader{ wholeRun(size), IO::Records::WindowBytes };
+			for( auto next = reader.Next(r); next!=Log::ENext::End; next = reader.Next(r) ){
+				if( next==Log::ENext::More ){
+					if( stopping() )
+						co_return;
+					reader.Feed( co_await window(reader) );
+				}
+				else if( r.has_entry() ){
+					if( Log::Keeps(ages, r.entry()) ){
+						++kept;
+						ForEachStringId( r.entry(), [&]( EStringKind, const string& id ){ named.insert( ToGuid(id) ); } );
+					}
+					else
+						++dropped;
+				}
+			}
+			checkEnd( reader );
+		}
+		if( !kept ){
+			file.reset();//Windows keeps a directory while a file in it is open.
+			RemoveArchiveDay( root, day, sl );
+			y = { dropped, size };
+			co_return;
+		}
+
+		std::error_code ec;
+		let written = fs::last_write_time( path, ec );
+		if( ec )
+			throw IO::Failed( path, ec, sl );
+		string part;
+		Log::Appender writer{ part, 0 };//never sealed:  an archive carries no checkpoint.
+		auto start = head->Start;
+		start.set_generation( start.generation()+1 );
+		writer.Start( start );
+		if( head->Merged ){
+			FileEntry merged;
+			*merged.mutable_merged() = *head->Merged;
+			writer.Add( move(merged) );
+		}
+		FileEntry trimmed;
+		trimmed.mutable_trimmed()->set_levels( Protobuf::ToBytes(mark) );
+		writer.Add( move(trimmed) );
+
+		let temp = fs::path{ path }.concat( ".tmp" );
+		absl::Cleanup removeTemp = [&]{ IO::RemoveTemp( temp ); };//but for the rename:  the archive is as it was.
+		uint bytes{};
+		{
+			Log::Reader reader{ wholeRun(size), IO::Records::WindowBytes };
+			for( bool first{true}, last{}; !last; ){
+				let next = reader.Next( r );
+				last = next==Log::ENext::End;
+				if( next==Log::ENext::More ){
+					if( stopping() )
+						co_return;
+					reader.Feed( co_await window(reader) );
+				}
+				else if( last )
+					checkEnd( reader );
+				else if( r.has_entry() ? Log::Keeps(ages, r.entry()) : r.has_str() && named.erase(ToGuid(r.str().id())) )
+					writer.Add( move(r) );
+				if( last || part.size()>=IO::Records::PartBytes ){
+					if( stopping() )
+						co_return;
+					bytes += part.size();
+					co_await IO::WriteAwait{ temp, std::exchange(part, {}), IO::WriteOptions{.Create=first, .Mode=first ? IO::EWriteMode::Truncate : IO::EWriteMode::Append, .Sync=last, .Tags=_tags}, sl };
+					first = false;
+				}
+			}
+		}
+		if( fs::last_write_time(temp, written, ec); ec )
+			throw IO::Failed( temp, ec, sl );
+		file.reset();
+		IO::Replace( temp, path, sl );
+		std::move( removeTemp ).Cancel();
+		y = { dropped, size>bytes ? size-bytes : 0 };
 	}
 }

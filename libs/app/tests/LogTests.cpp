@@ -24,6 +24,7 @@
 #include <jde/app/log/LogQLAwait.h>
 #include <jde/app/log/ProtoLog.h>
 #include <jde/app/log/Records.h>
+#include "../shared/log/ArchiveAwait.h"
 #include "helpers.h"
 
 #define let const auto
@@ -556,10 +557,11 @@ namespace Jde::App::Tests{
 	//Scratch loggers over a root of their own, as DailyFileDayTests, with a short delay so the timer flushes.
 	struct DailyFileLayerTests : DailyFileDayTests{
 	protected:
-		//Every entry keeps its source:  these tests tell entries apart by line.  Every day is kept too, but by settings' leave:
-		//they archive days of 2025, which the default retention would remove.
+		//Every entry keeps its source:  these tests tell entries apart by line.  Every day is kept whole too, but by settings'
+		//leave:  they archive days of 2025, which the default retention would remove and the default trim would thin.
 		α Make( sv delay, jobject settings={{"retention", nullptr}} )ε->up<App::ProtoLog>{
 			let every = jobject{ {"default", "Trace"} };
+			settings.emplace( "trim", nullptr );
 			for( auto&& [key, value] : jobject{{"path", _root.string()}, {"delay", string{delay}}, {"timeZone", "America/New_York"}, {"file", every}, {"function", every}} )
 				settings[key] = value;
 			return mu<App::ProtoLog>( settings );
@@ -1029,5 +1031,316 @@ namespace Jde::App::Tests{
 		Log::ArchiveReadAwait gone{ file };
 		ASSERT_TRUE( gone.await_ready() ) << "a day that is gone suspends, so a query resumes from inside the read, a frame deeper for each";
 		EXPECT_FALSE( gone.await_resume() );
+	}
+
+	//#719's second piece: past an age of /logging/proto/trim, a day's archive keeps the levels that age names.
+	struct TrimTests : RetentionTests{
+	protected:
+		//A day's archive as a round writes it, a daily file's mark in it, last written at the day's noon.
+		α Archive( Day day, const vector<Logging::Entry>& entries )ε->fs::path{
+			string bytes;
+			Log::Appender writer{ bytes, 0 };
+			IO::Proto::FileStart start;
+			start.set_ts( Log::Ns(Chrono::DayStart(day, *std::chrono::locate_zone("America/New_York"))) );
+			start.set_generation( 3 );
+			writer.Start( start );
+			FileEntry merged;
+			merged.mutable_merged()->set_daily( 7 );
+			merged.mutable_merged()->set_through( 70 );
+			writer.Add( move(merged) );
+			for( auto& r : archiveRecords(entries) )
+				writer.Add( move(r) );
+			return Plant( day, bytes );
+		}
+		Ω Noon( Day day )ι->TimePoint{ return Chrono::DayStart( day, *std::chrono::locate_zone("America/New_York") )+12h; }
+		Ω Line( Day day, ELogLevel level, uint32_t line, ELogTags tags=ELogTags::Test )ι->Logging::Entry{
+			return entry( Noon(day)+std::chrono::seconds{line}, level, line, Ƒ("template {}", line), {Ƒ("argument {}", line)}, "src/x.cpp", "Fn", tags );
+		}
+		Ω Lines( const fs::path& archive )ε->vector<uint32>{
+			vector<uint32> y;
+			for( let& r : records(archive) ){
+				if( r.has_entry() )
+					y.push_back( r.entry().line() );
+			}
+			return y;
+		}
+		//Waits for a sweep that had something to say at level, once.
+		α Swept( ELogLevel level, string what )ι->bool{ return waitUntil( [&]{ return Said(level, {what, _root.string()})==1; } ); }
+	};
+
+	//The default, in a process that runs on:  Information, and an exception's Debug.
+	TEST_F( TrimTests, ADayPastAnAgeKeepsItsLevels ){
+		using enum ELogLevel;
+		let cutoff = Cutoff( "P1M" );
+		let write = [&]( Day day ){ return Archive( day, {Line(day, Debug, 1), Line(day, Information, 2), Line(day, Debug, 3, ELogTags::Exception | ELogTags::Test), Line(day, Trace, 4, ELogTags::Exception), Line(day, Warning, 5)} ); };
+		let within = write( cutoff ), past = write( Earlier(cutoff, 1) );
+		save( fs::path{past}.concat(".tmp"), string(100'000, 'x') );//a crash's, longer than the archive.
+		let before = contents( within );
+		let written = fs::last_write_time( past );
+		let size = fs::file_size( past );
+		Logging::Capture said{ Information };
+		Logging::ClearMemory();
+		let log = mu<App::ProtoLog>( jobject{{"path", _root.string()}, {"delay", "PT0.2S"}, {"timeZone", "America/New_York"}} );
+		EXPECT_EQ( Lines(past).size(), 5u ) << "the sweep ran before its delay";
+		ASSERT_TRUE( Swept(Information, "Trimmed 1 days") );
+		EXPECT_TRUE( Said(Information, {Ƒ("2 entries, {} bytes", size-fs::file_size(past))}) );
+
+		EXPECT_EQ( Lines(past), (vector<uint32>{2, 3, 5}) );
+		let trimmed = records( past );
+		for( uint32 line=1; line<=5; ++line ){
+			let kept = line!=1 && line!=4;
+			EXPECT_EQ( stringValue(trimmed, Logging::GenerateId(Ƒ("template {}", line))).has_value(), kept ) << line;
+			EXPECT_EQ( stringValue(trimmed, Logging::GenerateId(Ƒ("argument {}", line))).has_value(), kept ) << line;
+		}
+		EXPECT_EQ( stringCount(trimmed, Logging::GenerateId("src/x.cpp")), 1u );
+		let head = Log::HeadOf( contents(past) );
+		ASSERT_TRUE( head && head->Merged );
+		EXPECT_EQ( head->Start.generation(), 4u );
+		EXPECT_EQ( head->Merged->daily(), 7 );
+		EXPECT_EQ( head->Merged->through(), 70u );
+		EXPECT_TRUE( head->Trimmed );
+		EXPECT_EQ( fs::last_write_time(past), written ) << "the day would stay for another retention";
+		EXPECT_FALSE( fs::exists(fs::path{past}.concat(".tmp")) );
+		EXPECT_EQ( contents(within), before ) << "a day within the age was written";
+	}
+
+	//A day past two ages keeps what both do, the most specific tags deciding each, and None drops a tag whatever the level.
+	TEST_F( TrimTests, EachAgeTakesItsTagsAndLevels ){
+		using enum ELogLevel;
+		let write = [&]( Day day ){ return Archive( day, {
+			Line(day, Debug, 1), Line(day, Information, 2), Line(day, Warning, 3), Line(day, Warning, 4, ELogTags::Sql), Line(day, Error, 5, ELogTags::Sql),
+			Line(day, Critical, 6, ELogTags::Http), Line(day, Debug, 7, ELogTags::Http | ELogTags::Sql), Line(day, Trace, 8, ELogTags::Scheduler)
+		} ); };
+		let first = write( Earlier(Cutoff("P7D"), 1) ), second = write( Earlier(Cutoff("P2M"), 1) );
+		write( Cutoff("P7D") );
+		let sqlHttp = ToName( ELogTags::Http | ELogTags::Sql );
+		Logging::Capture said{ Information };
+		Logging::ClearMemory();
+		let log = Make( "PT0.05S", {{"retention", nullptr}, {"trim", {
+			{"P7D", {{"default", "Information"}, {sqlHttp, "Debug"}, {"scheduler", "Trace"}}},
+			{"P2M", {{"default", "Warning"}, {"sql", "Error"}, {"http", "None"}, {sqlHttp, "Debug"}}}
+		}}} );
+		ASSERT_TRUE( Swept(Information, "Trimmed 2 days") );
+		EXPECT_EQ( Lines(first), (vector<uint32>{2, 3, 4, 5, 6, 7, 8}) );
+		EXPECT_EQ( Lines(second), (vector<uint32>{3, 5, 7}) );
+	}
+
+	//With no default, an age thins the tags it names alone.
+	TEST_F( TrimTests, WithNoDefaultTheRestStays ){
+		using enum ELogLevel;
+		let day = Earlier( Cutoff("P7D"), 1 );
+		let past = Archive( day, {Line(day, Trace, 1), Line(day, Information, 2, ELogTags::Sql), Line(day, Warning, 3, ELogTags::Sql)} );
+		Plant( Cutoff("P7D") );
+		Logging::Capture said{ Information };
+		Logging::ClearMemory();
+		let log = Make( "PT0.05S", {{"retention", nullptr}, {"trim", {{"P7D", {{"sql", "Warning"}}}}}} );
+		ASSERT_TRUE( Swept(Information, "Trimmed 1 days") );
+		EXPECT_EQ( Lines(past), (vector<uint32>{1, 3}) );
+	}
+
+	TEST_F( TrimTests, ADayThatKeepsNoneIsRemoved ){
+		let day = Earlier( Cutoff("P7D"), 400 );
+		let past = Archive( day, {Line(day, ELogLevel::Debug, 1), Line(day, ELogLevel::Information, 2)} );
+		Plant( Cutoff("P7D") );
+		Logging::Capture said{ ELogLevel::Information };
+		Logging::ClearMemory();
+		let log = Make( "PT0.05S", {{"retention", nullptr}, {"trim", {{"P7D", {{"default", "Error"}}}}}} );
+		ASSERT_TRUE( Swept(ELogLevel::Information, "Trimmed 1 days") );
+		EXPECT_FALSE( fs::exists(past.parent_path().parent_path()) ) << "the month it emptied stayed";
+	}
+
+	//Its mark spares a day at the levels the settings ask a second rewrite, an age that moves alone included, and a round into
+	//it takes the mark off, so what the round brings is trimmed once it is old enough.
+	TEST_F( TrimTests, ADayIsWrittenAgainOnlyWhenItMust ){
+		using enum ELogLevel;
+		let day = Earlier( Cutoff("P2M"), 1 );
+		let past = Archive( day, {Line(day, Debug, 1), Line(day, Information, 2), Line(day, Warning, 3)} );
+		Plant( Cutoff("P7D") );
+		let generation = [&]{ let head = Log::HeadOf( contents(past) ); return head ? head->Start.generation() : 0; };
+		//A day of its own for each sweep to trim, which says that it ran:  oldest first, so after past.
+		auto sweep = [&, n=0]( jobject trim )mutable{
+			let other = Earlier( Cutoff("P2M"), -(++n) );
+			Archive( other, {Line(other, Debug, 1), Line(other, Critical, 2)} );
+			Logging::Capture said{ Information };
+			Logging::ClearMemory();
+			auto log = Make( "PT0.05S", {{"retention", nullptr}, {"trim", move(trim)}} );
+			EXPECT_TRUE( waitUntil([&]{ return Said(Information, {"Trimmed ", _root.string()})==1; }) );
+			return log;
+		};
+		sweep( {{"P7D", {{"default", "Information"}}}} );
+		ASSERT_EQ( Lines(past), (vector<uint32>{2, 3}) );
+		EXPECT_EQ( generation(), 4u );
+		sweep( {{"P7D", {{"default", "Information"}}}} );
+		EXPECT_EQ( generation(), 4u ) << "a day at its levels was written again";
+		sweep( {{"P8D", {{"default", "Information"}}}} );
+		EXPECT_EQ( generation(), 4u ) << "the age alone moved";
+		{
+			auto log = sweep( {{"P7D", {{"default", "Warning"}}}} );
+			EXPECT_EQ( generation(), 5u );
+			EXPECT_EQ( Lines(past), (vector<uint32>{3}) );
+
+			log->Write( Line(day, Debug, 9) );
+			ASSERT_TRUE( waitUntil([&]{ return generation()==6; }) );
+			ASSERT_TRUE( waitUntil([&]{ return !fs::exists(File()); }) ) << "the round didn't end";
+		}
+		let head = Log::HeadOf( contents(past) );
+		ASSERT_TRUE( head );
+		EXPECT_FALSE( head->Trimmed );
+		EXPECT_EQ( Lines(past), (vector<uint32>{3, 9}) );
+		let merged = records( past );
+		EXPECT_EQ( std::ranges::count_if(merged, [](let& r){ return r.has_trimmed(); }), 0 );
+		EXPECT_EQ( stringCount(merged, Logging::GenerateId("template 3")), 1u );
+		EXPECT_EQ( stringCount(merged, Logging::GenerateId("template 9")), 1u );
+
+		sweep( {{"P7D", {{"default", "Warning"}}}} );
+		EXPECT_EQ( Lines(past), (vector<uint32>{3, 9}) ) << "what came today went by the day it is filed under";
+		fs::last_write_time( past, Chrono::ToClock<fs::file_time_type::clock, Clock>(Noon(day)) );
+		sweep( {{"P7D", {{"default", "Warning"}}}} );
+		EXPECT_EQ( Lines(past), (vector<uint32>{3}) );
+	}
+
+	//As AClockAheadRemovesNoDay.
+	TEST_F( TrimTests, AClockAheadTrimsNoDay ){
+		let cutoff = Cutoff( "P7D" );
+		vector<fs::path> archives;
+		for( let by : {1, 30} )
+			archives.push_back( Archive(Earlier(cutoff, by), {Line(Earlier(cutoff, by), ELogLevel::Debug, 1), Line(Earlier(cutoff, by), ELogLevel::Error, 2)}) );
+		Logging::Capture warnings{ ELogLevel::Warning };
+		Logging::ClearMemory();
+		let log = Make( "PT0.05S", {{"retention", nullptr}, {"trim", {{"P7D", {{"default", "Error"}}}}}} );
+		ASSERT_TRUE( Swept(ELogLevel::Warning, "none is trimmed") );
+		for( let& archive : archives )
+			EXPECT_EQ( Lines(archive).size(), 2u );
+	}
+
+	//One age, tag or level that can't be read turns trim off and is said once, and the purge still runs.
+	TEST_F( TrimTests, WhatCantBeReadTrimsNothing ){
+		let cutoff = Cutoff( "P7D" );
+		let day = Earlier( cutoff, 1 );
+		let past = Archive( day, {Line(day, ELogLevel::Debug, 1), Line(day, ELogLevel::Error, 2)} );
+		let before = contents( past );
+		Plant( cutoff );
+		Logging::Capture said{ ELogLevel::Information };
+		let good = jobject{ {"default", "Error"} };
+		for( let& trim : {
+			jvalue{"P7D"}, jvalue{365}, jvalue{{{"1 week", good}}}, jvalue{{{"PT24H", good}}}, jvalue{{{"P7D", "Error"}}}, jvalue{{{"P7D", nullptr}}}, jvalue{{{"P7D", {{"default", "Chatty"}}}}}, jvalue{{{"P7D", {{"default", 4}}}}},
+			jvalue{{{"P7D", {{"default", "Error"}, {"sqll", "Debug"}}}}}, jvalue{{{"P7D", {{"default", "Error"}, {"sql.bogus", "Debug"}}}}}, jvalue{{{"P7D", good}, {"P1M", {{"break", "Error"}}}}}
+		} ){
+			let old = Plant( Earlier(Cutoff("P1Y"), 1) );
+			Logging::ClearMemory();
+			let log = Make( "PT0.05S", {{"retention", "P1Y"}, {"trim", trim}} );
+			EXPECT_TRUE( waitUntil([&]{ return !fs::exists(old); }) ) << serialize( trim );
+			EXPECT_EQ( Said(ELogLevel::Error, {"/logging/proto/trim"}), 1u ) << serialize( trim );
+			EXPECT_FALSE( waitUntil([&]{ return contents(past)!=before; }, 200ms) ) << serialize( trim );
+		}
+		Logging::ClearMemory();
+		let log = Make( "PT0.05S", {{"retention", nullptr}, {"trim", nullptr}} );
+		EXPECT_FALSE( waitUntil([&]{ return contents(past)!=before; }, 300ms) );
+		EXPECT_EQ( Said(ELogLevel::Error, {}), 0u );
+	}
+
+	//A day that isn't an archive, or is a damaged one, stays as it is, is said in one line, and holds no other back.
+	TEST_F( TrimTests, ADamagedDayStaysAndHoldsNoOtherBack ){
+		let cutoff = Cutoff( "P7D" );
+		let lines = [&]( Day day ){ return vector<Logging::Entry>{Line(day, ELogLevel::Debug, 1), Line(day, ELogLevel::Error, 2)}; };
+		let foreign = Plant( Earlier(cutoff, 30) );
+		let torn = Archive( Earlier(cutoff, 20), lines(Earlier(cutoff, 20)) );
+		let tornBytes = contents( torn )+"not a protobuf";
+		Plant( Earlier(cutoff, 20), tornBytes );
+		let whole = Archive( Earlier(cutoff, 10), lines(Earlier(cutoff, 10)) );
+		Plant( cutoff );
+		Logging::Capture said{ ELogLevel::Information };
+		Logging::ClearMemory();
+		let log = Make( "PT0.05S", {{"retention", nullptr}, {"trim", {{"P7D", {{"default", "Error"}}}}}} );
+		ASSERT_TRUE( Swept(ELogLevel::Error, "2 days") );
+		EXPECT_EQ( Said(ELogLevel::Error, {}), 1u );
+		EXPECT_EQ( Said(ELogLevel::Error, {"could not be trimmed", foreign.string()}), 1u );
+		EXPECT_EQ( Said(ELogLevel::Information, {"Trimmed 1 days"}), 1u );
+		EXPECT_EQ( Lines(whole), (vector<uint32>{2}) );
+		EXPECT_EQ( contents(foreign), "an archive's bytes" );
+		EXPECT_EQ( contents(torn), tornBytes );
+		EXPECT_FALSE( fs::exists(fs::path{torn}.concat(".tmp")) );
+	}
+
+	//A sweep reads ArchiveHeadBytes of each past day:  a mark past them would have it rewrite the day every night.
+	TEST_F( TrimTests, AnArchivesHeadHoldsItsRecordsAtTheirWidest ){
+		string bytes;
+		Log::Appender writer{ bytes, 0 };
+		IO::Proto::FileStart start;
+		start.set_ts( -1 );//a varint's ten bytes.
+		start.set_generation( std::numeric_limits<uint32_t>::max() );
+		writer.Start( start );
+		FileEntry merged, trimmed;
+		merged.mutable_merged()->set_daily( -1 );
+		merged.mutable_merged()->set_through( std::numeric_limits<uint64_t>::max() );
+		writer.Add( move(merged) );
+		let levels = Log::TrimMark( {} );
+		trimmed.mutable_trimmed()->set_levels( string{(const char*)levels.data(), levels.size()} );
+		writer.Add( move(trimmed) );
+		for( auto& r : archiveRecords({Line(Cutoff("P7D"), ELogLevel::Error, 1)}) )
+			writer.Add( move(r) );
+		let head = Log::HeadOf( sv{bytes}.substr(0, Log::ArchiveHeadBytes) );
+		ASSERT_TRUE( head && head->Merged );
+		EXPECT_EQ( head->Merged->through(), std::numeric_limits<uint64_t>::max() );
+		EXPECT_EQ( head->Trimmed, levels );
+	}
+
+	//A day of several read windows and written parts, and the shutdown that interrupts it:  wherever it stops, the archive is
+	//whole, as it was or trimmed, and leaves no temp.
+	TEST_F( TrimTests, ADayOfManyPartsIsWholeWhereverItStops ){
+		using enum ELogLevel;
+		constexpr uint32 count{ 4'500 };
+		let day = Earlier( Cutoff("P7D"), 1 );
+		vector<Logging::Entry> entries;
+		for( uint32 i=0; i<count; ++i )
+			entries.push_back( entry(Noon(day)+std::chrono::milliseconds{i}, i%4 ? Information : Debug, i, "line {}", {Ƒ("{:0>1000}", i)}) );
+		let file = Archive( day, entries );
+		let before = contents( file );
+		ASSERT_GT( before.size(), 4*IO::Records::PartBytes );
+		let ages = Log::ParseTrim( {{"P7D", {{"default", "Information"}}}} );
+		//Trims the day, stopping at the nth ask:  the asks it took, and what it did.
+		let trim = [&]( uint stopAt )ε->std::pair<uint,App::Trimming>{
+			uint asks{};
+			App::Trimming y;
+			up<Exception> error;
+			std::latch done{ 1 };
+			let run = [&]()->VoidTask{
+				try{
+					co_await App::TrimArchive( _root, day, {&ages[0]}, [&]{ return ++asks==stopAt; }, y );
+				}
+				catch( Exception& e ){
+					error = e.Move();
+				}
+				done.count_down();
+			};
+			run();
+			done.wait();
+			if( error )
+				error->Throw();
+			return { asks, y };
+		};
+		for( uint stopAt=1;; stopAt += 5 ){//in the first read, the second and among its writes.
+			let [asks, y] = trim( stopAt );
+			EXPECT_FALSE( fs::exists(fs::path{file}.concat(".tmp")) ) << stopAt;
+			if( asks<stopAt ){//it ran to its end.
+				EXPECT_GT( asks, 10u ) << "asked for neither each window nor each part";
+				EXPECT_EQ( y.Entries, count/4 );
+				EXPECT_EQ( y.Bytes, before.size()-fs::file_size(file) );
+				break;
+			}
+			ASSERT_EQ( asks, stopAt ) << "it went on past the stop";
+			EXPECT_EQ( y.Entries, 0u );
+			ASSERT_EQ( contents(file), before ) << stopAt;
+		}
+		vector<uint32> kept;
+		for( uint32 i=0; i<count; ++i ){
+			if( i%4 )
+				kept.push_back( i );
+		}
+		EXPECT_EQ( Lines(file), kept );
+		let trimmed = records( file );
+		EXPECT_EQ( std::ranges::count_if(trimmed, [](let& r){ return r.has_str(); }), 3+(std::ptrdiff_t)kept.size() );
+		ArchiveQuery query{ {}, records(file) };//as the Logs page reads it.
+		EXPECT_EQ( query.EntrySize(), kept.size() );
 	}
 }

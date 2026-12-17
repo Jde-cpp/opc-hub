@@ -7,6 +7,7 @@
 namespace Jde::App{
 	constexpr ELogTags _tags{ ELogTags::ExternalLogger };
 	using IO::Records::Raw;
+	using Protobuf::ToGuid;
 
 	α Log::Time( const FileEntry& r )ι->optional<int64_t>{
 		switch( r.value_case() ){
@@ -24,10 +25,17 @@ namespace Jde::App{
 		if( !start )
 			return nullopt;
 		ArchiveHead y{ *start };
-		if( let next = cursor.Next(); next && next->Field==FileEntry::kMerged ){
+		auto next = cursor.Next();
+		if( next && next->Field==FileEntry::kMerged ){
 			Proto::Merged merged;
 			if( merged.ParseFromArray(next->Body.data(), (int)next->Body.size()) )
 				y.Merged = move( merged );
+			next = cursor.Next();
+		}
+		if( next && next->Field==FileEntry::kTrimmed ){
+			Proto::Trimmed trimmed;
+			if( trimmed.ParseFromArray(next->Body.data(), (int)next->Body.size()) && trimmed.levels().size()==sizeof(uuid) )
+				y.Trimmed = ToGuid( trimmed.levels() );
 		}
 		return y;
 	}
