@@ -156,6 +156,9 @@ each config's `hist` block. Un-hide it with an age, `retention: "P90D"`, `"P6M"`
 day older than that then goes at each midnight UTC, the block's `timeZone`. An age that doesn't read, or one under two
 days, stops the service at its start, as any `hist` key does.
 
+`zip` beside it is off too. `zip: "P30D"` gzips each day's file past thirty days to `<group>.binpb.gz` at the same
+midnight, which reads and takes edits as it did and `zcat` opens.
+
 ## Installed layout
 
 The products' own files are the lines of the source's `apps/OpcHub/setup/files.txt`. `build-deb.sh` adds the rest:

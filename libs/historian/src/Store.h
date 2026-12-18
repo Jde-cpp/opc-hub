@@ -48,17 +48,21 @@ namespace Jde::Opc::Hist{
 	};
 
 	//One sweep's count, shared by the historian and each group it handed days to:  said once, when the last of them lets it
-	//go, and the host then hears of it (Historian::OnSwept).  A day here is one group's files of a day.
+	//go, and the host then hears of the days removed (Historian::OnSwept).  A day here is one group's files of a day.
 	struct Swept final : noncopyable{
 		Swept( sp<Store> store )ι:_store{ move(store) }{}
 		~Swept();
-		α Add( uint days, uint bytes, uint failed, sv error )ι->void;
+		α Add( uint days, uint bytes, uint failed, sv error )ι->void;//retention's:  the days removed, and their bytes.
+		α Zipped( uint days, uint bytes, uint failed, sv error )ι->void;//zip's:  the days gzipped, and the bytes saved.
 	private:
+		//What one action did:  the days it couldn't do, with the first one's cause.
+		struct Count final{
+			α Add( uint days, uint bytes, uint failed, sv error )ι->void;
+			uint Days{}; uint Bytes{}; uint Failed{}; string Error;
+		};
 		const sp<Store> _store;
 		absl::Mutex _mutex;
-		uint _days ABSL_GUARDED_BY(_mutex){};
-		uint _bytes ABSL_GUARDED_BY(_mutex){};
-		uint _failed ABSL_GUARDED_BY(_mutex){};
-		string _error ABSL_GUARDED_BY(_mutex);//the first's.
+		Count _removed ABSL_GUARDED_BY(_mutex);
+		Count _zipped ABSL_GUARDED_BY(_mutex);
 	};
 }

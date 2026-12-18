@@ -487,7 +487,7 @@ namespace Jde::Opc::Hist{
 					if( _plan.Budget && !_plan.Reverse )
 						places.emplace( move(read), move(left) );
 				}
-				return mu<Stream>( served ? served->File : nullptr, move(runs), move(buffered), _files.ModsOf(day, _sl), _sl, &_skimmer, _plan.Budget, move(places) );
+				return mu<Stream>( served ? served->Opened(_sl) : nullptr, move(runs), move(buffered), _files.ModsOf(day, _sl), _sl, &_skimmer, _plan.Budget, move(places) );
 			}
 			α Emit( Picked&& picked, bool bound )ι->void{
 				if( !_hasLast || picked.Time!=_last ){

@@ -88,6 +88,17 @@ namespace Jde::Opc::Hist{
 		stale.reset();//outside the lock:  the last share of a count says it, and tells the host.
 		Request();
 	}
+	α Group::Zip( vector<year_month_day> days, year_month_day before, sp<Swept> swept )ι->void{
+		optional<Zipping> stale;//as Purge's.
+		{
+			ul _{ _mutex };
+			if( _ended || (_closed && Written()) )
+				return;
+			stale = std::exchange( _zip, Zipping{move(days), before, move(swept)} );
+		}
+		stale.reset();
+		Request();
+	}
 
 	α Group::Start()ι->void{
 		bool recovers, archived;
@@ -160,6 +171,7 @@ namespace Jde::Opc::Hist{
 		uint held;
 		vector<up<Editing>> edits;
 		optional<Purging> purge;//a sweep's that no flush got to, let go outside the lock.
+		optional<Zipping> zip;
 		for( ;; ){
 			{
 				ul _{ _mutex };
@@ -169,6 +181,7 @@ namespace Jde::Opc::Hist{
 					held = _changes.size()+_values.size();
 					edits = move( _edits );
 					purge = std::exchange( _purge, {} );
+					zip = std::exchange( _zip, {} );
 					break;
 				}
 			}
@@ -218,6 +231,9 @@ namespace Jde::Opc::Hist{
 			_filesMutex.AssertHeld();//Prepare's, under the lock.
 			return Last( *_files, *_store->Config.TimeZone, _store->Config.ReadLimit, index, through, SRCE_CUR );
 		};
+		//A zip that gave way to a waiter or an edit, which the next pass goes on with.
+		struct Paused final{ Zipping Request; Hist::Zip Archive; };
+		optional<Paused> paused;
 		for( bool again{ true }; again; ){
 			TimePoint taken;
 			auto shared = ms<vector<Buffered>>();//the batch, which _taken shares with reads:  changed only under _mutex once it does.
@@ -226,6 +242,7 @@ namespace Jde::Opc::Hist{
 			vector<up<Editing>> edits;
 			bool stopping, over, closed;
 			optional<Purging> purge;
+			optional<Zipping> zip;//one day of a sweep's, gzipped after this pass's writes.
 			vector<Day> due;//each day whose file becomes its archive, records for it or not:  the ending leaves them to the next start.
 			{
 				//Under the files lock throughout, which a read takes before its look at the buffer:  so none sees the batch in
@@ -254,8 +271,20 @@ namespace Jde::Opc::Hist{
 						else
 							_again = true;
 					}
+					//A day a pass, so what the group buffers meanwhile waits for no more than one.
+					if( _zip && !_ended && !stopping ){
+						if( !paused ){
+							zip = Zipping{ {_zip->Days.front()}, _zip->Before, _zip->Count };
+							_zip->Days.erase( _zip->Days.begin() );
+						}
+						if( _zip->Days.empty() )
+							_zip.reset();
+						else
+							_again = true;
+					}
 				}
 				_files->Present( DayOf(UADateTime{taken}.UA(), tz) );
+				_files->Expire( taken );
 				if( purge ){//before the flush's own writes, so none of a day's is out.
 					let purged = _files->Purge( purge->Days, SRCE_CUR );
 					for( let day : purge->Days )
@@ -390,6 +419,21 @@ namespace Jde::Opc::Hist{
 					try{
 						if( !records.empty() || done==end ){
 							{
+								//A zipped day's archive, inflated here outside the lock just before its write, where Prepare finds it:  one
+								//day at a time, so a batch over many holds no more inflated than the group keeps.
+								optional<GroupFiles::Served> zipped;
+								{
+									ul _{ _filesMutex };
+									zipped = _files->ToInflate( day, SRCE_CUR );
+								}
+								if( zipped && !Ended() ){
+									try{
+										zipped->Opened( SRCE_CUR );
+									}
+									catch( Exception& e ){
+										e.SetLevel( ELogLevel::Debug );//Prepare's to say.
+									}
+								}
 								ul _{ _filesMutex };
 								if( Ended() )
 									throw Abandoned{};
@@ -584,6 +628,92 @@ namespace Jde::Opc::Hist{
 					edit->Abandoned = true;
 			}
 
+			{
+				ul _{ _mutex };
+				_taken.reset();//what wasn't written went back in Return, and the rest is in its files.
+				_written.clear();
+			}
+			//Answered before the zip, so none waits for a whole day's deflate.
+			let wrote = !failed && !discarded;
+			for( auto waiter : waiters )
+				waiter->Resume( bool{wrote} );
+			for( auto& edit : edits ){
+				if( edit->Abandoned )
+					edit->Waiter->ResumeExp( Exception{edit->Sl, {ELogLevel::Warning}, "Group '{}' ended before the edit was written.", Name()} );
+				else
+					edit->Waiter->Resume( move(edit->Results) );
+			}
+
+			//A sweep's day to gzip:  begun and placed under the files lock, read and written outside it, so a read of the
+			//day meanwhile reads the plain file it opened.  One that fails stays plain, and the next sweep tries it again.  It
+			//gives way, a window in at least, to a waiter or an edit that comes meanwhile:  the next pass goes on with it after
+			//its writes, and leaves it where they changed the archive, as a sweep leaves a day written since.
+			if( zip || paused ){
+				optional<Hist::Zip> archive;
+				if( paused ){
+					zip = move( paused->Request );
+					archive = move( paused->Archive );
+					paused.reset();
+				}
+				let quit = [this]{//a stop waits for this flush, and a zip is the next sweep's to do again.
+					ul _{ _mutex };
+					return _ended || _stopped;
+				};
+				let wanted = [this]{
+					ul _{ _mutex };
+					return !_waiters.empty() || !_edits.empty();
+				};
+				try{
+					if( abandoned )
+						throw Abandoned{};
+					if( archive && archive->Stale() ){
+						archive->Abandon();
+						archive.reset();
+					}
+					else if( !archive ){
+						ul _{ _filesMutex };
+						if( !quit() )
+							archive = _files->BeginZip( zip->Days.front(), zip->Before );
+					}
+					for( bool fed{}; archive; ){
+						if( quit() )
+							throw Abandoned{};
+						if( let w = archive->Wants(); w && fed && wanted() ){
+							paused.emplace( move(*zip), move(*archive) );
+							archive.reset();
+							ul _{ _mutex };
+							_again = true;
+						}
+						else if( w ){
+							auto part = archive->Feed( co_await IO::ReadAwait{archive->File(), IO::ReadOptions{.Offset=w->Offset, .Size=w->Size}}, SRCE_CUR );
+							if( !part.empty() || archive->Last() )
+								co_await archive->Write( move(part), SRCE_CUR );
+							fed = true;
+						}
+						else{
+							ul _{ _filesMutex };
+							if( quit() )//the rename, and the plain file's removal, which a group that ended must not make.
+								throw Abandoned{};
+							let saved = _files->Commit( move(*archive) );
+							archive.reset();
+							zip->Count->Zipped( 1, saved, 0, {} );
+						}
+					}
+				}
+				catch( const Exception& e ){//said once for them all, by the sweep.
+					e.SetLevel( ELogLevel::Debug );
+					zip->Count->Zipped( 0, 0, 1, e.what() );
+				}
+				catch( const Abandoned& )
+				{}
+				catch( const std::exception& e ){
+					zip->Count->Zipped( 0, 0, 1, e.what() );
+				}
+				if( archive )
+					archive->Abandon();
+			}
+			zip.reset();//outside the locks, as a purge's.
+
 			Timers stale;
 			bool arm, archived;
 			{
@@ -604,25 +734,16 @@ namespace Jde::Opc::Hist{
 			}
 			{
 				ul _{ _mutex };
-				_taken.reset();//what wasn't written went back in Return, and the rest is in its files.
-				_written.clear();
 				again = _again || !_waiters.empty() || !_edits.empty();
 				if( !again ){
 					_flushing = false;
 					settled = std::exchange( _settling, {} );
 				}
 			}
-			let wrote = !failed && !discarded;
-			for( auto waiter : waiters )
-				waiter->Resume( bool{wrote} );
 			for( auto waiter : settled )
 				waiter->Resume( bool{wrote} );
-			for( auto& edit : edits ){
-				if( edit->Abandoned )
-					edit->Waiter->ResumeExp( Exception{edit->Sl, {ELogLevel::Warning}, "Group '{}' ended before the edit was written.", Name()} );
-				else
-					edit->Waiter->Resume( move(edit->Results) );
-			}
 		}
+		if( paused )//none:  a pause asks for another pass, which takes it up.
+			paused->Archive.Abandon();
 	}
 }

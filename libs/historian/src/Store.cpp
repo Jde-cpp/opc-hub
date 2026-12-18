@@ -1,4 +1,5 @@
 #include "Store.h"
+#include "io/Zipped.h"
 
 #define let const auto
 
@@ -17,7 +18,9 @@ namespace Jde::Opc::Hist{
 		catch( const std::exception& e ){
 			Disabled = e.what();
 		}
-		if( !Lock )
+		if( Lock )
+			RemoveScratch( Config.Path );//a zipped day inflated for a read, which a process that crashed left.
+		else
 			CRITICAL( "The historian is disabled, and its host runs without it:  {}.", Disabled );
 	}
 

@@ -1400,6 +1400,9 @@ namespace Jde::IO::Records::Tests{
 		EXPECT_FALSE( fs::exists(day/"g.binpb.tmp") );
 		SyncDirs( Dir, DayDirectory(March6) );
 		SyncDirs( Dir );
+		SyncFile( day/"g.binpb" );
+		EXPECT_EQ( contents(day/"g.binpb"), "new" );
+		EXPECT_THROW( SyncFile(day/"missing"), IOException );
 		EXPECT_THROW( Replace(day/"missing", day/"g.binpb"), IOException );
 		fs::create_directories( day/"dir.tmp" );
 		EXPECT_FALSE( RemoveTemp(day/"dir.tmp") );//a directory isn't a temp file.

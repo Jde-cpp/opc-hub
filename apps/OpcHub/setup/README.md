@@ -357,7 +357,9 @@ three together.
   OpcServer its own nodes' under `OpcServer\hist\opc-server`.  Every day is kept until it is removed:  the hidden
   `retention:: null` in each config's `hist` block.  Un-hide it with an age, `retention: "P90D"`, `"P6M"` or `"P2Y"`,
   and restart the service:  a day older than that then goes at each midnight UTC, the block's `timeZone`.  An age that
-  doesn't read, or one under two days, stops the service at its start, as any `hist` key does.
+  doesn't read, or one under two days, stops the service at its start, as any `hist` key does.  `zip` beside it is off
+  too:  `zip: "P30D"` gzips each day's file past thirty days to `<group>.binpb.gz` at the same midnight, which reads
+  and takes edits as it did.
 - The OpcServer waits for the hub: started before the hub listens, or before a first start of the hub has written the
   certificate it anchors, it logs a warning and retries every 5 seconds (`/server/reconnectWait`) until the hub answers.
 - `JDE_PASSCODE` (the private keys' passphrase, `$(JDE_PASSCODE)` in the configs) is unset for a service under Local

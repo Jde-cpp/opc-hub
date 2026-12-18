@@ -249,9 +249,11 @@ namespace Jde::Opc::Hist{
 		};
 		using Key = std::pair<NodeIndex,Ticks>;//by the index named, each record under its own.
 		std::map<Key,vector<Proto::DataValue>> series;//the edit's nodes' records, each time's in order.
-		for( auto& [day,s] : served ){
+		//Each day's let go once read, so of an edit over many zipped days no more stay inflated than the group keeps.
+		for( auto p = served.begin(); p!=served.end(); p = served.erase(p) ){
+			auto& [day,s] = *p;
 			try{
-				Applied stream{ s.Values ? s.Values->File : nullptr, s.Values ? s.Values->Runs : vector<Run>{}, {}, s.Mods ? DayMods::Read(*s.Mods, sl) : DayMods{}, sl };
+				Applied stream{ s.Values ? s.Values->Opened(sl) : nullptr, s.Values ? s.Values->Runs : vector<Run>{}, {}, s.Mods ? DayMods::Read(*s.Mods, sl) : DayMods{}, sl };
 				HistoryRecord r;
 				optional<Merge::Position> where;
 				while( stream.Next(r, where) ){

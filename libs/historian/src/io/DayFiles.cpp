@@ -38,20 +38,35 @@ namespace Jde::Opc::Hist{
 		//its rewrite folded every correction:  without the first-open scan, which reads an archive through.  None when the
 		//file isn't an archive.  Throws when its preamble can't be read through.
 		struct ArchiveHead final{ Proto::FileStart Start; uint Size{}; Hist::Preamble Preamble; };
-		Ω archivePreamble( const sp<IO::OpenFile>& file, SL sl )ε->optional<ArchiveHead>{
-			let size = file->Size( sl );
+		//Of size bytes that fetch gives a window at a time, in order.
+		Ω archiveHead( uint size, const fs::path& path, const std::function<string( Window )>& fetch, SL sl )ε->optional<ArchiveHead>{
 			Reader reader{ Run{.Offset=0, .End=size, .Chain=0, .First=0, .Last=0} };
 			HistoryRecord r;
-			if( !IO::Records::NextNow(reader, file, r, sl) || !r.has_file_start() || r.file_start().crc()!=IO::Records::StartCrc(r.file_start()) || !r.file_start().generation() )
+			let next = [&]{
+				for( auto n = reader.Next(r);; n = reader.Next(r) ){
+					if( n!=ENext::More )
+						return n==ENext::Record;
+					reader.Feed( fetch(*reader.Wants()) );
+				}
+			};
+			if( !next() || !r.has_file_start() || r.file_start().crc()!=IO::Records::StartCrc(r.file_start()) || !r.file_start().generation() )
 				return nullopt;
 			ArchiveHead y{ r.file_start(), size };
-			while( IO::Records::NextNow(reader, file, r, sl) ){
+			while( next() ){
 				if( !headed(r, y.Start.ts(), y.Preamble) )
 					return y;
 			}
 			if( reader.Stop()!=EStop::End )
-				throw IO::IOException{ sl, file->Path(), ELogLevel::Error, "{} in its preamble, at byte {}", ToString(*reader.Stop()), reader.Offset() };
+				throw IO::IOException{ sl, path, ELogLevel::Error, "{} in its preamble, at byte {}", ToString(*reader.Stop()), reader.Offset() };
 			return y;
+		}
+		Ω archivePreamble( const sp<IO::OpenFile>& file, SL sl )ε->optional<ArchiveHead>{
+			return archiveHead( file->Size(sl), file->Path(), [&]( Window window ){ return IO::Records::FetchNow( file, window, sl ); }, sl );
+		}
+		//A zipped day's, inflated from its first bytes:  the size is what its end says the whole inflates to.
+		Ω zippedPreamble( const sp<IO::OpenFile>& zipped, SL sl )ε->optional<ArchiveHead>{
+			Inflating source{ zipped, IO::Records::MergeWindowBytes, sl };
+			return archiveHead( source.Size(), zipped->Path(), [&]( Window window ){ return source.Fetch( window, sl ); }, sl );
 		}
 	}
 
@@ -69,6 +84,7 @@ namespace Jde::Opc::Hist{
 		_name{ move(name) },
 		_tz{ tz },
 		_delay{ delay },
+		_inflated{ ms<Inflated>(_root, _name) },
 		_flushed{ IO::Records::Flushed::Load( _root/(_name+".flushed"), sl ) },
 		_present{ today }{
 		_restored.Flushed = _flushed.Time();
@@ -91,8 +107,13 @@ namespace Jde::Opc::Hist{
 			std::error_code ec;
 			if( IO::RemoveTemp(Temp(day)) )
 				WARN( "Removed '{}', which a rewrite that didn't finish left.", Temp(day).string() );
+			if( let temp = fs::path{ZippedFile(day)}.concat(".tmp"); IO::RemoveTemp(temp) )
+				WARN( "Removed '{}', which a zip that didn't finish left.", temp.string() );
 			let path = File( day );
-			let there = fs::exists( path, ec );
+			auto there = fs::exists( path, ec );
+			bool zipped{};//an archive, which Open reads inflated.
+			if( !there && !ec )
+				there = zipped = fs::exists( ZippedFile(day), ec );
 			if( ec && !settled )//it may be the newest.
 				throw IO::Failed( path, ec, sl );
 			if( !there && !ec )
@@ -107,7 +128,7 @@ namespace Jde::Opc::Hist{
 				if( day<today && file.Size && !file.Generation && file.Refused.empty() && (!from || day>=*from) )
 					_recover.insert( day );
 			}
-			else if( day<today ){
+			else if( day<today && !zipped ){
 				//Only for its rewrite, so one that can't be read now is taken as live:  its rewrite finds out, and .flushed
 				//keeps the day until then.
 				bool live{ true };
@@ -221,15 +242,25 @@ namespace Jde::Opc::Hist{
 			file.Unopened = move( scanned );
 	}
 
-	Opening::Opening( fs::path path, Ticks start, bool through, std::function<void( HistoryRecord& )> restore, SL sl )ε:
-		_opened{ .Path=move(path) },
-		_start{ start },
-		_decoder{ [this, start, restore=move(restore)]( HistoryRecord& r ){
-			if( preambled(r, start) )
+	α Opening::Noting( std::function<void( HistoryRecord& )> restore )ι->std::function<void( HistoryRecord& )>{
+		return [this, restore=move(restore)]( HistoryRecord& r ){
+			if( preambled(r, _start) )
 				_opened.Preamble.insert_or_assign( r.node_added().node_index(), listed(r.node_added()) );
 			if( restore )
 				restore( r );
-		}, through }{
+		};
+	}
+	Opening::Opening( fs::path path, sp<IO::OpenFile> file, Ticks start, bool through, std::function<void( HistoryRecord& )> restore, SL sl )ε:
+		_opened{ .Path=move(path) },
+		_start{ start },
+		_file{ move(file) },
+		_decoder{ Noting(move(restore)), through }{
+		_scanner.emplace( _file, StartField, CheckpointField, _decoder, sl );
+	}
+	Opening::Opening( fs::path path, Ticks start, bool through, std::function<void( HistoryRecord& )> restore, SL sl )ε:
+		_opened{ .Path=move(path) },
+		_start{ start },
+		_decoder{ Noting(move(restore)), through }{
 		try{
 			_file = ms<IO::OpenFile>( _opened.Path, sl );
 		}
@@ -283,8 +314,10 @@ namespace Jde::Opc::Hist{
 	α GroupFiles::ToScan( const vector<Day>& days )Ι->vector<std::tuple<Day,fs::path,bool>>{
 		vector<std::tuple<Day,fs::path,bool>> y;
 		for( let day : days ){
-			if( auto p = _files.find(day); p==_files.end() || p->second.Changed() )//as Prepare opens again.
-				y.emplace_back( day, File(day), _readThrough.contains(day) );
+			std::error_code ec;
+			if( auto p = _files.find(day); p!=_files.end() ? p->second.Zipped || !p->second.Changed() : !fs::exists(File(day), ec) && !ec && fs::exists(ZippedFile(day), ec) )
+				continue;//known, or zipped, which Prepare opens.
+			y.emplace_back( day, File(day), _readThrough.contains(day) );//as Prepare opens again.
 		}
 		return y;
 	}
@@ -330,8 +363,14 @@ namespace Jde::Opc::Hist{
 				failed->Throw();
 			}
 		}
+		let through = restore || ( !mods && _readThrough.contains(day) );
+		if( auto zipped = mods ? nullopt : OpenZipped(day, sl) ){
+			auto& y = files.emplace( day, Known(day, move(*zipped), through, restore, sl) ).first->second;
+			_readThrough.erase( day );
+			return y;
+		}
 		//One read:  the scan hands over each record it keeps, for the preamble and the restore.
-		Opening opening{ mods ? ModsFile(day) : File(day), StartOf(day, _tz), restore || (!mods && _readThrough.contains(day)), restore, sl };
+		Opening opening{ mods ? ModsFile(day) : File(day), StartOf(day, _tz), through, restore, sl };
 		while( opening.Next()==ENext::More )
 			IO::Records::FeedNow( opening, sl );
 		auto& y = files.emplace( day, Known(day, opening.Take(), restore!=nullptr, mods, sl) ).first->second;
@@ -442,8 +481,12 @@ namespace Jde::Opc::Hist{
 	}
 
 	α GroupFiles::Prepare( Day day, vector<HistoryRecord>&& records, const Membership& members, TimePoint now, SL sl, bool create )ε->DayWrite{
-		if( auto p = _files.find(day); p!=_files.end() && p->second.Changed() )
-			_files.erase( p );//repaired perhaps, so Open scans it again.
+		if( auto p = _files.find(day); p!=_files.end() ){
+			std::error_code ec;
+			//Repaired perhaps, or a zipped day's whose .gz went, or that is plain again, so Open scans it again.
+			if( p->second.Changed() || (p->second.Zipped && (!fs::exists(p->second.Path, ec) || fs::exists(File(day), ec))) )
+				_files.erase( p );
+		}
 		auto& file = Open( day, sl );
 		std::error_code ec;
 		bool restart{};//Commit's to apply, so a write that fails leaves what is known of the file.
@@ -469,15 +512,17 @@ namespace Jde::Opc::Hist{
 			}
 			file.Unopened.reset();
 		}
-		bool existed;
-		try{
-			let verified = IO::Records::Verify( file, rewrite, restart, sl );
-			existed = verified.Existed;
-			restart = verified.Restart;
-		}
-		catch( ... ){//other bytes than the historian wrote, so its next write scans it again.
-			_files.erase( day );
-			throw;
+		bool existed{ true };
+		if( !file.Zipped ){//whose archive is the inflated one, which nothing changes.
+			try{
+				let verified = IO::Records::Verify( file, rewrite, restart, sl );
+				existed = verified.Existed;
+				restart = verified.Restart;
+			}
+			catch( ... ){//other bytes than the historian wrote, so its next write scans it again.
+				_files.erase( day );
+				throw;
+			}
 		}
 		const DayFile fresh;
 		let& known = restart ? fresh : file;
@@ -537,8 +582,13 @@ namespace Jde::Opc::Hist{
 			//An archive is one run, read from its start.  The preamble and the flush's records follow the file's at any one time.
 			auto runs = known.Generation ? vector<Run>{ Run{.Offset=0, .End=known.Size, .Chain=0, .First=std::numeric_limits<Ticks>::min(), .Last=start} } : known.Runs;
 			std::ranges::move( run, std::back_inserter(preamble) );
+			//A zipped day's archive is the inflated one, kept since the flush's look ahead or its open, else inflated again here.
 			auto opened = runs.empty() ? nullptr : ms<IO::OpenFile>( file.Path, sl );
-			Rewrite y{ day, file.Path, Temp(day), move(stored), mu<Rewrite::State>(file.Path, Temp(day), move(opened), move(runs), move(preamble), first, members.NextIndex, sl) };
+			if( opened && file.Zipped )
+				opened = _inflated->Open( day, opened, *file.Stamped, file.Size, sl );
+			let path = File( day );//a zipped day's rewrite is its plain file.
+			Rewrite y{ day, path, Temp(day), move(stored), mu<Rewrite::State>(path, Temp(day), move(opened), move(runs), move(preamble), first, members.NextIndex, sl) };
+			y.Unzips = file.Zipped;
 			if( file.Generation )
 				_files.erase( day );
 			return DayWrite{ move(y) };
@@ -660,9 +710,30 @@ namespace Jde::Opc::Hist{
 		try{
 			IO::SyncDirs( _root, DayDirectory(rewrite.Date), sl );
 			_unsynced.erase( rewrite.Date );
+			if( rewrite.Unzips )
+				Unzipped( rewrite.Date );
 		}
 		catch( const IO::IOException& ){}//said as it goes.
 	}
+	α GroupFiles::Unzipped( Day day )ι->void{
+		std::error_code ec;
+		fs::remove( ZippedFile(day), ec );//one that stays is passed over for the plain file, and the day's next zip replaces it.
+		_inflated->Forget( day );
+	}
+	α GroupFiles::BeginZip( Day day, Day before, SL sl )ε->optional<Zip>{
+		if( _unarchived.contains(day) || _unsynced.contains(day) )//live, or an archive whose name isn't yet durable.
+			return nullopt;
+		return Zip::Begin( day, File(day), before, _tz, sl );
+	}
+	α GroupFiles::Commit( Zip&& zip, SL sl )ε->uint{
+		let saved = zip.Place( _root, sl );
+		_files.erase( zip.Date );
+		_failedOpenings.erase( zip.Date );
+		_readThrough.erase( zip.Date );
+		_rewritten.erase( zip.Date );
+		return saved;
+	}
+	α GroupFiles::Expire( TimePoint now )ι->void{ _inflated->Expire( now, 2*_delay ); }
 	α GroupFiles::SyncRenamed( SL sl )ι->bool{
 		while( !_unsynced.empty() ){
 			let day = *_unsynced.begin();
@@ -675,6 +746,7 @@ namespace Jde::Opc::Hist{
 					e.SetLevel( ELogLevel::Debug );//said at Error by its Commit.
 					return false;
 				}
+				Unzipped( day );
 			}
 			_unsynced.erase( day );
 		}
@@ -697,8 +769,9 @@ namespace Jde::Opc::Hist{
 		if( auto p = _files.find(day); p!=_files.end() )
 			return p->second.Size>0;
 		std::error_code ec;
-		return fs::exists( File(day), ec );
+		return fs::exists( File(day), ec ) || fs::exists( ZippedFile(day), ec );
 	}
+	α GroupFiles::ZippedFile( Day day )Ι->fs::path{ return ZippedPath( File(day) ); }
 	α GroupFiles::Temp( Day day )Ι->fs::path{ return _root/DayDirectory( day )/( _name+".binpb.tmp" ); }
 	α GroupFiles::Due( TimePoint now )ι->vector<Day>{
 		for( auto p = _rewritten.begin(); p!=_rewritten.end(); ){
@@ -734,6 +807,7 @@ namespace Jde::Opc::Hist{
 				if( fs::exists(File(day), ec) || ec )//so its modifications, which go last, are there too.
 					continue;
 			}
+			_inflated->Forget( day );
 			_files.erase( day );
 			_mods.erase( day );
 			_failedOpenings.erase( day );
@@ -764,7 +838,7 @@ namespace Jde::Opc::Hist{
 		vector<Day> y;
 		for( auto p = _days.upper_bound(std::max(day, _present)); p!=_days.end(); ){
 			std::error_code ec;
-			if( !fs::exists(File(*p), ec) && !ec ){
+			if( !fs::exists(File(*p), ec) && !ec && !fs::exists(ZippedFile(*p), ec) && !ec ){
 				p = _days.erase( p );//purged since, so no change goes there, and a late record makes it again.
 				continue;
 			}
@@ -778,6 +852,8 @@ namespace Jde::Opc::Hist{
 	α GroupFiles::Openable( Day day )Ι->bool{
 		let path = File( day );
 		std::error_code ec;
+		if( !fs::exists(path, ec) && !ec && fs::exists(ZippedFile(day), ec) )
+			return true;//its write is a rewrite from the .gz, which a plain file made here would stand in for.
 		fs::create_directories( path.parent_path(), ec );
 		return !ec && std::ofstream{ path, std::ios::binary | std::ios::app }.is_open();
 	}
@@ -790,7 +866,74 @@ namespace Jde::Opc::Hist{
 		return p==_files.end() ? nullptr : &p->second;
 	}
 
-	α GroupFiles::Serve( Day day, SL sl )Ε->optional<Served>{ return Serve( _files, File(day), day, sl ); }
+	α GroupFiles::Serve( Day day, SL sl )Ε->optional<Served>{
+		bool missing{};
+		auto y = Serve( _files, File(day), day, sl, &missing );
+		return y || !missing ? y : ServeZipped( day, sl );
+	}
+	α GroupFiles::OpenZipped( Day day, SL sl )Ε->optional<ZippedDay>{
+		std::error_code ec;
+		if( fs::exists(File(day), ec) || ec )
+			return nullopt;
+		auto path = ZippedFile( day );
+		if( !fs::exists(path, ec) && !ec )
+			return nullopt;
+		try{
+			auto file = ms<IO::OpenFile>( path, sl );
+			let stamped = IO::Records::StampOf( path );
+			if( !stamped )
+				throw IO::IOException{ sl, path, ELogLevel::Error, "can't be told of" };
+			return ZippedDay{ move(path), move(file), *stamped };
+		}
+		catch( IO::IOException& e ){
+			e.SetLevel( ELogLevel::Error );//history a read can't serve, which an operator must see.
+			throw;
+		}
+	}
+	α GroupFiles::ServeZipped( Day day, SL sl )Ε->optional<Served>{
+		auto zipped = OpenZipped( day, sl );
+		if( !zipped )
+			return nullopt;
+		auto head = zippedPreamble( zipped->File, sl );
+		if( !head )
+			throw IO::IOException{ sl, zipped->Path, ELogLevel::Error, "is zipped, and holds no archive" };
+		Served y{ .Generation=head->Start.generation(), .Size=head->Size, .Preamble=std::move(head->Preamble) };
+		y.Runs = { Run{.Offset=0, .End=y.Size, .Chain=0, .First=std::numeric_limits<Ticks>::min(), .Last=std::numeric_limits<Ticks>::max()} };
+		y.Inflate = [inflated=_inflated, day, file=move(zipped->File), stamped=zipped->Stamped, size=y.Size]( SL sl ){ return inflated->Open( day, file, stamped, size, sl ); };
+		return y;
+	}
+	α GroupFiles::ToInflate( Day day, SL sl )Ι->optional<Served>{
+		try{
+			return ServeZipped( day, sl );
+		}
+		catch( Exception& e ){
+			e.SetLevel( ELogLevel::Debug );//Prepare's to say.
+			return nullopt;
+		}
+	}
+	α GroupFiles::Known( Day day, ZippedDay&& zipped, bool through, const std::function<void( HistoryRecord& )>& restore, SL sl )ε->DayFile{
+		DayFile file{ {.Path=move(zipped.Path)}, {} };
+		file.Zipped = true;
+		file.Stamped = zipped.Stamped;//the .gz's, which Changed and the rewrite's inflate go by.
+		try{
+			let size = Inflating{ zipped.File, IO::Records::MergeWindowBytes, sl }.Size();
+			auto inflated = _inflated->Open( day, zipped.File, zipped.Stamped, size, sl );
+			Opening opening{ file.Path, inflated, StartOf(day, _tz), through, restore, sl };
+			while( opening.Next()==ENext::More )
+				IO::Records::FeedNow( opening, sl );
+			auto opened = opening.Take();
+			file.Preamble = std::move( opened.Preamble );
+			fill( file, move(*opened.Scan), restore!=nullptr, sl );
+			if( !file.Generation && file.Refused.empty() )
+				file.Refused = "is zipped, and holds no archive";
+		}
+		catch( const IO::IOException& e ){//said as it goes.
+			if( restore || e.Error!=IO::EIOError::Damaged )//a scratch file that can't be written, say:  the day fails, and its retry at `delay` inflates it again.
+				throw;
+			file.Refused = "can't be unzipped";
+		}
+		return file;
+	}
 	α GroupFiles::ServeMods( Day day, SL sl )ε->optional<Served>{
 		std::error_code ec;
 		if( !_mods.contains(day) && (fs::exists(ModsFile(day), ec) || ec) ){
@@ -804,7 +947,7 @@ namespace Jde::Opc::Hist{
 		}
 		return Serve( _mods, ModsFile(day), day, sl );
 	}
-	α GroupFiles::Serve( const std::map<Day,DayFile>& files, const fs::path& path, Day day, SL sl )Ε->optional<Served>{
+	α GroupFiles::Serve( const std::map<Day,DayFile>& files, const fs::path& path, Day day, SL sl, bool* missing )Ε->optional<Served>{
 		sp<IO::OpenFile> file;
 		try{
 			file = ms<IO::OpenFile>( path, sl );
@@ -814,7 +957,9 @@ namespace Jde::Opc::Hist{
 				e.SetLevel( ELogLevel::Error );
 				throw;
 			}
-			e.SetLevel( ELogLevel::Debug );//never there, or removed since the process last knew it:  purged, which a read sees as no records.
+			e.SetLevel( ELogLevel::Debug );//never there, zipped, or removed since the process last knew it:  purged, which a read sees as no records.
+			if( missing )
+				*missing = true;
 			return nullopt;
 		}
 		Served y;
@@ -965,7 +1110,11 @@ namespace Jde::Opc::Hist{
 						if( e.Error!=IO::EIOError::NotFound )
 							throw;
 					}
-					if( !file )
+					if( auto zipped = file ? nullopt : OpenZipped(day, sl) ){
+						if( auto head = zippedPreamble(zipped->File, sl) )
+							p->second = std::move( head->Preamble );
+					}
+					else if( !file )
 						p->second.emplace();//no file lists nothing.
 					else if( auto head = archivePreamble(file, sl) )
 						p->second = std::move( head->Preamble );
@@ -988,12 +1137,15 @@ namespace Jde::Opc::Hist{
 	}
 
 	α Days( const fs::path& root, sv name, bool mods, SL sl )ε->vector<Day>{
-		return IO::Records::Days( root, string{name}+(mods ? ".mods.binpb" : ".binpb"), sl );
+		if( mods )
+			return IO::Records::Days( root, string{name}+".mods.binpb", sl );
+		let plain = string{ name }+".binpb", zipped = plain+".gz";
+		return IO::Records::Days( root, std::array<sv,2>{plain, zipped}, sl );
 	}
 	namespace{
-		constexpr std::array<sv,3> GroupSuffixes{ ".mods.binpb", ".binpb.tmp", ".binpb" };//the longer of two that end alike first.
+		constexpr std::array<sv,5> GroupSuffixes{ ".mods.binpb", ".binpb.gz.tmp", ".binpb.tmp", ".binpb.gz", ".binpb" };//the longer of two that end alike first.
 		//RemoveDay's, which stops at the first it can't remove:  the modifications last, so a value file that stays keeps its edits.
-		constexpr std::array<sv,3> RemovalOrder{ ".binpb.tmp", ".binpb", ".mods.binpb" };
+		constexpr std::array<sv,5> RemovalOrder{ ".binpb.tmp", ".binpb.gz.tmp", ".binpb", ".binpb.gz", ".mods.binpb" };
 	}
 }
 namespace Jde::Opc{

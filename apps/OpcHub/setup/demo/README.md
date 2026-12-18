@@ -264,8 +264,9 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
     - The figure is `retention` of `gateway.hist` in `Opc.Hub.Demo.jsonnet`: whole years, months, weeks and days, as
       `P90D` or `P6M`, two days or more. One that doesn't read stops the hub at its start, with an error in the
       journal, as any `hist` key does. After an edit, restart the hub.
-    - Ninety days is every group's. The ten write some 10 MB a day, so some 0.9 GB. A group's own figure is the next
-      piece of [#727](https://github.com/Jde-cpp/opc-hub/issues/727).
+    - Ninety days is every group's. The ten write some 10 MB a day, so some 0.9 GB. No group has a figure of its
+      own, and `zip` beside `retention` is off: at that size the demo needs neither
+      ([#727](https://github.com/Jde-cpp/opc-hub/issues/727)).
     - It runs a minute after the hub's start and at each midnight of the gateway's `hist.timeZone`, UTC unless the
       hub's config sets one.
     - A sweep that removes a day writes a line at Information, in `Opc.Hub.log` and on the Logs page: the days it

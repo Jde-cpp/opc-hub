@@ -14,7 +14,8 @@ namespace Jde::IO{
 		Busy,       //held by an open that doesn't share it, or locked.
 		NoSpace,    //the device or a quota is full.
 		Invalid,    //the request can't be met as asked: a bad offset, a directory where a file is needed.
-		Device      //the device failed the io.
+		Device,     //the device failed the io.
+		Damaged     //its bytes aren't in the form its reader expects, cut short or corrupt:  no native code, and no retry mends it.
 	};
 	Γ α ToIOError( uint32 nativeCode )ι->EIOError;
 
