@@ -282,10 +282,30 @@ describe( 'HistGroupDetail', ()=>{
 		expect( d.page.nameDetail( d.page.members.rows()[0] ) ).not.toContain( 'Served' );
 	} );
 	//the guid, never typed, is Properties' last line, not a field of the form
+	//#727:  the group's own retention, in a section of its own beside the thresholds:  sent when changed, and one that isn't an age
+	//said under the field and not saved
+	it( 'saves the retention changed, and says what is wrong with one that is not an age', async ()=>{
+		const d = await create( {...row, retention: 'P90D'} );
+		expect( d.page.excludedFields ).toContain( 'retention' );
+		expect( d.page.group.retention ).toBe( 'P90D' );
+		d.page.setRetention( 'P1D' );
+		expect( d.page.retentionHint() ).toContain( 'P2D or more' );
+		expect( d.page.group.canSave ).toBe( false );
+		d.page.setRetention( 'P1Y' );
+		expect( d.page.retentionHint() ).toContain( "Empty takes the gateway's setting" );
+		await d.page.onSubmitClick();
+		expect( d.mutations() ).toEqual( ['updateHistGroup( id:5, retention:"P1Y" )'] );
+	} );
+	it( 'shows the retention beside the thresholds', async ()=>{
+		const d = await create( {...row, retention: 'P90D'}, true );
+		const section = d.fixture.nativeElement.querySelector( 'section[aria-label="Retention"]' );
+		expect( section.querySelector( 'input' ).value ).toBe( 'P90D' );
+		expect( section.querySelector( 'mat-hint' ).textContent ).toContain( 'P90D or P1Y6M' );
+	} );
 	it( 'shows the guid last', async ()=>{
 		const d = await served( {url: 'opc.tcp://hub:4841', served: [servedRpm]} );
 		const sections = [...d.fixture.nativeElement.querySelectorAll( 'section.form-section' )].map( ( s:Element )=>s.getAttribute( 'aria-label' ) );
-		expect( sections ).toEqual( ['Source', 'Endpoint', 'Thresholds', 'Guid'] );
+		expect( sections ).toEqual( ['Source', 'Endpoint', 'Thresholds', 'Retention', 'Guid'] );
 		expect( d.fixture.nativeElement.querySelector( 'section[aria-label=Guid] .value' ).textContent ).toBe( row.guid );
 		expect( d.page.excludedFields ).toContain( 'guid' );
 		d.page.copied( true );

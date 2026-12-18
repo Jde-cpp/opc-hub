@@ -49,6 +49,17 @@
 				<p class="hint">Defaults for the group's members, used where neither a member's own row nor its template member sets a value.</p>
 				<hist-threshold-fields [fields]="group.thresholds" (fieldsChange)="setThresholds($event)" blank="Default"></hist-threshold-fields>
 			</section>
+			<section class="form-section" aria-label="Retention">
+				<h3>Retention</h3>
+				<p class="hint">How long the group's history is kept.  A change needs Delete on the group, since it can remove history.</p>
+				<div class="fields">
+					<mat-form-field subscriptSizing="dynamic">
+						<mat-label>Retention</mat-label>
+						<input matInput [value]="group.retention ?? ''" (input)="setRetention($any($event.target).value)" placeholder="The gateway's setting" maxlength="16">
+						<mat-hint [class.error]="!!group.retentionError">{{ retentionHint() }}</mat-hint>
+					</mat-form-field>
+				</div>
+			</section>
 			@if( !isNew ){<!--an id for the historian's files and the group's resource, never typed:  last, and copyable-->
 				<section class="form-section" aria-label="Guid">
 					<p class="hint guid">Guid <span class="value">{{ group.guid }}</span>

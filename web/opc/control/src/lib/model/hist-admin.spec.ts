@@ -44,6 +44,30 @@ describe( 'HistGroup', ()=>{
 		expect( edited.mutation( original ).map( m=>m.toString() ) ).toEqual( ['updateHistGroup( id:5, exceptionDeviation:2, maxTimeInterval:null )'] );
 		expect( new HistGroup( {...original} ).mutation( original ) ).toEqual( [] );
 	} );
+	//#727:  the group's own retention, an age the gateway reads:  its shape and P2D checked here, the rest by the gateway;  sent on a
+	//create when typed, and on an update when changed, null once cleared
+	it( 'checks a retention, and sends it when set or changed', ()=>{
+		const g = new HistGroup( {name: 'Pumps', slug: 'pumps', serverConnectionId: 1} );
+		for( const bad of ['90 days', 'P', 'P1D', 'P1W1Y', 'PT1H', 'P000000000000090D'] ){
+			g.retention = bad;
+			expect( g.retentionError, bad ).toBeDefined();
+			expect( g.fieldError( 'retention' ) ).toBe( g.retentionError );
+			expect( g.canSave ).toBe( false );
+		}
+		for( const good of ['P2D', 'P90D', 'P1Y6M', 'P1W', ' P1M ', ''] ){
+			g.retention = good;
+			expect( g.retentionError, good ).toBeUndefined();
+		}
+		g.retention = ' P90D ';
+		expect( g.mutation( new HistGroup( {} ) ).map( m=>m.toString() ) ).toEqual( ['createHistGroup( slug:"pumps", name:"Pumps", serverConnectionId:1, retention:"P90D" )'] );
+		const original = new HistGroup( {...row, retention: 'P90D'} );
+		expect( original.retention ).toBe( 'P90D' );
+		const longer = new HistGroup( {...original, retention: 'P1Y'} );
+		expect( longer.equals( original ) ).toBe( false );
+		expect( longer.mutation( original ).map( m=>m.toString() ) ).toEqual( ['updateHistGroup( id:5, retention:"P1Y" )'] );
+		expect( new HistGroup( {...original, retention: ''} ).mutation( original ).map( m=>m.toString() ) ).toEqual( ['updateHistGroup( id:5, retention:null )'] );
+		expect( new HistGroup( {...original, retention: ' P90D '} ).mutation( original ) ).toEqual( [] );
+	} );
 	it( 'HistTemplate saves its name and slug', ()=>{
 		const t = new HistTemplate( {name: 'Pump', slug: 'pump'} );
 		expect( t.canSave ).toBe( true );

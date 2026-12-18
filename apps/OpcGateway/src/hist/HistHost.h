@@ -80,11 +80,15 @@ namespace Jde::Opc::Gateway{
 		//HistGroupMAwait's:  the live side of each table edit, after the row is written, or before it goes - lazy, so the mutation
 		//picks one first and awaits it in its turn, the failure its own.
 		α GroupCreated( HistGroupPK id, UserPK by )ι->AnyVoidTask;
-		α GroupEdited( DB::Key key )ι->AnyVoidTask;//its threshold columns:  every member's re-resolved.
-		α GroupDeleted( DB::Key key, UserPK by )ι->AnyVoidTask;//every member leaves, by the caller.
+		//Its retention, a deleted group's too, and its threshold columns:  every member's re-resolved.  retained:  the guid of a group
+		//whose retention the edit named, else empty - with its row unread after, the group keeps every day until a read of it.
+		α GroupEdited( DB::Key key, string retained )ι->AnyVoidTask;
+		α GroupDeleted( DB::Key key, UserPK by )ι->AnyVoidTask;//every member leaves, by the caller;  its retention stays.
 		α GroupRestored( DB::Key key, UserPK by )ι->AnyVoidTask;//its rows join again, and the members its template gained meanwhile resolve.
-		α GroupPurging( HistGroupPK id, UserPK by, string& guid )ι->AnyVoidTask;//as deleted, then its hist_group_nodes rows go;  guid:  the row's, for GroupPurged.
-		α GroupPurged( string guid )ι->AnyVoidTask;//its access row and the grants on it, best effort.
+		//As deleted, then its hist_group_nodes rows go;  guid:  the row's, for GroupPurged.  Its retention stays, since the purge's
+		//statement can still fail and leave the row.
+		α GroupPurging( HistGroupPK id, UserPK by, string& guid )ι->AnyVoidTask;
+		α GroupPurged( string guid )ι->AnyVoidTask;//its retention, so its files take hist.retention, and its access row and the grants on it, best effort.
 		α NodeCreated( HistGroupNodePK id, UserPK by )ι->AnyVoidTask;
 		α NodeEdited( HistGroupNodePK id )ι->AnyVoidTask;
 		α NodePurging( HistGroupNodePK id, UserPK by )ι->AnyVoidTask;
@@ -92,10 +96,17 @@ namespace Jde::Opc::Gateway{
 		α TemplateNodeEdited( HistTemplateNodePK id )ι->AnyVoidTask;//its thresholds reach each group node made from it.
 		α TemplateNodePurging( HistTemplateNodePK id, UserPK by )ι->AnyVoidTask;//each group node made from it is purged first.
 		α TemplatePurging( HistTemplatePK id, UserPK by, SRCE )ι->AnyVoidTask;//refused while a group uses it; else its members are purged first.
+
+		//A row's retention to the library, a deleted group's too, in the order the rows were read.  `read` is NextRead's, taken once the
+		//caller's statement has landed and before it selects the row, so the last statement's select has the highest and saw that
+		//statement.  A figure whose read is older than the group's last is dropped:  two edits' selects resume in either order.
+		α NextRead()ι->uint{ return ++_reads; }
+		α Retain( const HistGroupRow& row, uint read )ι->void;
 	private:
 		friend struct HistResolveAwait;
 		α Resolving( HistResolveAwait& await )ι->VoidTask;
 		α Loading( AnyVoidAwait& await )ι->VoidTask;
+		α Retain( str guid, optional<Chrono::Period> age, uint read )ι->void;
 		//Adds the row's group to the library, with its rows as members, and keeps its host.  Throws when its files can't be read.
 		α Load( const HistGroupRow& row, const vector<HistGroupNodeRow>& nodes, const flat_map<HistTemplateNodePK,HistTemplateNodeRow>& members, str slug, SL sl )ε->sp<HistGroupHost>;
 		//RemoveGroup and Close:  the host, for a caller to wait on its last flush, or null for a group that isn't live.
@@ -106,5 +117,8 @@ namespace Jde::Opc::Gateway{
 		flat_map<HistGroupPK,sp<HistGroupHost>> _groups;
 		wp<IHistListener> _listener;
 		bool _stopped{};
+		std::atomic<uint> _reads;
+		std::mutex _retainMutex;//held over the library's Retain, and with no other.
+		flat_map<string,uint,std::less<>> _retained;//a group's guid to the read its figure came from.
 	};
 }

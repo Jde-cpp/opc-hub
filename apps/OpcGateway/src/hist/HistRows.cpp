@@ -75,6 +75,7 @@ namespace Jde::Opc::Gateway{
 	}
 	Ω groupRow( DB::Row&& r )->HistGroupRow{
 		let root = r.GetOpt<string>( 4 );
+		auto retention = r.GetOpt<string>( 12 );
 		return {
 			.Id = r.Get<uint32>( 0 ),
 			.Guid = Jde::ToString( r.GetGuid(1) ),
@@ -83,7 +84,8 @@ namespace Jde::Opc::Gateway{
 			.Root = root && root->size() ? optional<ExNodeId>{ ParseHistNode(*root, SRCE_CUR) } : nullopt,
 			.Thresholds = HistThresholdColumns::Read( r, 5 ),
 			.Name = r.TakeString( 10 ),
-			.Deleted = !r.IsNull( 11 )
+			.Deleted = !r.IsNull( 11 ),
+			.Retention = retention && retention->size() ? move( retention ) : nullopt
 		};
 	}
 	Ω groupNodeRow( DB::Row&& r )->HistGroupNodeRow{
@@ -328,7 +330,7 @@ namespace Jde::Opc{
 		auto columns = vector<string>{ "hist_group_id", "guid", "server_connection_id", "hist_template_id", "root" };
 		for( let name : HistThresholdColumns::Names )
 			columns.emplace_back( name );
-		columns.push_back( "name" ); columns.push_back( "deleted" );
+		columns.push_back( "name" ); columns.push_back( "deleted" ); columns.push_back( "retention" );
 		return { select(HistTable::Groups, move(columns), move(where), sl), groupRow, sl };
 	}
 

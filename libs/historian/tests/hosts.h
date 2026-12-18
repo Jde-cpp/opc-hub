@@ -83,11 +83,12 @@ namespace Jde::Opc::Hist::Tests{
 		}
 
 		//The host's process ending and starting again on its hist.path:  the library is destroyed, which writes what each
-		//group buffered, and made again.  The host then adds its groups, with their members at start.
-		α Restart( optional<Settings> config={} )ε->void{
+		//group buffered, and made again.  The host then adds its groups, with their members at start, after handing in their
+		//figures where they are to come.
+		α Restart( optional<Settings> config={}, bool figuresToCome=false )ε->void{
 			_group.reset();
 			Library.reset();
-			Library = mu<Historian>( config ? move(*config) : Config(Delay), Time );
+			Library = mu<Historian>( config ? move(*config) : Config(Delay), Time, figuresToCome );
 		}
 		//A hist.path of the test's own, beside the logs.
 		static fs::path Path()ε{

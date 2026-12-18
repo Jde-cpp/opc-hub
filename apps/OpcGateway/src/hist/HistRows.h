@@ -108,6 +108,7 @@ namespace Jde::Opc::Gateway{
 		HistThresholdColumns Thresholds;
 		string Name;
 		bool Deleted;
+		optional<string> Retention;//the column's text, which the host reads (HistHost):  none for null or empty.
 	};
 	struct HistGroupNodeRow final{
 		HistGroupNodePK Id;
