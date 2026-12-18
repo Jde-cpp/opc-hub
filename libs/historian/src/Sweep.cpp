@@ -48,6 +48,44 @@ namespace Jde::Opc::Hist{
 	}
 
 	α Historian::OnSwept( std::function<void()> heard )ι->void{ _store->OnSwept( move(heard) ); }
+	α Historian::Retain( sv stem, optional<Chrono::Period> age )ι->void{
+		{
+			ul _{ _mutex };
+			if( age )
+				_ages.insert_or_assign( string{stem}, *age );
+			else if( auto p = _ages.find(stem); p!=_ages.end() )
+				_ages.erase( p );
+		}
+		if( age && Enabled() )
+			Arm( false );
+	}
+	α Historian::Retain( flat_map<string,Chrono::Period,std::less<>> figures )ι->void{
+		bool any;
+		{
+			ul _{ _mutex };
+			for( let& [stem,age] : figures )
+				_ages.insert_or_assign( stem, age );
+			any = !_ages.empty();
+		}
+		{
+			ul _{ _sweeping->Mutex };
+			_sweeping->FiguresToCome = false;
+		}
+		if( Enabled() && (any || _store->Config.Retention) )
+			Arm( true );
+	}
+	α Historian::Retained( sv stem )Ι->optional<Chrono::Period>{
+		ul _{ _mutex };
+		let p = _ages.find( stem );
+		return p==_ages.end() ? nullopt : optional<Chrono::Period>{ p->second };
+	}
+	α Historian::Arm( bool first )ι->void{
+		ul _{ _sweeping->Mutex };
+		if( _sweeping->Self || _sweeping->FiguresToCome || _sweeping->Ending )
+			return;
+		_sweeping->Self = this;
+		ScheduleSweep( first );
+	}
 	α Historian::ScheduleSweep( bool first )ι->void{
 		auto& clock = *_store->Time;
 		auto sweep = [hold=_sweeping]{
@@ -66,11 +104,26 @@ namespace Jde::Opc::Hist{
 
 	α Historian::Sweep()ι->void{
 		let& config = _store->Config;
-		if( !Enabled() || !config.Retention )
+		if( !Enabled() )
+			return;
+		flat_map<string,Chrono::Period,std::less<>> ages;
+		{
+			ul _{ _mutex };
+			ages = _ages;
+		}
+		if( ages.empty() && !config.Retention )
 			return;
 		let& root = config.Path;
 		let today = Chrono::LocalYMD( _store->Time->Now(), *config.TimeZone );
-		let cutoff = Chrono::Before( today, *config.Retention );
+		//Each group's cutoff, its own figure's, else the settings':  a group with neither keeps every day.
+		let fallback = config.Retention ? optional<Day>{ Chrono::Before(today, *config.Retention) } : nullopt;
+		flat_map<string,Day,std::less<>> own;
+		flat_set<Day> cutoffs;
+		if( fallback )
+			cutoffs.insert( *fallback );
+		for( let& [stem,age] : ages )
+			cutoffs.insert( own.emplace(stem, Chrono::Before(today, age)).first->second );
+		let latest = *cutoffs.rbegin();//the shortest age's.
 		optional<Day> newest;//before today's, which a clock that is ahead makes at once.
 		vector<Day> past;
 		uint unlisted{};
@@ -83,7 +136,7 @@ namespace Jde::Opc::Hist{
 			IO::Records::Walk( root, SRCE_CUR, [&]( Day day ){
 				if( !newest && day<today )
 					newest = day;
-				if( day<cutoff )
+				if( day<latest )
 					past.push_back( day );
 				return false;
 			}, [&]( IO::IOException&& e ){
@@ -94,11 +147,19 @@ namespace Jde::Opc::Hist{
 		catch( const IO::IOException& ){//the path itself, said as it goes:  the next midnight tries again.
 			return;
 		}
-		let before = std::format( "{:%F}", cutoff );
-		if( past.size() && *newest<cutoff ){
-			WARN( "Every day under the historian's '{}' before today's is before {}, the newest {}:  the clock may be ahead, so none is removed.", root.string(), before, std::format("{:%F}", *newest) );
-			past.clear();
+		//The guard, a cutoff at a time:  the groups of an age the newest day is past keep their days, and the others' go.
+		optional<Day> reach;//the latest cutoff it lets through.
+		for( let cutoff : cutoffs ){
+			if( !newest || cutoff<=*newest )
+				reach = cutoff;
+			else
+				WARN( "Every day under the historian's '{}' before today's is before {}, the newest {}:  the clock may be ahead, so no group whose age ends there loses a day.", root.string(), std::format("{:%F}", cutoff), std::format("{:%F}", *newest) );
 		}
+		std::erase_if( past, [&]( Day day ){ return !reach || day>=*reach; } );
+		let cutoffOf = [&]( sv name )->optional<Day>{
+			let p = own.find( name );
+			return p==own.end() ? fallback : optional<Day>{ p->second };
+		};
 		flat_map<string,vector<Day>> groups;//each group's days, oldest first.
 		for( let day : past | std::views::reverse ){
 			let dir = root/DayDirectory( day );
@@ -107,11 +168,14 @@ namespace Jde::Opc::Hist{
 			for( fs::directory_iterator p{dir, ec}, end; !ec && p!=end; p.increment(ec) ){
 				empty = false;
 				let file = p->path().filename().string();
-				if( let name = GroupOf(file); name ){
-					auto& days = groups.try_emplace( string{*name} ).first->second;
-					if( days.empty() || days.back()!=day )
-						days.push_back( day );
-				}
+				let name = GroupOf( file );
+				if( !name )
+					continue;
+				if( let cutoff = cutoffOf(*name); !cutoff || day>=*cutoff || *cutoff>*reach )
+					continue;//its figure keeps the day, or the guard holds its age.
+				auto& days = groups.try_emplace( string{*name} ).first->second;
+				if( days.empty() || days.back()!=day )
+					days.push_back( day );
 			}
 			if( ec && ec!=std::errc::no_such_file_or_directory )
 				skipped( std::system_error{ec, dir.string()} );

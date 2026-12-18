@@ -1,5 +1,6 @@
 //hist.retention (#727):  the sweep, `delay` after start and at each midnight, which removes each day past the age - a hosted
-//group's in its next flush, a group's that isn't hosted at once - and leaves them all when the clock may be ahead.
+//group's in its next flush, a group's that isn't hosted at once - and leaves them all when the clock may be ahead.  A group's
+//own figure (Historian::Retain) stands in for the setting, longer or shorter, and with none.
 #include "reads.h"
 
 #define let const auto
@@ -9,10 +10,10 @@ namespace Jde::Opc::Hist::Tests{
 
 	struct Retention : GatewayFiles{
 		//The gateway starting on hist.retention, two days unless a test gives another.
-		α Start( Chrono::Period retention={.Days=days{2}} )ε->void{
+		α Start( Chrono::Period retention={.Days=days{2}}, bool figuresToCome=false )ε->void{
 			auto config = Config( Delay );
 			config.Retention = retention;
-			Restart( move(config) );
+			Restart( move(config), figuresToCome );
 		}
 		//The clock at two minutes into day, past its midnight's sweep and the rewrite of the day before, and a value there.
 		α Fill( Group& group, NodeIndex node, Day day, double v )ε->void{
@@ -20,6 +21,17 @@ namespace Jde::Opc::Hist::Tests{
 			Settle( group );
 			DataChange( group, node, v, Time->Now() );
 			EXPECT_TRUE( Flush(group) );
+		}
+		//Fill's, for each group and its node.
+		using Joined = vector<std::pair<sp<Group>,NodeIndex>>;
+		α Fill( const Joined& groups, Day day, double v )ε->void{
+			Time->AdvanceTo( sys_days{day}+2min );
+			for( let& [group,_] : groups )
+				Settle( *group );
+			for( let& [group,node] : groups ){
+				DataChange( *group, node, v, Time->Now() );
+				EXPECT_TRUE( Flush(*group) );
+			}
 		}
 		α Dir( Day day )Ι->fs::path{ return Path()/DayDirectory( day ); }
 		const TimePoint T0{ Time->Now() };
@@ -256,5 +268,129 @@ namespace Jde::Opc::Hist::Tests{
 		let rest = group->Read( r );
 		EXPECT_EQ( doubles(rest.Values), late );
 		EXPECT_TRUE( rest.Continuation.empty() );
+	}
+
+	//A group's own figure, shorter or longer than the setting, decides its days:  the others' take the setting's.
+	TEST_F( Retention, EachGroupGoesByItsOwnFigure ){
+		Start( {.Days=days{3}} );
+		auto shorter = AddGroup(), settings = AddGroup(), longer = AddGroup();
+		Library->Retain( shorter->Name(), Chrono::Period{.Days=days{2}} );
+		Library->Retain( longer->Name(), Chrono::Period{.Days=days{30}} );
+		const Joined groups{ {shorter, Join(*shorter, "Pump1.Speed")}, {settings, Join(*settings, "Pump1.Flow")}, {longer, Join(*longer, "Pump1.Level")} };
+		for( let& [group,node] : groups ){
+			DataChange( *group, node, 1, T0 );
+			EXPECT_TRUE( Flush(*group) );
+		}
+		Fill( groups, March8, 2 );
+		Fill( groups, March9, 3 );
+		Fill( groups, 2026y/March/10, 4 );//P2D on the 10th takes the 7th, and P3D keeps it.
+		EXPECT_FALSE( fs::exists(File(*shorter, March7)) );
+		EXPECT_TRUE( fs::exists(File(*shorter, March8)) );
+		EXPECT_TRUE( fs::exists(File(*settings, March7)) );
+		EXPECT_TRUE( fs::exists(File(*longer, March7)) );
+
+		Fill( groups, 2026y/March/11, 5 );
+		EXPECT_FALSE( fs::exists(File(*shorter, March8)) );
+		EXPECT_FALSE( fs::exists(File(*settings, March7)) );
+		EXPECT_TRUE( fs::exists(File(*settings, March8)) );
+		EXPECT_TRUE( fs::exists(File(*longer, March7)) );
+	}
+
+	//Without hist.retention the first figure sets the sweep, for the next midnight, and a group without one keeps every day.
+	TEST_F( Retention, AFigureWithoutTheSetting ){
+		auto own = AddGroup(), other = AddGroup();
+		const Joined groups{ {own, Join(*own, "Pump1.Speed")}, {other, Join(*other, "Pump1.Flow")} };
+		for( let& [group,node] : groups ){
+			DataChange( *group, node, 1, T0 );
+			EXPECT_TRUE( Flush(*group) );
+		}
+		let pending = Time->Pending();
+		Library->Retain( own->Name(), Chrono::Period{.Days=days{2}} );
+		EXPECT_EQ( Time->Pending(), pending+1 ) << "the sweep";
+		Library->Retain( other->Name(), Chrono::Period{.Days=days{3}} );
+		Library->Retain( other->Name(), nullopt );
+		EXPECT_EQ( Time->Pending(), pending+1 ) << "set once";
+		for( let day : {March8, March9, 2026y/March/10} )
+			Fill( groups, day, 2 );
+		EXPECT_FALSE( fs::exists(File(*own, March7)) );
+		EXPECT_TRUE( fs::exists(File(*own, March8)) );
+		EXPECT_TRUE( fs::exists(File(*other, March7)) );
+	}
+
+	//A host whose figures are to come, the gateway from hist_groups, sweeps only once it has handed them in:  a sweep before
+	//would take the days a group's longer figure keeps.
+	TEST_F( Retention, NoSweepBeforeTheFigures ){
+		auto own = AddGroup(), other = AddGroup();
+		let ownName = own->Name(), otherName = other->Name();
+		let speed = Join( *own, "Pump1.Speed" ), flow = Join( *other, "Pump1.Flow" );
+		DataChange( *own, speed, 1, T0 );
+		DataChange( *other, flow, 1, T0 );
+		EXPECT_TRUE( Flush(*own) );
+		EXPECT_TRUE( Flush(*other) );
+		for( let day : {March8, March9, 2026y/March/10} )
+			Fill( {{own, speed}, {other, flow}}, day, 2 );
+
+		Start( {.Days=days{2}}, true );
+		own = Rejoin( ownName, {{Node("Pump1.Speed"), {}, speed}} );
+		other = Rejoin( otherName, {{Node("Pump1.Flow"), {}, flow}} );
+		Time->Advance( Delay );
+		Settle( *own );
+		Settle( *other );
+		EXPECT_TRUE( fs::exists(File(*other, March7)) ) << "no sweep before the figures";
+
+		Library->Retain( {{ownName, Chrono::Period{.Months=months{1}}}} );
+		Time->Advance( Delay );
+		Settle( *own );
+		Settle( *other );
+		EXPECT_TRUE( fs::exists(File(*own, March7)) ) << "its figure, handed in";
+		EXPECT_FALSE( fs::exists(File(*other, March7)) );
+		EXPECT_TRUE( fs::exists(File(*other, March8)) );
+	}
+
+	//A deleted group keeps its figure while its row is there:  the sweep goes by it, there being no flush of its own.  Once the
+	//row is purged its files take the setting's.
+	TEST_F( Retention, ADeletedGroupKeepsItsFigure ){
+		Start();
+		auto deleted = AddGroup();
+		auto group = AddGroup();
+		let flow = Join( *deleted, "Pump1.Flow" );
+		let speed = Join( *group, "Pump1.Speed" );
+		DataChange( *deleted, flow, 1, T0 );
+		DataChange( *group, speed, 1, T0 );
+		EXPECT_TRUE( Flush(*deleted) );
+		EXPECT_TRUE( Flush(*group) );
+		Library->Retain( deleted->Name(), Chrono::Period{.Days=days{30}} );
+		Library->RemoveGroup( deleted->Name(), Admin );
+		Settle( *deleted );
+		for( let day : {March8, March9, 2026y/March/10} )
+			Fill( *group, speed, day, 2 );
+		EXPECT_TRUE( fs::exists(File(*deleted, March7)) );
+		EXPECT_FALSE( fs::exists(File(*group, March7)) );
+
+		Library->Retain( deleted->Name(), nullopt );
+		Fill( *group, speed, 2026y/March/11, 3 );
+		EXPECT_FALSE( fs::exists(Dir(March7)) );
+	}
+
+	//The guard holds an age at a time:  a clock a month ahead puts the setting's two days past the newest day, so its groups
+	//keep theirs, and a group of 30 days, whose cutoff the newest day reaches, loses the day before it.
+	TEST_F( Retention, TheGuardHoldsAnAgeAtATime ){
+		Start();
+		auto longer = AddGroup(), group = AddGroup();
+		Library->Retain( longer->Name(), Chrono::Period{.Days=days{30}} );
+		const Joined groups{ {longer, Join(*longer, "Pump1.Speed")}, {group, Join(*group, "Pump1.Flow")} };
+		for( let& [g,node] : groups ){
+			DataChange( *g, node, 1, T0 );
+			EXPECT_TRUE( Flush(*g) );
+		}
+		Fill( groups, March8, 2 );
+		Time->Step( days{30} );//the 7th of April:  P2D's cutoff is the 5th, past the newest day, and P30D's the 8th of March.
+		Library->Sweep();
+		Settle( *longer );
+		Settle( *group );
+		EXPECT_FALSE( fs::exists(File(*longer, March7)) );
+		EXPECT_TRUE( fs::exists(File(*longer, March8)) );
+		EXPECT_TRUE( fs::exists(File(*group, March7)) );
+		EXPECT_TRUE( fs::exists(File(*group, March8)) );
 	}
 }

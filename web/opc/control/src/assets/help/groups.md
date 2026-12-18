@@ -94,4 +94,6 @@ A deleted group keeps its rows, so its nodes stay held until it is restored or p
 
 Every day of a group's history is kept unless the gateway is given an age: `retention` in its `hist` settings, such as `P90D`. A day older than the age is removed at the next midnight, in the settings' `timeZone`, and a read over it then shows no values.
 
-The age is every group's. A deleted group's history goes by it too, and so do the files a purged group left.
+A group can have an age of its own, its **Retention** on the **Properties** tab, longer or shorter than the gateway's, and it applies when the gateway has none. Empty takes the gateway's. Changing it needs **Delete** on the group as well as **Update**, since it can remove history.
+
+A deleted group keeps its own age, and its history goes by it. Once the group is purged, the files it left go by the gateway's age, or stay when there is none.

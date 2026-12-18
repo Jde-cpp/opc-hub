@@ -30,13 +30,14 @@ import { HistThresholdFieldsEditor } from './hist-threshold-fields';
 
 //A template member's resolution as the page shows it:  resolved to a node, or not and why, from the rows and the last resolve
 export type HistResolutionRow = { templateNode:number; path:string; node?:ExNodeId; status?:StatusCode; holder?:HistRef };
-//The fields the form leaves out:  the source and the thresholds have controls of their own below it, and the guid is read, never
-//typed, so the page shows it last.  A constant, as the binding is read each check and a new array has Properties rebuild its fields.
-const excluded = ['root', 'guid', ...histThresholdNames];
+//The fields the form leaves out:  the source, the thresholds and the retention have controls of their own below it, and the guid
+//is read, never typed, so the page shows it last.  A constant, as the binding is read each check and a new array has Properties
+//rebuild its fields.
+const excluded = ['root', 'guid', 'retention', ...histThresholdNames];
 
 //A group's page (#337, spec *Templates*):  on Properties its row - the name, slug and description, its source, one connection with a
 //template applied from a root or none for an ad hoc node list, fixed once created, and its thresholds, the defaults for members
-//that set none - saved as a connection's is.  Members lists the group's nodes, each with its template member and the columns
+//that set none, and its retention (#727) - saved as a connection's is.  Members lists the group's nodes, each with its template member and the columns
 //of its own, adds nodes picked from the connection's tree and removes one, each its own mutation, and opens the Thresholds dialog
 //for the effective values and overrides (#338).  Access (#339) grants roles on the group's own resource and says which row governs
 //it.  Resolution, last as only a group with a template has it, shows each member's node or why it has none, with Resolve, which
@@ -311,6 +312,7 @@ export class HistGroupDetail extends DetailPage<HistGroup>{
 	setTemplate( id:number ):void{ this.#edit( g=>{ g.histTemplateId = HistGroup.toId( id ); g.template = this.templates().find( t=>t.id==id ); } ); }
 	setRoot( text:string ):void{ this.#edit( g=>{ g.root = text; } ); }
 	setThresholds( fields:HistThresholdFields ):void{ this.#edit( g=>{ g.thresholds = fields; } ); }
+	setRetention( text:string ):void{ this.#edit( g=>{ g.retention = text; } ); }
 	#edit( change:( g:HistGroup )=>void ):void{
 		const g = new HistGroup( <HistGroupProps>this.properties() );
 		change( g );
@@ -324,6 +326,7 @@ export class HistGroupDetail extends DetailPage<HistGroup>{
 	}
 	rootText():string{ return this.isNew ? this.group.root ?? '' : this.rootPath() ?? this.group.root ?? ''; }
 	//a saved root's NodeId under its path, by the server's index once the server is described
+	retentionHint():string{ return this.group?.retentionError ?? "An age, P90D or P1Y6M:  older days go at midnight.  Empty takes the gateway's setting."; }
 	rootHint():string{
 		const node = this.group?.rootNode;
 		return this.group?.rootError ?? ( this.isNew ? 'Where the template\'s paths start:  a NodeId, ns=2;i=5001 or {"nsu":"urn:…","i":5001}, or browse for one.  Blank is the Objects folder.' : node ? this.nodeLabel( node ) : '' );

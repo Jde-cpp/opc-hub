@@ -80,11 +80,13 @@ namespace Jde::Opc::Gateway{
 		//HistGroupMAwait's:  the live side of each table edit, after the row is written, or before it goes - lazy, so the mutation
 		//picks one first and awaits it in its turn, the failure its own.
 		α GroupCreated( HistGroupPK id, UserPK by )ι->AnyVoidTask;
-		α GroupEdited( DB::Key key )ι->AnyVoidTask;//its threshold columns:  every member's re-resolved.
-		α GroupDeleted( DB::Key key, UserPK by )ι->AnyVoidTask;//every member leaves, by the caller.
+		α GroupEdited( DB::Key key )ι->AnyVoidTask;//its retention, a deleted group's too, and its threshold columns:  every member's re-resolved.
+		α GroupDeleted( DB::Key key, UserPK by )ι->AnyVoidTask;//every member leaves, by the caller;  its retention stays.
 		α GroupRestored( DB::Key key, UserPK by )ι->AnyVoidTask;//its rows join again, and the members its template gained meanwhile resolve.
-		α GroupPurging( HistGroupPK id, UserPK by, string& guid )ι->AnyVoidTask;//as deleted, then its hist_group_nodes rows go;  guid:  the row's, for GroupPurged.
-		α GroupPurged( string guid )ι->AnyVoidTask;//its access row and the grants on it, best effort.
+		//As deleted, then its hist_group_nodes rows go;  guid:  the row's, for GroupPurged.  Its retention stays, since the purge's
+		//statement can still fail and leave the row.
+		α GroupPurging( HistGroupPK id, UserPK by, string& guid )ι->AnyVoidTask;
+		α GroupPurged( string guid )ι->AnyVoidTask;//its retention, so its files take hist.retention, and its access row and the grants on it, best effort.
 		α NodeCreated( HistGroupNodePK id, UserPK by )ι->AnyVoidTask;
 		α NodeEdited( HistGroupNodePK id )ι->AnyVoidTask;
 		α NodePurging( HistGroupNodePK id, UserPK by )ι->AnyVoidTask;
@@ -96,6 +98,7 @@ namespace Jde::Opc::Gateway{
 		friend struct HistResolveAwait;
 		α Resolving( HistResolveAwait& await )ι->VoidTask;
 		α Loading( AnyVoidAwait& await )ι->VoidTask;
+		α Retain( const HistGroupRow& row )Ι->void;//its retention to the library, a deleted group's too.
 		//Adds the row's group to the library, with its rows as members, and keeps its host.  Throws when its files can't be read.
 		α Load( const HistGroupRow& row, const vector<HistGroupNodeRow>& nodes, const flat_map<HistTemplateNodePK,HistTemplateNodeRow>& members, str slug, SL sl )ε->sp<HistGroupHost>;
 		//RemoveGroup and Close:  the host, for a caller to wait on its last flush, or null for a group that isn't live.

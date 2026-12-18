@@ -33,7 +33,7 @@ namespace Jde::Opc::Gateway{
 			INFO( "No '/gateway/hist':  this gateway keeps no history of its own." );
 			return;
 		}
-		auto historian = ms<Opc::Hist::Historian>( Opc::Hist::Settings{*hist, Process::AppDataFolder()/"logs"/"hist"/"opc-gateway"}, Opc::Hist::SystemClock() );
+		auto historian = ms<Opc::Hist::Historian>( Opc::Hist::Settings{*hist, Process::AppDataFolder()/"logs"/"hist"/"opc-gateway"}, Opc::Hist::SystemClock(), true );//the groups' retention comes from the load.
 		{
 			lg _{ _mutex };
 			_historian = historian;
@@ -203,15 +203,46 @@ namespace Jde::Opc::Gateway{
 		return host;
 	}
 
+	//A row's retention, its own age:  one it can't read, a row edited by hand, keeps every day, as the longest age.  hist.retention's
+	//could remove days the row meant to keep.
+	Ω retention( const HistGroupRow& row )ι->optional<Chrono::Period>{
+		if( !row.Retention )
+			return nullopt;
+		try{
+			return Chrono::ToAge( *row.Retention );
+		}
+		catch( const Exception& e ){
+			e.SetLevel( ELogLevel::Debug );//said here, with the row.
+			ERR( "[{}]Group '{}' ({}) keeps every day:  its retention, '{}', is not an age.  {}", row.Guid, row.Name, row.Id, *row.Retention, e.what() );
+			return Chrono::Period{ .Months=years{9'999} };
+		}
+	}
+	α HistHost::Retain( const HistGroupRow& row )Ι->void{
+		if( auto historian = Historian(); historian )
+			historian->Retain( row.Guid, retention(row) );
+	}
+
 	α HistHost::Loading( AnyVoidAwait& await )ι->VoidTask{
 		try{
-			auto [groups, nodes, memberRows, connections] = co_await All( SelectHistGroups(), SelectHistGroupNodes(), SelectHistTemplateNodes(), ServerCnnctnAwait{nullopt, true} );//at once (#345):  none needs another's rows.
+			auto [groups, nodes, memberRows, connections] = co_await All( SelectHistGroups({.IncludeDeleted=true}), SelectHistGroupNodes(), SelectHistTemplateNodes(), ServerCnnctnAwait{nullopt, true} );//at once (#345):  none needs another's rows.
+			//Every row's retention, a deleted group's too, before a group is loaded:  the library sets no sweep until it has them, so one
+			//that fails here removes nothing.
+			flat_map<string,Chrono::Period,std::less<>> figures;
+			for( let& group : groups ){
+				if( let age = retention(group); age )
+					figures.emplace( group.Guid, *age );
+			}
+			if( auto historian = Historian(); historian )
+				historian->Retain( move(figures) );
 			auto members = HistTemplateNodesById( move(memberRows) );
 			flat_map<ServerCnnctnPK,string> slugs;
 			for( auto& connection : connections )
 				slugs.emplace( connection.Id, move(connection.Slug) );
-			uint loaded{};
+			uint loaded{}, live{};
 			for( let& group : groups ){
+				if( group.Deleted )
+					continue;
+				++live;
 				vector<HistGroupNodeRow> own;
 				for( let& node : nodes ){
 					if( node.Group==group.Id )
@@ -230,7 +261,7 @@ namespace Jde::Opc::Gateway{
 					ERR( "[{}]Group '{}' could not be loaded:  {}", group.Guid, group.Name, e.what() );
 				}
 			}
-			INFO( "Historian:  {} of {} groups loaded, {} nodes.", loaded, groups.size(), nodes.size() );
+			INFO( "Historian:  {} of {} groups loaded, {} nodes.", loaded, live, nodes.size() );
 			await.Resume();
 		}
 		catch( runtime_error& e ){
@@ -405,6 +436,7 @@ namespace Jde::Opc::Gateway{
 			auto rows = co_await Any( SelectHistGroups({.Key=DB::Key{(uint)id}}) );
 			THROW_IF( rows.empty(), "hist_groups row {} not found.", id );
 			let& row = rows.front();
+			Retain( row );
 			let slug = co_await SlugAwait{ row.Connection };
 			Load( row, {}, {}, slug, SRCE_CUR );
 			guid = row.Guid;
@@ -414,6 +446,8 @@ namespace Jde::Opc::Gateway{
 	}
 	α HistHost::GroupEdited( DB::Key key )ι->AnyVoidTask{
 		auto rows = co_await Any( SelectHistGroups({.Key=key, .IncludeDeleted=true}) );
+		if( rows.size() )
+			Retain( rows.front() );
 		auto host = rows.size() ? Find( rows.front().Id ) : nullptr;
 		if( host ){
 			let& row = rows.front();
@@ -460,6 +494,8 @@ namespace Jde::Opc::Gateway{
 		co_await Any( DS()->Execute(DB::Sql{Ƒ("delete from {} where hist_group_id=?", view->SqlName()), {DB::Value{(uint)id}}}) );
 	}
 	α HistHost::GroupPurged( string guid )ι->AnyVoidTask{
+		if( auto historian = Historian(); historian )
+			historian->Retain( guid, nullopt );//its files, which stay, take hist.retention.
 		//Its own access row and the grants on it, through the AppServer as the resource sync writes its rows (#357):  keyed by the guid,
 		//nothing else would ever purge them - the Resources page lists no criteria row.  After the group's purge has landed, so a local
 		//failure leaves the group its row, and best effort:  a refusal - the gateway's login not administering an enforced `gateway`

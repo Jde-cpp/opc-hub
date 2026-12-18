@@ -25,7 +25,7 @@ namespace Jde::Opc::Hist{
 		uint ScanLimit{ DefaultScanLimit };
 		Duration StopLimit{ 1min };//how long the historian's end waits for its groups' last flushes; not read from the hist block.
 		//The age past which a day's files are removed, the days named in TimeZone:  none keeps every day, as the hist block's
-		//default does.
+		//default does.  A group's own figure stands in for it (Historian::Retain).
 		optional<Chrono::Period> Retention;
 	};
 
@@ -33,8 +33,10 @@ namespace Jde::Opc::Hist{
 	//hist_groups row, named by its guid, whenever one is created.
 	struct Historian final : noncopyable{
 		//Takes the exclusive lock on settings.Path.  When another process holds it, or the path can't be made, the host
-		//runs without its historian, with a Critical log, rather than exiting.
-		Historian( Settings settings, sp<IClock> clock )ι;
+		//runs without its historian, with a Critical log, rather than exiting.  figuresToCome:  the host hands its groups'
+		//figures in at its start (Retain( figures )), the gateway from hist_groups, and no sweep is set before they come:  a
+		//sweep without them would take the days a group's longer figure keeps, and a load that fails hands none in.
+		Historian( Settings settings, sp<IClock> clock, bool figuresToCome=false )ι;
 		//Writes what each group buffered, every group at once, waiting up to settings.StopLimit, then drops the lock.  So the
 		//host ends its historian while the process's executor still runs, where those writes complete, and from a thread
 		//that isn't the executor's, which is warned of.  Once the executor is gone, or past the limit, what is left is lost,
@@ -50,11 +52,21 @@ namespace Jde::Opc::Hist{
 		//every archive is until the settings' Retention takes its days, and what it buffered is still written.
 		α RemoveGroup( sv name, optional<Writer> by={}, SRCE )ε->void;
 		α FindGroup( sv name )Ι->sp<Group>;//for tests and diagnostics.
+		//A group's own age, by the stem of its files, in place of the settings' Retention, longer or shorter, and with none
+		//there:  none erases it, so the stem's files take the settings' again.  The stem need not be hosted:  a deleted group
+		//keeps its figure until its row is purged.  Taken at the next sweep.  The first figure sets the sweep, for the next
+		//midnight, where the settings have no Retention.
+		α Retain( sv stem, optional<Chrono::Period> age )ι->void;
+		//The host's figures at its start, every one it has, which sets the sweep, `delay` on, where there is one or a
+		//Retention:  for a historian made with figuresToCome.
+		α Retain( flat_map<string,Chrono::Period,std::less<>> figures )ι->void;
+		α Retained( sv stem )Ι->optional<Chrono::Period>;//for tests and diagnostics.
 		//Retention's sweep, now:  the one set `delay` after the start, and at each midnight of the zone after, is left as it
-		//is.  Each day under the path before the settings' Retention loses its groups' files, oldest first, and its
-		//directories where that empties them:  a hosted group's in its next flush (Group::Purge), and here those of a group
-		//that isn't hosted, a deleted one's.  A file of another name stays, and its directory with it.  None goes while the
-		//newest day before today's is itself past the age:  a clock that is ahead would take them all.
+		//is.  Each day under the path loses a group's files where it is before the group's own figure (Retain), else before
+		//the settings' Retention, oldest first, and its directories where that empties them:  a hosted group's in its next
+		//flush (Group::Purge), and here those of a group that isn't hosted, a deleted one's.  A group with neither keeps
+		//every day, and a file of another name stays, and its directory with it.  No group of an age loses a day while the
+		//newest day before today's is itself past that age:  a clock that is ahead would take them all.
 		α Sweep()ι->void;
 		//Called after each sweep that removed files, once every group has removed its own:  UAHistory's, which writes
 		//StartOfArchive again.  One listener, and none for an empty one.  It is called inside a group's flush or the sweep,
@@ -65,14 +77,17 @@ namespace Jde::Opc::Hist{
 		α Time()Ι->IClock&;
 		α Buffered()Ι->uint;//the memory every group's buffer takes together, which maxBuffer caps.
 	private:
-		//The sweep's timer, and its way back here:  the destructor empties Self under Mutex, so a callback the clock has
-		//started either ends first or finds none.  It sets Ending first, which a sweep under way stops at, a day at most on.
+		//The sweep's timer, and its way back here, Self once it is set:  the destructor empties Self under Mutex, so a callback
+		//the clock has started either ends first or finds none.  It sets Ending first, which a sweep under way stops at, a day
+		//at most on.  A sweep holds Mutex and takes _mutex, so Retain never takes Mutex under _mutex.
 		struct Sweeping final{
 			std::atomic<bool> Ending{};
 			absl::Mutex Mutex;
 			Historian* Self ABSL_GUARDED_BY(Mutex){};
 			IClock::TimerId Timer ABSL_GUARDED_BY(Mutex){};
+			bool FiguresToCome ABSL_GUARDED_BY(Mutex){};
 		};
+		α Arm( bool first )ι->void;//sets the sweep, unless it is set or the figures are still to come.
 		ABSL_EXCLUSIVE_LOCKS_REQUIRED(_sweeping->Mutex) α ScheduleSweep( bool first )ι->void;//`delay` on, or at the zone's next midnight.
 		const sp<Store> _store;
 		const sp<Sweeping> _sweeping{ ms<Sweeping>() };
@@ -80,5 +95,6 @@ namespace Jde::Opc::Hist{
 		flat_map<string,sp<Group>,std::less<>> _groups ABSL_GUARDED_BY(_mutex);
 		vector<sp<Group>> _removed ABSL_GUARDED_BY(_mutex);//each until a flush has written what it buffered.
 		flat_set<string> _adding ABSL_GUARDED_BY(_mutex);//each name AddGroup is making a group of, outside the lock.
+		flat_map<string,Chrono::Period,std::less<>> _ages ABSL_GUARDED_BY(_mutex);//each group's own figure, by its stem.
 	};
 }

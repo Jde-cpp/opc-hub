@@ -26,6 +26,8 @@ export type HistTemplateProps = Partial<SlugRowProps>;
 //members that set none.  The connection, the template and the root never change once the row is created - the gateway refuses the
 //update (HistGroupMAwait) - so the form fixes them on an existing row:  purge the group and create it again.  `root` is the column's
 //text, {"nsu":"urn:…","i":5001}, or what the user typed, a NodeId as ns=2;i=5001 or that json;  blank is the Objects folder.
+//`retention` is the group's own age (#727), P90D or P1Y6M, which its days go past at midnight;  blank takes the gateway's
+//hist.retention.
 export class HistGroup extends SlugRow<HistGroup>{
 	constructor( obj:HistGroupProps ){
 		super( HistGroup.typeName, <SlugRowProps>obj );
@@ -35,24 +37,39 @@ export class HistGroup extends SlugRow<HistGroup>{
 		this.template = obj.template ?? toHistRef( obj.histTemplate );
 		this.histTemplateId = HistGroup.toId( obj.histTemplateId ) ?? this.template?.id;
 		this.root = obj.root ?? undefined;
+		this.retention = obj.retention ?? undefined;
 		this.thresholds = obj.thresholds ? {...obj.thresholds} : histThresholdFields( <Record<string,unknown>><unknown>obj );
 	}
 	//a key as a select or a row gives it:  a number above 0, else none - 0 is the Template select's "none"
 	static toId( v:unknown ):number|undefined{ const n = Number( v ); return v==null || v==='' || !Number.isFinite( n ) || n<=0 ? undefined : n; }
-	override get canSave():boolean{ return super.canSave && !!this.serverConnectionId && !this.rootError && !histThresholdProblem( this.thresholds ); }
-	override fieldError( field:string ):string|undefined{ return field=='root' ? this.rootError : undefined; }
+	override get canSave():boolean{ return super.canSave && !!this.serverConnectionId && !this.rootError && !this.retentionError && !histThresholdProblem( this.thresholds ); }
+	override fieldError( field:string ):string|undefined{ return field=='root' ? this.rootError : field=='retention' ? this.retentionError : undefined; }
 	//what is wrong with the root typed, or nothing
 	get rootError():string|undefined{
 		const t = this.root?.trim();
 		return t && !parseHistNodeText( t ) ? 'A NodeId:  ns=2;i=5001, or {"nsu":"urn:…","i":5001}.' : undefined;
 	}
+	//what is wrong with the retention typed, or nothing:  the gateway's refusals, but for one over 9,999 years
+	get retentionError():string|undefined{
+		const t = this.retention?.trim();
+		if( !t )
+			return undefined;
+		const m = /^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?$/.exec( t );
+		if( !m || t=='P' )
+			return 'An age:  P, then years, months, weeks and days, as P90D or P1Y6M.';
+		if( t.length>16 )
+			return 'At most 16 characters.';
+		return !m[1] && !m[2] && Number( m[3] ?? 0 )*7+Number( m[4] ?? 0 )<2 ? 'P2D or more:  the day just ended is still being written at midnight.' : undefined;
+	}
 	override equals( row:ISlugRow ):boolean{
 		const o = <HistGroup>row;
 		return super.equals( row ) && this.serverConnectionId==o.serverConnectionId && (this.histTemplateId ?? 0)==(o.histTemplateId ?? 0)
-			&& (this.root?.trim() ?? '')==(o.root?.trim() ?? '') && histThresholdFieldsEqual( this.thresholds, o.thresholds ?? histThresholdBlank );
+			&& (this.root?.trim() ?? '')==(o.root?.trim() ?? '') && (this.retention?.trim() ?? '')==(o.retention?.trim() ?? '')
+			&& histThresholdFieldsEqual( this.thresholds, o.thresholds ?? histThresholdBlank );
 	}
-	//A create states the source and each threshold set;  an update, the name, slug and description changed and each threshold
-	//changed, null for one cleared back to the default (histThresholdArgs).  The source is never sent on an update.
+	//A create states the source, the retention and each threshold set;  an update, the name, slug and description changed, the
+	//retention changed, null for one cleared, and each threshold changed, null for one cleared back to the default
+	//(histThresholdArgs).  The source is never sent on an update.
 	override mutation( original:HistGroup ):Mutation[]{
 		console.assert( this.canSave );
 		const args:Record<string,unknown> = super.mutationArgs( original );
@@ -67,6 +84,9 @@ export class HistGroup extends SlugRow<HistGroup>{
 			if( root )
 				args['root'] = root;
 		}
+		const retention = this.retention?.trim() ?? '';
+		if( retention!=( create ? '' : original.retention?.trim() ?? '' ) )
+			args['retention'] = retention || null;
 		Object.assign( args, histThresholdArgs( this.thresholds, create ? undefined : original.thresholds ) );
 		return Object.keys( args ).length ? [new Mutation( this.type, this.id, args, create ? MutationType.Create : MutationType.Update )] : [];
 	}
@@ -77,13 +97,14 @@ export class HistGroup extends SlugRow<HistGroup>{
 	serverConnectionId?:number;
 	histTemplateId?:number;
 	root?:string;
+	retention?:string;
 	connection?:HistRef;
 	template?:HistRef;
 	thresholds:HistThresholdFields;
 	static typeName = 'HistGroup';
 }
 //a QL row, with the joins and the threshold columns as it carries them, or a HistGroup, with the fields the form holds
-export type HistGroupProps = Partial<SlugRowProps> & { guid?:string|null; serverConnectionId?:number|string|null; histTemplateId?:number|string|null; root?:string|null; serverConnection?:any; histTemplate?:any; connection?:HistRef; template?:HistRef; thresholds?:HistThresholdFields };
+export type HistGroupProps = Partial<SlugRowProps> & { guid?:string|null; serverConnectionId?:number|string|null; histTemplateId?:number|string|null; root?:string|null; retention?:string|null; serverConnection?:any; histTemplate?:any; connection?:HistRef; template?:HistRef; thresholds?:HistThresholdFields };
 
 //A node as the columns spell it (HistNodeText), {"nsu":"urn:…","i":6042}, or as a user types one, that json or a NodeId's UA
 //spelling, ns=2;i=6042, which the gateway spells through the connection's server;  none for text that is neither.

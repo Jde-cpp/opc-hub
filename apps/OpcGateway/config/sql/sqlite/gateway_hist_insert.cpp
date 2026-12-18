@@ -14,10 +14,10 @@ namespace Jde::DB::Sqlite{
 		RegisterInsertProc( procs, "gateway_hist_template_node_insert", "insert into gateway_hist_template_nodes( hist_template_id, path, exception_deviation, exception_deviation_format, min_time_interval, max_time_interval, stepped ) values( ?, ?, ?, ?, ?, ?, ? )", 7 );
 	}
 	//	params: [0]=_guid, [1]=_server_connection_id, [2]=_hist_template_id, [3]=_root, [4]=_exception_deviation,
-	//	[5]=_exception_deviation_format, [6]=_min_time_interval, [7]=_max_time_interval, [8]=_stepped, [9]=_name, [10]=_slug,
-	//	[11]=_attributes, [12]=_description; out _hist_group_id.
+	//	[5]=_exception_deviation_format, [6]=_min_time_interval, [7]=_max_time_interval, [8]=_stepped, [9]=_name, [10]=_retention,
+	//	[11]=_slug, [12]=_attributes, [13]=_description; out _hist_group_id.
 	α GatewayProcs::RegisterGatewayHistGroupInsert( IProcs& procs )ι->void{
-		RegisterInsertProc( procs, "gateway_hist_group_insert", "insert into gateway_hist_groups( guid, server_connection_id, hist_template_id, root, exception_deviation, exception_deviation_format, min_time_interval, max_time_interval, stepped, name, slug, attributes, created, description ) values( ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch(), ? )", 13 );
+		RegisterInsertProc( procs, "gateway_hist_group_insert", "insert into gateway_hist_groups( guid, server_connection_id, hist_template_id, root, exception_deviation, exception_deviation_format, min_time_interval, max_time_interval, stepped, name, retention, slug, attributes, created, description ) values( ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch(), ? )", 14 );
 	}
 	//	params: [0]=_hist_group_id, [1]=_server_connection_id, [2]=_node, [3]=_hist_template_node_id, [4]=_exception_deviation,
 	//	[5]=_exception_deviation_format, [6]=_min_time_interval, [7]=_max_time_interval, [8]=_stepped; out _hist_group_node_id.

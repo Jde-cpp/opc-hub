@@ -74,13 +74,14 @@ namespace Jde::Opc::Hist{
 		THROW_IFSL( Delay<=Duration::zero(), "hist.delay must be positive, not {}.", Chrono::ToString(Delay) );
 	}
 
-	Historian::Historian( Settings settings, sp<IClock> clock )ι:
+	Historian::Historian( Settings settings, sp<IClock> clock, bool figuresToCome )ι:
 		_store{ ms<Store>(move(settings), move(clock)) }{
-		if( Enabled() && _store->Config.Retention ){
+		{
 			ul _{ _sweeping->Mutex };
-			_sweeping->Self = this;
-			ScheduleSweep( true );
+			_sweeping->FiguresToCome = figuresToCome;
 		}
+		if( Enabled() && _store->Config.Retention )
+			Arm( true );
 	}
 	Historian::~Historian(){
 		IClock::TimerId sweep;

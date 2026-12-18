@@ -41,6 +41,22 @@ namespace Jde::Opc::Gateway{
 		let table = m.TableName();
 		let args = m.ExtrapolateVariables();
 		HistThresholdColumns::FromJson( args, sl ).Check( sl );
+		//A group's own age, as hist.retention spells one, which the host reads at every start:  null and "" are none.
+		if( let p = table==Groups ? args.if_contains("retention") : nullptr; p && !p->is_null() ){
+			if( !p->is_string() )
+				refuse( Ƒ("retention must be an age's text, P90D or P1Y6M, not {}.", serialize(*p)), sl );
+			if( let text = p->get_string(); text.size() ){
+				if( text.size()>16 )
+					refuse( Ƒ("retention '{}' is longer than its column's 16 characters.", text), sl );
+				try{
+					Chrono::ToAge( text, sl );
+				}
+				catch( const Exception& e ){
+					e.SetLevel( ELogLevel::Debug );//said by the refusal.
+					refuse( Ƒ("retention is not an age:  {}", e.what()), sl );
+				}
+			}
+		}
 		if( m.Type==Create ){
 			let require = [&]( sv name ){
 				if( let p = args.if_contains(name); !p || p->is_null() )
@@ -189,6 +205,12 @@ namespace Jde::Opc::Gateway{
 			else{
 				_query.DBTable->Authorize( QL::StockRights(_query.Type), UserPK(), _sl );//asked first:  a create spells its node through the server, and a purge's live side runs before the statement.
 				check( _query, _sl );
+				if( _query.Type==EMutationQL::Update && _query.TableName()==Groups && _query.Args.contains("retention") ){
+					//A figure removes the group's days past it, so it needs Delete as well, on the group's own row as Gate keys it, and
+					//plainly, as a table edit's right is:  an unenforced resource passes.
+					auto groups = co_await Any( SelectHistGroups({.Key=_query.GetKey(_sl), .IncludeDeleted=true}) );
+					AppClient()->Acl()->Test( "gateway", "histGroups", groups.empty() ? string{} : groups.front().Guid, Access::ERights::Delete, UserPK(), _sl );
+				}
 				jobject spelled;//the columns spelled here, which the result carries over what the caller sent.
 				optional<HistGroupRow> nodeGroup;//a hist_group_nodes create's group, for a refusal to say which group holds the node.
 				if( _query.Type==EMutationQL::Create && _query.TableName()==Groups ){
