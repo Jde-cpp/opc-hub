@@ -108,8 +108,9 @@ namespace Jde::Opc::Gateway{
 			return host.TemplateNodePurging( pk, by );
 		return host.TemplatePurging( pk, by, sl );
 	}
-	//The live side of a row written:  result is the stock op's, an insert's new id among it;  guid, a purged group's (before).
-	Ω after( const QL::MutationQL& m, const jvalue& result, UserPK by, str guid, SL sl )ε->optional<AnyVoidTask>{
+	//The live side of a row written:  result is the stock op's, an insert's new id among it;  guid, a purged group's (before);
+	//retained, the group whose retention an update named (Query), for a row GroupEdited then can't read.
+	Ω after( const QL::MutationQL& m, const jvalue& result, UserPK by, str guid, string retained, SL sl )ε->optional<AnyVoidTask>{
 		using enum EMutationQL;
 		auto& host = HistHost::Instance();
 		let table = m.TableName();
@@ -131,7 +132,7 @@ namespace Jde::Opc::Gateway{
 		else if( table==Groups ){
 			auto key = m.GetKey( sl );
 			if( m.Type==Update )
-				return host.GroupEdited( key );
+				return host.GroupEdited( key, move(retained) );
 			if( m.Type==Delete )
 				return host.GroupDeleted( key, by );
 			if( m.Type==Restore )
@@ -205,11 +206,18 @@ namespace Jde::Opc::Gateway{
 			else{
 				_query.DBTable->Authorize( QL::StockRights(_query.Type), UserPK(), _sl );//asked first:  a create spells its node through the server, and a purge's live side runs before the statement.
 				check( _query, _sl );
+				string retained;//the guid of a group whose retention an update names.
 				if( _query.Type==EMutationQL::Update && _query.TableName()==Groups && _query.Args.contains("retention") ){
 					//A figure removes the group's days past it, so it needs Delete as well, on the group's own row as Gate keys it, and
-					//plainly, as a table edit's right is:  an unenforced resource passes.
-					auto groups = co_await Any( SelectHistGroups({.Key=_query.GetKey(_sl), .IncludeDeleted=true}) );
-					AppClient()->Acl()->Test( "gateway", "histGroups", groups.empty() ? string{} : groups.front().Guid, Access::ERights::Delete, UserPK(), _sl );
+					//plainly, as a table edit's right is:  an unenforced resource passes.  By its id alone:  the stock update finds its row by
+					//a name before a slug, so another key could test one group's row and write another's.
+					let id = _query.FindId<uint>();
+					if( !id )
+						refuse( "An update that names retention needs the group's id:  its Delete right is asked by the row.", _sl );
+					auto groups = co_await Any( SelectHistGroups({.Key=DB::Key{*id}, .IncludeDeleted=true}) );
+					if( groups.size() )
+						retained = groups.front().Guid;
+					AppClient()->Acl()->Test( "gateway", "histGroups", retained, Access::ERights::Delete, UserPK(), _sl );
 				}
 				jobject spelled;//the columns spelled here, which the result carries over what the caller sent.
 				optional<HistGroupRow> nodeGroup;//a hist_group_nodes create's group, for a refusal to say which group holds the node.
@@ -273,7 +281,7 @@ namespace Jde::Opc::Gateway{
 						throw Exception{ _sl, {EHttpStatus::Conflict}, "'{}' is already in group {} on this connection:  a node belongs to one group per server.", text, holder.Group };
 					throw Exception{ _sl, {EHttpStatus::Conflict}, "'{}' is already in group '{}' ({}) on this connection:  a node belongs to one group per server.{}", text, holderGroups.front().Name, holder.Group, holderGroups.front().Deleted ? "  That group is deleted:  restore it, or purge it to free its nodes." : "" };
 				}
-				if( auto work = after(_query, y, UserPK(), purgedGuid, _sl); work )
+				if( auto work = after(_query, y, UserPK(), purgedGuid, move(retained), _sl); work )
 					co_await *work;
 				//A flow's node is admitted by the group that holds it (flows spec *Rights*), which no access event reports:  a node that
 				//joined or left, a group deleted, restored or purged.  The group where the mutation names it, else 0:  a member's purge.

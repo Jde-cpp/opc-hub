@@ -35,6 +35,10 @@ namespace Jde::Opc::Gateway{
 		}
 		auto historian = ms<Opc::Hist::Historian>( Opc::Hist::Settings{*hist, Process::AppDataFolder()/"logs"/"hist"/"opc-gateway"}, Opc::Hist::SystemClock(), true );//the groups' retention comes from the load.
 		{
+			lg _{ _retainMutex };
+			_retained.clear();//an earlier historian's.
+		}
+		{
 			lg _{ _mutex };
 			_historian = historian;
 		}
@@ -203,6 +207,7 @@ namespace Jde::Opc::Gateway{
 		return host;
 	}
 
+	Ω everyDay()ι->Chrono::Period{ return { .Months=years{9'999} }; }
 	//A row's retention, its own age:  one it can't read, a row edited by hand, keeps every day, as the longest age.  hist.retention's
 	//could remove days the row meant to keep.
 	Ω retention( const HistGroupRow& row )ι->optional<Chrono::Period>{
@@ -214,26 +219,38 @@ namespace Jde::Opc::Gateway{
 		catch( const Exception& e ){
 			e.SetLevel( ELogLevel::Debug );//said here, with the row.
 			ERR( "[{}]Group '{}' ({}) keeps every day:  its retention, '{}', is not an age.  {}", row.Guid, row.Name, row.Id, *row.Retention, e.what() );
-			return Chrono::Period{ .Months=years{9'999} };
+			return everyDay();
 		}
 	}
-	α HistHost::Retain( const HistGroupRow& row )Ι->void{
-		if( auto historian = Historian(); historian )
-			historian->Retain( row.Guid, retention(row) );
+	α HistHost::Retain( const HistGroupRow& row, uint read )ι->void{ Retain( row.Guid, retention(row), read ); }
+	α HistHost::Retain( str guid, optional<Chrono::Period> age, uint read )ι->void{
+		auto historian = Historian();
+		if( !historian )
+			return;
+		lg _{ _retainMutex };
+		auto& last = _retained.try_emplace( guid ).first->second;
+		if( read<last )
+			return;
+		last = read;
+		historian->Retain( guid, age );
 	}
 
 	α HistHost::Loading( AnyVoidAwait& await )ι->VoidTask{
 		try{
 			auto [groups, nodes, memberRows, connections] = co_await All( SelectHistGroups({.IncludeDeleted=true}), SelectHistGroupNodes(), SelectHistTemplateNodes(), ServerCnnctnAwait{nullopt, true} );//at once (#345):  none needs another's rows.
 			//Every row's retention, a deleted group's too, before a group is loaded:  the library sets no sweep until it has them, so one
-			//that fails here removes nothing.
-			flat_map<string,Chrono::Period,std::less<>> figures;
-			for( let& group : groups ){
-				if( let age = retention(group); age )
-					figures.emplace( group.Guid, *age );
-			}
-			if( auto historian = Historian(); historian )
+			//that fails here removes nothing.  But a group's that an edit has handed in:  it read the row after the select above did.
+			if( auto historian = Historian(); historian ){
+				flat_map<string,Chrono::Period,std::less<>> figures;
+				lg _{ _retainMutex };
+				for( let& group : groups ){
+					if( _retained.contains(group.Guid) )
+						continue;
+					if( let age = retention(group); age )
+						figures.emplace( group.Guid, *age );
+				}
 				historian->Retain( move(figures) );
+			}
 			auto members = HistTemplateNodesById( move(memberRows) );
 			flat_map<ServerCnnctnPK,string> slugs;
 			for( auto& connection : connections )
@@ -433,10 +450,11 @@ namespace Jde::Opc::Gateway{
 	α HistHost::GroupCreated( HistGroupPK id, UserPK by )ι->AnyVoidTask{
 		string guid;
 		if( Enabled() ){
+			let read = NextRead();
 			auto rows = co_await Any( SelectHistGroups({.Key=DB::Key{(uint)id}}) );
 			THROW_IF( rows.empty(), "hist_groups row {} not found.", id );
 			let& row = rows.front();
-			Retain( row );
+			Retain( row, read );
 			let slug = co_await SlugAwait{ row.Connection };
 			Load( row, {}, {}, slug, SRCE_CUR );
 			guid = row.Guid;
@@ -444,10 +462,21 @@ namespace Jde::Opc::Gateway{
 		}
 		summarize( guid, co_await Resolve(id, by) );
 	}
-	α HistHost::GroupEdited( DB::Key key )ι->AnyVoidTask{
-		auto rows = co_await Any( SelectHistGroups({.Key=key, .IncludeDeleted=true}) );
+	α HistHost::GroupEdited( DB::Key key, string retained )ι->AnyVoidTask{
+		let read = NextRead();
+		vector<HistGroupRow> rows;
+		try{
+			rows = co_await Any( SelectHistGroups({.Key=key, .IncludeDeleted=true}) );
+		}
+		catch( const runtime_error& e ){
+			if( retained.size() ){//the row holds a figure this didn't learn, and the one the library has could remove days it keeps.
+				ERR( "[{}]The group keeps every day until its row is read:  its retention was edited, and the row couldn't be read after.  {}", retained, e.what() );
+				Retain( retained, everyDay(), read );
+			}
+			throw;
+		}
 		if( rows.size() )
-			Retain( rows.front() );
+			Retain( rows.front(), read );
 		auto host = rows.size() ? Find( rows.front().Id ) : nullptr;
 		if( host ){
 			let& row = rows.front();
@@ -494,8 +523,7 @@ namespace Jde::Opc::Gateway{
 		co_await Any( DS()->Execute(DB::Sql{Ƒ("delete from {} where hist_group_id=?", view->SqlName()), {DB::Value{(uint)id}}}) );
 	}
 	α HistHost::GroupPurged( string guid )ι->AnyVoidTask{
-		if( auto historian = Historian(); historian )
-			historian->Retain( guid, nullopt );//its files, which stay, take hist.retention.
+		Retain( guid, nullopt, NextRead() );//its files, which stay, take hist.retention.
 		//Its own access row and the grants on it, through the AppServer as the resource sync writes its rows (#357):  keyed by the guid,
 		//nothing else would ever purge them - the Resources page lists no criteria row.  After the group's purge has landed, so a local
 		//failure leaves the group its row, and best effort:  a refusal - the gateway's login not administering an enforced `gateway`

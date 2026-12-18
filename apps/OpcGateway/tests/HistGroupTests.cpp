@@ -1429,8 +1429,44 @@ namespace Jde::Opc::Gateway::Tests{
 				EXPECT_EQ( e.HttpStatus(), EHttpStatus::Forbidden ) << serialize( retention ) << ":  " << e.what();
 			}
 		}
+		//By another key the stock update would find the row by its name, and Delete would be asked of the row the slug names, here
+		//the table's:  refused, whatever the caller holds.
+		for( sv key : {"name:\"Group retention-delete\", slug:\"retention-moved\"", "slug:\"retention-delete\"", "name:\"Group retention-delete\""} ){
+			try{
+				Mutate( Ƒ("updateHistGroup( {}, retention:\"P30D\" )", key) );
+				ADD_FAILURE() << key << " set a retention.";
+			}
+			catch( const Exception& e ){
+				EXPECT_EQ( e.HttpStatus(), EHttpStatus::BadRequest ) << key << ":  " << e.what();
+			}
+		}
+		let row = Rows( "histGroups( id:$id ){ slug retention }", {{"id", groupId}} )[0].as_object();
+		EXPECT_EQ( Json::AsSV(row, "slug"), "retention-delete" );
+		EXPECT_TRUE( row.at("retention").is_null() ) << serialize( row );
 		EXPECT_FALSE( HistHost::Instance().Historian()->Retained(guid) );
 		EXPECT_NO_THROW( Mutate("updateHistGroup( id:$id, description:\"no retention named\" )", {{"id", groupId}}) );
+	}
+	//Two edits' rows are read in either order:  the figure of the later read stands, whichever is handed in last.
+	TEST_F( HistGroupTests, AnOlderReadsRetentionIsDropped ){
+		let created = CreateGroup( "retention-order", nullopt, nullopt );
+		let groupId = Id( created );
+		absl::Cleanup purgeGroup = [=]{ Purge( "HistGroup", groupId ); };
+		let guid = Json::AsString( Json::AsObject(created), "guid" );
+		auto& host = HistHost::Instance();
+		auto rows = BlockAwait<HistRowsAwait<HistGroupRow>,vector<HistGroupRow>>( SelectHistGroups({.Key=DB::Key{(uint)groupId}}) );
+		ASSERT_EQ( rows.size(), 1u );
+		auto& row = rows.front();
+		let older = host.NextRead(), newer = host.NextRead();
+		row.Retention = "P2Y";
+		host.Retain( row, newer );
+		row.Retention = "P30D";
+		host.Retain( row, older );
+		EXPECT_EQ( host.Historian()->Retained(guid), (Chrono::Period{.Months=years{2}}) );
+		row.Retention = nullopt;
+		host.Retain( row, older );
+		EXPECT_EQ( host.Historian()->Retained(guid), (Chrono::Period{.Months=years{2}}) ) << "nor does an older read clear it";
+		Mutate( "updateHistGroup( id:$id, retention:\"P90D\" )", {{"id", groupId}} );
+		EXPECT_EQ( host.Historian()->Retained(guid), (Chrono::Period{.Days=days{90}}) ) << "an edit since reads later";
 	}
 	//A row edited by hand to a retention the historian can't read keeps every day, the longest age, with an Error:
 	//hist.retention's could remove days the row meant to keep.
