@@ -9,6 +9,7 @@
 namespace Jde::Opc::Hist{
 	using namespace std::chrono;
 	constexpr ELogTags _tags{ ELogTags::IO };
+	constexpr uint PurgeBatch{ 8 };//the days of a sweep's a flush removes in one hold of the files lock.
 
 	//The historian's end gave up on the flush, and has let its lock go:  no write of the flush starts after.  One already
 	//under way, a scan or a write the OS has, still finishes.
@@ -242,8 +243,17 @@ namespace Jde::Opc::Hist{
 					members.NextIndex = Issued() ? _nextIndex : 0;
 					stopping = _stopped;
 					closed = _closed;
-					if( !_ended )//an ended group's lock on hist.path is let go.
-						purge = std::exchange( _purge, {} );
+					//A few days a pass, so a read waits for no more between them:  the next pass takes the rest.  None once the
+					//group stops, its lock on hist.path let go soon after:  the next start's sweep takes them.
+					if( _purge && !_ended && !stopping ){
+						let take = std::min<uint>( _purge->Days.size(), PurgeBatch );
+						purge = Purging{ {_purge->Days.begin(), _purge->Days.begin()+take}, _purge->Count };
+						_purge->Days.erase( _purge->Days.begin(), _purge->Days.begin()+take );
+						if( _purge->Days.empty() )
+							_purge.reset();
+						else
+							_again = true;
+					}
 				}
 				_files->Present( DayOf(UADateTime{taken}.UA(), tz) );
 				if( purge ){//before the flush's own writes, so none of a day's is out.

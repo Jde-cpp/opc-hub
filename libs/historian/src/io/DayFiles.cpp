@@ -730,7 +730,9 @@ namespace Jde::Opc::Hist{
 				e.SetLevel( ELogLevel::Debug );
 				if( !y.Failed++ )
 					y.Error = e.what();
-				continue;
+				std::error_code ec;
+				if( fs::exists(File(day), ec) || ec )//so its modifications, which go last, are there too.
+					continue;
 			}
 			_files.erase( day );
 			_mods.erase( day );
@@ -990,6 +992,8 @@ namespace Jde::Opc::Hist{
 	}
 	namespace{
 		constexpr std::array<sv,3> GroupSuffixes{ ".mods.binpb", ".binpb.tmp", ".binpb" };//the longer of two that end alike first.
+		//RemoveDay's, which stops at the first it can't remove:  the modifications last, so a value file that stays keeps its edits.
+		constexpr std::array<sv,3> RemovalOrder{ ".binpb.tmp", ".binpb", ".mods.binpb" };
 	}
 }
 namespace Jde::Opc{
@@ -1004,10 +1008,10 @@ namespace Jde::Opc{
 		return nullopt;
 	}
 	α Hist::RemoveDay( const fs::path& root, sv name, Day day, SL sl )ε->optional<uint>{
-		std::array<string,GroupSuffixes.size()> files;
-		std::array<sv,GroupSuffixes.size()> names;
+		std::array<string,RemovalOrder.size()> files;
+		std::array<sv,RemovalOrder.size()> names;
 		for( uint i=0; i<files.size(); ++i )
-			names[i] = files[i] = string{ name }+string{ GroupSuffixes[i] };
+			names[i] = files[i] = string{ name }+string{ RemovalOrder[i] };
 		return IO::Records::RemoveDay( root, day, names, sl );
 	}
 	α Hist::MadeGeneration( TimePoint now )ι->uint32_t{

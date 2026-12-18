@@ -137,7 +137,11 @@ namespace Jde::Opc::Server{
 			absl::Mutex Mutex;
 			UA_Server* Ua ABSL_GUARDED_BY(Mutex){};
 			Hist::IClock::TimerId Midnight ABSL_GUARDED_BY(Mutex){};
-			Hist::IClock::TimerId Swept ABSL_GUARDED_BY(Mutex){};
+			//The sweep's listener's, which a group's flush calls:  never held across a UA write, which an edit waiting for that
+			//flush holds up, nor with Mutex.
+			absl::Mutex SweptMutex;
+			bool Hearing ABSL_GUARDED_BY(SweptMutex){};//from Start to Stop:  while it is false the listener touches nothing of this.
+			Hist::IClock::TimerId Swept ABSL_GUARDED_BY(SweptMutex){};
 		};
 		const sp<Publishing> _publishing{ ms<Publishing>() };
 	};

@@ -58,7 +58,10 @@ namespace Jde::Opc::Hist{
 			hold->Self->_sweeping->Mutex.AssertHeld();//the same mutex, which the analysis can't tell.
 			hold->Self->ScheduleSweep( false );
 		};
-		_sweeping->Timer = first ? clock.Schedule( _store->Config.Delay, move(sweep) ) : clock.Schedule( Chrono::NextDayStart(clock.Now(), *_store->Config.TimeZone), move(sweep) );
+		//An interval, not a time:  a clock that was ahead at a sweep and is set back after sweeps again within a day, where a
+		//timer for the wrong clock's midnight would wait out the difference.
+		let now = clock.Now();
+		_sweeping->Timer = clock.Schedule( first ? _store->Config.Delay : Chrono::NextDayStart(now, *_store->Config.TimeZone)-now, move(sweep) );
 	}
 
 	α Historian::Sweep()ι->void{
@@ -126,37 +129,36 @@ namespace Jde::Opc::Hist{
 			return;
 
 		auto swept = ms<Swept>( _store );
-		vector<std::pair<sp<Group>,vector<Day>>> hosted;
-		{
-			//A group that isn't hosted has no flush to remove its days between, and none to wait for:  under the lock, so none
-			//is made of its name meanwhile.  One being made, or still writing what it buffered, waits for the next sweep.
-			ul _{ _mutex };
-			std::erase_if( _removed, []( let& group ){ return group->EndIfWritten(); } );
-			for( auto&& [name,days] : groups ){
-				if( auto p = _groups.find(name); p!=_groups.end() ){
-					hosted.emplace_back( p->second, move(days) );
-					continue;
+		for( auto&& [name,days] : groups ){
+			Purged purged;
+			sp<Group> hosted;
+			auto day = days.begin();
+			//A group that isn't hosted has no flush to remove its days between:  here, a day a hold of the lock, so none is made
+			//of its name meanwhile, and AddGroup and RemoveGroup wait for no more than a day.
+			for( ; day!=days.end() && !_sweeping->Ending; ++day ){
+				ul _{ _mutex };
+				if( auto p = _groups.find(name); p!=_groups.end() ){//its flush takes them, from this day on.
+					hosted = p->second;
+					break;
 				}
+				std::erase_if( _removed, []( let& group ){ return group->EndIfWritten(); } );
 				if( _adding.contains(name) || std::ranges::contains(_removed, name, &Group::Name) )
-					continue;
-				Purged purged;
-				for( let day : days ){
-					try{
-						if( let bytes = RemoveDay(root, name, day); bytes ){
-							++purged.Days;
-							purged.Bytes += *bytes;
-						}
-					}
-					catch( const IO::IOException& e ){
-						e.SetLevel( ELogLevel::Debug );
-						if( !purged.Failed++ )
-							purged.Error = e.what();
+					break;//being made, or still writing what it buffered:  the next sweep takes them.
+				try{
+					if( let bytes = RemoveDay(root, name, *day); bytes ){
+						++purged.Days;
+						purged.Bytes += *bytes;
 					}
 				}
-				swept->Add( purged.Days, purged.Bytes, purged.Failed, purged.Error );
+				catch( const IO::IOException& e ){
+					e.SetLevel( ELogLevel::Debug );
+					if( !purged.Failed++ )
+						purged.Error = e.what();
+				}
 			}
+			swept->Add( purged.Days, purged.Bytes, purged.Failed, purged.Error );
+			if( hosted )
+				hosted->Purge( {day, days.end()}, swept );
 		}
-		for( auto& [group,days] : hosted )
-			group->Purge( move(days), swept );
 	}
 }

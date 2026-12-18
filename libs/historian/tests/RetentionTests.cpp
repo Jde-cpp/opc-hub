@@ -129,6 +129,53 @@ namespace Jde::Opc::Hist::Tests{
 		EXPECT_TRUE( fs::exists(File(*group, 2026y/April/7)) );
 	}
 
+	//A clock that was ahead at a sweep, and is set back, sweeps again within a day:  the next sweep is an interval, where a
+	//timer for the wrong clock's midnight would wait out the month it was ahead.
+	TEST_F( Retention, AClockSetBackSweepsWithinADay ){
+		Start();
+		auto group = AddGroup();
+		let speed = Join( *group, "Pump1.Speed" );
+		DataChange( *group, speed, 1, T0 );
+		EXPECT_TRUE( Flush(*group) );
+		Fill( *group, speed, March8, 2 );
+		Time->AdvanceTo( sys_days{March9}-1min );
+		Settle( *group );
+		Time->Step( days{30} );
+		Time->Advance( 2min );//the sweep at the wrong clock's midnight, which finds every day past the age.
+		Settle( *group );
+		EXPECT_TRUE( fs::exists(File(*group, March7)) );
+
+		Time->Step( -days{30} );
+		Fill( *group, speed, March10, 3 );
+		EXPECT_FALSE( fs::exists(Dir(March7)) );
+		EXPECT_TRUE( fs::exists(File(*group, March8)) );
+	}
+
+	//Days past the age at a start go a few a flush, so a read waits for no more than that between them, and the sweep is
+	//heard once, when the last has gone.
+	TEST_F( Retention, ManyDaysGoAFewAFlush ){
+		auto group = AddGroup();
+		let name = group->Name();
+		let speed = Join( *group, "Pump1.Speed" );
+		DataChange( *group, speed, 1, T0 );
+		EXPECT_TRUE( Flush(*group) );
+		constexpr Day last{ 2026y/March/27 };
+		for( Day day = March8; day<=last; day = Day{sys_days{day}+days{1}} )
+			Fill( *group, speed, day, 2 );
+
+		Start();
+		std::atomic<uint> heard{};
+		Library->OnSwept( [&]{ ++heard; } );
+		group = Rejoin( name, {{Node("Pump1.Speed"), {}, speed}} );
+		Time->Advance( Delay );
+		Settle( *group );
+		for( Day day = March7; day<2026y/March/25; day = Day{sys_days{day}+days{1}} )
+			EXPECT_FALSE( fs::exists(Dir(day)) ) << day;
+		EXPECT_TRUE( fs::exists(File(*group, 2026y/March/25)) );
+		EXPECT_TRUE( fs::exists(File(*group, 2026y/March/26)) );
+		EXPECT_EQ( heard, 1 );
+	}
+
 	//A deleted group's files go as a hosted one's do, by the sweep itself, there being no flush of its to remove them.  A
 	//file the historian didn't name stays, and its directory with it.
 	TEST_F( Retention, AGroupNotHosted ){

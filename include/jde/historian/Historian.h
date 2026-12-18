@@ -57,16 +57,18 @@ namespace Jde::Opc::Hist{
 		//newest day before today's is itself past the age:  a clock that is ahead would take them all.
 		α Sweep()ι->void;
 		//Called after each sweep that removed files, once every group has removed its own:  UAHistory's, which writes
-		//StartOfArchive again.  One listener, and none for an empty one.  It is called inside a group's flush or the sweep, so
-		//it waits for nothing.
+		//StartOfArchive again.  One listener, and none for an empty one.  It is called inside a group's flush or the sweep,
+		//and an edit holds OpcServer's service lock while it waits for a flush:  so the listener must wait for nothing, that
+		//lock or one held while it is waited for.
 		α OnSwept( std::function<void()> heard )ι->void;
 		α Config()Ι->const Settings&;
 		α Time()Ι->IClock&;
 		α Buffered()Ι->uint;//the memory every group's buffer takes together, which maxBuffer caps.
 	private:
 		//The sweep's timer, and its way back here:  the destructor empties Self under Mutex, so a callback the clock has
-		//started either ends first or finds none.
+		//started either ends first or finds none.  It sets Ending first, which a sweep under way stops at, a day at most on.
 		struct Sweeping final{
+			std::atomic<bool> Ending{};
 			absl::Mutex Mutex;
 			Historian* Self ABSL_GUARDED_BY(Mutex){};
 			IClock::TimerId Timer ABSL_GUARDED_BY(Mutex){};

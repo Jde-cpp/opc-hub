@@ -84,6 +84,7 @@ namespace Jde::Opc::Hist{
 	}
 	Historian::~Historian(){
 		IClock::TimerId sweep;
+		_sweeping->Ending = true;
 		{
 			ul _{ _sweeping->Mutex };
 			_sweeping->Self = nullptr;
