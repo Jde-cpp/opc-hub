@@ -381,6 +381,73 @@ namespace Jde::Opc::Hist::Tests{
 		EXPECT_EQ( contents(Zipped(*group, March7)).size(), zipped.size()/2 );
 	}
 
+	//A zipped day that fails to inflate for a reason other than damage, a scratch file that can't be written say, fails its
+	//write and isn't refused:  its records are held, and the retry once the cause has gone writes them.
+	TEST_F( Zips, AFailedInflateIsRetried ){
+		Start();
+		auto group = AddGroup();
+		let speed = Join( *group, "Pump1.Speed" );
+		DataChange( *group, speed, 7, T0 );
+		EXPECT_TRUE( Flush(*group) );
+		for( let day : {March8, March9, March10, March11} )
+			Fill( *group, speed, day, 8 );
+		Age( *group, {March7} );
+		Sweep( *group );
+		ASSERT_TRUE( fs::exists(Zipped(*group, March7)) );
+
+		fs::permissions( Path(), fs::perms::owner_read | fs::perms::owner_exec, fs::perm_options::replace );
+		DataChange( *group, speed, 7.5, T0+1s );
+		let failed = !Flush( *group );
+		fs::permissions( Path(), fs::perms::owner_all, fs::perm_options::replace );
+		if( !failed )
+			GTEST_SKIP() << "A directory without write permission doesn't stop this user writing in it.";
+		EXPECT_TRUE( fs::exists(Zipped(*group, March7)) );
+		EXPECT_FALSE( fs::exists(File(*group, March7)) );
+		EXPECT_TRUE( Flush(*group) );
+		EXPECT_EQ( doubles(readAll(*group, {.Nodes={speed}, .Start=ticks(T0-1h), .End=ticks(T0+1h)})), (vector<double>{7, 7.5}) );
+	}
+
+	//A flush inflates each zipped day its batch writes once, just before the day's write, and an edit lets each go once it
+	//has read it:  however many days either reaches, no more are open at once than the group keeps, and one more.
+	TEST_F( Zips, ManyZippedDaysInflateOneAtATime ){
+		Start();
+		auto group = AddGroup();
+		let speed = Join( *group, "Pump1.Speed" );
+		constexpr uint count{ Inflated::Kept+2 };
+		let day = []( uint i ){ return Day{ sys_days{March7}+days{i} }; };
+		DataChange( *group, speed, 7, T0 );
+		EXPECT_TRUE( Flush(*group) );
+		for( uint i=1; i<=count+3; ++i )//the last zipped day's archive is written the day after:  past P2D three days on.
+			Fill( *group, speed, day(i), 8 );
+		for( uint i=0; i<count; ++i )
+			Age( *group, {day(i)} );
+		Sweep( *group );
+		for( uint i=0; i<count; ++i )
+			ASSERT_TRUE( fs::exists(Zipped(*group, day(i))) ) << i;
+
+		//A node none of the days holds, so the delete reads every day and changes none.
+		let temp = Join( *group, "Pump1.Temp" );
+		Inflated::Counted();
+		BlockAwait( group->Edit({DeleteRaw{temp, ticks(T0-1h), ticks(sys_days{day(count)})}}, Admin) );
+		let edited = Inflated::Counted();
+		EXPECT_EQ( edited.Inflates, count );
+		EXPECT_LE( edited.Peak, Inflated::Kept+1 );
+
+		for( uint i=0; i<count; ++i )
+			ASSERT_TRUE( fs::exists(Zipped(*group, day(i))) ) << i;
+		Inflated::Counted();
+		for( uint i=0; i<count; ++i )
+			DataChange( *group, speed, 90+i, T0+days{i}+1s );
+		EXPECT_TRUE( Flush(*group) );
+		let flushed = Inflated::Counted();
+		EXPECT_LE( flushed.Inflates, count ) << "each once at most, none again under the files lock";
+		EXPECT_LE( flushed.Peak, Inflated::Kept+1 );
+		for( uint i=0; i<count; ++i ){
+			EXPECT_TRUE( fs::exists(File(*group, day(i))) ) << i;
+			EXPECT_FALSE( fs::exists(Zipped(*group, day(i))) ) << i;
+		}
+	}
+
 	//A group keeps a few of its zipped days inflated, the last used first, each until a flush finds it unused for `delay`.
 	TEST( ZipInflated, KeepsAFew ){
 		let root = fs::current_path()/"hist-tests"/"ZipInflated.KeepsAFew";

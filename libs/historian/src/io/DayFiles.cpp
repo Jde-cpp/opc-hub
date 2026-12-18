@@ -902,20 +902,14 @@ namespace Jde::Opc::Hist{
 		y.Inflate = [inflated=_inflated, day, file=move(zipped->File), stamped=zipped->Stamped, size=y.Size]( SL sl ){ return inflated->Open( day, file, stamped, size, sl ); };
 		return y;
 	}
-	α GroupFiles::ZippedDays( const vector<Day>& days, SL sl )Ι->vector<Served>{
-		vector<Served> y;
-		for( let day : days ){
-			if( _files.contains(day) )
-				continue;
-			try{
-				if( auto served = ServeZipped(day, sl) )
-					y.push_back( move(*served) );
-			}
-			catch( Exception& e ){
-				e.SetLevel( ELogLevel::Debug );//Prepare's to say, which refuses the day.
-			}
+	α GroupFiles::ToInflate( Day day, SL sl )Ι->optional<Served>{
+		try{
+			return ServeZipped( day, sl );
 		}
-		return y;
+		catch( Exception& e ){
+			e.SetLevel( ELogLevel::Debug );//Prepare's to say.
+			return nullopt;
+		}
 	}
 	α GroupFiles::Known( Day day, ZippedDay&& zipped, bool through, const std::function<void( HistoryRecord& )>& restore, SL sl )ε->DayFile{
 		DayFile file{ {.Path=move(zipped.Path)}, {} };
@@ -933,8 +927,8 @@ namespace Jde::Opc::Hist{
 			if( !file.Generation && file.Refused.empty() )
 				file.Refused = "is zipped, and holds no archive";
 		}
-		catch( const IO::IOException& ){//said as it goes.
-			if( restore )
+		catch( const IO::IOException& e ){//said as it goes.
+			if( restore || e.Error!=IO::EIOError::Damaged )//a scratch file that can't be written, say:  the day fails, and its retry at `delay` inflates it again.
 				throw;
 			file.Refused = "can't be unzipped";
 		}

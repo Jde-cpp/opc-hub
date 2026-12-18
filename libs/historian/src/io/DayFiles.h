@@ -79,7 +79,7 @@ namespace Jde::Opc::Hist{
 	struct DayFile final : IO::Records::FileState{
 		Hist::Preamble Preamble;//a value file's start values are what the corrections a late record or an edit reaches look at.
 		//A zipped day's:  Path is its .gz, Stamped the .gz's, and what else is known of it its archive's, which its rewrite
-		//merges, inflated, into the day's plain file.  One that can't be unzipped is refused.
+		//merges, inflated, into the day's plain file.  One whose .gz is damaged is refused.
 		bool Zipped{};
 	};
 
@@ -313,9 +313,9 @@ namespace Jde::Opc::Hist{
 			}
 		};
 		α Serve( Day day, SL sl )Ε->optional<Served>;
-		//Of days, those that are zipped and the process doesn't hold, each as Serve gives it:  the flush inflates the ones it
-		//is to write outside the files lock, so Prepare finds them inflated.  One that can't be served is left for Prepare to say.
-		α ZippedDays( const vector<Day>& days, SL sl )Ι->vector<Served>;
+		//day, where it is zipped, as Serve gives it:  the flush inflates it outside the files lock just before its write, so
+		//Prepare finds it inflated.  None for a day that isn't zipped, or can't be served, which is left for Prepare to say.
+		α ToInflate( Day day, SL sl )Ι->optional<Served>;
 		//The day's modifications file the same way:  none for a day with none.  A read applies them to the day's values, and
 		//a modified read returns them.  The first serve opens it, as an append would, so it is scanned once:  a
 		//modifications file is live for good.
@@ -330,8 +330,9 @@ namespace Jde::Opc::Hist{
 		//A day's zipped file, open, where its plain one isn't there.
 		struct ZippedDay final{ fs::path Path; sp<IO::OpenFile> File; Stamp Stamped; };
 		α OpenZipped( Day day, SL sl )Ε->optional<ZippedDay>;
-		//A zipped day as the files hold it:  its archive inflated and opened as any is.  One that can't be unzipped, or holds
-		//no archive, is refused.  Throws only when restoring.
+		//A zipped day as the files hold it:  its archive inflated and opened as any is.  One that is damaged, or holds no
+		//archive, is refused.  Throws when restoring, and for a failure that isn't the .gz's own, a scratch file that can't be
+		//written say, which the flush's retry at `delay` inflates again.
 		α Known( Day day, ZippedDay&& zipped, bool through, const std::function<void( Proto::HistoryRecord& )>& restore, SL sl )ε->DayFile;
 		//missing:  set when the file isn't there.
 		α Serve( const std::map<Day,DayFile>& files, const fs::path& path, Day day, SL sl, bool* missing=nullptr )Ε->optional<Served>;

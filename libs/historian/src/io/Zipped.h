@@ -48,6 +48,9 @@ namespace Jde::Opc::Hist{
 		//A flush's, at now:  lets go of each not used since the flush `idle` before, or stamped after now by a clock set back since.
 		α Expire( TimePoint now, Duration idle )ι->void;
 		α Held()Ι->uint;//for tests and diagnostics.
+		//Process-wide, for tests:  the archives inflated, and the most open at once anywhere, both since the last call.
+		struct Tally final{ uint Inflates; uint Peak; };
+		Ω Counted()ι->Tally;
 		static constexpr uint Kept{ 4 };
 	private:
 		struct Entry final{ IO::Records::Day Date; IO::Records::Stamp Stamped; sp<IO::OpenFile> File; TimePoint Used; };
@@ -78,6 +81,7 @@ namespace Jde::Opc::Hist{
 		//The temp file's next part, empty while it has too little to write.  Throws when the archive doesn't read through.
 		α Feed( string&& bytes, SL sl )ε->string;
 		α Last()Ι->bool;//the part Feed gave is the temp file's last, which Write fsyncs:  it may be empty.
+		α Stale()Ι->bool;//the archive changed since Begin, or went:  a flush's writes, or a purge, while it paused.
 		α Write( string&& part, SL sl )ι->IO::WriteAwait;//the first makes the temp file, or cuts one a crash left.
 		//Once the last part is written and durable:  the temp file takes the archive's last-write time and its zipped name,
 		//the directory is fsynced, and the plain file goes.  The bytes saved.  Throws, with the plain file in place, when it

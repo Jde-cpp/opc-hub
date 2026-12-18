@@ -17,8 +17,11 @@ namespace Jde::Opc::Hist{
 		constexpr uint MinGzip{ 10+GzipEnd };//its header and those.
 		constexpr uint MaxZipped{ 1ull<<32 };
 		constexpr sv ScratchSuffix{ ".scratch" };
+		std::atomic<uint> _inflates, _live, _peak;//Inflated::Counted's.
 		Ω damaged( const fs::path& zipped, SL sl, sv why )ι->IO::IOException{
-			return IO::IOException{ sl, zipped, ELogLevel::Error, "can't be unzipped, as it {}", string{why} };
+			IO::IOException y{ sl, zipped, ELogLevel::Error, "can't be unzipped, as it {}", string{why} };
+			y.Error = IO::EIOError::Damaged;
+			return y;
 		}
 	}
 
@@ -115,7 +118,9 @@ namespace Jde::Opc::Hist{
 			if( !out )
 				throw IO::IOException{ sl, scratch, ELogLevel::Error, "could not be written, to unzip '{}'", zipped->Path().string() };
 		}
-		auto file = ms<IO::OpenFile>( scratch, sl );
+		sp<IO::OpenFile> file{ new IO::OpenFile{scratch, sl}, []( IO::OpenFile* p ){ --_live; delete p; } };
+		++_inflates;
+		for( auto live = ++_live, peak = _peak.load(); live>peak && !_peak.compare_exchange_weak(peak, live); ){}
 		ul _{ _mutex };
 		std::erase_if( _entries, [day]( let& entry ){ return entry.Date==day; } );//one of another stamp:  zipped again since.
 		_entries.insert( _entries.begin(), Entry{day, stamped, file, _now} );
@@ -136,6 +141,7 @@ namespace Jde::Opc::Hist{
 		ul _{ _mutex };
 		return _entries.size();
 	}
+	α Inflated::Counted()ι->Tally{ return { _inflates.exchange(0), _peak.exchange(_live) }; }
 
 	struct Zip::State final{
 		State( sp<IO::OpenFile> file, Stamp stamped, SL sl )ε:
@@ -185,6 +191,7 @@ namespace Jde::Opc::Hist{
 	α Zip::File()Ι->const sp<IO::OpenFile>&{ return _state->File; }
 	α Zip::Wants()Ι->optional<IO::Records::Window>{ return _state->Last ? nullopt : _state->Reader.Wants(); }
 	α Zip::Last()Ι->bool{ return _state->Last; }
+	α Zip::Stale()Ι->bool{ return IO::Records::StampOf(Path)!=_state->Stamped; }
 	α Zip::Feed( string&& bytes, SL sl )ε->string{
 		auto& state = *_state;
 		state.Part += state.Deflater.Add( bytes, false );

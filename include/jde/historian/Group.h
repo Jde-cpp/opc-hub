@@ -633,8 +633,9 @@ namespace Jde::Opc::Hist{
 		//its own writes, so no rewrite of one is under way, and counts what went in swept.  Nothing for a group that has ended.
 		α Purge( vector<std::chrono::year_month_day> days, sp<Swept> swept )ι->void;
 		//Zip's (Historian::Sweep):  the group's next flushes gzip each of days whose archive was last written before
-		//`before`, a day a flush, after its own writes, and count what they saved in swept.  The archive is read and its
-		//.gz written outside the files lock, so a read waits for neither.  Nothing for a group that has ended.
+		//`before`, a day a flush, after its own writes and its answers to its waiters and edits, and count what they saved in
+		//swept.  One gives way to a waiter or an edit that comes meanwhile, and the next flush goes on with it.  The archive is
+		//read and its .gz written outside the files lock, so a read waits for neither.  Nothing for a group that has ended.
 		α Zip( vector<std::chrono::year_month_day> days, std::chrono::year_month_day before, sp<Swept> swept )ι->void;
 		//Once a removed group is written, with no flush running, nothing of it is left to reach its files:  it then flushes
 		//no more, so neither the flush its Close asked for nor a host that kept it writes after its name is let go, and
