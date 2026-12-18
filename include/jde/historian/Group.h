@@ -237,6 +237,7 @@ namespace Jde::Opc::Hist{
 	struct Joined;
 	using Run = IO::Records::Run;//an append to a day file, as the record layer has it.
 	struct Store;
+	struct Swept;
 
 	//A subscriber (spec *Subscriptions*):  from its registration on, every record stored for its nodes as it is
 	//buffered - a value that passed the compression test or a Bad_DataLost marker - every heartbeat once a flush takes it,
@@ -628,6 +629,9 @@ namespace Jde::Opc::Hist{
 		α Stopping()ι->void;
 		α Stopped( std::chrono::steady_clock::time_point deadline )ι->void;
 		ABSL_SHARED_LOCKS_REQUIRED(_mutex) α Written()Ι->bool;//removed, all it buffered taken by a flush, and its files archives.
+		//Retention's (Historian::Sweep):  the group's next flush, asked for here, removes each of days from its files before
+		//its own writes, so no rewrite of one is under way, and counts what went in swept.  Nothing for a group that has ended.
+		α Purge( vector<std::chrono::year_month_day> days, sp<Swept> swept )ι->void;
 		//Once a removed group is written, with no flush running, nothing of it is left to reach its files:  it then flushes
 		//no more, so neither the flush its Close asked for nor a host that kept it writes after its name is let go, and
 		//returns true.
@@ -664,6 +668,8 @@ namespace Jde::Opc::Hist{
 		vector<FlushAwait*> _waiters ABSL_GUARDED_BY(_mutex);//each waits on the next flush to start.
 		vector<FlushAwait*> _settling ABSL_GUARDED_BY(_mutex);//each waits for no flush to be running.
 		vector<up<Editing>> _edits ABSL_GUARDED_BY(_mutex);//each for the next flush to run, in order.
+		struct Purging final{ vector<std::chrono::year_month_day> Days; sp<Swept> Count; };
+		optional<Purging> _purge ABSL_GUARDED_BY(_mutex);//the days a sweep handed it, for the next flush to remove.
 		//In index order, so whatever walks it to write records writes them the same way every run, and a B-tree, so loading
 		//and Enqueue's lookup stay logarithmic.  The maps by NodeId are hashed:  nothing walks them.
 		absl::btree_map<NodeIndex,Node> _nodes ABSL_GUARDED_BY(_mutex);

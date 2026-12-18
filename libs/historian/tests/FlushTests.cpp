@@ -183,7 +183,7 @@ namespace Jde::Opc::Hist::Tests{
 		let yesterday = readFile( File(*group, March6) );
 		ASSERT_EQ( yesterday.size(), 3 );
 		EXPECT_EQ( yesterday[0].file_start().ts(), StartOf(March6, utc()) );
-		EXPECT_EQ( yesterday[0].file_start().generation(), 1 );
+		EXPECT_EQ( yesterday[0].file_start().generation(), Made );//made as its archive, so the clock's.
 		EXPECT_TRUE( isPreamble(yesterday[1], speed, March6) );
 		EXPECT_TRUE( isValue(yesterday[2], speed, 1, now-18h) );
 

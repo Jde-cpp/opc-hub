@@ -120,7 +120,8 @@ function( sync=false )
 		//how long a HistoryUpdate waits, holding the service lock, for the flush that writes it before it answers Bad_Timeout.
 		hist:{
 			path: logsDir + "/hist/opc-server",
-			scanLimit:: 100000 //the records one HistoryRead callback's nodes may scan between them while it holds the service lock.
+			scanLimit:: 100000, //the records one HistoryRead callback's nodes may scan between them while it holds the service lock.
+			retention:: null //a day older than this is removed, `delay` after start and at each midnight of timeZone, and StartOfArchive follows:  whole years, months, weeks and days, as P1Y6M or P90D, P2D or more.  null keeps every day.
 		},
 		//No `pubsub` key here, deliberately.  A DataSetReader writes its target variables through the server-internal path -
 		//no session, no OpcAuthorize - so any UADP publisher that can reach the url and carries the contract's three ids

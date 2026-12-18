@@ -45,6 +45,11 @@ namespace Jde{
 		THROW_IFSL( y.Months>longest.Months || y.Days>longest.Days, "'{}' is longer than 9,999 years.", iso );
 		return y;
 	}
+	α Chrono::ToAge( sv iso, SL sl )ε->Period{
+		let y = ToPeriod( iso, sl );
+		THROW_IFSL( y.Months==months::zero() && y.Days<days{2}, "'{}' is under P2D:  at midnight the newest finished day is two days back, so every day would be past it.", iso );
+		return y;
+	}
 	α Chrono::Before( year_month_day day, const Period& age )ι->year_month_day{
 		auto y = day-age.Months;
 		if( !y.ok() )//the month has no such day.

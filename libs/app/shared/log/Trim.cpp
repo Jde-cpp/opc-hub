@@ -4,15 +4,10 @@
 #define let const auto
 
 namespace Jde::App{
-	α Log::ToAge( sv iso, SL sl )ε->Chrono::Period{
-		let y = Chrono::ToPeriod( iso, sl );
-		THROW_IF( y.Months==std::chrono::months::zero() && y.Days<std::chrono::days{2}, "'{}' is under P2D:  at midnight the newest archived day is two days back, so every day would be past it.", iso );
-		return y;
-	}
 	α Log::ParseTrim( const jobject& settings )ε->vector<TrimAge>{
 		vector<TrimAge> y;
 		for( let& [age, value] : settings ){
-			let period = ToAge( age );
+			let period = Chrono::ToAge( age );
 			THROW_IF( !value.is_object(), "'{}' has no levels:  {}.", (sv)age, serialize(value) );
 			let& levels = value.get_object();
 			for( let& [tags, level] : levels ){

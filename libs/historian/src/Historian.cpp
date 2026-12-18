@@ -21,6 +21,17 @@ namespace Jde::Opc::Hist{
 		THROW_IFSL( !n || !*n, "hist.{} must be a positive integer, not {}.", key, serialize(v) );
 		return *n;
 	}
+	//An age, as the log's archive writes one:  whole years, months, weeks and days, P2D or more.
+	Ω age( const jvalue& v, sv key, SL sl )ε->Chrono::Period{
+		let iso = asString( v, key, sl );
+		try{
+			return Chrono::ToAge( iso, sl );
+		}
+		catch( Exception& e ){
+			e.SetLevel( ELogLevel::Debug );//said by the one thrown.
+			THROWSL( "hist.{} is not an age:  {}", key, e.what() );
+		}
+	}
 	//No fallback for a zone that isn't found:  fixing the name later would move every day's boundary under existing files.
 	Ω timeZone( const jobject& hist, SL sl )ε->const std::chrono::time_zone&{
 		let p = find( hist, "timeZone" );
@@ -57,14 +68,30 @@ namespace Jde::Opc::Hist{
 			ReadLimit = positive( *p, "readLimit", sl );
 		if( let p = find(hist, "scanLimit"); p )
 			ScanLimit = positive( *p, "scanLimit", sl );
+		if( let p = find(hist, "retention"); p )
+			Retention = age( *p, "retention", sl );
 		Path = absolute( Path, sl );
 		THROW_IFSL( Delay<=Duration::zero(), "hist.delay must be positive, not {}.", Chrono::ToString(Delay) );
 	}
 
 	Historian::Historian( Settings settings, sp<IClock> clock )ι:
-		_store{ ms<Store>(move(settings), move(clock)) }
-	{}
+		_store{ ms<Store>(move(settings), move(clock)) }{
+		if( Enabled() && _store->Config.Retention ){
+			ul _{ _sweeping->Mutex };
+			_sweeping->Self = this;
+			ScheduleSweep( true );
+		}
+	}
 	Historian::~Historian(){
+		IClock::TimerId sweep;
+		_sweeping->Ending = true;
+		{
+			ul _{ _sweeping->Mutex };
+			_sweeping->Self = nullptr;
+			sweep = std::exchange( _sweeping->Timer, 0 );
+		}
+		if( sweep )
+			_store->Time->Cancel( sweep );
 		vector<sp<Group>> groups;
 		{
 			ul _{ _mutex };

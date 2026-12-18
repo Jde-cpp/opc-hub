@@ -533,7 +533,7 @@ namespace Jde::Opc::Hist{
 		if( rewrite ){
 			Proto::FileStart first;
 			first.set_ts( start );
-			first.set_generation( known.Generation+1 );
+			first.set_generation( known.Size ? known.Generation+1 : MadeGeneration(now) );
 			//An archive is one run, read from its start.  The preamble and the flush's records follow the file's at any one time.
 			auto runs = known.Generation ? vector<Run>{ Run{.Offset=0, .End=known.Size, .Chain=0, .First=std::numeric_limits<Ticks>::min(), .Last=start} } : known.Runs;
 			std::ranges::move( run, std::back_inserter(preamble) );
@@ -714,6 +714,36 @@ namespace Jde::Opc::Hist{
 		for( let day : _unarchived ){
 			if( _recover.contains(day) || Past(day, now) )
 				y.push_back( day );
+		}
+		return y;
+	}
+	α GroupFiles::Purge( const vector<Day>& days, SL sl )ι->Purged{
+		Purged y;
+		for( let day : days ){
+			try{
+				if( let bytes = RemoveDay(_root, _name, day, sl); bytes ){
+					++y.Days;
+					y.Bytes += *bytes;
+				}
+			}
+			catch( const IO::IOException& e ){//said once for them all, by the sweep.
+				e.SetLevel( ELogLevel::Debug );
+				if( !y.Failed++ )
+					y.Error = e.what();
+				std::error_code ec;
+				if( fs::exists(File(day), ec) || ec )//so its modifications, which go last, are there too.
+					continue;
+			}
+			_files.erase( day );
+			_mods.erase( day );
+			_failedOpenings.erase( day );
+			_readThrough.erase( day );
+			_recover.erase( day );
+			_unarchived.erase( day );
+			_rewritten.erase( day );
+			_unsynced.erase( day );
+			_days.erase( day );
+			std::erase( _edited, day );
 		}
 		return y;
 	}
@@ -959,5 +989,33 @@ namespace Jde::Opc::Hist{
 
 	α Days( const fs::path& root, sv name, bool mods, SL sl )ε->vector<Day>{
 		return IO::Records::Days( root, string{name}+(mods ? ".mods.binpb" : ".binpb"), sl );
+	}
+	namespace{
+		constexpr std::array<sv,3> GroupSuffixes{ ".mods.binpb", ".binpb.tmp", ".binpb" };//the longer of two that end alike first.
+		//RemoveDay's, which stops at the first it can't remove:  the modifications last, so a value file that stays keeps its edits.
+		constexpr std::array<sv,3> RemovalOrder{ ".binpb.tmp", ".binpb", ".mods.binpb" };
+	}
+}
+namespace Jde::Opc{
+	α Hist::GroupOf( sv fileName )ι->optional<sv>{
+		for( let suffix : GroupSuffixes ){
+			if( !fileName.ends_with(suffix) )
+				continue;
+			let name = fileName.substr( 0, fileName.size()-suffix.size() );
+			if( !name.empty() && name.find('.')==sv::npos )
+				return name;
+		}
+		return nullopt;
+	}
+	α Hist::RemoveDay( const fs::path& root, sv name, Day day, SL sl )ε->optional<uint>{
+		std::array<string,RemovalOrder.size()> files;
+		std::array<sv,RemovalOrder.size()> names;
+		for( uint i=0; i<files.size(); ++i )
+			names[i] = files[i] = string{ name }+string{ RemovalOrder[i] };
+		return IO::Records::RemoveDay( root, day, names, sl );
+	}
+	α Hist::MadeGeneration( TimePoint now )ι->uint32_t{
+		constexpr int64_t last{ std::numeric_limits<uint32_t>::max()/2 };//each rewrite after adds 1.
+		return (uint32_t)std::clamp<int64_t>( duration_cast<seconds>(now-sys_days{2020y/January/1}).count(), 1, last );
 	}
 }

@@ -12,9 +12,6 @@ namespace Jde::App::Log{
 		Logging::Threshold Levels;
 		string Text;//the levels as the settings give them, which TrimMark names them by.
 	};
-	//An age of retention's, trim's or zip's.  Throws for one under P2D:  at midnight the newest archived day is two days back, the day
-	//before it still in the daily file, so a shorter age puts every day past it, and the sweep does none.
-	α ToAge( sv iso, SRCE )ε->Chrono::Period;
 	//trim's ages.  Throws for an age, a tag or a level that can't be read:  the rest could drop what it was to keep.
 	α ParseTrim( const jobject& settings )ε->vector<TrimAge>;
 

@@ -293,20 +293,55 @@ namespace Jde::Opc::Server{
 		_typeStepped.clear();
 		_started = true;
 		publishAggregates( ua );
-		ul _{ _publishing->Mutex };
-		_publishing->Ua = &ua;
-		PublishArchive();
-		ScheduleMidnight();
+		{
+			ul _{ _publishing->Mutex };
+			_publishing->Ua = &ua;
+			PublishArchive();
+			ScheduleMidnight();
+		}
+		{
+			ul _{ _publishing->SweptMutex };
+			_publishing->Hearing = true;
+		}
+		//Retention took an archive's first days.  Heard inside a group's flush, which an edit holding the service lock may
+		//wait for, where a write waits for that lock under Mutex:  so the listener takes neither, and the write goes on a turn
+		//of the clock's own, as midnight's.
+		_historian->OnSwept( [this, publishing=_publishing]{
+			ul _{ publishing->SweptMutex };
+			if( !publishing->Hearing || publishing->Swept )
+				return;//stopped, and this may be gone, or one is due.
+			_publishing->SweptMutex.AssertHeld();//the same mutex, which the analysis can't tell.
+			_publishing->Swept = _historian->Time().Schedule( Duration::zero(), [this, publishing]{
+				{
+					ul _{ publishing->SweptMutex };
+					publishing->Swept = 0;
+				}
+				ul _{ publishing->Mutex };
+				if( !publishing->Ua )
+					return;
+				_publishing->Mutex.AssertHeld();
+				PublishArchive();
+			});
+		});
 	}
 	α UAHistory::Stop()ι->void{
-		Hist::IClock::TimerId timer;
+		Hist::IClock::TimerId timer, swept;
 		{
 			ul _{ _publishing->Mutex };
 			_publishing->Ua = nullptr;
 			timer = std::exchange( _publishing->Midnight, 0 );
 		}
+		{
+			ul _{ _publishing->SweptMutex };
+			_publishing->Hearing = false;
+			swept = std::exchange( _publishing->Swept, 0 );
+		}
 		if( timer )
 			_historian->Time().Cancel( timer );
+		if( swept )
+			_historian->Time().Cancel( swept );
+		if( _historian )
+			_historian->OnSwept( {} );
 	}
 	α UAHistory::Publish( std::span<const IHistoryHost::ArchiveStart> starts )ι->void{
 		ul _{ _publishing->Mutex };

@@ -29,6 +29,20 @@ namespace Jde::Opc::Hist{
 	//file it can't tell of, in a directory it can't search say, is among them, so a read that reaches it fails as it
 	//opens it.
 	α Days( const fs::path& root, sv name, bool mods=false, SRCE )ε->vector<Day>;
+	//The group a file in a day's directory is of, by its name:  its value file, its modifications file, or the temp file a
+	//rewrite writes.  None for a file of any other name, which the historian leaves alone.
+	α GroupOf( sv fileName )ι->optional<sv>;
+	//Removes the files of the group name from a day, those GroupOf tells of, then the day's, month's and year's directories
+	//where that leaves them empty:  retention's.  The bytes removed, none when the day held no such file.  Throws, at Error,
+	//for a file that can't be removed, and removes none after it:  the modifications go last, so a day whose value file
+	//stays reads as it did.
+	α RemoveDay( const fs::path& root, sv name, Day day, SRCE )ε->optional<uint>;
+	//The generation of a file made as an archive, for a day with none:  from the clock, the seconds since 2020, where a
+	//live file's first rewrite is 1.  So a day purged and made again never has the generation it had, and a read's
+	//continuation into the file that went resumes by time (spec *Retention*).
+	α MadeGeneration( TimePoint now )ι->uint32_t;
+	//What a purge removed of a group's days:  how many, their bytes, and those it couldn't, with the first one's cause.
+	struct Purged final{ uint Days{}; uint Bytes{}; uint Failed{}; string Error; };
 
 	//What a group's files say of it at start:  each member's index, the index an Issued group issues next, and its last
 	//flush, which is its break when the process stopped or crashed.
@@ -235,6 +249,10 @@ namespace Jde::Opc::Hist{
 		//Of a node's indexes, those the first file after day that lists one lists:  none when no later file does.  One that
 		//can't be read is passed over, as Corrections passes it.  Throws when the days can't be listed.
 		α ListedAfter( Day day, const vector<NodeIndex>& indexes, SRCE )ε->vector<NodeIndex>;
+		//Retention's:  removes each of days from the group's files (RemoveDay), and what the process knew of it, so a late
+		//record makes the day again.  Under the files lock, between a flush's writes, so no rewrite of a day is under way and
+		//a temp file there is one a crash left.  A day whose value file can't be removed stays as it was known.
+		α Purge( const vector<Day>& days, SRCE )ι->Purged;
 		//A removed group's:  each live file is due at once, and each write after is a rewrite, so none is left live.
 		α Retire()ι->void;
 		α Archived()Ι->bool{ return _unarchived.empty(); }//no file it knows of is live.

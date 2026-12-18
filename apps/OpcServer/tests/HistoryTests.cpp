@@ -14,6 +14,7 @@
 #include <jde/fwk/settings.h>
 #include <jde/fwk/co/AnyAwait.h>
 #include <jde/fwk/crypto/CryptoSettings.h>
+#include <jde/fwk/io/records/Days.h>
 #include <jde/fwk/process/execution.h>
 #include <jde/db/meta/AppSchema.h>//GetSchema().Authorizer
 #include <jde/opc/UAException.h>
@@ -1279,5 +1280,27 @@ namespace Jde::Opc::Server::Tests{
 		EXPECT_EQ( page.Values[1].Value.status(), UA_STATUSCODE_BADDATALOST );
 		EXPECT_EQ( page.Values[2].Value.value().double_value(), 0 );
 		EXPECT_EQ( Variant(Property(Node(Rpm4), {"HA Configuration", "StartOfArchive"})).Get<UA_DateTime>(0), UADateTime{floor<days>(Clock::now())}.UA() );
+	}
+	//A sweep of hist.retention that removes an archive's first day moves StartOfArchive up to the earliest day left.  A
+	//suite of its own, as the restart's:  it replaces the server.
+	struct HistoryRetentionTests : HistoryTests{};
+	TEST_F( HistoryRetentionTests, StartOfArchiveFollowsTheSweep ){
+		Disconnect();
+		let yesterday = floor<days>( Clock::now() )-days{ 1 }, old = yesterday-days{ 9 };
+		let start = []{ return Variant( Property(Node(Rpm4), {"HA Configuration", "StartOfArchive"}) ).Get<UA_DateTime>( 0 ); };
+		Write( Rpm4, 500, old+1h );//late records, which make their days' files.
+		Write( Rpm4, 600, yesterday+1h );//a day the age keeps:  with none, the clock is taken to be ahead.
+		ASSERT_TRUE( BlockAwait(Group()->Flush()) );
+
+		absl::Cleanup restore = []{ try{ Settings::Set("/opcServer/hist/retention", jvalue{}); }catch( const std::exception& ){} };
+		Settings::Set( "/opcServer/hist/retention", "P2D" );
+		Start( PumpsNodeset() );
+		ASSERT_EQ( start(), UADateTime{old}.UA() );//the start's own sweep is a delay away.
+
+		HistoryHost().Historian()->Sweep();//the group's go in its next flush, and the write follows on the clock.
+		for( uint i=0; i<500 && start()!=UADateTime{yesterday}.UA(); ++i )
+			std::this_thread::sleep_for( 10ms );
+		EXPECT_EQ( start(), UADateTime{yesterday}.UA() );
+		EXPECT_FALSE( fs::exists(*Settings::FindPath("/opcServer/hist/path")/IO::Records::DayDirectory(year_month_day{old})) );
 	}
 }

@@ -37,6 +37,9 @@ namespace Jde::Opc::Hist::Tests{
 		}
 		//A file where 2026's directory goes, so no day file of this year can be made, and its removal.
 		α Block()Ι->void{ save( Path()/"2026", "in the way" ); }
+		//The generation of a file made as its day's archive while the clock is at the test's start, a late record's:  each
+		//rewrite after adds 1.
+		const uint32_t Made{ MadeGeneration(Time->Now()) };
 		α Unblock()Ι->void{ fs::remove( Path()/"2026" ); }
 	};
 	//OpcServer's shape with `delay` at a minute.

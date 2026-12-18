@@ -36,7 +36,7 @@ namespace Jde::Opc::Server{
 		α Instantiated( const UA_NodeId& configuration )ι->void;
 		α TypeStepped( const UA_NodeId& configuration )Ι->bool;//whether the HA Configuration's Stepped is the type's, until Start.
 		//After the host's nodes are historized and before Run, while Enabled:  writes StartOfArchive to the host's archive
-		//starts, now and after each midnight, and lists the aggregates served in HistoryServerCapabilities'
+		//starts, now, after each midnight and after each sweep of hist.retention that removed files, and lists the aggregates served in HistoryServerCapabilities'
 		//AggregateFunctions folder, Median among them.
 		α Start( UA_Server& ua )ε->void;
 		α Stop()ι->void;//before the server is deleted:  the midnight timer writes to it.
@@ -137,6 +137,11 @@ namespace Jde::Opc::Server{
 			absl::Mutex Mutex;
 			UA_Server* Ua ABSL_GUARDED_BY(Mutex){};
 			Hist::IClock::TimerId Midnight ABSL_GUARDED_BY(Mutex){};
+			//The sweep's listener's, which a group's flush calls:  never held across a UA write, which an edit waiting for that
+			//flush holds up, nor with Mutex.
+			absl::Mutex SweptMutex;
+			bool Hearing ABSL_GUARDED_BY(SweptMutex){};//from Start to Stop:  while it is false the listener touches nothing of this.
+			Hist::IClock::TimerId Swept ABSL_GUARDED_BY(SweptMutex){};
 		};
 		const sp<Publishing> _publishing{ ms<Publishing>() };
 	};

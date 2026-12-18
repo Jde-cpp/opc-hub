@@ -219,7 +219,7 @@ namespace Jde::Opc::Hist::Tests{
 		DataChange( *group, speed, 1, late );
 		EXPECT_TRUE( Flush(*group) );
 		let file = File( *group, March6 );
-		ASSERT_EQ( archived(file, 1, March6).size(), 2 );
+		ASSERT_EQ( archived(file, Made, March6).size(), 2 );
 		let flushed = group->Flushed();
 
 		Time->Advance( 10s );
@@ -232,14 +232,14 @@ namespace Jde::Opc::Hist::Tests{
 		let held = group->Buffer();
 		ASSERT_EQ( held.size(), 1 );
 		EXPECT_EQ( get<DataValue>(held[0]).Data.Get<double>(0), 2 );
-		EXPECT_EQ( generation(file), 1 );
+		EXPECT_EQ( generation(file), Made );
 		EXPECT_EQ( group->Flushed(), flushed );
 		EXPECT_EQ( std::ranges::count_if(readFile(File(*group, March7)), &HistoryRecord::has_value), count );
 
 		EXPECT_EQ( Time->Advance(1min), 1 );
 		Settle( *group );
 		EXPECT_TRUE( group->Buffer().empty() );
-		let records = archived( file, 2, March6 );
+		let records = archived( file, Made+1, March6 );
 		ASSERT_EQ( records.size(), 3 );
 		EXPECT_TRUE( isValue(records[2], speed, 2, late+1s) );
 		EXPECT_EQ( group->Flushed(), Time->Now() );
@@ -263,7 +263,7 @@ namespace Jde::Opc::Hist::Tests{
 		EXPECT_EQ( Time->Advance(0s), 1 );
 		Settle( *group );
 		EXPECT_TRUE( group->Buffer().empty() );
-		EXPECT_EQ( archived(file, 2, March6).size(), 3 );
+		EXPECT_EQ( archived(file, Made+1, March6).size(), 3 );
 	}
 
 	//A flush that only held an archive's records holds back no other day's:  the first record for one lets the flush at
@@ -275,7 +275,7 @@ namespace Jde::Opc::Hist::Tests{
 		DataChange( *group, speed, 1, late );
 		EXPECT_TRUE( Flush(*group) );
 		let file = File( *group, March6 );
-		ASSERT_EQ( generation(file), 1 );
+		ASSERT_EQ( generation(file), Made );
 		let pending = Time->Pending();
 
 		Time->Advance( 10s );
@@ -285,7 +285,7 @@ namespace Jde::Opc::Hist::Tests{
 		EXPECT_EQ( Time->Advance(0s), 1 );
 		Settle( *group );
 		EXPECT_EQ( group->Buffer().size(), held );
-		EXPECT_EQ( generation(file), 1 );
+		EXPECT_EQ( generation(file), Made );
 
 		uint count{};
 		for( ; Time->Pending()==pending && count<10'000; ++count )//to the flush at 8 KB, for today.
@@ -294,7 +294,7 @@ namespace Jde::Opc::Hist::Tests{
 		EXPECT_EQ( Time->Advance(0s), 1 );
 		Settle( *group );
 		EXPECT_EQ( group->Buffer().size(), held );
-		EXPECT_EQ( generation(file), 1 );
+		EXPECT_EQ( generation(file), Made );
 		EXPECT_EQ( std::ranges::count_if(readFile(File(*group, March7)), &HistoryRecord::has_value), count );
 	}
 
@@ -312,7 +312,7 @@ namespace Jde::Opc::Hist::Tests{
 			DataChange( *group, flow, i, late+(i+1)*1s );
 			EXPECT_TRUE( Flush(*group) );
 		}
-		let records = archived( file, 3, March6 );
+		let records = archived( file, Made+2, March6 );
 		EXPECT_EQ( std::ranges::count_if(records, &HistoryRecord::has_value), 3 );
 		EXPECT_EQ( std::ranges::count_if(records, [flow]( let& r ){ return r.has_node_added() && r.node_added().node_index()==flow; }), 1 );
 	}
@@ -329,7 +329,7 @@ namespace Jde::Opc::Hist::Tests{
 		DataChange( *group, speed, 1, late );
 		EXPECT_TRUE( Flush(*group) );
 		let file = File( *group, March6 );
-		ASSERT_EQ( generation(file), 1 );
+		ASSERT_EQ( generation(file), Made );
 
 		DataChange( *group, speed, 2, late+1s );
 		for( uint i=0; Time->Pending()==2; ++i )
@@ -337,7 +337,7 @@ namespace Jde::Opc::Hist::Tests{
 		EXPECT_EQ( Time->Advance(0s), 1 );
 		Settle( *group );
 		EXPECT_TRUE( group->Buffer().empty() );
-		EXPECT_EQ( archived(file, 2, March6).size(), 3 );
+		EXPECT_EQ( archived(file, Made+1, March6).size(), 3 );
 	}
 
 	//A rewrite never holds the day whole:  it reads each run as the merge reaches it, here six that all overlap, and
@@ -642,7 +642,7 @@ namespace Jde::Opc::Hist::Tests{
 		EXPECT_TRUE( Flush(*group) );
 		let file = File( *group, March6 );
 		auto bytes = contents( file );
-		ASSERT_EQ( archived(file, 1, March6).size(), 3 );
+		ASSERT_EQ( archived(file, Made, March6).size(), 3 );
 		std::fill_n( bytes.end()-40, 16, '\xFF' );//over a length or a tag in what its open reads:  its head, and the record after.
 		save( file, bytes );
 
@@ -698,7 +698,7 @@ namespace Jde::Opc::Hist::Tests{
 		EXPECT_EQ( Time->Advance(1min), 1 );
 		Settle( *group );
 		EXPECT_TRUE( group->Buffer().empty() );
-		EXPECT_EQ( archived(file, 2, March6).size(), 3 );
+		EXPECT_EQ( archived(file, Made+1, March6).size(), 3 );
 	}
 
 	//A midnight rewrite that keeps failing is found by a start however far the flushes have moved on since:  .flushed

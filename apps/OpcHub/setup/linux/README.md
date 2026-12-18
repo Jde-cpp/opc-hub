@@ -150,6 +150,12 @@ levels a day past it keeps, or `null` to keep every line.
 `zip` beside them is off. `zip: "P7D"` gzips each day past a week to `archive.binpb.gz`, which the Logs page reads as it
 did and `zcat` opens.
 
+The history is under the product dir too: the hub's groups write a directory a day in `hist/opc-gateway/`, and the
+OpcServer its own nodes' in `hist/opc-server/`. Every day is kept until it is removed: the hidden `retention:: null` in
+each config's `hist` block. Un-hide it with an age, `retention: "P90D"`, `"P6M"` or `"P2Y"`, and restart the service: a
+day older than that then goes at each midnight UTC, the block's `timeZone`. An age that doesn't read, or one under two
+days, stops the service at its start, as any `hist` key does.
+
 ## Installed layout
 
 The products' own files are the lines of the source's `apps/OpcHub/setup/files.txt`. `build-deb.sh` adds the rest:

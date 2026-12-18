@@ -256,7 +256,7 @@ Built 2026-11-17, where it differs from the text above. The box does not exist y
 - **`--quick`** is the certificate, the page and the socket's half, under two seconds.
 - **`home` is checked, not looked for.** [`config.json`](../../apps/OpcHub/setup/demo/config.json) names `/apps/gateways/OpcHub/lines/plant/floor`, the installed hub's instance being `OpcHub`, and the smoke fails a file with no `home`, one that is not the plant's floor, and one under a gateway `/opcGateways` does not name.
     - The floor offers the guest no Edit and the owner Edit, by `oeeFloorRights`, as the page asks it.
-- **Retention** is [`retention.sh`](../../apps/OpcHub/setup/demo/retention.sh), run as `jde-cpp` by `jde-demo-retention.service` under the daily timer, which `install-demo.sh` enables.
+- **Retention** is `retention.sh`, run as `jde-cpp` by `jde-demo-retention.service` under the daily timer, which `install-demo.sh` enables. The historian's own `hist.retention` has replaced all three (*Retention, #727*, below).
     - It removes a month or a year it empties, the historian making both again for a late record.
     - A day holding a temp file is left and said: a rewrite of that day at work, or one a crash cut short.
     - It looks only at directories named as the historian names a day, with no padding.
@@ -412,6 +412,13 @@ Run:
 - **The history keeps its 90 days**, the ten groups' some 10 MB a day being 0.9 GB, by the demo's script and timer as before, one figure for every group.
 - **A retention of the historian's own, and a group's,** a column beside its thresholds, is [#727], and none of the demo's.
 - **Open:** the box's own figures, `du -sh` of the two directories a day apart, once the flow is on it.
+
+**Retention, [#727].** The historian's own, 2026-12-18:
+
+- **Ninety days still**, now `retention` in the overlay's `gateway.hist`, `:::` over the block's hidden `null`. The gateway removes the days past it `delay` after its start and at each midnight of `hist.timeZone` (historian spec *Retention*).
+- **The script and its two units are gone**, with the install's lines for them. `install-demo.sh` disables and removes the timer an older tarball laid.
+- **A day holding a temp file goes too.** A group's files leave inside its own flush, so a temp file there is one a crash left.
+- **One figure for every group** until a group's own, the issue's next piece.
 
 ## Order and milestones
 
