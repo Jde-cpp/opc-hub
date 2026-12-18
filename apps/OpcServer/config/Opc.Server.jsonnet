@@ -121,7 +121,8 @@ function( sync=false )
 		hist:{
 			path: logsDir + "/hist/opc-server",
 			scanLimit:: 100000, //the records one HistoryRead callback's nodes may scan between them while it holds the service lock.
-			retention:: null //a day older than this is removed, `delay` after start and at each midnight of timeZone, and StartOfArchive follows:  whole years, months, weeks and days, as P1Y6M or P90D, P2D or more.  null keeps every day.
+			retention:: null, //a day older than this is removed, `delay` after start and at each midnight of timeZone, and StartOfArchive follows:  whole years, months, weeks and days, as P1Y6M or P90D, P2D or more.  null keeps every day.
+			zip:: null //a day's archive older than this age, written as retention's, is gzipped to server.binpb.gz at the same sweep, once its last write is that old too:  "P30D" say.  Reads, edits and late records go on as before.  null zips no day, and leaves one that already is.
 		},
 		//No `pubsub` key here, deliberately.  A DataSetReader writes its target variables through the server-internal path -
 		//no session, no OpcAuthorize - so any UADP publisher that can reach the url and carries the contract's three ids

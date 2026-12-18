@@ -16,6 +16,9 @@ namespace Jde::IO{
 	//may have crashed before it fsynced, survives a power loss along with its data.  Nothing on Windows, which has no
 	//such call.
 	Φ SyncDirs( const fs::path& root, const fs::path& relative={}, SRCE )ε->void;
+	//fsyncs a file a caller wrote without a WriteAwait, whose Sync does as much:  its data is on the device before this
+	//returns, fdatasync on Linux and FlushFileBuffers on Windows.  Its name is SyncDirs's to keep.
+	Φ SyncFile( const fs::path& file, SRCE )ε->void;
 	//Renames from over to, which is then what from was whatever stops the process:  a POSIX-semantics rename on Windows, so a
 	//handle open on to goes on reading the file it opened, as with rename on Linux, where the name is durable once
 	//SyncDirs has fsynced to's directory.  Where Windows has no POSIX rename, MoveFileExW with MOVEFILE_WRITE_THROUGH,

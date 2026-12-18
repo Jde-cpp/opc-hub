@@ -88,6 +88,17 @@ namespace Jde::Opc::Hist{
 		stale.reset();//outside the lock:  the last share of a count says it, and tells the host.
 		Request();
 	}
+	α Group::Zip( vector<year_month_day> days, year_month_day before, sp<Swept> swept )ι->void{
+		optional<Zipping> stale;//as Purge's.
+		{
+			ul _{ _mutex };
+			if( _ended || (_closed && Written()) )
+				return;
+			stale = std::exchange( _zip, Zipping{move(days), before, move(swept)} );
+		}
+		stale.reset();
+		Request();
+	}
 
 	α Group::Start()ι->void{
 		bool recovers, archived;
@@ -160,6 +171,7 @@ namespace Jde::Opc::Hist{
 		uint held;
 		vector<up<Editing>> edits;
 		optional<Purging> purge;//a sweep's that no flush got to, let go outside the lock.
+		optional<Zipping> zip;
 		for( ;; ){
 			{
 				ul _{ _mutex };
@@ -169,6 +181,7 @@ namespace Jde::Opc::Hist{
 					held = _changes.size()+_values.size();
 					edits = move( _edits );
 					purge = std::exchange( _purge, {} );
+					zip = std::exchange( _zip, {} );
 					break;
 				}
 			}
@@ -226,6 +239,7 @@ namespace Jde::Opc::Hist{
 			vector<up<Editing>> edits;
 			bool stopping, over, closed;
 			optional<Purging> purge;
+			optional<Zipping> zip;//one day of a sweep's, gzipped after this pass's writes.
 			vector<Day> due;//each day whose file becomes its archive, records for it or not:  the ending leaves them to the next start.
 			{
 				//Under the files lock throughout, which a read takes before its look at the buffer:  so none sees the batch in
@@ -254,8 +268,18 @@ namespace Jde::Opc::Hist{
 						else
 							_again = true;
 					}
+					//A day a pass, so what the group buffers meanwhile waits for no more than one.
+					if( _zip && !_ended && !stopping ){
+						zip = Zipping{ {_zip->Days.front()}, _zip->Before, _zip->Count };
+						_zip->Days.erase( _zip->Days.begin() );
+						if( _zip->Days.empty() )
+							_zip.reset();
+						else
+							_again = true;
+					}
 				}
 				_files->Present( DayOf(UADateTime{taken}.UA(), tz) );
+				_files->Expire( taken );
 				if( purge ){//before the flush's own writes, so none of a day's is out.
 					let purged = _files->Purge( purge->Days, SRCE_CUR );
 					for( let day : purge->Days )
@@ -301,6 +325,7 @@ namespace Jde::Opc::Hist{
 				let [dup, end] = std::ranges::unique( days );
 				days.erase( dup, end );
 				vector<std::tuple<Day,fs::path,bool>> toScan;
+				vector<GroupFiles::Served> zipped;//each zipped day it may write, which its rewrite reads inflated.
 				{
 					ul _{ _filesMutex };
 					for( auto p = days.begin(); p!=days.end(); ){
@@ -308,6 +333,17 @@ namespace Jde::Opc::Hist{
 						p = failing!=_failingDays.end() && waiting( failing->second ) ? days.erase( p ) : std::next( p );
 					}
 					toScan = _files->ToScan( days );
+					zipped = _files->ZippedDays( days, SRCE_CUR );
+				}
+				for( auto& served : zipped ){//inflated here, outside the lock, where Prepare then finds it.
+					if( Ended() )
+						break;
+					try{
+						served.Opened( SRCE_CUR );
+					}
+					catch( Exception& e ){
+						e.SetLevel( ELogLevel::Debug );//Prepare's to say, which refuses the day.
+					}
 				}
 				for( auto& [day,path,through] : toScan ){
 					if( Ended() )
@@ -583,6 +619,50 @@ namespace Jde::Opc::Hist{
 				for( auto& edit : edits )
 					edit->Abandoned = true;
 			}
+
+			//A sweep's day to gzip:  begun and placed under the files lock, read and written outside it, so a read of the
+			//day meanwhile reads the plain file it opened.  One that fails stays plain, and the next sweep tries it again.
+			if( zip && !abandoned ){
+				optional<Hist::Zip> archive;
+				let quit = [this]{//a stop waits for this flush, and a zip is the next sweep's to do again.
+					ul _{ _mutex };
+					return _ended || _stopped;
+				};
+				try{
+					{
+						ul _{ _filesMutex };
+						if( !quit() )
+							archive = _files->BeginZip( zip->Days.front(), zip->Before );
+					}
+					if( archive ){
+						while( let w = archive->Wants() ){
+							if( quit() )
+								throw Abandoned{};
+							auto part = archive->Feed( co_await IO::ReadAwait{archive->File(), IO::ReadOptions{.Offset=w->Offset, .Size=w->Size}}, SRCE_CUR );
+							if( !part.empty() || archive->Last() )
+								co_await archive->Write( move(part), SRCE_CUR );
+						}
+						ul _{ _filesMutex };
+						if( quit() )//the rename, and the plain file's removal, which a group that ended must not make.
+							throw Abandoned{};
+						let saved = _files->Commit( move(*archive) );
+						archive.reset();
+						zip->Count->Zipped( 1, saved, 0, {} );
+					}
+				}
+				catch( const Exception& e ){//said once for them all, by the sweep.
+					e.SetLevel( ELogLevel::Debug );
+					zip->Count->Zipped( 0, 0, 1, e.what() );
+				}
+				catch( const Abandoned& )
+				{}
+				catch( const std::exception& e ){
+					zip->Count->Zipped( 0, 0, 1, e.what() );
+				}
+				if( archive )
+					archive->Abandon();
+			}
+			zip.reset();//outside the locks, as a purge's.
 
 			Timers stale;
 			bool arm, archived;

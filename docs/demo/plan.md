@@ -418,7 +418,7 @@ Run:
 - **Ninety days still**, now `retention` in the overlay's `gateway.hist`, `:::` over the block's hidden `null`. The gateway removes the days past it `delay` after its start and at each midnight of `hist.timeZone` (historian spec *Retention*).
 - **The script and its two units are gone**, with the install's lines for them. `install-demo.sh` disables and removes the timer an older tarball laid.
 - **A day holding a temp file goes too.** A group's files leave inside its own flush, so a temp file there is one a crash left.
-- **One figure for every group** until a group's own, the issue's next piece.
+- **One figure for every group.** A group's own, and `hist.zip`, came with the issue's later pieces, and the demo sets neither: 0.9 GB needs none.
 
 ## Order and milestones
 

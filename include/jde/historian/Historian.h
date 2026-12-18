@@ -27,6 +27,9 @@ namespace Jde::Opc::Hist{
 		//The age past which a day's files are removed, the days named in TimeZone:  none keeps every day, as the hist block's
 		//default does.  A group's own figure stands in for it (Historian::Retain).
 		optional<Chrono::Period> Retention;
+		//The age past which a day's archive is gzipped, <name>.binpb.gz, written as Retention's:  none zips no day, as the
+		//hist block's default does, and leaves one that already is.  The historian's alone:  no group has its own.
+		optional<Chrono::Period> Zip;
 	};
 
 	//The library's root, one per host:  OpcServer adds its one group, `server`, at start; the gateway adds one per
@@ -55,10 +58,10 @@ namespace Jde::Opc::Hist{
 		//A group's own age, by the stem of its files, in place of the settings' Retention, longer or shorter, and with none
 		//there:  none erases it, so the stem's files take the settings' again.  The stem need not be hosted:  a deleted group
 		//keeps its figure until its row is purged.  Taken at the next sweep.  The first figure sets the sweep, for the next
-		//midnight, where the settings have no Retention.
+		//midnight, where the settings have neither a Retention nor a Zip.
 		α Retain( sv stem, optional<Chrono::Period> age )ι->void;
-		//The host's figures at its start, every one it has, which sets the sweep, `delay` on, where there is one or a
-		//Retention:  for a historian made with figuresToCome.
+		//The host's figures at its start, every one it has, which sets the sweep, `delay` on, where there is one, a
+		//Retention or a Zip:  for a historian made with figuresToCome.
 		α Retain( flat_map<string,Chrono::Period,std::less<>> figures )ι->void;
 		α Retained( sv stem )Ι->optional<Chrono::Period>;//for tests and diagnostics.
 		//Retention's sweep, now:  the one set `delay` after the start, and at each midnight of the zone after, is left as it
@@ -67,6 +70,10 @@ namespace Jde::Opc::Hist{
 		//flush (Group::Purge), and here those of a group that isn't hosted, a deleted one's.  A group with neither keeps
 		//every day, and a file of another name stays, and its directory with it.  No group of an age loses a day while the
 		//newest day before today's is itself past that age:  a clock that is ahead would take them all.
+		//
+		//Then each day before the settings' Zip has its archives gzipped, those the sweep doesn't remove and that were last
+		//written before it too:  a hosted group's in its next flushes (Group::Zip), a day a flush, and here those of a group
+		//that isn't hosted.  A zip loses nothing, so no clock holds it back.
 		α Sweep()ι->void;
 		//Called after each sweep that removed files, once every group has removed its own:  UAHistory's, which writes
 		//StartOfArchive again.  One listener, and none for an empty one.  It is called inside a group's flush or the sweep,

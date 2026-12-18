@@ -70,6 +70,8 @@ namespace Jde::Opc::Hist{
 			ScanLimit = positive( *p, "scanLimit", sl );
 		if( let p = find(hist, "retention"); p )
 			Retention = age( *p, "retention", sl );
+		if( let p = find(hist, "zip"); p )
+			Zip = age( *p, "zip", sl );
 		Path = absolute( Path, sl );
 		THROW_IFSL( Delay<=Duration::zero(), "hist.delay must be positive, not {}.", Chrono::ToString(Delay) );
 	}
@@ -80,7 +82,7 @@ namespace Jde::Opc::Hist{
 			ul _{ _sweeping->Mutex };
 			_sweeping->FiguresToCome = figuresToCome;
 		}
-		if( Enabled() && _store->Config.Retention )
+		if( Enabled() && (_store->Config.Retention || _store->Config.Zip) )
 			Arm( true );
 	}
 	Historian::~Historian(){

@@ -49,6 +49,15 @@ namespace IO{
 		IO::CreateDirs( directory, sl );
 	}
 	α IO::SyncDirs( const fs::path&, const fs::path&, SL )ε->void{}
+	α IO::SyncFile( const fs::path& file, SL sl )ε->void{
+		let handle = ::CreateFileW( file.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr );
+		if( handle==INVALID_HANDLE_VALUE )
+			throw failed( file, "CreateFile", sl );
+		let code = ::FlushFileBuffers( handle ) ? 0 : lastError();
+		::CloseHandle( handle );
+		if( code )
+			throw Failed( file, code, "FlushFileBuffers", sl );
+	}
 	α IO::Replace( const fs::path& from, const fs::path& to, SL sl )ε->void{
 		//POSIX semantics:  MoveFileEx is refused a target someone has open, even one opened FILE_SHARE_DELETE.
 		let handle = ::CreateFileW( from.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr );
@@ -124,6 +133,16 @@ namespace IO{
 			ul _{ mutex };
 			named.insert( path );
 		}
+	}
+
+	α IO::SyncFile( const fs::path& file, SL sl )ε->void{
+		let fd = ::open( file.c_str(), O_RDONLY | O_CLOEXEC );
+		if( fd==-1 )
+			throw failed( file, "open", sl );
+		let code = ::fdatasync( fd )==-1 ? lastError() : 0;
+		::close( fd );
+		if( code )
+			throw IO::Failed( file, code, "fdatasync", sl );
 	}
 
 	α IO::Replace( const fs::path& from, const fs::path& to, SL sl )ε->void{

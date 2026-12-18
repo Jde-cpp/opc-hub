@@ -8,7 +8,7 @@
 #include <jde/fwk/io/records/FileState.h>
 #include <jde/fwk/io/records/Flushed.h>
 #include <jde/fwk/io/records/Rewrite.h>
-#include "Records.h"
+#include "Zipped.h"
 
 namespace Jde::Opc::Hist{
 	using Day = IO::Records::Day;
@@ -24,13 +24,13 @@ namespace Jde::Opc::Hist{
 	//none.
 	Ξ Bare( const Proto::NodeAdded& added )ι->bool{ return !added.has_identity_id() && added.user_name().empty(); }
 	using IO::Records::DayDirectory;//<yyyy>/<m>/<d>, as the log's archive names a day.
-	//Every day under root that holds the file of the group name, its value file or with mods its modifications file,
-	//oldest first:  the directory walk, so a read asked for a range of days opens only those that are there.  A day whose
-	//file it can't tell of, in a directory it can't search say, is among them, so a read that reaches it fails as it
-	//opens it.
+	//Every day under root that holds the file of the group name, its value file, plain or zipped, or with mods its
+	//modifications file, oldest first:  the directory walk, so a read asked for a range of days opens only those that are
+	//there.  A day whose file it can't tell of, in a directory it can't search say, is among them, so a read that reaches
+	//it fails as it opens it.
 	α Days( const fs::path& root, sv name, bool mods=false, SRCE )ε->vector<Day>;
-	//The group a file in a day's directory is of, by its name:  its value file, its modifications file, or the temp file a
-	//rewrite writes.  None for a file of any other name, which the historian leaves alone.
+	//The group a file in a day's directory is of, by its name:  its value file, plain or zipped, its modifications file, or
+	//the temp file a rewrite or a zip writes.  None for a file of any other name, which the historian leaves alone.
 	α GroupOf( sv fileName )ι->optional<sv>;
 	//Removes the files of the group name from a day, those GroupOf tells of, then the day's, month's and year's directories
 	//where that leaves them empty:  retention's.  The bytes removed, none when the day held no such file.  Throws, at Error,
@@ -78,6 +78,9 @@ namespace Jde::Opc::Hist{
 	//merged into, so each merge needn't scan it.
 	struct DayFile final : IO::Records::FileState{
 		Hist::Preamble Preamble;//a value file's start values are what the corrections a late record or an edit reaches look at.
+		//A zipped day's:  Path is its .gz, Stamped the .gz's, and what else is known of it its archive's, which its rewrite
+		//merges, inflated, into the day's plain file.  One that can't be unzipped is refused.
+		bool Zipped{};
 	};
 
 	//One append to a day's file, a run, between GroupFiles::Prepare and Commit:  its value file's, or with Mods its
@@ -114,6 +117,7 @@ namespace Jde::Opc::Hist{
 		Day Date;
 		fs::path Path;
 		fs::path Temp;
+		bool Unzips{};//it merges a zipped day, whose .gz goes once the plain file Commit renames is durable.
 		vector<Proto::DataValue> Stored;//each node's newest among the flush's.
 		//Makes the temp file's next part:  Ready to Write, More when it wants bytes of the file it merges (Wants, Feed), Done
 		//once Write has written the last.  Throws when the file can't be read through.
@@ -147,6 +151,8 @@ namespace Jde::Opc::Hist{
 	//then for its merge to find.
 	struct Opening final : noncopyable{
 		Opening( fs::path path, Ticks start, bool through, std::function<void( Proto::HistoryRecord& )> restore={}, SRCE )ε;
+		//Of file, open:  a zipped day's archive, inflated, path its .gz.  Take's has no stamp.
+		Opening( fs::path path, sp<IO::OpenFile> file, Ticks start, bool through, std::function<void( Proto::HistoryRecord& )> restore={}, SRCE )ε;
 		α Next()ε->ENext;//More:  Wants/Feed.  End:  Take.
 		α Wants()Ι->optional<Window>;
 		α Feed( string&& bytes )ι->void;
@@ -154,6 +160,7 @@ namespace Jde::Opc::Hist{
 		α Take()ι->Opened{ return move( _opened ); }
 	private:
 		α Head()ι->ENext;
+		α Noting( std::function<void( Proto::HistoryRecord& )> restore )ι->std::function<void( Proto::HistoryRecord& )>;//the decoder's:  the map, then restore.
 		Opened _opened;
 		const Ticks _start;
 		sp<IO::OpenFile> _file;
@@ -183,10 +190,11 @@ namespace Jde::Opc::Hist{
 		α Edited()Ι->const vector<Day>&{ return _edited; }
 		α Root()Ι->const fs::path&{ return _root; }
 		α Name()Ι->const string&{ return _name; }
-		//Whether day holds a value file:  one the process knows of with anything in it, or one on disk.
+		//Whether day holds a value file:  one the process knows of with anything in it, or one on disk, plain or zipped.
 		α HasFile( Day day )Ι->bool;
 		//The flush's first opens, outside the files lock:  of days, each whose value file the process hasn't opened, or holds as
 		//refused or as an archive and that has changed since, with the file's path and whether an Opening reads it through.
+		//None for a zipped day, which Prepare opens.
 		α ToScan( const vector<Day>& days )Ι->vector<std::tuple<Day,fs::path,bool>>;
 		//What an Opening read, taken under the lock as Open would have:  nothing when the process opened the day meanwhile, or
 		//the file changed since the open, which Prepare then opens itself.
@@ -203,7 +211,8 @@ namespace Jde::Opc::Hist{
 		//
 		//An archive is rewritten with them merged in, and so is the file of a day whose midnight rewrite is due:  `delay`
 		//after the day's end, or at once for one the start found.  That one takes no records to become its archive, and a
-		//file made for such a day is an archive from the start.
+		//file made for such a day is an archive from the start.  A zipped day's rewrite merges its archive, inflated, into
+		//the day's plain file, and Commit then removes the .gz:  the day is plain until a sweep zips it again.
 		//
 		//Nothing for a file the historian leaves alone, said at Error the first time it drops records, until it is
 		//removed, or changed, which scans it again.  Throws when the file can't be written, or holds bytes other than
@@ -225,6 +234,12 @@ namespace Jde::Opc::Hist{
 		//Throws when the rename fails, with the day's file as it was.  When only the fsync fails the archive is in place,
 		//its records with it, and SyncRenamed tries the fsync again.
 		α Commit( Rewrite&& rewrite, TimePoint now, SRCE )ε->void;
+		//hist.zip's (spec *Zip*), for the flush to read and write outside the files lock:  day's archive, when it was
+		//last written before `before`.  None for a day that isn't there, is zipped already, is live, or that Zip::Begin
+		//leaves.  Only the flush writes the group's files, so the archive stays as it is until Commit.
+		α BeginZip( Day day, Day before, SRCE )ε->optional<Zip>;
+		//Once the zip's last Write has returned:  Zip::Place, and what the process knew of the plain file goes.  The bytes saved.
+		α Commit( Zip&& zip, SRCE )ε->uint;
 		//fsyncs the directory of each archive whose Commit couldn't, so a power loss can't take back its rename:  false
 		//while one still can't, which .flushed waits on, since it would claim the archive's records.
 		α SyncRenamed( SRCE )ι->bool;
@@ -253,6 +268,7 @@ namespace Jde::Opc::Hist{
 		//record makes the day again.  Under the files lock, between a flush's writes, so no rewrite of a day is under way and
 		//a temp file there is one a crash left.  A day whose value file can't be removed stays as it was known.
 		α Purge( const vector<Day>& days, SRCE )ι->Purged;
+		α Expire( TimePoint now )ι->void;//a flush's:  the inflated days no read or rewrite used for a `delay` or two are let go.
 		//A removed group's:  each live file is due at once, and each write after is a rewrite, so none is left live.
 		α Retire()ι->void;
 		α Archived()Ι->bool{ return _unarchived.empty(); }//no file it knows of is live.
@@ -278,8 +294,28 @@ namespace Jde::Opc::Hist{
 		//preamble alone for an archive.  None for a day with no file, one the process knew of that has since gone included, or with nothing
 		//kept, which a scan logs.  Opened under the files lock with the rest, so a rewrite that renames over the day after
 		//leaves the read the file they describe.  Throws, at Error, when the file can't be opened or scanned.
-		struct Served final{ sp<IO::OpenFile> File; uint32_t Generation{}; uint Size{}; vector<Run> Runs; Hist::Preamble Preamble; };
+		//
+		//A zipped day is served from its .gz, open, where its plain file isn't there:  its head, inflated from its first
+		//bytes, gives the generation and the preamble, and its last bytes the size.  Its archive is inflated only when a
+		//read opens it (Opened), outside the files lock, so a read that the preamble turns away costs no more than that.
+		struct Served final{
+			sp<IO::OpenFile> File;//none for a zipped day until Opened.
+			uint32_t Generation{};
+			uint Size{};
+			vector<Run> Runs;
+			Hist::Preamble Preamble;
+			std::function<sp<IO::OpenFile>( SL )> Inflate;//a zipped day's (Inflated::Open).
+			//The file to read.  Throws, at Error, for a zipped day that can't be unzipped.
+			α Opened( SL sl )ε->sp<IO::OpenFile>{
+				if( !File && Inflate )
+					File = Inflate( sl );
+				return File;
+			}
+		};
 		α Serve( Day day, SL sl )Ε->optional<Served>;
+		//Of days, those that are zipped and the process doesn't hold, each as Serve gives it:  the flush inflates the ones it
+		//is to write outside the files lock, so Prepare finds them inflated.  One that can't be served is left for Prepare to say.
+		α ZippedDays( const vector<Day>& days, SL sl )Ι->vector<Served>;
 		//The day's modifications file the same way:  none for a day with none.  A read applies them to the day's values, and
 		//a modified read returns them.  The first serve opens it, as an append would, so it is scanned once:  a
 		//modifications file is live for good.
@@ -291,13 +327,23 @@ namespace Jde::Opc::Hist{
 		//What an Opening read, as the files hold it:  a value file with appends to archive is marked so.  Throws only when
 		//restoring, at a damaged archive.
 		α Known( Day day, Opened&& opened, bool restoring, bool mods, SL sl )ε->DayFile;
-		α Serve( const std::map<Day,DayFile>& files, const fs::path& path, Day day, SL sl )Ε->optional<Served>;
+		//A day's zipped file, open, where its plain one isn't there.
+		struct ZippedDay final{ fs::path Path; sp<IO::OpenFile> File; Stamp Stamped; };
+		α OpenZipped( Day day, SL sl )Ε->optional<ZippedDay>;
+		//A zipped day as the files hold it:  its archive inflated and opened as any is.  One that can't be unzipped, or holds
+		//no archive, is refused.  Throws only when restoring.
+		α Known( Day day, ZippedDay&& zipped, bool through, const std::function<void( Proto::HistoryRecord& )>& restore, SL sl )ε->DayFile;
+		//missing:  set when the file isn't there.
+		α Serve( const std::map<Day,DayFile>& files, const fs::path& path, Day day, SL sl, bool* missing=nullptr )Ε->optional<Served>;
+		α ServeZipped( Day day, SL sl )Ε->optional<Served>;
+		α Unzipped( Day day )ι->void;//day's plain file is durable:  the .gz it was rewritten from goes.
 		//The run Prepare and PrepareMods hand out:  a file with nothing kept opens with its FileStart and preamble, then run
 		//follows, each sealed.  What Commit takes of it is on the Pending; the file notes the append as outstanding.
 		α Append( DayFile& file, Day day, bool mods, bool existed, bool restart, vector<Proto::HistoryRecord>&& preamble, vector<Proto::HistoryRecord>&& run, NodeIndex nextIndex )Ι->Pending;
 		α Past( Day day, TimePoint now )Ι->bool;//whether day's midnight rewrite is due:  it ended `delay` ago.
 		α File( Day day )Ι->fs::path;
 		α ModsFile( Day day )Ι->fs::path;
+		α ZippedFile( Day day )Ι->fs::path;
 		α Temp( Day day )Ι->fs::path;//what a rewrite of day's file writes, beside it.
 		α Restore( Proto::HistoryRecord& r, flat_map<NodeIndex,ExNodeId>& members, Day day )ι->void;
 		//A value, or a NodeAdded's start value, into _last:  a start value stands in for one the same day's preamble gave,
@@ -317,6 +363,7 @@ namespace Jde::Opc::Hist{
 		const string _name;
 		const std::chrono::time_zone& _tz;
 		const Duration _delay;
+		const sp<Hist::Inflated> _inflated;
 		IO::Records::Flushed _flushed;
 		Restored _restored;
 		std::map<Day,DayFile> _files;//an archive's only while _rewritten holds its day:  one merged into later is scanned again.

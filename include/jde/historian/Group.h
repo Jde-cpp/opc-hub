@@ -632,6 +632,10 @@ namespace Jde::Opc::Hist{
 		//Retention's (Historian::Sweep):  the group's next flush, asked for here, removes each of days from its files before
 		//its own writes, so no rewrite of one is under way, and counts what went in swept.  Nothing for a group that has ended.
 		α Purge( vector<std::chrono::year_month_day> days, sp<Swept> swept )ι->void;
+		//Zip's (Historian::Sweep):  the group's next flushes gzip each of days whose archive was last written before
+		//`before`, a day a flush, after its own writes, and count what they saved in swept.  The archive is read and its
+		//.gz written outside the files lock, so a read waits for neither.  Nothing for a group that has ended.
+		α Zip( vector<std::chrono::year_month_day> days, std::chrono::year_month_day before, sp<Swept> swept )ι->void;
 		//Once a removed group is written, with no flush running, nothing of it is left to reach its files:  it then flushes
 		//no more, so neither the flush its Close asked for nor a host that kept it writes after its name is let go, and
 		//returns true.
@@ -670,6 +674,8 @@ namespace Jde::Opc::Hist{
 		vector<up<Editing>> _edits ABSL_GUARDED_BY(_mutex);//each for the next flush to run, in order.
 		struct Purging final{ vector<std::chrono::year_month_day> Days; sp<Swept> Count; };
 		optional<Purging> _purge ABSL_GUARDED_BY(_mutex);//the days a sweep handed it, for the next flush to remove.
+		struct Zipping final{ vector<std::chrono::year_month_day> Days; std::chrono::year_month_day Before; sp<Swept> Count; };
+		optional<Zipping> _zip ABSL_GUARDED_BY(_mutex);//the days a sweep handed it, for the next flushes to gzip.
 		//In index order, so whatever walks it to write records writes them the same way every run, and a B-tree, so loading
 		//and Enqueue's lookup stay logarithmic.  The maps by NodeId are hashed:  nothing walks them.
 		absl::btree_map<NodeIndex,Node> _nodes ABSL_GUARDED_BY(_mutex);

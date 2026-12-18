@@ -251,7 +251,7 @@ namespace Jde::Opc::Hist{
 		std::map<Key,vector<Proto::DataValue>> series;//the edit's nodes' records, each time's in order.
 		for( auto& [day,s] : served ){
 			try{
-				Applied stream{ s.Values ? s.Values->File : nullptr, s.Values ? s.Values->Runs : vector<Run>{}, {}, s.Mods ? DayMods::Read(*s.Mods, sl) : DayMods{}, sl };
+				Applied stream{ s.Values ? s.Values->Opened(sl) : nullptr, s.Values ? s.Values->Runs : vector<Run>{}, {}, s.Mods ? DayMods::Read(*s.Mods, sl) : DayMods{}, sl };
 				HistoryRecord r;
 				optional<Merge::Position> where;
 				while( stream.Next(r, where) ){
