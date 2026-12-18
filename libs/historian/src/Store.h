@@ -35,11 +35,30 @@ namespace Jde::Opc::Hist{
 		α RequestTrim()ι->void;
 		α Register( Group& group )ι->void;
 		α Unregister( Group& group )ι->void;
+		α OnSwept( std::function<void()> heard )ι->void;//Historian::OnSwept's.
+		α Heard()ι->void;//a sweep removed files:  tells the listener, under no lock.
 	private:
 		std::atomic<uint> _sequence{};
 		std::atomic<uint> _buffered{};
 		std::atomic<bool> _trimRequested{};
 		absl::Mutex _mutex;//before any group's.
 		vector<Group*> _groups ABSL_GUARDED_BY(_mutex);
+		absl::Mutex _sweptMutex;
+		std::function<void()> _swept ABSL_GUARDED_BY(_sweptMutex);
+	};
+
+	//One sweep's count, shared by the historian and each group it handed days to:  said once, when the last of them lets it
+	//go, and the host then hears of it (Historian::OnSwept).  A day here is one group's files of a day.
+	struct Swept final : noncopyable{
+		Swept( sp<Store> store )ι:_store{ move(store) }{}
+		~Swept();
+		α Add( uint days, uint bytes, uint failed, sv error )ι->void;
+	private:
+		const sp<Store> _store;
+		absl::Mutex _mutex;
+		uint _days ABSL_GUARDED_BY(_mutex){};
+		uint _bytes ABSL_GUARDED_BY(_mutex){};
+		uint _failed ABSL_GUARDED_BY(_mutex){};
+		string _error ABSL_GUARDED_BY(_mutex);//the first's.
 	};
 }

@@ -297,16 +297,37 @@ namespace Jde::Opc::Server{
 		_publishing->Ua = &ua;
 		PublishArchive();
 		ScheduleMidnight();
+		//Retention took an archive's first days.  Heard inside a group's flush, which the write's wait for the service lock
+		//would hold, an edit under that lock waiting for the flush:  on a turn of the clock's own, as midnight's.
+		_historian->OnSwept( [this, publishing=_publishing]{
+			ul _{ publishing->Mutex };
+			if( !publishing->Ua || publishing->Swept )
+				return;//stopped, and this may be gone, or one is due.
+			_publishing->Mutex.AssertHeld();//the same mutex, which the analysis can't tell.
+			_publishing->Swept = _historian->Time().Schedule( Duration::zero(), [this, publishing]{
+				ul _{ publishing->Mutex };
+				publishing->Swept = 0;
+				if( !publishing->Ua )
+					return;
+				_publishing->Mutex.AssertHeld();
+				PublishArchive();
+			});
+		});
 	}
 	α UAHistory::Stop()ι->void{
-		Hist::IClock::TimerId timer;
+		Hist::IClock::TimerId timer, swept;
 		{
 			ul _{ _publishing->Mutex };
 			_publishing->Ua = nullptr;
 			timer = std::exchange( _publishing->Midnight, 0 );
+			swept = std::exchange( _publishing->Swept, 0 );
 		}
 		if( timer )
 			_historian->Time().Cancel( timer );
+		if( swept )
+			_historian->Time().Cancel( swept );
+		if( _historian )
+			_historian->OnSwept( {} );
 	}
 	α UAHistory::Publish( std::span<const IHistoryHost::ArchiveStart> starts )ι->void{
 		ul _{ _publishing->Mutex };

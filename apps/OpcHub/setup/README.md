@@ -353,6 +353,11 @@ three together.
   `zip: "P7D"` gzips each day past a week to `archive.binpb.gz`, which the Logs page reads as it did.  A service has no
   console, so a failure before logging is up shows only in the Windows event log.  A running service's log lists as 0
   bytes in `dir` and Explorer until it is opened - read it, do not trust the listing.
+- History: the hub's groups write a directory a day under `C:\ProgramData\Jde-Cpp\OpcHub\hist\opc-gateway`, and the
+  OpcServer its own nodes' under `OpcServer\hist\opc-server`.  Every day is kept until it is removed:  the hidden
+  `retention:: null` in each config's `hist` block.  Un-hide it with an age, `retention: "P90D"`, `"P6M"` or `"P2Y"`,
+  and restart the service:  a day older than that then goes at each midnight UTC, the block's `timeZone`.  An age that
+  doesn't read, or one under two days, stops the service at its start, as any `hist` key does.
 - The OpcServer waits for the hub: started before the hub listens, or before a first start of the hub has written the
   certificate it anchors, it logs a warning and retries every 5 seconds (`/server/reconnectWait`) until the hub answers.
 - `JDE_PASSCODE` (the private keys' passphrase, `$(JDE_PASSCODE)` in the configs) is unset for a service under Local

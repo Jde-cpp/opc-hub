@@ -3,7 +3,7 @@
 # the .deb ../linux/build-deb.sh wrote there, whose version it takes:  the demo's hub config extends the package's, so the two
 # deploy as a pair.  The .deb carries none of this - no customer install has the demo.  README.md beside this file is the
 # runbook the tarball ships;  the tarball mirrors the box's root, which install-demo.sh lays:
-#   opt/jde-cpp/demo                        Jde.Opc.PlcEmulator with the .so's it loads, seed.sh, seed.py, floor.json, flow.json, reset.sh, retention.sh, demo-lib.sh, the
+#   opt/jde-cpp/demo                        Jde.Opc.PlcEmulator with the .so's it loads, seed.sh, seed.py, floor.json, flow.json, reset.sh, demo-lib.sh, the
 #                                           runbook, the smoke:  smoke.sh, smoke.py and proto/, its Python modules of the gateway's socket, and
 #                                           highcharts.sh, which fetches the charts' add-on on the box:  none of Highcharts is in the tarball,
 #                                           and chat/, the assistant's service (docs/chat/plan.md Phase 4):  chat.py and its modules, its
@@ -13,8 +13,8 @@
 #   etc/jde-cpp/apps/OpcServer/emulator     the emulator's installed config, its args and the five PLCs' overlays, the repo's layout
 #   etc/jde-cpp/demo                        the site's config.json and the two nginx sites, and the assistant's chat.json and nginx
 #                                           location, nginx-demo-chat.conf, which install-demo.sh lays only where its key is
-#   etc/systemd/system                      jde-plc@.service, the hub unit's drop-in, the retention's service and timer, and
-#                                           jde-demo-chat.service, the assistant's
+#   etc/systemd/system                      jde-plc@.service, the hub unit's drop-in, and jde-demo-chat.service, the
+#                                           assistant's
 #   etc/tmpfiles.d                          jde-demo-chat.conf, the daily clean of the assistant's transcripts, on every box
 #   etc/letsencrypt/renewal-hooks/deploy    certbot's hook, which reloads nginx
 #   var/lib/Jde-Cpp/PlcEmulator/nodesets    demo.NodeSet2.xml
@@ -88,7 +88,7 @@ if [ $strip = 1 ]; then
 	for f in "$optDir"/*; do strip --strip-debug "$f"; done
 fi
 carry "$stage" "$optDir"
-install -m 755 -t "$optDir" "$demoDir/seed.sh" "$demoDir/seed.py" "$demoDir/reset.sh" "$demoDir/smoke.sh" "$demoDir/smoke.py" "$demoDir/retention.sh" "$demoDir/highcharts.sh"
+install -m 755 -t "$optDir" "$demoDir/seed.sh" "$demoDir/seed.py" "$demoDir/reset.sh" "$demoDir/smoke.sh" "$demoDir/smoke.py" "$demoDir/highcharts.sh"
 #the assistant's copy of the help, flat, as this release has it, {{version}} the JDE_VERSION the site shows:  chat/help.py copies the pages
 #chat/topics.json names, and fails where a help file of the repository has no entry there, or an entry no file, so a page
 #added to the help without a line in topics.json fails here
@@ -125,7 +125,7 @@ done
 install -D -m 644 -t "$etcDir/demo" "$demoDir/config.json" "$linuxDir/nginx-demo.conf" "$linuxDir/nginx-demo-80.conf" "$demoDir/chat/chat.json" "$linuxDir/nginx-demo-chat.conf"
 install -D -m 644 "$demoDir/jde-plc@.service" "$stage/etc/systemd/system/jde-plc@.service"
 install -D -m 644 "$demoDir/demo.conf" "$stage/etc/systemd/system/jde-opchub.service.d/demo.conf"
-install -m 644 -t "$stage/etc/systemd/system" "$demoDir/jde-demo-retention.service" "$demoDir/jde-demo-retention.timer" "$demoDir/jde-demo-chat.service"
+install -m 644 -t "$stage/etc/systemd/system" "$demoDir/jde-demo-chat.service"
 install -D -m 644 "$demoDir/jde-demo-chat.tmpfiles" "$stage/etc/tmpfiles.d/jde-demo-chat.conf"
 install -D -m 755 "$demoDir/certbot-deploy-hook.sh" "$stage/etc/letsencrypt/renewal-hooks/deploy/jde-demo"
 install -D -m 644 "$repo/apps/OpcServer/config/nodesets/demo.NodeSet2.xml" "$stage/var/lib/Jde-Cpp/PlcEmulator/nodesets/demo.NodeSet2.xml"

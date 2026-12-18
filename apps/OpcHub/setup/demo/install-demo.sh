@@ -6,7 +6,7 @@
 #     --email   the certbot account's address, for the first certificate on a box where certbot has no account yet
 # In this order, so the 443 site never fronts a hub whose resources are not enforced, where every caller holds every right:
 # the 443 site out, on an upgrade;  the files;  the port-80 site, and certbot's first certificate over it;  the hub on the demo's
-# config;  `seed.sh certs`, the PLC units and `seed.sh plant`, which runs the access half first;  the retention's timer;  the
+# config;  `seed.sh certs`, the PLC units and `seed.sh plant`, which runs the access half first;  the
 # assistant, on where /etc/jde-cpp/demo/chat.key is and off where it is not;  and the 443 site last.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -76,6 +76,11 @@ while IFS= read -r -d '' f; do
 	case "$f" in jde-cpp/demo/chat.json|jde-cpp/demo/nginx-demo-chat.conf) continue;; esac #the assistant's, laid by its step where the key is
 	lay "$f"
 done < <(cd "$here/etc" && find . -type f -printf '%P\0')
+#The history's retention is the hub's own, hist.retention in Opc.Hub.Demo.jsonnet:  the timer an older tarball laid for it goes.
+if [ -e /etc/systemd/system/jde-demo-retention.timer ]; then
+	systemctl disable --quiet --now jde-demo-retention.timer || true
+	rm -f /etc/systemd/system/jde-demo-retention.{service,timer} "$dist"/systemd/system/jde-demo-retention.{service,timer}
+fi
 install -d -o jde-cpp -g jde-cpp /var/lib/Jde-Cpp/PlcEmulator /var/lib/Jde-Cpp/PlcEmulator/nodesets
 install -m 644 -o jde-cpp -g jde-cpp -t /var/lib/Jde-Cpp/PlcEmulator/nodesets "$here"/var/lib/Jde-Cpp/PlcEmulator/nodesets/*
 #The hub's seeds under args/demo, the package's without the bundled OPC UA server's:  its connection, that connection's
@@ -108,7 +113,6 @@ systemctl restart jde-plc@{1,2,3,4,5}.service #an upgrade's, onto the new files
 #the access half, each PLC's user enrolled by its first login and put in `demo-plc` to run enforced, waiting 60 s for the five;
 #then the connections, the machines, the lines and the floor, where there are none, the four tools, and the flow with its group
 /opt/jde-cpp/demo/seed.sh plant
-systemctl enable --quiet --now jde-demo-retention.timer #daily:  the historian's day directories older than 90 days
 
 #--- the assistant -----------------------------------------------------------------------------------------------------
 #On where the key is:  its user, jde-chat in nginx's group;  its environment, made from PyPI by requirements.txt's hashes, binary
@@ -154,7 +158,7 @@ installed the demo at https://$name:
   the plant    plc1 to plc5 on opc.tcp 4842 to 4846, five machines, the site and its two lines - /opt/jde-cpp/demo/seed.sh plant
   the tools    tool1 to tool4 on Open Protocol 4545 to 4548, PLC 1 to 4's tightening stations, a connection and a group each
   the flow     tool-quality over the tools, deployed where it had no version, its group of the same slug on flow-server
-  retention    jde-demo-retention.timer, daily:  the history's days older than 90 - journalctl -u jde-demo-retention
+  retention    the hub's own, hist.retention in Opc.Hub.Demo.jsonnet:  the history's days older than 90, at each midnight UTC
   assistant    $assistant
   settings     /etc/jde-cpp/demo/config.json, the nginx sites beside it, /etc/jde-cpp/apps/OpcServer/emulator/config/demo/plc<N>.jsonnet
 next:

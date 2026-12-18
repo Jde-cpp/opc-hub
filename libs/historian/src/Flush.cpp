@@ -76,6 +76,18 @@ namespace Jde::Opc::Hist{
 			Flushing( shared_from_this() );
 	}
 
+	α Group::Purge( vector<year_month_day> days, sp<Swept> swept )ι->void{
+		optional<Purging> stale;//a sweep's that no flush got to:  its days are among these.
+		{
+			ul _{ _mutex };
+			if( _ended || (_closed && Written()) )//no flush of its own is to come:  the next sweep takes them, the group no longer hosted.
+				return;
+			stale = std::exchange( _purge, Purging{move(days), move(swept)} );
+		}
+		stale.reset();//outside the lock:  the last share of a count says it, and tells the host.
+		Request();
+	}
+
 	α Group::Start()ι->void{
 		bool recovers, archived;
 		{
@@ -146,6 +158,7 @@ namespace Jde::Opc::Hist{
 		Timers timers;
 		uint held;
 		vector<up<Editing>> edits;
+		optional<Purging> purge;//a sweep's that no flush got to, let go outside the lock.
 		for( ;; ){
 			{
 				ul _{ _mutex };
@@ -154,6 +167,7 @@ namespace Jde::Opc::Hist{
 					timers = Disarm();
 					held = _changes.size()+_values.size();
 					edits = move( _edits );
+					purge = std::exchange( _purge, {} );
 					break;
 				}
 			}
@@ -210,6 +224,7 @@ namespace Jde::Opc::Hist{
 			vector<FlushAwait*> waiters, settled;
 			vector<up<Editing>> edits;
 			bool stopping, over, closed;
+			optional<Purging> purge;
 			vector<Day> due;//each day whose file becomes its archive, records for it or not:  the ending leaves them to the next start.
 			{
 				//Under the files lock throughout, which a read takes before its look at the buffer:  so none sees the batch in
@@ -227,8 +242,16 @@ namespace Jde::Opc::Hist{
 					members.NextIndex = Issued() ? _nextIndex : 0;
 					stopping = _stopped;
 					closed = _closed;
+					if( !_ended )//an ended group's lock on hist.path is let go.
+						purge = std::exchange( _purge, {} );
 				}
 				_files->Present( DayOf(UADateTime{taken}.UA(), tz) );
+				if( purge ){//before the flush's own writes, so none of a day's is out.
+					let purged = _files->Purge( purge->Days, SRCE_CUR );
+					for( let day : purge->Days )
+						_failingDays.erase( day );
+					purge->Count->Add( purged.Days, purged.Bytes, purged.Failed, purged.Error );
+				}
 				if( closed )
 					_files->Retire();
 				if( !stopping )
@@ -250,6 +273,7 @@ namespace Jde::Opc::Hist{
 				ul _{ _mutex };
 				Taking( shared );
 			}
+			purge.reset();//outside the locks, as Purge's.
 			//A host waiting on it, an edit, or the historian's end, tries every day again; the clock only those whose `delay` is up.
 			let retryAll = !waiters.empty() || !edits.empty() || stopping;
 			//A failing day whose `delay` isn't up.  One more than `delay` off was set before a clock set back since:  due, so the

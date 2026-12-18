@@ -43,7 +43,7 @@ namespace Jde::App{
 			return nullopt;
 		try{
 			THROW_IF( v && !v->is_string(), "{} is no string.", serialize(*v) );
-			return Log::ToAge( v ? sv{v->get_string()} : *dflt );
+			return Chrono::ToAge( v ? sv{v->get_string()} : *dflt );
 		}
 		catch( Exception& e ){
 			e.SetLevel( ELogLevel::Debug );

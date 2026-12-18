@@ -30,6 +30,10 @@ namespace Jde::Chrono{
 	};
 	Φ ToPeriod( sv iso, SRCE )ε->Period;//ISO 8601's date parts, whole and unsigned, P1Y6M or P90D, up to 9,999 years:  anything else throws.
 	Φ Before( year_month_day day, const Period& age )ι->year_month_day;//day less the months, the month's last day where it has no such day, then less the days.
+	//An age a nightly sweep of day directories takes, the log archive's or the historian's.  Throws for one under P2D:  at
+	//midnight the day just ended is still being written, so the newest day a sweep finds is two days back, and a shorter age
+	//puts every day past it.
+	Φ ToAge( sv iso, SRCE )ε->Period;
 	Φ ToDuration( sv iso, SRCE )ε->Duration;//ISO 8601, as ToString writes it:  anything else throws.
 	Φ TryToDuration( sv iso, ELogLevel level=ELogLevel::Debug, SRCE )ι->std::expected<Duration,Exception>;
 	Φ ToTimePoint( string iso, SRCE )ε->TimePoint;//a time with 'Z' or an offset is the instant it names;  one with neither reads as UTC.

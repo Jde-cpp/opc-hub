@@ -7,7 +7,7 @@ namespace Jde::Opc::Hist::Tests{
 	using namespace std::chrono;
 
 	TEST( SettingsTests, Defaults ){
-		for( sv hist : {"{}", R"({"path":null,"delay":null,"maxBuffer":null,"timeZone":null,"readLimit":null,"scanLimit":null})"} ){
+		for( sv hist : {"{}", R"({"path":null,"delay":null,"maxBuffer":null,"timeZone":null,"readLimit":null,"scanLimit":null,"retention":null})"} ){
 			SCOPED_TRACE( hist );
 			let settings = Settings{ parse(hist).as_object(), "logs/hist/opc-server" };
 			EXPECT_EQ( settings.Path, fs::current_path()/"logs/hist/opc-server" );
@@ -16,6 +16,7 @@ namespace Jde::Opc::Hist::Tests{
 			EXPECT_EQ( settings.TimeZone->name(), locate_zone("UTC")->name() );//not the machine's zone, as the log's is.  By name:  MSVC's tzdb is one per module.
 			EXPECT_EQ( settings.ReadLimit, 10'000 );
 			EXPECT_EQ( settings.ScanLimit, 100'000 );
+			EXPECT_FALSE( settings.Retention );//the historian never deletes.
 		}
 	}
 
@@ -29,6 +30,15 @@ namespace Jde::Opc::Hist::Tests{
 		EXPECT_EQ( settings.ReadLimit, 500 );
 		EXPECT_EQ( settings.ScanLimit, 2000 );
 		EXPECT_THROW( (Settings{parse(R"({"scanLimit":0})").as_object(), "x"}), Exception );//every read would wait for a call with room.
+	}
+
+	//An age is the log archive's:  whole years, months, weeks and days, on the calendar.
+	TEST( SettingsTests, Retention ){
+		let age = []( sv iso ){ return Settings{ parse(Ƒ(R"({{"retention":"{}"}})", iso)).as_object(), "hist" }.Retention; };
+		EXPECT_EQ( age("P90D"), (Chrono::Period{.Days=days{90}}) );
+		EXPECT_EQ( age("P1Y6M"), (Chrono::Period{.Months=months{18}}) );
+		EXPECT_EQ( age("P2W"), (Chrono::Period{.Days=days{14}}) );
+		EXPECT_EQ( age("P2D"), (Chrono::Period{.Days=days{2}}) );
 	}
 
 	//A relative path is made absolute against the current directory, once, so the lock, the scans and every write resolve it
@@ -53,7 +63,8 @@ namespace Jde::Opc::Hist::Tests{
 			R"({"delay":"PT0S"})", R"({"delay":"30s"})", R"({"delay":30})",
 			R"({"maxBuffer":0})", R"({"maxBuffer":-1})", R"({"maxBuffer":1.5})", R"({"maxBuffer":"1048576"})",
 			R"({"timeZone":"America/New_Yrok"})", R"({"timeZone":-5})",
-			R"({"readLimit":0})", R"({"readLimit":-5})", R"({"readLimit":"500"})" }){
+			R"({"readLimit":0})", R"({"readLimit":-5})", R"({"readLimit":"500"})",
+			R"({"retention":"P1D"})", R"({"retention":"P0D"})", R"({"retention":"90"})", R"({"retention":90})", R"({"retention":"PT48H"})", R"({"retention":""})" }){
 			SCOPED_TRACE( hist );
 			EXPECT_THROW( (Settings{parse(hist).as_object(), "hist"}), Exception );
 		}

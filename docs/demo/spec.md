@@ -343,7 +343,7 @@ The site is served from one region. A visitor far away pays the round trip once,
 - `Jde.Opc.PlcEmulator`, the demo nodeset and the five overlays.
 - A template unit, `jde-plc@.service`. It runs `-settings=…/plc%i.jsonnet` as `jde-cpp` with `Restart=always`, after the hub, since each PLC logs in to it.
 - A drop-in that points the hub's unit at `Opc.Hub.Demo.jsonnet` under `args/demo`.
-- The nginx sites, `install-demo.sh`, `seed.sh` with the plant's `floor.json` and `flow.json`, `reset.sh`, `smoke.sh` with its socket half, `smoke.py`, and that half's Python modules, the retention's script and timer, and the runbook, `README.md`.
+- The nginx sites, `install-demo.sh`, `seed.sh` with the plant's `floor.json` and `flow.json`, `reset.sh`, `smoke.sh` with its socket half, `smoke.py`, and that half's Python modules, and the runbook, `README.md`.
 
 `install-demo.sh` lays them on a box that has the same release's .deb, and enables the 443 site last, after the seed has enforced: until then every caller holds every right, so the site must not front the hub. On an upgrade it takes the 443 site out first, since a table a release adds ships unenforced.
 
@@ -358,11 +358,10 @@ The operations:
 
 - **Deploy:** by hand at a release, following the runbook (*Open questions* #7).
 - **Reset:** until the first release, no database or historian file has to survive a change, so an upgrade may need `reset.sh`. It stops the units, removes the database, the historian's directory and the flows' traces, starts the units and runs the seed, the 443 site out before it and back after, as the install's order has it. History starts again (*Open questions* #8), and so does the admin's grant, its Google user being enrolled again by the next sign-in.
-- **Retention:** the historian never deletes (historian spec *Retention*). A daily timer removes the day directories under `hist.path` older than 90 days, the days named in `hist.timeZone`; the `<yyyy>/<m>/<d>` scheme makes each one a directory delete. The OEE rows, 7,200 interval rows a day at the minute for five machines plus the stops, are kept.
-    - Its script runs as `jde-cpp`, and takes a month or a year it empties with its last day.
-    - It leaves a day that holds a temp file, a rewrite of that day at work or one a crash cut short, and says so.
-    - Ninety days is every group's, the five machines', the four tools' and the flow's (the owner, 2026-12-10): some 10 MB a day between them, so some 0.9 GB. A retention of the historian's own, and a group's, is [#727](https://github.com/Jde-cpp/opc-hub/issues/727).
-    - The flow's trace is not the timer's. The gateway trims it, at its start and at each day's roll, to the overlay's seven days and 1 GiB (*The flow*).
+- **Retention:** the historian keeps every day unless told an age (historian spec *Retention*). The overlay tells it ninety days, `retention` in `gateway.hist`, and the gateway removes the days past it `delay` after its start and at each midnight of `hist.timeZone`. The OEE rows, 7,200 interval rows a day at the minute for five machines plus the stops, are kept.
+    - A month or a year a day's removal empties goes with it.
+    - Ninety days is every group's, the five machines', the four tools' and the flow's (the owner, 2026-12-10): some 10 MB a day between them, so some 0.9 GB. A group's own figure is the next piece of [#727](https://github.com/Jde-cpp/opc-hub/issues/727).
+    - The flow's trace has its own. The gateway trims it, at its start and at each day's roll, to the overlay's seven days and 1 GiB (*The flow*).
 - **Watching:** an outside check fetches the site every five minutes and opens a socket once a day, and alerts the admin on failure. A hosted monitor fetches the page and reads the certificate's expiry, and a scheduled workflow in the repository runs `smoke.sh --quick` for the socket (*Open questions* #12).
     - The workflow runs while a repository variable, `DEMO_WATCH`, is `on`, so it does not fail before there is a box, and takes the smoke from the latest release's tarball.
     - The hub logs Warning and above to the journal: the demo's overlay holds the console to that level, the log file and the Logs page keeping every level.

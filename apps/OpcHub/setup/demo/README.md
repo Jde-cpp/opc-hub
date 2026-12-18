@@ -62,9 +62,8 @@ site never fronts a hub whose resources are not enforced, where every caller hol
 5. `seed.sh certs`: each PLC's two certificates, made as its unit would, and the seed's own pair.
 6. The five PLC units enabled and started. Each logs in to the hub, which enrolls it as `plc<N>`.
 7. `seed.sh plant`, below, which runs `seed.sh access` first.
-8. The retention's timer, `jde-demo-retention.timer`.
-9. The assistant, where `/etc/jde-cpp/demo/chat.key` is, and off where it is not ([The assistant](#the-assistant)).
-10. The 443 site.
+8. The assistant, where `/etc/jde-cpp/demo/chat.key` is, and off where it is not ([The assistant](#the-assistant)).
+9. The 443 site.
 
 It ends by checking that nginx's own logrotate file keeps the access log 14 days, and says so where it does not.
 
@@ -140,6 +139,9 @@ sudo /opt/jde-cpp/demo/smoke.sh --hub http://127.0.0.1:1967
   `flows` block. `seed.sh plant` then stops at the flow, naming the `flow-server` connection it lacks. Take the
   release's `.new` for the file, which also sets the trace's days and cap, restart the hub, and run `install-demo.sh`
   again.
+- From a release before the historian's retention: `install-demo.sh` removes the old timer, and an
+  `Opc.Hub.Demo.jsonnet` edited on the box is kept, with no `retention` for the history, which then keeps every
+  day. Take the `hist+:` line from the release's `.new` and restart the hub.
 - nginx stops first. The package's upgrade restarts the hub, and a table a release adds ships unenforced until the
   seed runs. `install-demo.sh` starts nginx on port 80 alone, runs the seed, and enables the 443 site last.
 - Until the first release, a release may change the database's tables or the historian's files with no conversion.
@@ -247,7 +249,7 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
 | a PLC's figures | `/etc/jde-cpp/apps/OpcServer/emulator/config/demo/plc<N>.jsonnet`, then `sudo systemctl restart jde-plc@<N>` |
 | the hub's config | `/etc/jde-cpp/apps/OpcHub/config/Opc.Hub.Demo.jsonnet` and `args/demo/args.libsonnet`, run by the drop-in `/etc/systemd/system/jde-opchub.service.d/demo.conf` |
 | the logs | `journalctl -u jde-opchub`, Warning and above; every level in `/var/lib/Jde-Cpp/OpcHub/Opc.Hub.log` and on the Logs page. `journalctl -u 'jde-plc@*'`. `/var/log/nginx`, kept 14 days by the nginx package's `/etc/logrotate.d/nginx` |
-| the history's retention | `jde-demo-retention.timer`, daily: `/opt/jde-cpp/demo/retention.sh` removes the history's day directories older than 90 days. `journalctl -u jde-demo-retention` has its line; `sudo systemctl start jde-demo-retention` runs it now |
+| the history's retention | `retention` of `gateway.hist` in `Opc.Hub.Demo.jsonnet`, ninety days: the hub removes the history's days older than that, a minute after its start and at each midnight UTC. Its line is in `Opc.Hub.log` and on the Logs page |
 | the data | `/var/lib/Jde-Cpp`: `OpcHub/OpcHub.db` the database, `OpcHub/hist/opc-gateway/` the machines' history, a directory a day, `OpcHub/flows/opc-gateway/` the flows' traces, a directory a flow, `PlcEmulator.plc<N>/` and `PlcEmulator.plc<N>.opc/` each PLC's certificates, `DemoSeed/` the seed's |
 | the plant | `/opt/jde-cpp/demo/seed.py`'s tables, `floor.json` and `flow.json`. `sudo /opt/jde-cpp/demo/seed.sh plant` makes what is missing |
 | the certificate | certbot's timer renews it over port 80, and `/etc/letsencrypt/renewal-hooks/deploy/jde-demo` reloads nginx. `sudo certbot renew --dry-run` checks it |
@@ -257,22 +259,20 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
 - **A PLC out of `demo-plc`.** Each PLC looks a session's certificate up as its own hub user, a read of `users`. Out
   of the role it refuses the hub's collector, `BadIdentityTokenInvalid` on its connection, and its machine's history
   stops. `seed.sh access` puts it back, and the collector returns within two minutes.
-- **Retention.** The historian never deletes. The timer's script removes a day's directory, every group's files of
-  that day, once it is 90 days old, and a month or a year it empties that is wholly older. The OEE rows are the
-  database's, and kept.
-    - Ninety days is every group's, a day's directory holding them all. The ten write some 10 MB a day, so some
-      0.9 GB. A retention of the historian's own, and a group's, is
-      [#727](https://github.com/Jde-cpp/opc-hub/issues/727).
-    - A day holding a temp file is left and named: a rewrite of that day is at work, or a crash cut one short, which
-      the hub removes at its next start.
-    - `retention.sh --dry-run` says what it would remove. `--days <n>` keeps another number of days.
-    - The days are named in the gateway's `hist.timeZone`, UTC unless the hub's config sets one. Set one, and give
-      the unit the same zone with `sudo systemctl edit jde-demo-retention`: an empty `ExecStart=`, then
-      `ExecStart=/opt/jde-cpp/demo/retention.sh --zone <zone>`.
-    - History moved to a volume of its own and linked from `/var/lib/Jde-Cpp/OpcHub/hist/opc-gateway` is followed.
-      The unit writes only under `/var/lib/Jde-Cpp/OpcHub/hist`, so add the volume's path to its `ReadWritePaths` the
-      same way, or each removal fails read-only.
-- **The flow's trace** is not the timer's. The gateway trims it, at its start and at each day's roll, midnight in
+- **Retention.** The hub removes a day's history once it is ninety days old: every group's files of that day, and
+  a month or a year that empties. The OEE rows are the database's, and kept.
+    - The figure is `retention` of `gateway.hist` in `Opc.Hub.Demo.jsonnet`: whole years, months, weeks and days, as
+      `P90D` or `P6M`, two days or more. One that doesn't read stops the hub at its start, with an error in the
+      journal, as any `hist` key does. After an edit, restart the hub.
+    - Ninety days is every group's. The ten write some 10 MB a day, so some 0.9 GB. A group's own figure is the next
+      piece of [#727](https://github.com/Jde-cpp/opc-hub/issues/727).
+    - It runs a minute after the hub's start and at each midnight of the gateway's `hist.timeZone`, UTC unless the
+      hub's config sets one.
+    - A sweep that removes a day writes a line at Information, in `Opc.Hub.log` and on the Logs page: the days it
+      removed and their bytes. One that removes none writes nothing.
+    - A clock that is ahead removes nothing: while the newest day before today's is itself older than ninety days,
+      the hub says so at Warning and waits for the next midnight.
+- **The flow's trace** has its own figures. The gateway trims it, at its start and at each day's roll, midnight in
   `hist.timeZone`: the seven days before today's, and 1 GiB over every flow, oldest first. The demo's flow writes some
   82 MB a day, every hop of every message, so some 0.66 GB over the eight day files kept. The box's own figures are
   [#723](https://github.com/Jde-cpp/opc-hub/issues/723).
@@ -304,7 +304,7 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
 - **The policy.** `nginx-demo.conf` sends it as `Content-Security-Policy-Report-Only`. The comment above that line
   says how to enforce it, at the opening.
 - **Back to the package's hub:** `sudo systemctl revert jde-opchub && sudo systemctl restart jde-opchub`, and
-  `sudo systemctl disable --now jde-plc@{1,2,3,4,5} jde-demo-retention.timer jde-demo-chat`. Remove the two links
+  `sudo systemctl disable --now jde-plc@{1,2,3,4,5} jde-demo-chat`. Remove the two links
   under `/etc/nginx/sites-enabled` first: the package's unit listens on every interface.
 
 ## The assistant
@@ -477,8 +477,8 @@ A week on the box before the name is published, the 443 port held to the admin's
 laid first, so the week's policy reports are the site's as it will open.
 
 - **Twice a day**, from outside the box: `./smoke.sh`.
-- **Daily**, on the box: the hub's and the PLCs' journals since the day before, and
-  `journalctl -u jde-demo-retention`.
+- **Daily**, on the box: the hub's and the PLCs' journals since the day before, and the retention's line on the
+  Logs page.
 - **The figures.** Each machine is to read an OEE between about 60 and 85 percent over a shift, and the two lines
   apart. Read them on the OEE dashboard by shift, as the owner through the tunnel.
     - A machine's figures are its overlay's, `plc<N>.jsonnet`: `stops`, each a mean gap with its shortest and

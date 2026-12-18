@@ -1,6 +1,6 @@
 # Retention spec
 
-2026-12-17, for [#719](https://github.com/Jde-cpp/opc-hub/issues/719), widened from that issue's one setting to three actions. The six open questions were ruled the same day, each as recommended. The purge, the trim and the zip, pieces 1 to 3, are built; the historian's part is not. Line numbers cite `b571fd48`.
+2026-12-17, for [#719](https://github.com/Jde-cpp/opc-hub/issues/719), widened from that issue's one setting to three actions. The six open questions were ruled the same day, each as recommended. The purge, the trim and the zip, pieces 1 to 3, are built. Of the historian's part, its purge is built, and a group's own age and the zip are not. Line numbers cite `b571fd48`.
 
 ## Overview
 
@@ -127,11 +127,19 @@ Trim and zip must keep a day's last-write time, or a day they rewrite would stay
 
 ## Historian
 
-A later piece, under #727. What carries over as it is: `Period`, the cutoff, the sweep, and the keys `retention` and `zip`. What differs:
+[#727](https://github.com/Jde-cpp/opc-hub/issues/727), in three PRs: the purge, built, then a group's own age, then the zip. Its eight questions were ruled 2026-12-18, each as recommended. The design is the historian spec's *Retention*.
 
-- **Trim.** History has no tags or levels. Its counterpart is a group's own `retention`, which removes that group's files from a day the other groups keep.
-- **Zip.** A `history` read seeks to a byte offset, and its continuation holds one, where a log query reads a whole day. A gzip stream can't be sought, so a zipped day must be inflated per read, or written in blocks that can be. That is for #727's spec to settle.
-- **Never deletes.** The historian spec rules that it never purges. Its default must stay off.
+What carries over as it is: `Period`, the cutoff, `Chrono::ToAge` with its `P2D` floor, the day walk, `RemoveDay`, and the keys `retention` and `zip`. What differs:
+
+- **The sweep is the historian's own**, on its clock. A day's files go inside their group's flush, between its writes, so no rewrite of the day is under way.
+- **Off unless set.** The historian spec ruled that every day is kept, so `hist.retention` is hidden at `null`.
+- **By the day's date alone**, not the file's last write. An edit or a start-value correction rewrites old days, and would keep them another term.
+- **The clock guard** looks at the newest day before today's. Today's directory is the suspect clock's own.
+- **Bad settings** stop the host at its start, as the `hist` block's other keys do.
+- **Trim.** History has no tags or levels. Its counterpart is a group's own `retention`, a column on `hist_groups`, longer or shorter than the historian's. A deleted group keeps its figure while its row is there.
+- **Zip.** A `history` read seeks to a byte offset, and its continuation holds one, where a log query reads a whole day. A zipped day keeps the archive's bytes, so the offsets hold, and a read inflates it into a scratch file. It is the historian's alone, with no group column.
+- **A day made again** after its purge takes its first generation from the clock, so a continuation into the file that went resumes by time.
+- **No size cap**, as here.
 
 The flows' trace keeps its own `retention` and `maxSize`.
 
@@ -144,7 +152,7 @@ Each is a PR useful alone. The first closes #719 as filed.
 | 1 | Purge | M | `Period` and the cutoff, the sweep, `NextDayStart`'s move, `retention`, the query's missing day, the three configs, the install notes, the help |
 | 2 | Trim | M | the levels by age, the `Trimmed` record, the strings, the round's rewrite of a trimmed day |
 | 3 | Zip | M | the `.gz` file, the query's and the round's reads of it, the crash between the two files |
-| 4 | Historian | L | #727: `hist.retention`, a group's own, and zip if it is wanted |
+| 4 | Historian | L | #727, in three PRs: `hist.retention`, built, a group's own, and `hist.zip` |
 
 **Tests**, in `Jde.App.Tests` on planted day directories and a set "today":
 

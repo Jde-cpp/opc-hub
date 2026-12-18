@@ -205,7 +205,7 @@ namespace Jde::Opc::Hist::Tests{
 		let day = 2026y/March/5;
 		ASSERT_TRUE( fs::exists(File(*Pump, day)) );
 		EXPECT_TRUE( fs::exists(Mods(day)) );
-		EXPECT_EQ( generation(File(*Pump, day)), 1 );
+		EXPECT_EQ( generation(File(*Pump, day)), MadeGeneration(Time->Now()) );//made as its archive.
 		EXPECT_EQ( Start(day, Speed), NoStart );//nothing before it.
 		EXPECT_EQ( Start(day, Temp), NoStart );
 		EXPECT_EQ( doubles(All({.Nodes={Speed}, .Start=ticks(sys_days{day}), .End=ticks(Eighth+5min)})), (vector<double>{0.5, 1, 2, 3, 4}) );
@@ -362,10 +362,10 @@ namespace Jde::Opc::Hist::Tests{
 
 		DataChange( *Pump, Speed, 0.4, sys_days{March5}+1h );//the 5th's, which has no file.
 		EXPECT_TRUE( Flush(*Pump) );
-		EXPECT_EQ( generation(File(*Pump, March5)), 1 );
+		EXPECT_EQ( generation(File(*Pump, March5)), MadeGeneration(Time->Now()) );
 		EXPECT_EQ( Start(March5, Speed), StartValue{0.25} );//the walk back:  the newest is after the day.
 		EXPECT_EQ( Start(March5, Temp), NoStart );
-		EXPECT_EQ( generation(File(*Pump, March6)), 2 );
+		EXPECT_EQ( generation(File(*Pump, March6)), Made+1 );//made as its archive at the start, and rewritten once.
 		EXPECT_EQ( Start(March6, Speed), StartValue{0.4} );
 		EXPECT_EQ( Start(March7, Speed), StartValue{0.5} );//after the record:  the walk stopped here.
 		EXPECT_EQ( Start(March8, Speed), StartValue{0.5} );
