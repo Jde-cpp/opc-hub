@@ -28,9 +28,12 @@ The standalone does not serve the site. Only the hub's config names a site direc
 
 ## What it does
 
-- **REST** (`src/HttpRequestAwait.cpp`): `/login` (a bearer JWT in, a session out), `/logout`, `/GoogleAuthClientId`,
-  `/opcGateways` and `/opcServers` (the registered instances the site picks a gateway from). The routes are free
-  functions so a host that serves two apps from one listener (the hub) can call them.
+- **REST** (`src/HttpRequestAwait.cpp`). The routes are free functions, so a host that serves two apps from one listener
+  (the hub) can call them:
+  - `/login`: a bearer JWT in, a session out;
+  - `/logout`;
+  - `/GoogleAuthClientId`;
+  - `/opcGateways` and `/opcServers`: the registered instances the site picks a gateway from.
 - **GraphQL** (`libs/web/server/ServerImpl.cpp`): `/graphql` by GET or POST. The shared web server answers it before
   it tries the app's own routes.
 - **The app protocol** (`src/ServerSocketSession.*`, protobuf over a websocket, messages in `libs/app/shared/proto`).
@@ -49,10 +52,13 @@ The standalone does not serve the site. Only the hub's config names a site direc
 
   `ForwardExecution`, a client's request to relay an execution to an instance, is in the protocol. Nothing sends it
   today.
-- **Data** ([`config/app-meta.jsonnet`](config/app-meta.jsonnet)): `programs`, `instances`, `connections`, `hosts`,
-  `logLevels`, `instanceTagLevels` and the shift calendar's `calendars`, `calendarPatterns`, `calendarShifts` and
-  `calendarExceptions`, beside the access library's users, groups, roles and resources in the same database. The
-  per-dialect procedures are under [`config/sql`](config/sql); for sqlite they are C++ (`config/sql/sqlite`, the
+- **Data** ([`config/app-meta.jsonnet`](config/app-meta.jsonnet)). Its tables sit beside the access library's users,
+  groups, roles and resources in the same database:
+  - `programs`, `instances`, `connections` and `hosts`;
+  - `logLevels` and `instanceTagLevels`;
+  - the shift calendar's `calendars`, `calendarPatterns`, `calendarShifts` and `calendarExceptions`.
+
+  The per-dialect procedures are under [`config/sql`](config/sql). For sqlite they are C++ (`config/sql/sqlite`, the
   `Jde.DB.Sqlite.AppServer` module), which also carries the access library's.
 - **Trust** (`/access/trustedCertDirs`): a client certificate dropped in one of these dirs may enroll by key login. The
   dirs are the OpcServer's, a split gateway's and the PLC emulator's. Production products only; the test binaries
@@ -61,14 +67,26 @@ The standalone does not serve the site. Only the hub's config names a site direc
   public site's visitor gets that user's rights. It is hidden as shipped (`null`), so every session with no sign-in is
   anonymous.
 
-`appStartup.h` splits the start into `Configure` and the listener. `Configure` sets up the db, schema sync, the access
-snapshot, this process's connection row, the signing key and the QL hooks.
+`appStartup.h` splits the start into `Configure` and the listener. `Configure` sets up:
+
+- the db and schema sync;
+- the access snapshot;
+- this process's connection row;
+- the signing key;
+- the QL hooks.
 
 `ConfigureOptions` serves a host that adds schemas and its own QL over them. It is the seam the hub composes through.
 
-The headers a host includes are public, under `include/jde/app/server`: `appStartup.h`, `LocalClient.h`, `WebServer.h`,
-`HttpRequestAwait.h`, `ql/AppServerQL.h` and `awaits/AddSessionAwait.h`. Each compiles after `jde/fwk.h` alone. Those
-left in `src` are private.
+The headers a host includes are public, under `include/jde/app/server`:
+
+- `appStartup.h`
+- `LocalClient.h`
+- `WebServer.h`
+- `HttpRequestAwait.h`
+- `ql/AppServerQL.h`
+- `awaits/AddSessionAwait.h`
+
+Each compiles after `jde/fwk.h` alone. Those left in `src` are private.
 
 ## Run
 
@@ -107,7 +125,7 @@ suites:
 - `InstanceTagLevelTests`: the log-level push;
 - `LogAccessTests`: the `logs` resource an instance's lines and tag levels answer to;
 - `LogSubscriptionTests`: a `logs` subscription over the socket;
-- `WebSessionTests`: the Sessions tab's queries, local and forwarded to an instance;
+- `WebSessionTests`: the Web Sessions tab's queries, local and forwarded to an instance;
 - `WebSessionGateTests`: the `sessions` resource gate, where listing takes Read and purging takes Administer;
 - `WebGuestTests`: the guest a session with no sign-in acts as (`/access/guest`), and how it follows that user's
   create, delete and rename;

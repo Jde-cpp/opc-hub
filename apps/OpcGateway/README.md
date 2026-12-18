@@ -83,7 +83,9 @@ installed.
   `NOK`, or `No status` where the result sent none, with the parameter set where it names one, and a field per `Result`
   variable the result has a value for, selected as `2:Torque`.
 - **OPC sessions** (`src/UAClient.*`, `src/auth/`): one client per connection and credential.  Each is pinged every
-  `/gateway/pingInterval` and dropped after `/gateway/ttl` idle.  A web session reaches a server in one of three ways:
+  `/gateway/pingInterval` and dropped after `/gateway/ttl` idle.  A connection's own `ping_interval` and `ttl` columns
+  override the two, and a `session_timeout` set alone pings at half of it where that is shorter.  A web session
+  reaches a server in one of three ways:
   - As an issued token.  The token is the hub session id, which a Jde OpcServer resolves to the web user.
   - As a username and password on that server.  `POST /login` takes a JSON body `{opc, user, password}`, and the
     session is minted through the AppServer's `AddSession`.  The site's login page sends it when the user types
@@ -121,7 +123,8 @@ installed.
   `flow` row dials.
 - **GraphQL** (`src/ql/`):
   - `serverConnections`, `opcSessions`, and `node` and `nodes` for browse and read.
-  - `updateVariable` for a write, and `testConnection` to try a connection's settings before they are saved.
+  - `updateVariable` for a value's write, and `updateNode` for a node's other attributes, as its WriteMask allows.
+  - `testConnection` to try a connection's settings before they are saved.
   - `call( opc, object, method, args )` for a method call, with `method( opc, id )` for its arguments.  They are read
     from the InputArguments/OutputArguments properties and cached per connection (`src/MethodArguments.*`).  An
     argument of a type of the server's own goes as the namespace-0 type it derives from (`src/BaseTypeCache.*`).
@@ -201,49 +204,51 @@ Under ctest it runs on in-memory sqlite: `ctest -R Jde.Opc.Tests`.  ctest stops 
   - `GatewayWritesTests`: a client's Write, held for the source's answer.
 - `AppClientTests`, `ConnectCoalesceTests`, `RemoveClientTests`, `KeepAliveTests`: the AppServer link and the client
   life cycle.
-- `DriverRowTests`: a connection of a kind with a driver ([plan](../../docs/open-protocol/plan.md) *Phase 3*) - the
-  row's `kind` and `driver`, its save rules, the dial of the driver's server at 5050 plus the row's id, and
+- `DriverRowTests`: a connection of a kind with a driver ([plan](../../docs/open-protocol/plan.md) *Phase 3*).  It
+  covers the row's `kind` and `driver`, its save rules, the dial of the driver's server at 5050 plus the row's id, and
   `testConnection` against the Open Protocol library's test controller on 4645.
 - `DriverHostTests`: a driver row's server and the Open Protocol driver's `_Op` (the plan's *Phase 4*), against the
-  same controller - a row made, deleted, restored and edited while the gateway runs, the link lost and back, the
-  controller's clock, a group collecting as the gateway's own user, a web session after its certificate is issued
+  same controller.  It covers a row made, deleted, restored and edited while the gateway runs, the link lost and back,
+  the controller's clock, a group collecting as the gateway's own user, a web session after its certificate is issued
   again, the server's certificate refused by a client with no anchor, a held port, and a controller the driver
   refuses.
-- `DriverResultTests`: the Open Protocol driver's results (the plan's *Phase 5*), against the same controller - a
-  result of each revision of MID 0061 in `Result`, two in a second kept distinct, the counters, a group recording a
-  burst whole and the last result of each `MinTimeInterval`, and the endpoint's processed read of a served result
-  against the QL's `history`.
-- `DriverBackfillTests`: the results a lost link kept back (the plan's *Phase 6*), against the same controller - an
-  outage's results of two stations filled in order ahead of the one held, what a MID 0065 gives `Result`, a result
-  that came both ways written once, a walk that runs out of `maxBackfill`, a refused MID 0064, a link lost during the
-  walk, ids that began again, a first connection that fetches nothing, and a stored result's hour that comes twice.
-- `DriverStateTests`: `Selected` and `Alarm` (the plan's *Phase 7*), against the same controller - a parameter set,
-  a job, a VIN and an alarm followed as they are pushed, `Bad_NoCommunication` over the last values through a loss
-  of the link, a controller that pushes nothing as it is subscribed to, a group recording the changes and the
-  status, and what a controller lacks.
-- `DriverCommandTests`: `Commands` (the plan's *Phase 8*), against the same controller, through the QL's `call` -
-  each of the five methods and what the controller then reports, a value out of range and a job stepped down to two
-  digits, a refused command, a silent controller and a link that is down, Execute on an enforced group and its
+- `DriverResultTests`: the Open Protocol driver's results (the plan's *Phase 5*), against the same controller.  It
+  covers a result of each revision of MID 0061 in `Result`, two in a second kept distinct, the counters, a group
+  recording a burst whole and the last result of each `MinTimeInterval`, and the endpoint's processed read of a served
+  result against the QL's `history`.
+- `DriverBackfillTests`: the results a lost link kept back (the plan's *Phase 6*), against the same controller.  It
+  covers an outage's results of two stations filled in order ahead of the one held, what a MID 0065 gives `Result`, a
+  result that came both ways written once, a walk that runs out of `maxBackfill`, a refused MID 0064, a link lost
+  during the walk, ids that began again, a first connection that fetches nothing, and a stored result's hour that
+  comes twice.
+- `DriverStateTests`: `Selected` and `Alarm` (the plan's *Phase 7*), against the same controller.  It covers a
+  parameter set, a job, a VIN and an alarm followed as they are pushed, `Bad_NoCommunication` over the last values
+  through a loss of the link, a controller that pushes nothing as it is subscribed to, a group recording the changes
+  and the status, and what a controller lacks.
+- `DriverCommandTests`: `Commands` (the plan's *Phase 8*), against the same controller, through the QL's `call`.  It
+  covers each of the five methods and what the controller then reports, a value out of range and a job stepped down
+  to two digits, a refused command, a silent controller and a link that is down, Execute on an enforced group and its
   absence, a call past `callTimeout` and one past `maxAsyncOperations`, a call that outlives its session, and a stop
   with calls held.
 - `DriverEventTests`: a result's event (the plan's *Phase 9*), against the same controller, through the socket's
-  `SubscribeEvents` - an OK and a NOK heard at `Result` and at the Server object with their fields, the event's type
-  as a client browses it, what an event leaves out of a result that lacks it, and a fill's event per result written.
-- `DriverSimulatorTests`: the driver against Jarrekstar's open-protocol-device-simulator (the plan's *Phase 10*), a
-  hand check no runner runs, skipped unless `/testing/openProtocolSimulator` names the simulator's ports - the
-  step-down to the revisions the simulator has, a result of each revision of MID 0061, the five commands and the
-  simulator's own account after each, and a group recording a run of its automatic tightenings.
+  `SubscribeEvents`.  It covers an OK and a NOK heard at `Result` and at the Server object with their fields, the
+  event's type as a client browses it, what an event leaves out of a result that lacks it, and a fill's event per
+  result written.
+- `DriverSimulatorTests`: the driver against Jarrekstar's open-protocol-device-simulator (the plan's *Phase 10*).  It
+  is a hand check no runner runs, skipped unless `/testing/openProtocolSimulator` names the simulator's ports.  It
+  covers the step-down to the revisions the simulator has, a result of each revision of MID 0061, the five commands
+  and the simulator's own account after each, and a group recording a run of its automatic tightenings.
 - `DriverControllerTests`: the driver against the bench controller, a Power Focus 6000 with two virtual stations (the
-  plan's *Phase 10*, 10b), a hand check no runner runs, skipped unless `/testing/openProtocolController` names the
-  controller, or the library's stand-in for one - each station's step-down, link level, identity and clock, a result
-  in its station's row alone, an alarm raised and acknowledged, and an outage filled by the walk across both stations'
-  results.  A case asks on the console for the hand at the controller.
+  plan's *Phase 10*, 10b).  It is a hand check no runner runs, skipped unless `/testing/openProtocolController` names
+  the controller, or the library's stand-in for one.  It covers each station's step-down, link level, identity and
+  clock, a result in its station's row alone, an alarm raised and acknowledged, and an outage filled by the walk
+  across both stations' results.  A case asks on the console for the hand at the controller.
 - `AlarmTests`, `CallTests`, `StructureTests`: conditions, method calls and structured values.
 - `FlowTests`, `FlowServerTests`, `FlowReplayTests`, `FlowSubscribeTests`, `FlowTransTests`: flows.
 - `OeeTests`, `OeeFloorTests`, `OeeLinesTests`, `OeeSubscribeTests`, `OeeStatusTransTests`: OEE.
-- `CalendarClientTests`: the cache of the AppServer's shift calendars
-  ([spec](../../docs/calendar/spec.md) *The client*) - a calendar created, a shift updated and a delete each followed,
-  a refused read leaving nothing held, and a reconnect of the app socket bringing the edit made while it was down.
+- `CalendarClientTests`: the cache of the AppServer's shift calendars ([spec](../../docs/calendar/spec.md) *The
+  client*).  It covers a calendar created, a shift updated and a delete each followed, a refused read leaving nothing
+  held, and a reconnect of the app socket bringing the edit made while it was down.
 - [`auth/`](tests/auth): credentials, certificates and server trust.  `TokenTests`, `PasswordTests`,
   `PlaintextPasswordTests`, `NoSecurityTests`, `SecurityPolicyTests`, `CertTests`, `CertFileTests`, `TrustReloadTests`,
   `ApplicationUriTests`, `ServerTrustTests`, `ServerTrustLiveTests`, `TrustServerTests`, `TrustWarningTests`,

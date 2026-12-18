@@ -17,7 +17,7 @@ device does, in one process:
 The process values are generated (`Signals`).  The modes are:
 
 - `sine`, `ramp`, `randomWalk`, `counter`, `toggle`;
-- `on`: a bool that stays on - a `status` with nothing but the device's stops to hold it off, the demo machines';
+- `on`: a bool that stays on, held off only by the device's stops.  The demo machines' `status` uses it;
 - `follow`: a motor lagging towards `ratedRpm` while the device's `status` is on, and towards 0 when it is not; with
   `follows` naming a `production` tag of the device, towards that count's pace in units a minute, where `ratedRpm`
   would be;
@@ -74,7 +74,7 @@ of that kind.  See *Tightening station* below.
 
 | | value |
 |---|---|
-| exe / tests | `Jde.Opc.PlcEmulator` / `Jde.Opc.PlcEmulator.Tests` (`tests/`, 105 units, no database or server) |
+| exe / tests | `Jde.Opc.PlcEmulator` / `Jde.Opc.PlcEmulator.Tests` (`tests/`, 112 units, no database or server) |
 | settings / log | [`Opc.PlcEmulator.jsonnet`](config/Opc.PlcEmulator.jsonnet) and its overlays, below / `Opc.PlcEmulator.log` |
 | ports | none listening for HTTP; the PLC's UA endpoint on loopback 4842 (`plc.address` `""` for every interface); UADP to the contract's url; the tightening station's Open Protocol on loopback 4545 (`tightening.address`) |
 | identity | AppServer user = the login cert's CN (`PlcEmulator.debug.webServer`); OPC `applicationUri` `urn:jde:plc-emulator`, the client's and the PLC server's alike |
@@ -265,10 +265,15 @@ speaks the driver's own codec: it shows the product at work and says nothing of 
   limits, the job and alarm subscriptions accepted with nothing to push, and the VIN's too where the block has no
   `vin`, MID 0080's clock in this process's zone, the keep-alive, and a client silent for 15 s dropped.
 
-Expect at startup
-`Tightening station 1 'Tightening station' on 127.0.0.1:4545:  a rundown every PT2S, 5% NOK, 2 parameter set(s), 1 selected.`, in each status
-line `tightening[results=34 nok=2 pset=1 tool=true]`, and a command as `[tightening]parameter set <- 2 (external)` or
-`[tightening]tool <- disabled (external)`, at the period after it.  A row against it, on a hub:
+Expect this line at startup:
+
+```text
+Tightening station 1 'Tightening station' on 127.0.0.1:4545:  a rundown every PT2S, 5% NOK, 2 parameter set(s), 1 selected.
+```
+
+Each status line then carries `tightening[results=34 nok=2 pset=1 tool=true]`.  A command shows as
+`[tightening]parameter set <- 2 (external)` or `[tightening]tool <- disabled (external)`, at the period after it.  A row
+against it, on a hub:
 
 ```bash
 $D login
