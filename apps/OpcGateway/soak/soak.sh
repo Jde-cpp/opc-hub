@@ -105,6 +105,8 @@
 #     (with --emulator the PLC emulator is a fourth monitored process, held to the same liveness and stop criteria)
 #   - no crash events since start (journalctl+coredumpctl / Application event log)
 #   - per-process RSS growth from warmup end to last sample < max(10%, 50MB)
+#   - per-process RSS peak after warmup end < max(100%, 256MB) over the warmup sample: a spike that falls back by the
+#     last sample (#681's midnight archive round, 6.6GB on a 50MB baseline).  Sampled every 15s, so a lower bound
 #   - OpcServer's last "Node rights assigned" line says ENFORCING, before the client starts and again at the end: a run
 #     on an OPEN server authorized nothing (#236)
 #   The client's own PASS (exit 0) also covers the gateway historian: a group of its writes stored values, the live
@@ -469,24 +471,30 @@ crashEvents(){ # crash records since start touching our binaries -> stdout (empt
 	return 0
 }
 
-rssVerdict(){ # per-process growth from warmup end to last sample; FAILs > max(10%, 50MB). prints report lines; rc 1 on fail.
+rssVerdict(){ # per process, from warmup end: growth to the last sample, FAILs > max(10%, 50MB), and the highest sample, FAILs > max(100%, 256MB) over the baseline. prints report lines; rc 1 on a growth fail, 2 on a peak fail, 3 on both.
 	local warmupEnd=$1
 	awk -F, -v warmupEnd="$warmupEnd" '
 		NR>1 {
-			if( $1>=warmupEnd && !($3 in base) ){ base[$3]=$5 }
+			if( $1>=warmupEnd ){
+				if( !($3 in base) ){ base[$3]=$5 }
+				if( $5+0>peak[$3]+0 ){ peak[$3]=$5; peakAt[$3]=$2 }
+			}
 			last[$3]=$5
 		}
 		END{
-			bad=0
+			grew=0; spiked=0
 			for( n in last ){
 				if( !(n in base) || base[n]<=0 ){ printf "rss %s: no warmup baseline (run shorter than warmup)\n", n; continue }
 				growth=last[n]-base[n]; pct=100*growth/base[n]
 				limit=base[n]*0.10; if( limit<52428800 ) limit=52428800
 				verdict=(growth<=limit) ? "ok" : "FAIL"
-				if( verdict=="FAIL" ) bad=1
-				printf "rss %s: %.1fMB -> %.1fMB (%+.1f%%) %s\n", n, base[n]/1048576, last[n]/1048576, pct, verdict
+				if( verdict=="FAIL" ) grew=1
+				peakLimit=base[n]; if( peakLimit<268435456 ) peakLimit=268435456
+				peakVerdict=(peak[n]-base[n]<=peakLimit) ? "ok" : "FAIL"
+				if( peakVerdict=="FAIL" ) spiked=2
+				printf "rss %s: %.1fMB -> %.1fMB (%+.1f%%) %s, peak %.1fMB at %s %s\n", n, base[n]/1048576, last[n]/1048576, pct, verdict, peak[n]/1048576, peakAt[n], peakVerdict
 			}
-			exit bad
+			exit grew+spiked
 		}' "$procStats"
 }
 
@@ -659,7 +667,9 @@ if [[ -n "$crashes" ]]; then
 	failReasons+=( "crash events recorded (crash-events.txt)" )
 fi
 
-rssReport=$(rssVerdict $((startEpoch+warmupSeconds))) || failReasons+=( "RSS growth over limit" )
+rssReport=$(rssVerdict $((startEpoch+warmupSeconds))); rssRc=$?
+[[ $((rssRc&1)) -eq 0 ]] || failReasons+=( "RSS growth over limit" )
+[[ $((rssRc&2)) -eq 0 ]] || failReasons+=( "RSS peak over limit" )
 echo "$rssReport"
 echo "$rssReport" >"$runDir/rss-report.txt"
 

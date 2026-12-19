@@ -5,11 +5,15 @@
 namespace Jde::App{
 	struct ProtoLog;
 	//The archive round:  under ProtoLog::_fileLock, each entry of the file's runs goes to its local day's archive
-	//with the strings it names, and the file is removed.  A day's archive is rewritten whole by the record layer, the
-	//entries it holds merged in time order with the day's new ones, under a FileStart one generation on and a Merged
-	//naming the daily file and how far into it the round read (Log.proto's FileEntry):  a round that failed at a later
-	//day, or a crash before the removal, leaves the archive in place and the next round adds none of its entries again.  A
-	//zipped day is unzipped first, and stays plain until it is past the zip's age again.
+	//with the strings it names, and the file is removed.  A day's archive is written anew, the entries it holds merged in
+	//time order with the day's new ones, under a FileStart one generation on and a Merged naming the daily file and how
+	//far into it the round read (Log.proto's FileEntry):  a round that failed at a later day, or a crash before the
+	//removal, leaves the archive in place and the next round adds none of its entries again.  A zipped day is unzipped
+	//first, and stays plain until it is past the zip's age again.
+	//The round holds neither the file nor a day (#681):  it reads the file through once for its days and the ids of the
+	//strings each names, then for each day once for those strings and once for its entries, a window at a time, and
+	//writes the archive a part at a time.  What it keeps for a round is those ids, a few tens of bytes for each string a
+	//day names.
 	//The file is written to a temp beside it and renamed over, so the name only ever refers to a complete archive.  An
 	//archive that isn't the layer's, an earlier build's included, or that can't be read through, is left as it is and the
 	//day's entries are dropped, with an error, rather than held for a file that will never take them.

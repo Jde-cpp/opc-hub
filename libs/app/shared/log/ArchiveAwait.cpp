@@ -20,41 +20,57 @@ namespace Jde::App{
 	using Log::FileEntry;
 	using namespace std::chrono;
 	namespace{
-		//What a round takes of the daily file:  its identity and size, which each archive it writes notes, every string
-		//record, and each day's entries, each with its end in the file, so a day whose archive took the file through there
-		//already passes over it.  The size is a run's end, so an entry ends at or before it just when its run does.
+		//What a round takes of the daily file for a day:  how many entries, where the last ends, so a day whose archive took the
+		//file through there already passes over it, their times, which say the runs that hold them, and the ids of the
+		//strings they name, each until the day's archive has it.  Ids and counts, so a round holds a window of the file,
+		//never its records.
+		struct Taking final{
+			uint Entries{};
+			uint End{};
+			int64_t First{ std::numeric_limits<int64_t>::max() };
+			int64_t Last{ std::numeric_limits<int64_t>::min() };
+			absl::flat_hash_set<uuid,std::hash<uuid>> Named;
+		};
+		//The daily file as a round found it:  its identity and size, which each archive it writes notes, and its days.  The
+		//size is a run's end, so an entry ends at or before it just when its run does.
 		struct Snapshot final{
 			int64_t Identity{};
 			uint Through{};
-			std::map<uuid,FileEntry> Strings;
-			std::map<year_month_day,vector<std::pair<uint,FileEntry>>> Days;
+			std::map<year_month_day,Taking> Days;
 		};
-		//The rewrite's head:  the archive's strings, its Merged, which the new Merged in the prologue replaces, and its Trimmed,
-		//which goes, the day's new entries being untrimmed.  The strings stay, each once, and the day's new ones follow them.
-		Ω hooks( std::map<uuid,FileEntry>& strings )ι->Log::Rewrite::Hooks{
-			return {
-				.IsHead=[]( const FileEntry& r ){ return r.has_str() || r.has_merged() || r.has_trimmed(); },
-				.FoldHead=[&strings]( vector<FileEntry>& head ){
-					vector<FileEntry> folded;
-					flat_set<uuid> seen;
-					for( auto& r : head ){
-						if( r.has_str() && seen.emplace(ToGuid(r.str().id())).second )
-							folded.push_back( move(r) );
-					}
-					for( auto& [id,s] : strings ){
-						if( seen.emplace(id).second )
-							folded.push_back( s );
-					}
-					head = move( folded );
+		//An entry's local day, as Chrono::LocalYMD has it, from the span of the zone's offset around the last one asked:  the
+		//zone's lookup for each entry is most of what a pass would cost.
+		struct Calendar final{
+			Calendar( const time_zone& tz )ι:_tz{ tz }{}
+			α Day( TimePoint t )ι->year_month_day{
+				if( t<_from || t>=_to ){
+					let info = _tz.get_info( t );
+					let day = floor<days>( local_time<Duration>{t.time_since_epoch()+info.offset} );
+					let start = sys_seconds{ day.time_since_epoch()-info.offset };
+					_day = year_month_day{ day };
+					_from = std::max( info.begin, start );
+					_to = std::min( info.end, start+days{1} );
 				}
-			};
-		}
+				return _day;
+			}
+		private:
+			const time_zone& _tz;
+			sys_seconds _from, _to;//the offset holds from one to the other, all of it in _day.
+			year_month_day _day{};
+		};
+		//A pass over the daily file that parses no String, and one that parses nothing else.
+		struct NoStrings final : IO::Records::ISkip{
+			α Skip( const IO::Records::Raw& raw, IO::Records::State& )ι->bool override{ return raw.Field==FileEntry::kStr; }
+		};
+		struct OnlyStrings final : IO::Records::ISkip{
+			α Skip( const IO::Records::Raw& raw, IO::Records::State& )ι->bool override{ return raw.Field!=FileEntry::kStr; }
+		};
 		Ω read( sp<IO::OpenFile> file, uint offset, uint size, SL sl )ι->IO::ReadAwait{
 			return IO::ReadAwait{ move(file), IO::ReadOptions{.Offset=offset, .Size=size, .Tags=_tags}, sl };
 		}
 		Ω readHead( sp<IO::OpenFile> file, uint size, SL sl )ι->IO::ReadAwait{ return read( move(file), 0, std::min<uint>(size, Log::ArchiveHeadBytes), sl ); }
 		Ω readNext( sp<IO::OpenFile> file, const Log::Reader& reader, SL sl )ι->IO::ReadAwait{ return read( move(file), reader.Wants()->Offset, reader.Wants()->Size, sl ); }
-		//An archive is one run, read from its start, before a day's new entries at any one time.
+		//A file read from its start as one run:  an archive, which is one, or the daily file through what its scan kept.
 		Ω wholeRun( uint size )ι->Log::Run{ return { .Offset=0, .End=size, .Chain=0, .First=std::numeric_limits<int64_t>::min(), .Last=std::numeric_limits<int64_t>::max() }; }
 		//The sweep's throws, at Debug since it says them itself.
 		Ω notArchive( const fs::path& path, SL sl )ι->IO::IOException{ return IO::IOException{ sl, path, ELogLevel::Debug, "isn't an archive the record layer wrote" }; }
@@ -79,12 +95,15 @@ namespace Jde::App{
 				_bytes += part.size();
 				return IO::WriteAwait{ _temp, move(part), IO::WriteOptions{.Create=first, .Mode=first ? IO::EWriteMode::Truncate : IO::EWriteMode::Append, .Sync=last, .Tags=_tags}, sl };
 			}
+			α Place( SL sl )ε->void{
+				IO::Replace( _temp, _path, sl );//not fs::rename:  MoveFileEx on Windows, refused an archive a reader has open.
+				_placed = true;
+			}
 			α Place( fs::file_time_type written, SL sl )ε->void{//written:  the last write's time it keeps, which the day ages from.
 				std::error_code ec;
 				if( fs::last_write_time(_temp, written, ec); ec )
 					throw IO::Failed( _temp, ec, sl );
-				IO::Replace( _temp, _path, sl );
-				_placed = true;
+				Place( sl );
 			}
 			α Bytes()Ι->uint{ return _bytes; }
 			α Temp()Ι->const fs::path&{ return _temp; }
@@ -145,6 +164,233 @@ namespace Jde::App{
 			std::error_code ec;
 			fs::remove( zipped, ec );//one that stays is passed over for the plain one, and the next zip replaces it.
 		}
+
+		//The daily file a window at a time, for a merge that asks for a run at a time:  a flush is a run, a few kilobytes,
+		//and a day of them as many reads.
+		struct Windows final{
+			α Holds( Log::Window w )Ι->bool{ return w.Offset>=_base && w.Offset+w.Size<=_base+_bytes.size(); }
+			α Set( uint base, string&& bytes )ι->void{ _base = base; _bytes = move( bytes ); }
+			α Slice( Log::Window w )Ι->string{ return _bytes.substr( w.Offset-_base, w.Size ); }//short where the file is:  the merge says so.
+		private:
+			uint _base{};
+			string _bytes;
+		};
+		//A day's entries in the daily file, in time order, past where the day's archive took the file through:  the merge of
+		//the runs that hold them, each in time order (Log::DailyFile::Prepare), so memory follows the runs that overlap.
+		struct Fresh final : noncopyable{
+			Fresh( sp<IO::OpenFile> file, vector<Log::Run> runs, year_month_day day, uint through, const time_zone& tz, SL sl )ι:
+				_merge{ move(file), move(runs), {}, sl, &_skip }, _calendar{ tz }, _day{ day }, _through{ through }{}
+			//Throws when a run can't be read through:  the file no longer reads as its scan did.
+			α Next( FileEntry& r )ε->Log::ENext{
+				for( ;; ){
+					let next = _merge.Next( r );
+					if( next!=Log::ENext::Record || (r.has_entry() && _merge.Where()->End>_through && _calendar.Day(Protobuf::ToTimePoint(r.entry().time()))==_day) )
+						return next;
+				}
+			}
+			α Wants()Ι->Log::Window{ return *_merge.Wants(); }
+			α Feed( string&& bytes )ι->void{ _merge.Feed( move(bytes) ); }
+			α File()Ι->const sp<IO::OpenFile>&{ return _merge.File(); }
+		private:
+			NoStrings _skip;
+			IO::Records::Merge<FileEntry> _merge;
+			Calendar _calendar;
+			year_month_day _day;
+			uint _through;
+		};
+		//One side of a day's merge:  its next record, and the time that is merged at, which never goes back, so a file comes
+		//out in the order it holds whatever that is.  A record with no time is merged at the one before it.
+		struct Ahead final{
+			α Got()ι->void{
+				Has = true;
+				At = std::max( At, Log::Time(Record).value_or(At) );
+			}
+			FileEntry Record;
+			bool Has{};
+			bool Done{};
+			int64_t At{ std::numeric_limits<int64_t>::min() };
+		};
+
+		//The round's first pass:  each day the daily file holds entries of, with what the round takes for it.
+		Ω scan( const Log::DailyFile& file, const time_zone& tz, Snapshot& y, SL sl )ι->AnyVoidTask{
+			auto open = ms<IO::OpenFile>( file.Path, sl );
+			NoStrings skip;
+			Log::Reader reader{ wholeRun(file.Size), IO::Records::WindowBytes, &skip };
+			Calendar calendar{ tz };
+			FileEntry r;
+			for( auto next = reader.Next(r); next!=Log::ENext::End; next = reader.Next(r) ){
+				if( next==Log::ENext::More )
+					reader.Feed( co_await readNext(open, reader, sl) );
+				else if( r.has_entry() ){
+					auto& taking = y.Days[calendar.Day(Protobuf::ToTimePoint(r.entry().time()))];
+					let t = Log::Ns( r.entry().time() );
+					++taking.Entries;
+					taking.End = reader.Offset();
+					taking.First = std::min( taking.First, t );
+					taking.Last = std::max( taking.Last, t );
+					ForEachStringId( r.entry(), [&]( EStringKind, const string& id ){ taking.Named.insert( ToGuid(id) ); } );
+				}
+				else if( reader.Field()!=Log::StartField && reader.Field()!=Log::CheckpointField )
+					WARN( "Unhandled FileEntry case '{}' - not archived.", underlying(r.value_case()) );
+			}
+			if( let stop = *reader.Stop(); stop!=Log::EStop::End )
+				throw IO::IOException{ sl, file.Path, ELogLevel::Error, "reads {} at byte {}, in what its scan kept, so it can't be read through", IO::Records::ToString(stop), reader.Offset() };
+		}
+		//Writes a day's archive anew:  its head, the strings the archive holds, each once, and those the day's new entries
+		//name, then the archive's entries merged in time order with the new ones, each side read a window at a time and the
+		//file written a part at a time, so neither is ever held whole.  An archive that isn't the layer's, can't be unzipped
+		//or can't be read through stays as it is, the day's entries dropped with an error.  Throws for what fails the round:
+		//a daily file that can't be read through, a write that fails.  It takes each of taking's ids as it meets its string.
+		Ω archiveDay( const fs::path& root, year_month_day day, Taking& taking, const Snapshot& snapshot, const Log::DailyFile& file, const time_zone& tz, SL sl )ι->AnyVoidTask{
+			let path = ArchiveDayFile( root, day );
+			let drop = [&]( const fs::path& archive, sv why, uint entries ){
+				ERR( "'{}' {}:  its {} entries for {} are dropped, and the log won't write to it until it is repaired or removed.", archive.string(), why, entries, IO::Records::DayDirectory(day).string() );
+			};
+			fs::create_directories( path.parent_path() );
+			auto existing = Log::OpenArchive( path, sl );
+			if( !existing ){
+				bool unzippable{};
+				try{
+					co_await unzip( path, unzippable, sl );
+				}
+				catch( const Exception& ){
+					if( !unzippable )
+						throw;
+				}
+				if( unzippable ){
+					drop( ZippedArchive(path), "can't be unzipped", taking.Entries );
+					co_return;
+				}
+				existing = Log::OpenArchive( path, sl );
+			}
+			optional<Log::ArchiveHead> head;
+			uint size{}, through{};
+			if( existing ){
+				size = existing->Size( sl );
+				head = Log::HeadOf( co_await readHead(existing, size, sl) );
+				if( !head ){//as the historian leaves a file that isn't its own:  with the records for it dropped.
+					drop( path, "isn't an archive the record layer wrote", taking.Entries );
+					co_return;
+				}
+				if( head->Merged && head->Merged->daily()==snapshot.Identity )
+					through = head->Merged->through();
+				if( taking.End<=through )
+					co_return;//a round that failed after this day took them already.
+			}
+
+			Replacement archive{ path };
+			string part;
+			Log::Appender writer{ part, 0 };//never sealed:  an archive carries no checkpoint.
+			IO::Proto::FileStart start;
+			start.set_ts( Log::Ns(Chrono::DayStart(day, tz)) );
+			start.set_generation( (head ? head->Start.generation() : 0)+1 );
+			writer.Start( start );
+			FileEntry merged;
+			merged.mutable_merged()->set_daily( snapshot.Identity );
+			merged.mutable_merged()->set_through( snapshot.Through );
+			writer.Add( move(merged) );
+
+			//The archive's head:  its strings stay, each once, and its Merged, which the new one replaces, and its Trimmed go,
+			//the day's new entries being untrimmed.  The first record that is none of them begins its entries.
+			absl::flat_hash_set<uuid,std::hash<uuid>> held;//the archive's strings, so one it holds twice is written once.
+			Log::Reader was{ wholeRun(size), IO::Records::WindowBytes };
+			Ahead old;
+			bool unreadable{};
+			auto next = [&]( Log::ENext got ){//whether the archive gave a record of its own, once it isn't More.
+				if( got==Log::ENext::Record )
+					return was.Field()!=Log::StartField && was.Field()!=Log::CheckpointField;
+				old.Done = true;
+				unreadable = *was.Stop()!=Log::EStop::End;
+				return false;
+			};
+			while( !old.Has && !old.Done ){
+				if( let got = was.Next( old.Record ); got==Log::ENext::More )
+					was.Feed( co_await readNext(existing, was, sl) );
+				else if( !next(got) || old.Record.has_merged() || old.Record.has_trimmed() )
+					continue;
+				else if( !old.Record.has_str() )
+					old.Got();
+				else if( let id = ToGuid(old.Record.str().id()); held.insert(id).second ){
+					taking.Named.erase( id );
+					writer.TryAdd( move(old.Record) );//one too large for a file is left out, as an append leaves it.
+					if( part.size()>=IO::Records::PartBytes )
+						co_await archive.Write( std::exchange(part, {}), false, sl );
+				}
+			}
+
+			//The strings the day's new entries name, which the daily file holds wherever it wrote them.
+			auto daily = ms<IO::OpenFile>( file.Path, sl );
+			FileEntry r;
+			if( taking.Named.size() && !unreadable ){
+				OnlyStrings skip;
+				Log::Reader strings{ wholeRun(file.Size), IO::Records::WindowBytes, &skip };
+				for( auto got = strings.Next(r); taking.Named.size() && got!=Log::ENext::End; got = strings.Next(r) ){
+					if( got==Log::ENext::More )
+						strings.Feed( co_await readNext(daily, strings, sl) );
+					else if( taking.Named.erase(ToGuid(r.str().id())) ){
+						writer.TryAdd( move(r) );
+						if( part.size()>=IO::Records::PartBytes )
+							co_await archive.Write( std::exchange(part, {}), false, sl );
+					}
+				}
+				if( let stop = strings.Stop(); stop && *stop!=Log::EStop::End )
+					throw IO::IOException{ sl, file.Path, ELogLevel::Error, "reads {} at byte {}, in what its scan kept, so it can't be read through", IO::Records::ToString(*stop), strings.Offset() };
+			}
+
+			//The entries:  the archive's, in the order it holds them, with the new ones, the archive's first where their times
+			//are equal.  Once the archive can't be read through, the new ones are only counted, for the error to say.
+			vector<Log::Run> runs;
+			for( let& run : file.Runs ){
+				if( run.End>through && run.Last>=taking.First && run.First<=taking.Last )
+					runs.push_back( run );
+			}
+			Fresh fresh{ daily, move(runs), day, through, tz, sl };
+			Windows windows;
+			Ahead late;
+			uint adding{};
+			while( !unreadable || (through && !late.Done) ){
+				if( !old.Has && !old.Done ){
+					if( let got = was.Next( old.Record ); got==Log::ENext::More )
+						was.Feed( co_await readNext(existing, was, sl) );
+					else if( next(got) )
+						old.Got();
+				}
+				else if( !late.Has && !late.Done ){
+					if( let got = fresh.Next( late.Record ); got==Log::ENext::More ){
+						let w = fresh.Wants();
+						if( !windows.Holds(w) )
+							windows.Set( w.Offset, co_await read(fresh.File(), w.Offset, std::max<uint>(w.Size, IO::Records::WindowBytes), sl) );
+						fresh.Feed( windows.Slice(w) );
+					}
+					else if( got==Log::ENext::End )
+						late.Done = true;
+					else{
+						late.Got();
+						++adding;
+					}
+				}
+				else if( unreadable )
+					late.Has = false;
+				else if( !old.Has && !late.Has )
+					break;
+				else{
+					auto& from = old.Has && (!late.Has || old.At<=late.At) ? old : late;
+					writer.TryAdd( move(from.Record) );
+					from.Has = false;
+					if( part.size()>=IO::Records::PartBytes )
+						co_await archive.Write( std::exchange(part, {}), false, sl );
+				}
+			}
+			if( unreadable ){
+				drop( path, "can't be read through", through ? adding : taking.Entries );
+				co_return;
+			}
+			if( !through && adding!=taking.Entries )//the round removes the file:  one whose runs don't give what its first pass read stays.
+				throw IO::IOException{ sl, file.Path, ELogLevel::Error, "gave {} of its {} entries for {} by its runs, so it can't be archived", adding, taking.Entries, IO::Records::DayDirectory(day).string() };
+			co_await archive.Write( move(part), true, sl );
+			existing.reset();//Windows may refuse a rename over a file that is open.
+			archive.Place( sl );
+		}
 	}
 	α ArchiveAwait::Execute()ι->VoidAwait::Task{
 		CoGuard lock;
@@ -158,90 +404,10 @@ namespace Jde::App{
 			if( !file.Refused.empty() )
 				throw IO::IOException{ _sl, file.Path, ELogLevel::Error, "{}, so it can't be archived", file.Refused };
 			Snapshot snapshot{ .Identity=file.Identity, .Through=file.Size };
-			if( file.Runs.size() ){
-				vector<uint> ends;
-				auto records = co_await Log::RunsReadAwait{ ms<IO::OpenFile>(file.Path, _sl), file.Runs, &ends };
-				for( uint i=0; i<records.size(); ++i ){
-					auto& r = records[i];
-					if( r.has_str() )
-						snapshot.Strings.try_emplace( ToGuid(r.str().id()), move(r) );
-					else if( r.has_entry() ){
-						let day = Chrono::LocalYMD( Protobuf::ToTimePoint(r.entry().time()), _log.TimeZone() );
-						snapshot.Days[day].emplace_back( ends[i], move(r) );
-					}
-					else
-						WARN( "Unhandled FileEntry case '{}' - not archived.", underlying(r.value_case()) );
-				}
-			}
-			for( auto& [day,entries] : snapshot.Days ){
-				let path = ArchiveDayFile( _log.Root(), day );
-				let temp = fs::path{ path }.concat( ".tmp" );
-				fs::create_directories( path.parent_path() );
-				auto existing = Log::OpenArchive( path, _sl );
-				if( !existing ){
-					bool unreadable{};
-					try{
-						co_await unzip( path, unreadable, _sl );
-					}
-					catch( const Exception& ){
-						if( !unreadable )
-							throw;
-						ERR( "'{}' can't be unzipped:  its {} entries for {} are dropped, and the log won't write to it until it is repaired or removed.", ZippedArchive(path).string(), entries.size(), IO::Records::DayDirectory(day).string() );
-						continue;
-					}
-					existing = Log::OpenArchive( path, _sl );
-				}
-				optional<Log::ArchiveHead> head;
-				vector<Log::Run> runs;
-				vector<FileEntry> late;
-				std::map<uuid,FileEntry> strings;//the day's new entries'.
-				if( existing ){
-					let size = existing->Size( _sl );
-					head = Log::HeadOf( co_await readHead(existing, size, _sl) );
-					if( !head ){//as the historian leaves a file that isn't its own:  with the records for it dropped.
-						ERR( "'{}' isn't an archive the record layer wrote:  its {} entries for {} are dropped, and the log won't write to it until it is repaired or removed.", path.string(), entries.size(), IO::Records::DayDirectory(day).string() );
-						continue;
-					}
-					runs = { wholeRun(size) };
-					if( head->Merged && head->Merged->daily()==snapshot.Identity )
-						std::erase_if( entries, [&]( let& e ){ return e.first<=head->Merged->through(); } );
-					if( entries.empty() )
-						continue;//a round that failed after this day took them already.
-				}
-				for( auto& [_,entry] : entries ){
-					ForEachStringId( entry.entry(), [&]( EStringKind, const string& idBytes ){
-						let id = ToGuid( idBytes );
-						if( auto p = snapshot.Strings.find(id); p!=snapshot.Strings.end() )
-							strings.try_emplace( id, p->second );
-					});
-					late.push_back( move(entry) );
-				}
-				std::ranges::stable_sort( late, {}, []( let& r ){ return *Log::Time( r ); } );
-				IO::Proto::FileStart start;
-				start.set_ts( Log::Ns(Chrono::DayStart(day, _log.TimeZone())) );
-				start.set_generation( (head ? head->Start.generation() : 0)+1 );
-				FileEntry merged;
-				merged.mutable_merged()->set_daily( snapshot.Identity );
-				merged.mutable_merged()->set_through( snapshot.Through );
-				Log::Rewrite rewrite{ path, temp, move(existing), move(runs), move(late), start, {move(merged)}, hooks(strings), IO::Records::PartBytes, _sl };
-				try{
-					for( auto part = rewrite.Next(); part!=IO::Records::EPart::Done; part = rewrite.Next() ){
-						if( part==IO::Records::EPart::More ){//the rewrite's merge wants bytes of the archive it merges.
-							let w = *rewrite.Wants();
-							rewrite.Feed( co_await IO::ReadAwait{rewrite.File(), IO::ReadOptions{.Offset=w.Offset, .Size=w.Size, .Tags=_tags}} );
-						}
-						else
-							co_await rewrite.Write( _sl );
-					}
-					IO::Replace( temp, path, _sl );//not fs::rename:  MoveFileEx on Windows, refused an archive a reader has open.
-				}
-				catch( ... ){
-					IO::RemoveTemp( temp );//the target still holds the previous archive; a stray temp would only mislead whoever looks at the directory next.
-					if( !rewrite.Unreadable() )
-						throw;
-					ERR( "'{}' can't be read through:  its {} entries for {} are dropped, and the log won't write to it until it is repaired or removed.", path.string(), entries.size(), IO::Records::DayDirectory(day).string() );
-				}
-			}
+			if( file.Runs.size() )
+				co_await scan( file, _log.TimeZone(), snapshot, _sl );
+			for( auto& [day,taking] : snapshot.Days )
+				co_await archiveDay( _log.Root(), day, taking, snapshot, file, _log.TimeZone(), _sl );
 			std::error_code ec;
 			if( fs::remove(dailyPath, ec); ec )//the archives are written, but the round's postcondition - the daily file is gone - does not hold, so say so.
 				throw IO::IOException{ dailyPath, (uint32)ec.value(), Ƒ("Could not remove the archived daily file: {}", ec.message()), _sl };

@@ -30,6 +30,9 @@
 #include <jde/app/log/Records.h>
 #include "../shared/log/ArchiveAwait.h"
 #include "helpers.h"
+#ifdef __SANITIZE_ADDRESS__
+	#include <sanitizer/allocator_interface.h>
+#endif
 
 #define let const auto
 
@@ -76,6 +79,57 @@ namespace Jde::App::Tests{
 				return true;
 		}
 		return done();
+	}
+
+	//The memory the process holds:  what is allocated under ASan, whose quarantine keeps what is freed resident.
+	Ω held()ι->uint{
+#ifdef __SANITIZE_ADDRESS__
+		return __sanitizer_get_current_allocated_bytes();
+#else
+		return Process::MemorySize();
+#endif
+	}
+	//The most held() rose above where it stood while work ran.
+	Ω roseOver( const std::function<void()>& work )ι->uint{
+		let before = held();
+		std::atomic<uint> peak{ before };
+		std::atomic<bool> done{};
+		std::thread sampler{ [&]{
+			for( ; !done; std::this_thread::sleep_for(1ms) )
+				peak = std::max<uint>( peak, held() );
+		} };
+		work();
+		done = true;
+		sampler.join();
+		return peak-before;
+	}
+	//Each record of a file, read a window at a time:  one too large to hold.  Throws for one that can't be read through.
+	Ω each( const fs::path& file, const std::function<void( const FileEntry& )>& visit )ε->void{
+		std::ifstream f{ file, std::ios::binary };
+		Log::Reader reader{ Log::Run{.Offset=0, .End=fs::file_size(file), .Chain=0, .First=0, .Last=0}, IO::Records::WindowBytes };
+		FileEntry r;
+		for( auto next = reader.Next(r); next!=Log::ENext::End; next = reader.Next(r) ){
+			if( next==Log::ENext::More ){
+				let w = *reader.Wants();
+				string bytes( w.Size, '\0' );
+				f.seekg( (std::streamoff)w.Offset );
+				f.read( bytes.data(), (std::streamsize)w.Size );
+				bytes.resize( (uint)f.gcount() );
+				reader.Feed( move(bytes) );
+			}
+			else if( reader.Field()!=Log::StartField && reader.Field()!=Log::CheckpointField )
+				visit( r );
+		}
+		THROW_IF( *reader.Stop()!=EStop::End, "'{}' reads {} at byte {}.", file.string(), IO::Records::ToString(*reader.Stop()), reader.Offset() );
+	}
+	//Each entry's line, in the order the records hold them.
+	Ω lines( const vector<FileEntry>& records )ι->vector<uint32_t>{
+		vector<uint32_t> y;
+		for( let& r : records ){
+			if( r.has_entry() )
+				y.push_back( r.entry().line() );
+		}
+		return y;
 	}
 
 	//Runs the AnyVoidTask start makes to its end, throwing what it did.  start is a coroutine itself, so what it passes on lives as long.
@@ -907,6 +961,178 @@ namespace Jde::App::Tests{
 		let said = Logging::Find( [&]( const Logging::Entry& e ){ return e.Level==ELogLevel::Error && e.Message().contains(five.string()) && e.Message().contains("entries for"); } );
 		ASSERT_EQ( said.size(), 1u ) << "the dropped day went unsaid";
 		EXPECT_TRUE( said.front().Message().contains("its 1 entries") ) << said.front().Message();
+	}
+
+	//#681: a round holds a window of the daily file and the ids of its strings.  It held every record, at seven to eight
+	//times the file:  6.6 GB for an OpcServer's day of 835 MB.  The file is built as its flushes would have, a run each,
+	///testing/roundRuns of them.
+	TEST_F( DailyFileLayerTests, ARoundHoldsAWindowOfTheDailyFile ){
+		constexpr uint perRun{ 200 }, values{ 512 };
+		let runs = Settings::FindNumber<uint>( "/testing/roundRuns" ).value_or( 1'000 );
+		using namespace std::chrono;
+		let five = App::ArchiveDayFile( _root, {year{2025}, month{3}, day{5}} );
+		let six = App::ArchiveDayFile( _root, {year{2025}, month{3}, day{6}} );
+		let noon = Chrono::ToTimePoint( 2025, 3, 5, 12 );
+		uint size{};
+		{
+			vector<Log::Proto::LogEntryFile> shapes;//an entry for each value its argument takes.
+			vector<FileEntry> run;
+			flat_set<uuid> seen;
+			for( uint i=0; i<values; ++i ){
+				let e = entry( noon, ELogLevel::Information, 1, "window {}", {Ƒ("value {}", i)} );
+				shapes.push_back( LogProto::LogEntryFile(e) );
+				for( auto&& [_, id, text] : entryStrings(e) ){
+					if( seen.emplace(id).second )
+						*run.emplace_back().mutable_str() = LogProto::ToString( id, move(text) );
+				}
+			}
+			std::ofstream out{ File(), std::ios::binary | std::ios::trunc };
+			IO::Records::State chain{};
+			for( uint n=0; n<runs*perRun; ){
+				for( uint i=0; i<perRun; ++i, ++n ){
+					auto& e = *run.emplace_back().mutable_entry();
+					e = shapes[n%values];
+					*e.mutable_time() = Protobuf::ToTimestamp( noon+milliseconds{n} );
+					e.set_line( (uint32_t)n );
+				}
+				optional<IO::Records::Opening<FileEntry>> opening;
+				if( !size ){
+					IO::Proto::FileStart start;
+					start.set_ts( Log::Ns(noon) );
+					opening.emplace( start, vector<FileEntry>{}, vector<FileEntry>{} );
+				}
+				let built = IO::Records::BuildAppend<FileEntry>( size, chain, move(opening), std::exchange(run, {}), {} );
+				out.write( built.Bytes.data(), (std::streamsize)built.Bytes.size() );
+				size = built.End;
+				chain = built.Chain;
+			}
+		}
+		let log = Make( "PT0.2S" );
+		let after = entry( Chrono::ToTimePoint(2025, 3, 6, 12), ELogLevel::Information, 6, "the day after" );
+		let started = Clock::now();
+		let rose = roseOver( [&]{
+			log->Write( after );//another day's:  its flush brings the round.
+			EXPECT_TRUE( waitUntil([&]{ return !fs::exists(File()); }, 30min) ) << "the round didn't remove the daily file";
+		} );
+		DBG( "The round held {} bytes over a daily file of {}, and took {}.", rose, size, Chrono::ToString(Clock::now()-started) );
+		EXPECT_LT( rose, size ) << "the round held " << rose << " bytes over a daily file of " << size;
+
+		uint entries{}, strings{}, unordered{};
+		each( five, [&]( const FileEntry& r ){
+			strings += r.has_str();
+			if( r.has_entry() )
+				unordered += r.entry().line()!=entries++;//its line is its place in time.
+		} );
+		EXPECT_EQ( entries, runs*perRun );
+		EXPECT_EQ( unordered, 0u ) << "the day isn't in time order";
+		EXPECT_EQ( strings, values+3 ) << "each value, the template, the file and the function, once";
+		EXPECT_EQ( count(records(six), after.Id()), 1u );
+	}
+
+	//A day is archived in time order however its entries reached the log:  a flush is a run in time order, whatever order
+	//its threads logged in, a round merges the runs that overlap, and a later round merges into the archive.
+	TEST_F( DailyFileLayerTests, ADayIsArchivedInTimeOrder ){
+		let& tz = *std::chrono::locate_zone( "America/New_York" );
+		let today = Chrono::LocalYMD( Clock::now(), tz );//today's entries bring no round, so a second flush is a second run.
+		let noon = Chrono::DayStart( today, tz )+12h;
+		let archive = App::ArchiveDayFile( _root, today );
+		let log = Make( "PT0.2S" );
+		auto at = [&]( uint32_t tenths ){ return entry( noon+std::chrono::milliseconds{tenths*100}, ELogLevel::Information, tenths, "ordered {}", {std::to_string(tenths)} ); };
+		auto flush = [&]( std::initializer_list<uint32_t> tenths ){
+			let before = Size();
+			for( let t : tenths )
+				log->Write( at(t) );
+			return waitUntil( [&]{ return Size()>before && (bool)log->TryLockDailyFile(); } );
+		};
+		ASSERT_TRUE( flush({40, 10, 60}) );
+		ASSERT_TRUE( flush({50, 20, 30}) );
+		ASSERT_EQ( Scan().Runs.size(), 2u ) << "a flush is a run";
+		EXPECT_EQ( lines(records(File())), (vector<uint32_t>{10, 40, 60, 20, 30, 50}) ) << "a run isn't in time order";
+
+		log->Write( entry(Chrono::ToTimePoint(2025, 3, 5, 12), ELogLevel::Information, 5, "day five") );//another day's:  its flush brings the round.
+		ASSERT_TRUE( waitUntil([&]{ return fs::exists(archive) && !fs::exists(File()); }) );
+		EXPECT_EQ( lines(records(archive)), (vector<uint32_t>{10, 20, 30, 40, 50, 60}) ) << "the runs that overlap weren't merged";
+
+		for( let t : {25u, 70u, 5u} )
+			log->Write( at(t) );
+		ASSERT_TRUE( waitUntil([&]{ return std::ranges::contains(lines(records(archive)), 70u); }) ) << "no round merged into the day";
+		let all = records( archive );
+		EXPECT_EQ( lines(all), (vector<uint32_t>{5, 10, 20, 25, 30, 40, 50, 60, 70}) );
+		EXPECT_EQ( stringCount(all, at(10).Id()), 1u ) << "the archive holds the template twice";
+		EXPECT_EQ( stringValue(all, Logging::Entry::GenerateId("25")), "25" ) << "the archive lacks a string its new entries name";
+	}
+
+	//An entry goes to the day its zone has it in, a short day included:  2025-03-09 is 23 hours in New York.
+	TEST_F( DailyFileLayerTests, AnEntryGoesToItsZonesDay ){
+		using namespace std::chrono;
+		let& tz = *locate_zone( "America/New_York" );
+		let eight = year_month_day{ year{2025}, month{3}, day{8} };
+		let nine = year_month_day{ year{2025}, month{3}, day{9} };
+		let ten = year_month_day{ year{2025}, month{3}, day{10} };
+		let log = Make( "PT0.2S" );
+		uint32_t line{};
+		for( let t : {Chrono::DayStart(nine, tz)-1ms, Chrono::DayStart(nine, tz), Chrono::DayStart(ten, tz)-1ms, Chrono::DayStart(ten, tz)} )
+			log->Write( entry(t, ELogLevel::Information, ++line, "midnight") );
+		ASSERT_TRUE( waitUntil([&]{ return fs::exists(App::ArchiveDayFile(_root, ten)) && !fs::exists(File()); }) );
+		EXPECT_EQ( lines(records(App::ArchiveDayFile(_root, eight))), vector<uint32_t>{1} );
+		EXPECT_EQ( lines(records(App::ArchiveDayFile(_root, nine))), (vector<uint32_t>{2, 3}) );
+		EXPECT_EQ( lines(records(App::ArchiveDayFile(_root, ten))), vector<uint32_t>{4} );
+	}
+
+	//A round tried again takes from the daily file only what a day's archive lacks:  a day the failed round wrote keeps
+	//its entries once, and gains those logged for it since.
+	TEST_F( DailyFileLayerTests, ARetriedRoundAddsOnlyWhatADayLacks ){
+		let log = Make( "PT0.2S" );
+		let five = App::ArchiveDayFile( _root, {std::chrono::year{2025}, std::chrono::month{3}, std::chrono::day{5}} );
+		let six = App::ArchiveDayFile( _root, {std::chrono::year{2025}, std::chrono::month{3}, std::chrono::day{6}} );
+		let obstruction = fs::path{ six }.concat( ".tmp" );
+		fs::create_directories( obstruction );//a directory where day 6's temp file goes:  its write fails.
+		let e5 = entry( Chrono::ToTimePoint(2025, 3, 5, 12), ELogLevel::Information, 5, "day five" );
+		let e6 = entry( Chrono::ToTimePoint(2025, 3, 6, 12), ELogLevel::Information, 6, "day six" );
+		log->Write( e5 );
+		log->Write( e6 );
+		ASSERT_TRUE( waitUntil([&]{ return fs::exists(five); }) );
+		ASSERT_TRUE( waitUntil([&]{ return (bool)log->TryLockDailyFile(); }) );
+		ASSERT_FALSE( fs::exists(six) );
+		fs::remove_all( obstruction );
+		let later5 = entry( Chrono::ToTimePoint(2025, 3, 5, 13), ELogLevel::Information, 7, "day five, later" );
+		let later6 = entry( Chrono::ToTimePoint(2025, 3, 6, 13), ELogLevel::Information, 8, "day six, later" );
+		log->Write( later5 );
+		log->Write( later6 );
+		ASSERT_TRUE( waitUntil([&]{ return fs::exists(six); }) );
+		ASSERT_TRUE( waitUntil([&]{ return !fs::exists(File()); }) ) << "the retried round didn't remove the daily file";
+		let fifth = records( five );
+		EXPECT_EQ( lines(fifth), (vector<uint32_t>{5, 7}) ) << "day 5 doesn't hold its first entry once and its later one";
+		EXPECT_EQ( stringValue(fifth, later5.Id()), "day five, later" );
+		EXPECT_EQ( lines(records(six)), (vector<uint32_t>{6, 8}) );
+	}
+
+	//And where that day's archive can't be read through by then, the error counts the entries the round drops, not those
+	//the archive took before.
+	TEST_F( DailyFileLayerTests, ARetriedRoundCountsOnlyWhatItDrops ){
+		let log = Make( "PT0.2S" );
+		let five = App::ArchiveDayFile( _root, {std::chrono::year{2025}, std::chrono::month{3}, std::chrono::day{5}} );
+		let six = App::ArchiveDayFile( _root, {std::chrono::year{2025}, std::chrono::month{3}, std::chrono::day{6}} );
+		let obstruction = fs::path{ six }.concat( ".tmp" );
+		fs::create_directories( obstruction );
+		log->Write( entry(Chrono::ToTimePoint(2025, 3, 5, 12), ELogLevel::Information, 5, "day five") );
+		log->Write( entry(Chrono::ToTimePoint(2025, 3, 5, 12, 30), ELogLevel::Information, 5, "day five") );
+		log->Write( entry(Chrono::ToTimePoint(2025, 3, 6, 12), ELogLevel::Information, 6, "day six") );
+		ASSERT_TRUE( waitUntil([&]{ return fs::exists(five); }) );
+		ASSERT_TRUE( waitUntil([&]{ return (bool)log->TryLockDailyFile(); }) );
+		ASSERT_FALSE( fs::exists(six) );
+		fs::remove_all( obstruction );
+		save( five, contents(five)+"not a protobuf" );
+		Logging::Capture errors{ ELogLevel::Error };
+		Logging::ClearMemory();
+		log->Write( entry(Chrono::ToTimePoint(2025, 3, 5, 13), ELogLevel::Information, 7, "day five, later") );
+		log->Write( entry(Chrono::ToTimePoint(2025, 3, 6, 13), ELogLevel::Information, 8, "day six, later") );
+		ASSERT_TRUE( waitUntil([&]{ return fs::exists(six); }) );
+		ASSERT_TRUE( waitUntil([&]{ return !fs::exists(File()); }) ) << "the retried round didn't remove the daily file";
+		let said = Logging::Find( [&]( const Logging::Entry& e ){ return e.Level==ELogLevel::Error && e.Message().contains(five.string()) && e.Message().contains("entries for"); } );
+		ASSERT_EQ( said.size(), 1u ) << "the dropped entry went unsaid";
+		EXPECT_TRUE( said.front().Message().contains("its 1 entries") ) << said.front().Message();
+		EXPECT_EQ( lines(records(six)), (vector<uint32_t>{6, 8}) );
 	}
 
 	//#719: the sweep removes each day's archive past /logging/proto/retention while the process runs.
