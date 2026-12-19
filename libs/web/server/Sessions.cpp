@@ -33,8 +33,12 @@ namespace Jde::Web::Server{
 
 	concurrent_flat_map<SessionPK,sp<SessionInfo>> _sessions;
 	Ω upsert( sp<SessionInfo>& info )ι->void{
-		if( _sessions.emplace_or_visit(info->SessionId, info, [hasSocket=info->HasSocket](auto& existing){
-			existing.second->HasSocket|=hasSocket;
+		if( _sessions.emplace_or_visit(info->SessionId, info, [&info](auto& existing){
+			if( existing.second->Expiration<=steady_clock::now() ){//replaced:  slid, it came back with its user on any answer the gateway was given for it, NotFound included (reviews-issue/pre-auth-pass.md #4).
+				existing.second = info;
+				return;
+			}
+			existing.second->HasSocket|=info->HasSocket;
 			existing.second->Expiration=existing.second->NewExpiration();
 		}) ){
 			TRACE( "Session added: id: {:x}, userPK: {}, endpoint: '{}', expiration: '{}'", info->SessionId, info->UserPK.Value, info->UserEndpoint, ToIsoString<seconds>(info->Expiration) );
@@ -83,11 +87,11 @@ namespace	Sessions{
 	α Sessions::Extend( SessionPK sessionId )ι->sp<SessionInfo>{
 		sp<SessionInfo> y;
 		_sessions.visit( sessionId, [&y]( auto& kv ){
+			if( kv.second->Expiration<=steady_clock::now() )
+				return;
 			y = kv.second;
-			if( y->Expiration>steady_clock::now() ){
-				y->Expiration = y->NewExpiration();
-				y->LastServerUpdate = steady_clock::now();
-			}
+			y->Expiration = y->NewExpiration();
+			y->LastServerUpdate = steady_clock::now();
 		} );
 		return y;
 	}
@@ -182,7 +186,7 @@ namespace Sessions{
 					Resume( nullptr );
 					co_return;
 				}
-				bool denied{}; string remoteEndpoint;
+				bool denied{}, negative{}; string remoteEndpoint;
 				try{
 					Web::FromServer::SessionInfo proto{ co_await Any(*await) };
 					remoteEndpoint = proto.user_endpoint();
@@ -190,8 +194,9 @@ namespace Sessions{
 					//UpdateExpiration enforces locally has to be repeated on its answer.  Without it, overwriting UserEndpoint below
 					//rebinds a sniffed/guessed id to whoever presented it, and every later request hits the rebound local entry.
 					denied = !sameEndpoint( remoteEndpoint, _endpoint );
-					if( !denied ){
-						let expiration = Chrono::ToClock<steady_clock,Clock>( Protobuf::ToTimePoint(proto.expiration()) );
+					let expiration = Chrono::ToClock<steady_clock,Clock>( Protobuf::ToTimePoint(proto.expiration()) );
+					negative = expiration<=steady_clock::now();//an expired session is no session (reviews-issue/pre-auth-pass.md #4).
+					if( !denied && !negative ){
 						info = ms<SessionInfo>( *sessionId, expiration, UserPK{proto.user_pk()}, remoteEndpoint, proto.has_socket() );
 						info->IsGuest = proto.is_guest();
 						info->UserEndpoint = _endpoint;//normalize - sameEndpoint accepts ::ffff: mapped & loopback variants, store what later requests compare against.
@@ -207,7 +212,7 @@ namespace Sessions{
 					if( e.HttpStatus()!=EHttpStatus::NotFound )
 						throw;//"could not ask" - resume with the exception and cache nothing, so the next request retries.
 					e.SetLevel(ELogLevel::Debug);
-					info = ms<SessionInfo>( *sessionId, steady_clock::now()+RestSessionTimeout(), UserPK{0}, _endpoint, _socket );
+					negative = true;
 				}
 				if( denied ){//outside the catch - a denial must not fall through to the anonymous-user entry, which would cache an attacker-chosen id.  Same generic answer as the no-3rd-party branch, never an existence oracle.
 					DBGT( ELogTags::HttpServerRead, "[{:x}]Session endpoint '{}' does not match request endpoint '{}' - denying.", *sessionId, remoteEndpoint, _endpoint );
@@ -216,6 +221,8 @@ namespace Sessions{
 					Resume( nullptr );
 					co_return;
 				}
+				if( negative )
+					info = ms<SessionInfo>( *sessionId, steady_clock::now()+RestSessionTimeout(), UserPK{0}, _endpoint, _socket );
 				upsert( info );
 			}
 			Resume( move(info) );

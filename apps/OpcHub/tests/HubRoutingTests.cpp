@@ -320,6 +320,11 @@ namespace Jde::Opc::Hub::Tests{
 			EXPECT_EQ( Json::FindDefaultSV(Json::FindDefaultObject(grant, "resource"), "slug"), slug ) << serialize( accessRole );
 			EXPECT_EQ( Allowed(grant), (flat_set<string>{"Read"}) ) << slug << ": " << serialize( grant );
 		}
+		//...and Create on the hub's app/registration, which registering takes once that is enforced (reviews-issue/pre-auth-pass.md #1).
+		let registrationRole = one( "role(slug:\"opc-server-instance\"){ permissionRight{ allowed resource(schemaName:\"app\", slug:\"registration\"){ slug } } }", "role" );
+		let registration = Json::FindDefaultObject( registrationRole, "permissionRight" );
+		EXPECT_EQ( Json::FindDefaultSV(Json::FindDefaultObject(registration, "resource"), "slug"), "registration" ) << serialize( registrationRole );
+		EXPECT_EQ( Allowed(registration), (flat_set<string>{"Create"}) ) << serialize( registration );
 		Gateway::Tests::PurgeServerCnnctn( Json::FindNumber<Gateway::ServerCnnctnPK>(connection, "id").value_or(0) );//the purge takes its provider with it
 		EXPECT_TRUE( one("provider(name:\"OpcServer\"){ id }", "provider").empty() );
 	}

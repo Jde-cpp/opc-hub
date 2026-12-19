@@ -1,3 +1,5 @@
+#include <absl/cleanup/cleanup.h>
+#include <jde/db/meta/AppSchema.h>
 #include <jde/app/server/LocalClient.h>
 #include <jde/tests/Capture.h>
 #include "helpers.h"
@@ -43,9 +45,12 @@ namespace Jde::App::Server::Tests{
 		sp<RawClientSession> _session;
 	};
 
+	//Execute is refused unless the socket is a registered instance (reviews-issue/demo-0.4-preauth.md), so the depth-cap and
+	//malformed-payload hardening below is now a property of a registered socket's Execute path - register first to reach it.
 	//_maxExecuteDepth==4: four envelopes still reach the innermost message - its own "SessionId not set" reply proves
 	//the whole chain was processed.
 	TEST_F( ProcessTransmissionTests, ExecuteDepthAtCap ){
+		RegisterInstance( *_session, "Tests.Execute", "depth-cap", "exec-host", 0 );
 		let requestId = _session->NextRequestId();
 		_session->Write( Nest(OneMessage(requestId, [](auto& m){ m.set_session_id( 0 ); }), 4, requestId) );
 		auto reply = _session->WaitForException( requestId );
@@ -56,6 +61,7 @@ namespace Jde::App::Server::Tests{
 	//five envelopes exceed the cap - the guard against one frame driving ProcessTransmission deep enough to overflow
 	//the stack (each level is a fresh ParseFromString, so protobuf's own recursion limit never sees it).
 	TEST_F( ProcessTransmissionTests, ExecuteDepthOverCap ){
+		RegisterInstance( *_session, "Tests.Execute", "depth-over", "exec-host", 0 );
 		let requestId = _session->NextRequestId();
 		_session->Write( Nest(OneMessage(requestId, [](auto& m){ m.set_session_id( 0 ); }), 5, requestId) );
 		auto reply = _session->WaitForException( requestId );
@@ -64,7 +70,71 @@ namespace Jde::App::Server::Tests{
 		AssertAlive();
 	}
 
+	//Execute/AddSession/SessionInfo are server-to-server arms: refused on a socket that has registered no instance, so a public
+	//visitor on the demo's app socket cannot run GraphQL as a user it names, mint a session for any login, or probe session ids
+	//(appserver-review3 #1/#2/#8, reversed for the demo - reviews-issue/demo-0.4-preauth.md).
+	TEST_F( ProcessTransmissionTests, ExecuteRefusedOnUnregisteredSocket ){
+		let requestId = Send( *_session, [](auto& m){ m.mutable_execute()->set_user_pk( 1234 ); m.mutable_execute()->set_transmission( "" ); } );//the pk is never reached: the gate refuses an unregistered socket first.
+		auto reply = _session->WaitForException( requestId );
+		ASSERT_TRUE( reply );
+		EXPECT_TRUE( reply->exception().what().contains("registered application instance") ) << reply->exception().what();
+		AssertAlive();
+	}
+
+	TEST_F( ProcessTransmissionTests, AddSessionRefusedOnUnregisteredSocket ){
+		let requestId = Send( *_session, [](auto& m){ auto& a = *m.mutable_add_session(); a.set_login_name( "anyone" ); a.set_provider_pk( underlying(Access::EProviderType::Google) ); a.set_user_endpoint( "10.255.0.1" ); } );
+		auto reply = _session->WaitForException( requestId );
+		ASSERT_TRUE( reply );
+		EXPECT_TRUE( reply->exception().what().contains("registered application instance") ) << reply->exception().what();
+		AssertAlive();
+	}
+
+	//pre-auth-pass.md #3:  a token relayed for validation (kJwt) is the gateway's ask, so it takes a registration too.  Registered, the
+	//same frame reaches Login, whose own parse refuses it.
+	TEST_F( ProcessTransmissionTests, JwtRefusedOnUnregisteredSocket ){
+		auto reply = _session->WaitForException( Send(*_session, [](auto& m){ m.set_jwt( "not-a-jwt" ); }) );
+		ASSERT_TRUE( reply );
+		EXPECT_TRUE( reply->exception().what().contains("registered application instance") ) << reply->exception().what();
+		RegisterInstance( *_session, "Tests.Jwt", "jwt", "jwt-host", 0 );
+		reply = _session->WaitForException( Send(*_session, [](auto& m){ m.set_jwt( "not-a-jwt" ); }) );
+		ASSERT_TRUE( reply );
+		EXPECT_FALSE( reply->exception().what().contains("registered application instance") ) << reply->exception().what();
+		AssertAlive();
+	}
+
+	//Signed in is not enough to register (reviews-issue/pre-auth-pass.md #1):  any Google account signs in, and a registration
+	//mints any user's session through kAddSession.  With app/registration enforced, registering takes Create on it, and kAddSession
+	//asks again at each mint, so a socket registered before the enforce mints nothing after it.
+	TEST_F( ProcessTransmissionTests, RegistrationTakesCreateOnRegistration ){
+		let schema = Server::AppSchema()->Name;
+		let nobody = User( "registration-nobody" ), server = User( "registration-server" );
+		RunQL( Ƒ(R"(mutation createAcl( identity:{{id:{}}}, permissionRight:{{ allowed:{}, denied:0, resource:{{schemaName:"{}", slug:"registration"}} }} ))", server.Value, underlying(Access::ERights::Create), schema) );
+		RegisterInstance( *_session, "Tests.Registration", "early", "early-host", 0, 1234, "", nobody );//unenforced, as installed:  any signed-in user.
+		let resource = Json::AsArray( RunQL(Ƒ("resources( schemaName:[\"{}\"], slug:\"registration\", criteria:null ){{ id deleted }}", schema)) );
+		ASSERT_EQ( resource.size(), 1u ) << "app-meta.jsonnet declares it";
+		ASSERT_FALSE( Json::AsObject(resource[0]).at("deleted").is_null() ) << "the suite leaves app/registration unenforced";
+		let id = Id( resource[0] );
+		RunQL( Ƒ("restoreResource( id:{} )", id) );
+		absl::Cleanup unenforce{ [&]{ RunQL( Ƒ("deleteResource( id:{} )", id) ); } };
+		{
+			let requestId = Send( *_session, [](auto& m){ auto& a = *m.mutable_add_session(); a.set_login_name( "anyone" ); a.set_provider_pk( underlying(Access::EProviderType::Google) ); a.set_user_endpoint( "10.255.0.1" ); } );
+			auto reply = _session->WaitForException( requestId );
+			ASSERT_TRUE( reply ) << "a registration made before the enforce still mints";
+			EXPECT_TRUE( reply->exception().what().contains("registration") ) << reply->exception().what();
+		}
+		auto other = Connect();
+		absl::Cleanup close{ [&]{ BlockAwait( other->Close(true, SRCE_CUR) ); } };
+		{
+			let requestId = SendInstance( *other, "Tests.Registration", "refused", "refused-host", 0, 1235, "", nobody );
+			auto reply = other->WaitForException( requestId );
+			ASSERT_TRUE( reply ) << "a signed-in user without the grant registered";
+			EXPECT_TRUE( reply->exception().what().contains("registration") ) << reply->exception().what();
+		}
+		EXPECT_NO_THROW( RegisterInstance(*other, "Tests.Registration", "granted", "granted-host", 0, 1236, "", server) ) << "Create on app/registration registers";
+	}
+
 	TEST_F( ProcessTransmissionTests, MalformedExecutePayload ){
+		RegisterInstance( *_session, "Tests.Execute", "malformed", "exec-host", 0 );
 		let requestId = Send( *_session, [](auto& m){ m.set_execute_anonymous( "ABCDEFG" ); } );//not a Transmission - Deserialize must throw, not crash.
 		ASSERT_TRUE( _session->WaitForException(requestId) );
 		AssertAlive();
@@ -125,7 +195,26 @@ namespace Jde::App::Server::Tests{
 		EXPECT_EQ( _session->CloseCode(), boost::beast::websocket::error::closed ) << _session->CloseCode().message();
 	}
 
-	//an authenticated socket (kInstance sets _userPK) survives bad adoptions - only anonymous guessing accumulates.
+	//pre-auth-pass.md #5:  a session of its own was enough to stop the count, and every visitor holds one - the guest's, or with no
+	//guest set an anonymous one.  Adopted first, it let the socket guess on.
+	TEST_F( ProcessTransmissionTests, AVisitorsSessionStillCounts ){
+		let guest = Web::Server::Sessions::Add( Jde::UserPK{1}, string{Host}, true );
+		guest->IsGuest = true;
+		let anonymous = MintSession( Jde::UserPK{0} );
+		absl::Cleanup remove{ [&]{ Web::Server::Sessions::Remove( guest->SessionId ); Web::Server::Sessions::Remove( anonymous ); } };
+		for( let own : {guest->SessionId, anonymous} ){
+			auto socket = Connect();
+			let adopt = Send( *socket, [own](auto& m){ m.set_session_id( own ); } );
+			ASSERT_TRUE( socket->WaitFor([adopt](const FromServerMessage& m){ return m.request_id()==adopt && m.value_case()==FromServerMessage::VALUE_NOT_SET; }) ) << "its own session wasn't adopted";
+			for( uint i=0; i<5; ++i ){
+				let requestId = Send( *socket, [i](auto& m){ m.set_session_id( 0xBAD5E550+i ); } );
+				ASSERT_TRUE( socket->WaitForException(requestId) ) << "adoption " << i;
+			}
+			EXPECT_TRUE( socket->WaitForClose() ) << (own==anonymous ? "an anonymous" : "a guest") << " socket guessed past the cap";
+		}
+	}
+
+	//a registered socket (kInstance sets _userPK) survives bad adoptions - only a visitor's guessing accumulates.
 	TEST_F( ProcessTransmissionTests, AuthenticatedSocketSurvivesFailedAdoptions ){
 		RegisterInstance( *_session, "Tests.Adoption", "survives", "adoption-host", 0 );
 		for( uint i=0; i<6; ++i ){

@@ -34,7 +34,8 @@ namespace Jde::Web::Server{
 		α Find( SessionPK sessionId )ι->sp<SessionInfo>;
 		//Find, and slide a still-live session's expiration to NewExpiration() - a day for a socket-backed one.  No endpoint
 		//check:  the caller vouches for the asker (the AppServer's SessionInfo handler, for a registered app instance).  An
-		//expired session is returned as-is, never revived - the same rule as UpdateExpiration.
+		//expired session is null, as UpdateExpiration has it:  answered as found, a split gateway revived it
+		//(reviews-issue/pre-auth-pass.md #4).
 		α Extend( SessionPK sessionId )ι->sp<SessionInfo>;
 		α Remove( SessionPK sessionId )ι->bool;
 		α RestSessionTimeout()ι->steady_clock::duration;

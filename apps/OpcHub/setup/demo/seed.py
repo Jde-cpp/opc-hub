@@ -25,8 +25,10 @@ VISITOR = {
 		'flows', 'flowVersions', 'flowContexts', 'flowRuns' ],
 	'app': [ 'connections', 'calendarExceptions', 'calendarPatterns', 'calendarShifts', 'calendars' ]
 }
-#Each PLC's server looks a certificate's user up as its own hub user (libs/opc/server/src/UAAccess.cpp), a read of `users`.
+#Each PLC's server looks a certificate's user up as its own hub user (libs/opc/server/src/UAAccess.cpp), a read of `users`...
 PLC = { 'access': ['users'] }
+#...and registers with the hub at each connect (kInstance), Create on `app/registration` (apps/AppServer/config/app-meta.jsonnet).
+PLC_REGISTERS = { 'app': ['registration'] }
 #The plant (docs/demo/spec.md *The plant*, *The plant's rows*).  PLC N serves machine N on opc.tcp 4841+N as urn:jde:demo:plc<N>
 #(apps/OpcServer/emulator/config/demo):  its slug, its name, its line, its ideal cycle in milliseconds, plc<N>.jsonnet's `cycle`,
 #and what it counts.
@@ -146,8 +148,8 @@ class Hub:
 			return
 		self.ql( 'mutation createAcl( identity:{ id:$user }, role:{ id:$role } )', user=user, role=role )
 		say( f"'{userName}' is in '{roleName}'" )
-	#Read on each resource named, for those that exist:  addRole refuses a name that is none, 404, which would end the seed.
-	def reads( self, role, wanted ):
+	#`right` on each resource named, for those that exist:  addRole refuses a name that is none, 404, which would end the seed.
+	def grants( self, role, wanted, right ):
 		resources = { (r['schemaName'], r['slug']) for r in self.ql('resources{ schemaName slug criteria }')['resources'] if not r['criteria'] }
 		has = { (p['resource']['schemaName'], p['resource']['slug']) for p in self.ql('roles( slug:$slug ){ permissionRights{ resource{ schemaName slug } } }', slug=role)['roles'][0]['permissionRights'] }
 		for schema, slugs in wanted.items():
@@ -155,8 +157,8 @@ class Hub:
 				if (schema, slug) not in resources:
 					say( f"'{role}':  skipped {schema}/{slug}, no such resource" )
 				elif (schema, slug) not in has:
-					self.ql( 'mutation addRole( slug:$role, permissionRight:{ allowed:$allowed, denied:0, resource:{ schemaName:$schema, slug:$slug } } )', role=role, allowed=RIGHTS['Read'], schema=schema, slug=slug )
-					say( f"'{role}' reads {schema}/{slug}" )
+					self.ql( 'mutation addRole( slug:$role, permissionRight:{ allowed:$allowed, denied:0, resource:{ schemaName:$schema, slug:$slug } } )', role=role, allowed=RIGHTS[right], schema=schema, slug=slug )
+					say( f"'{role}' {right} on {schema}/{slug}" )
 
 def owner( hub ):
 	if id := hub.find( 'roles', 'owner' ):
@@ -166,8 +168,9 @@ def owner( hub ):
 #`demo-plc`, with the PLCs that have logged in in it, waiting that long for all five:  a PLC's user is enrolled by its first
 #login, a few seconds into its unit's start.  Answers the PLCs that have not.
 def plcs( hub, wait ):
-	role = hub.ensure( 'roles', 'demo-plc', 'Demo PLC', "The public demo's PLCs:  Read on users, which each PLC's server looks a certificate's user up with, as its own." )
-	hub.reads( 'demo-plc', PLC )
+	role = hub.ensure( 'roles', 'demo-plc', 'Demo PLC', "The public demo's PLCs:  Read on users, which each PLC's server looks a certificate's user up with, as its own, and Create on app/registration, which registers it with the hub." )
+	hub.grants( 'demo-plc', PLC, 'Read' )
+	hub.grants( 'demo-plc', PLC_REGISTERS, 'Create' )
 	waited = time.monotonic()+wait
 	while time.monotonic()<waited and len( hub.ql('users( slug:$slugs ){ id }', slugs=[f'plc{n}' for n in range(1, 6)])['users'] )<5:
 		time.sleep( 1 )
@@ -189,7 +192,7 @@ def access( hub, plcWait ):
 		say( "connection 'OpcServer':  purged" )
 	guest = hub.ensure( 'users', 'guest', 'Guest', "The public demo's visitor:  every session nobody signed in to (access.guest)." )
 	visitor = hub.ensure( 'roles', 'visitor', 'Visitor', "The public demo's guest:  reads the plant's pages and changes nothing.  No users, sessions or logs, which Viewer reads." )
-	hub.reads( 'visitor', VISITOR )
+	hub.grants( 'visitor', VISITOR, 'Read' )
 	hub.member( guest, 'guest', visitor, 'visitor' )
 	missing = plcs( hub, plcWait )
 	#last:  a resource's row restored is the resource enforced, and from here a call takes a grant
