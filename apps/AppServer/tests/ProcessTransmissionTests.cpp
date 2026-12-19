@@ -43,9 +43,12 @@ namespace Jde::App::Server::Tests{
 		sp<RawClientSession> _session;
 	};
 
+	//Execute is refused unless the socket is a registered instance (reviews-issue/demo-0.4-preauth.md), so the depth-cap and
+	//malformed-payload hardening below is now a property of a registered socket's Execute path - register first to reach it.
 	//_maxExecuteDepth==4: four envelopes still reach the innermost message - its own "SessionId not set" reply proves
 	//the whole chain was processed.
 	TEST_F( ProcessTransmissionTests, ExecuteDepthAtCap ){
+		RegisterInstance( *_session, "Tests.Execute", "depth-cap", "exec-host", 0 );
 		let requestId = _session->NextRequestId();
 		_session->Write( Nest(OneMessage(requestId, [](auto& m){ m.set_session_id( 0 ); }), 4, requestId) );
 		auto reply = _session->WaitForException( requestId );
@@ -56,6 +59,7 @@ namespace Jde::App::Server::Tests{
 	//five envelopes exceed the cap - the guard against one frame driving ProcessTransmission deep enough to overflow
 	//the stack (each level is a fresh ParseFromString, so protobuf's own recursion limit never sees it).
 	TEST_F( ProcessTransmissionTests, ExecuteDepthOverCap ){
+		RegisterInstance( *_session, "Tests.Execute", "depth-over", "exec-host", 0 );
 		let requestId = _session->NextRequestId();
 		_session->Write( Nest(OneMessage(requestId, [](auto& m){ m.set_session_id( 0 ); }), 5, requestId) );
 		auto reply = _session->WaitForException( requestId );
@@ -64,7 +68,27 @@ namespace Jde::App::Server::Tests{
 		AssertAlive();
 	}
 
+	//Execute/AddSession/SessionInfo are server-to-server arms: refused on a socket that has registered no instance, so a public
+	//visitor on the demo's app socket cannot run GraphQL as a user it names, mint a session for any login, or probe session ids
+	//(appserver-review3 #1/#2/#8, reversed for the demo - reviews-issue/demo-0.4-preauth.md).
+	TEST_F( ProcessTransmissionTests, ExecuteRefusedOnUnregisteredSocket ){
+		let requestId = Send( *_session, [](auto& m){ m.mutable_execute()->set_user_pk( 1234 ); m.mutable_execute()->set_transmission( "" ); } );//the pk is never reached: the gate refuses an unregistered socket first.
+		auto reply = _session->WaitForException( requestId );
+		ASSERT_TRUE( reply );
+		EXPECT_TRUE( reply->exception().what().contains("registered application instance") ) << reply->exception().what();
+		AssertAlive();
+	}
+
+	TEST_F( ProcessTransmissionTests, AddSessionRefusedOnUnregisteredSocket ){
+		let requestId = Send( *_session, [](auto& m){ auto& a = *m.mutable_add_session(); a.set_login_name( "anyone" ); a.set_provider_pk( underlying(Access::EProviderType::Google) ); a.set_user_endpoint( "10.255.0.1" ); } );
+		auto reply = _session->WaitForException( requestId );
+		ASSERT_TRUE( reply );
+		EXPECT_TRUE( reply->exception().what().contains("registered application instance") ) << reply->exception().what();
+		AssertAlive();
+	}
+
 	TEST_F( ProcessTransmissionTests, MalformedExecutePayload ){
+		RegisterInstance( *_session, "Tests.Execute", "malformed", "exec-host", 0 );
 		let requestId = Send( *_session, [](auto& m){ m.set_execute_anonymous( "ABCDEFG" ); } );//not a Transmission - Deserialize must throw, not crash.
 		ASSERT_TRUE( _session->WaitForException(requestId) );
 		AssertAlive();

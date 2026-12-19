@@ -137,7 +137,10 @@ namespace Jde::App::Server::Tests{
 		EXPECT_GT( info->Expiration, steady_clock::now()+std::chrono::hours{1} );
 	}
 
-	TEST_F( SessionMapTests, SessionInfoIsReadOnlyForUnregisteredSocket ){
+	//An unregistered socket is refused, not answered: answered to anyone, kSessionInfo was an existence-and-owner oracle over the
+	//32-bit id space that the failed-adoption cap does not throttle, which the demo's public app socket exposed (appserver-review3
+	//#8, reversed for the demo - reviews-issue/demo-0.4-preauth.md).  The reply is the same NotFound a real miss gives.
+	TEST_F( SessionMapTests, SessionInfoRefusedForUnregisteredSocket ){
 		let id = MintSession();
 		auto info = Web::Server::Sessions::Find( id ); ASSERT_TRUE( info );
 		let soon = steady_clock::now()+std::chrono::minutes{1};
@@ -145,8 +148,28 @@ namespace Jde::App::Server::Tests{
 		auto client = Connect();//no kInstance - a browser, or anything else that has not registered.
 		auto reply = sessionInfo( *client, id );
 		ASSERT_TRUE( reply );
-		EXPECT_EQ( reply->value_case(), FromServerMessage::kSessionInfo );
-		EXPECT_EQ( info->Expiration, soon );
+		EXPECT_EQ( reply->value_case(), FromServerMessage::kException );
+		EXPECT_EQ( info->Expiration, soon ) << "neither slid nor read";
+	}
+
+	//A registration speaks for an application and unlocks the server-to-server arms, so it needs a signed-in principal - not the
+	//anonymous (UserPK 0) or guest session /serverSettings hands any visitor (appserver-review3 #4/#5, reversed for the demo).
+	TEST_F( SessionMapTests, InstanceRefusedForAnonymousSession ){
+		let id = MintSession( Jde::UserPK{0} );
+		absl::Cleanup remove{ [id]{ Web::Server::Sessions::Remove( id ); } };
+		auto client = Connect();
+		let requestId = Send( *client, [id](auto& m){
+			auto& instance = *m.mutable_instance();
+			instance.set_application( "Tests.AnonInstance" );
+			instance.set_instance_name( "anon" );
+			instance.set_host( "anon-host" );
+			instance.set_pid( 1234 );
+			instance.set_session_id( id );
+		});
+		auto reply = client->WaitFor( [requestId](const FromServerMessage& m){ return m.request_id()==requestId && m.value_case()==FromServerMessage::kException; } );
+		ASSERT_TRUE( reply ) << "an anonymous session must not register an instance";
+		EXPECT_TRUE( reply->exception().what().contains("signed-in") ) << reply->exception().what();
+		BlockAwait( client->Close(true, SRCE_CUR) );
 	}
 
 	//An instance's session is minted by its /login for the one connection, so it ends with the socket - a restarted OpcServer

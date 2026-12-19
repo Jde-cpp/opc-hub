@@ -17,6 +17,13 @@ namespace Jde::App::Server{
 		let _ = shared_from_this();
 		try{
 			auto info = co_await Adopt( instance.session_id() );
+			//A registration speaks for an application and becomes its admin oracle, evicts a prior registration of the same
+			//host/port (RemoveExisting) and unlocks the server-to-server arms (Execute/AddSession/SessionInfo) above - so it needs
+			//a real signed-in principal, the certificate-enrolled user an app logs in as.  The guest session /serverSettings hands
+			//any visitor, or an anonymous one, is neither:  on the demo's public app socket it would otherwise register a fake
+			//`Jde.OpcGateway` into /opcGateways and knock out the real one (appserver-review3 #4/#5,
+			//reviews-issue/demo-0.4-preauth.md).  Endpoint possession (Adopt) is not identity.
+			THROW_IF( !info->UserPK || info->IsGuest, "Instance registration requires a signed-in (non-guest) session." );
 			SetSessionInfo( info );
 			_instanceSessionId = info->SessionId;
 			let claim = Server::ClaimInstance( Id(), instance );//held to the end of this block, past the publish below
@@ -144,10 +151,15 @@ namespace Jde::App::Server{
 		//nothing but the gateway:  sessions used to slide only on requests received here, so such a session expired after
 		///http/socketTimeout, the renewal then got NotFound, and the subscription was denied (web-review2 "S2 remainder";
 		//owner ruling 2026-09-04 "issued token: renew", shape (a) in post-mvp.md).  The cost is that a session stays alive as
-		//long as something is still asking about it - a dead browser's, for the life of its OPC subscription.  An
-		//unregistered socket gets a read only:  it has not proven possession of the id (UpdateExpiration's endpoint check,
-		//on the SetSessionId path, is that proof).  An expired session is never revived either way.
-		auto info = InstancePK() ? Web::Server::Sessions::Extend( sessionId ) : Web::Server::Sessions::Find( sessionId );
+		//long as something is still asking about it - a dead browser's, for the life of its OPC subscription.  Only a registered
+		//instance may ask:  answered to any socket, this was an existence-and-owner oracle over the 32-bit id space that the
+		//failed-adoption cap does not throttle (appserver-review3 #8, reachable once this socket faces the internet,
+		//reviews-issue/demo-0.4-preauth.md).  An expired session is never revived either way.
+		if( !InstancePK() ){//this function is noexcept - answer, do not throw.  Same opaque status as a miss:  no existence oracle.
+			WriteException( Exception{Ƒ("[{}] Session not found.", hex(sessionId)), ExceptionArgs{EHttpStatus::NotFound}}, requestId );
+			return;
+		}
+		auto info = Web::Server::Sessions::Extend( sessionId );
 		if( info ){
 			LogWrite( Ƒ("SessionInfo userPK: {}, endpoint: {}, hasSocket: {}", info->UserPK.Value, info->UserEndpoint, info->HasSocket), requestId );
 			Write( FromServer::Session(Web::Server::ToProto(*info), requestId) );
@@ -260,6 +272,11 @@ namespace Jde::App::Server{
 					AddInstance( move(*m.mutable_instance()), requestId );
 					break;
 				[[likely]] case kAddSession:{
+					//Only a registered server-side instance (the gateway's PasswordAwait, after it has verified an OPC credential)
+					//records a session with no credential of its own on this hop.  An unregistered socket - any public visitor on
+					//the demo's app socket - naming a login name would otherwise be minted that user's session (appserver-review3 #2,
+					//reachable once nginx proxies this socket to the internet, reviews-issue/demo-0.4-preauth.md).
+					THROW_IF( !InstancePK(), "AddSession is for a registered application instance; this socket has registered none." );
 					AddSession( move(*m.mutable_add_session()), requestId, SRCE_CUR );
 					break;}
 				case kException:
@@ -278,7 +295,12 @@ namespace Jde::App::Server{
 				case kExecuteAnonymous:{
 					bool isAnonymous = m.value_case()==kExecuteAnonymous;
 					auto bytes = isAnonymous ? move( *m.mutable_execute_anonymous() ) : move( *m.mutable_execute()->mutable_transmission() );
-					optional<Jde::UserPK> executor = m.value_case()==kExecuteAnonymous ? nullopt : optional<Jde::UserPK>( {m.execute().user_pk()} );
+					//Only a registered server-side instance runs a nested transmission here, and it runs under the socket's own
+					//identity - never the user_pk the envelope asserts.  Taken from the message, an unregistered public socket could
+					//name UserPK::System (every right) or any user and have the nested query run as it (appserver-review3 #1,
+					//reachable once this socket faces the internet, reviews-issue/demo-0.4-preauth.md).
+					THROW_IF( !InstancePK(), "Execute is for a registered application instance; this socket has registered none." );
+					optional<Jde::UserPK> executor = isAnonymous ? nullopt : optional<Jde::UserPK>{ UserPK() };
 					LogRead( Ƒ("Execute{} size: {:10L}", isAnonymous ? "Anonymous" : "", bytes.size()), requestId );
 					Execute( move(bytes), executor, requestId, uint8(depth+1) );
 					break;}
