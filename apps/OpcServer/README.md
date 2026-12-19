@@ -27,8 +27,8 @@ values moving.  Without it every value in the shipped address space is static.
   examples, then [`config/nodesets/pumps.NodeSet2.xml`](config/nodesets/pumps.NodeSet2.xml), the emulator's tags
   (`urn:jde:pumps`).  The first three come from `$(UA_NODE_SETS)`, a clone of
   [OPCFoundation/UA-Nodeset](https://github.com/OPCFoundation/UA-Nodeset).  Nothing of the address space is in the
-  database: [`config/opcServer-meta.jsonnet`](config/opcServer-meta.jsonnet) declares only resources - `nodeIds`, which
-  the node acls hang off, and `logs`, which gates this instance's log and log settings.
+  database.  [`config/opcServer-meta.jsonnet`](config/opcServer-meta.jsonnet) declares only two resources.  `nodeIds` is
+  the one the node acls hang off.  `logs` gates this instance's log and log settings.
 - **Login to the hub**: at startup it logs in to the hub's registry on 1967 with its `/http/ssl` certificate.
   - The login is a JWT signed with that key.  The hub admits it through its trust anchors, and the user is the one
     named by the certificate's CN.
@@ -52,8 +52,9 @@ values moving.  Without it every value in the shipped address space is static.
   pumps nodeset declares `pumpManual.overspeed`, an AlarmConditionType object the server library drives, since
   open62541's own alarms are off in this build.  It goes active when `motorRpm` crosses its `HighLimit` property, or
   through its `Raise` method, which holds until the next crossing.  Acknowledge, Confirm and AddComment are the type's
-  methods on the object, and ConditionRefresh on ConditionType replays the retained conditions to the caller's
-  subscription.  The emulator loads the object as nodes alone.
+  methods on the object.  Enable and Disable are there too, but the condition stays enabled.  ConditionRefresh on
+  ConditionType replays the retained conditions to the caller's subscription.  The emulator loads the object as nodes
+  alone.
 - **History** (`src/hist/`, over the core's `UAHistory`): the server keeps the history of every variable a nodeset
   marks `Historizing="true"`.  It serves HistoryRead's raw, modified, at-time and processed reads, and HistoryUpdate's
   edits ([`libs/historian/docs/spec.md`](../../libs/historian/docs/spec.md), *OpcServer*).
@@ -94,7 +95,11 @@ values moving.  Without it every value in the shipped address space is static.
 - `install-user` is the no-root install: the Windows current-user install and the Linux tarball's `systemctl --user`
   units.  It binds loopback only.
 
-`config/nodesets/kitchen.xml` is a test fixture.
+Other files in `config/nodesets`:
+
+- `demo.NodeSet2.xml` is the demo emulator's nodeset (`urn:jde:demo`).  The server does not load it; `build-demo.sh`
+  packs it.
+- `kitchen.xml` is a test fixture.
 
 ## Run
 
@@ -102,9 +107,15 @@ The executable is `<buildDir>/apps/OpcServer/exe/Jde.Opc.Server`.  Run it from `
 puts the log under the working directory's `logs/`, beside a hub from the same tree:
 
 ```bash
+export REPO_SOURCE_DIR=$JDE_DIR REPO_BUILD_DIR=$(dirname <buildDir>)
 ../apps/OpcServer/exe/Jde.Opc.Server -c -tests -settings=$JDE_DIR/apps/OpcServer/config/Opc.Server.Hub.jsonnet \
   -include=args/sqlite -arg path=<file>
 ```
+
+`REPO_SOURCE_DIR` and `REPO_BUILD_DIR`, the build dir's parent, fill the paths `args/sqlite` reads.  ctest sets them
+itself.
+
+`UA_NODE_SETS` must point at the UA-Nodeset clone, since the config loads the DI and IA nodesets from it.
 
 `-c` is console output.  `-tests` binds the ext vars the dev configs read; it is not a test mode.
 
@@ -130,10 +141,13 @@ Under ctest it runs on in-memory sqlite: `ctest -R Jde.Opc.Server.Tests`.  Its t
 - `HistoryTests`: the pumps nodeset's historized variables, written through the server, then read and edited by a UA
   client's HistoryRead and HistoryUpdate; history under `<cwd>/logs/hist/opc-server-tests`, cleared at the start.
 - `HistoryRestartTests`: a restart keeps each node's history index and removes what the nodesets no longer historize.
-- `ConditionTests`: `pumpManual.overspeed` through a UA client - raised and retained on an events subscription,
-  acknowledged and confirmed with the refusals, commented, replayed by ConditionRefresh to its own subscription alone,
-  driven by `motorRpm` written over its limit or by the limit written, held by a `Raise` against the input, unmoved by a
-  Bad or NaN sample, its mandatory fields, an empty comment, a renamed source and a severity out of range.
+- `ConditionTests`: `pumpManual.overspeed` through a UA client.
+  - Raised and retained on an events subscription.
+  - Acknowledged and confirmed, with the refusals, and commented.
+  - Replayed by ConditionRefresh to its own subscription alone.
+  - Driven by `motorRpm` written over its limit or by the limit written, and held by a `Raise` against the input.
+  - Unmoved by a Bad or NaN sample.
+  - Its mandatory fields, an empty comment, a renamed source and a severity out of range.
 - `CustomMutationTests`: `updateLogSetting` is the only mutation the server answers, gated by Update on its `logs`
   resource.  While that resource is unenforced, anyone may send it, anonymous callers too; once it is enforced,
   anonymous gets 401.  Every other mutation gets 403.

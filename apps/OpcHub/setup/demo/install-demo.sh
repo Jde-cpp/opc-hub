@@ -10,7 +10,7 @@
 # assistant, on where /etc/jde-cpp/demo/chat.key is and off where it is not;  and the 443 site last.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-name=opchub.trypoply.com #the two nginx sites' server_name, the certificate's and the policy's
+name=demo.opcuahub.com #the two nginx sites' server_name, the certificate's and the policy's
 die(){ echo "install-demo.sh: $*" >&2; exit 1; }
 [ -f "$here/opt/jde-cpp/demo/demo-lib.sh" ] || die "run it from the unpacked tarball (opt/jde-cpp/demo/demo-lib.sh not found beside it)"
 source "$here/opt/jde-cpp/demo/demo-lib.sh"

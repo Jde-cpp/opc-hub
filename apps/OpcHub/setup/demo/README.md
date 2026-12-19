@@ -3,7 +3,7 @@
 The runbook for the public demo. Its design is [`demo/spec.md`](../../../../docs/demo/spec.md), built in
 [`demo/plan.md`](../../../../docs/demo/plan.md) *Phases 8* to *10*.
 
-The box is one VM, `opchub.trypoply.com`:
+The box is one VM, `demo.opcuahub.com`:
 
 - the hub on loopback behind nginx;
 - five emulated PLCs and the plant they make;
@@ -35,7 +35,7 @@ It also makes the smoke's Python modules, `proto/`, from the gateway socket's pr
 
 ## Before the install
 
-- The VM: Ubuntu 26.04, 2 vCPU, 4 GB. The name's A and AAAA records reach it: `dig +short opchub.trypoply.com`.
+- The VM: Ubuntu 26.04, 2 vCPU, 4 GB. The name's A and AAAA records reach it: `dig +short demo.opcuahub.com`.
 - The firewall first. It opens 80 and 443 and SSH by key from the admin's addresses, and nothing else.
     - Until the release and the review of the guest's surface close (plan 0.4), 443 is the admin's addresses alone.
     - The package's first start listens on every interface, 1967 and 4841, until `install-demo.sh` puts it on loopback.
@@ -212,11 +212,11 @@ Each check is a line, `ok` or `FAILED`, and the exit is 0 when none failed. It n
   ([The assistant](#the-assistant)).
 - `--quick` is the certificate, the page, `config.json` answering as JSON, the assistant's status and the socket
   alone.
-- `--url <site>` checks another site than `https://opchub.trypoply.com`, as the watch's `DEMO_URL` does.
+- `--url <site>` checks another site than `https://demo.opcuahub.com`, as the watch's `DEMO_URL` does.
 - `--resolve <address>` dials the name at an address, before the DNS records exist. `--insecure` takes any
   certificate, and says the certificate was not checked.
 
-The floor itself is checked in a browser: `https://opchub.trypoply.com` lands on the floor, every machine outlined and
+The floor itself is checked in a browser: `https://demo.opcuahub.com` lands on the floor, every machine outlined and
 its figures moving, and the browser's console shows no error.
 
 ## The charts
@@ -454,7 +454,7 @@ and a visitor who never opens the panel sends nothing.
 
 Two checks from outside the box.
 
-- **A hosted monitor**, the owner's account with any provider. It fetches `https://opchub.trypoply.com/` every five
+- **A hosted monitor**, the owner's account with any provider. It fetches `https://demo.opcuahub.com/` every five
   minutes and expects a 200, and it reads the certificate's expiry, alerting two weeks ahead: certbot renews at 30
   days left, so less than that is a renewal that failed.
 - **The Demo Watch workflow**, [`demo-watch.yml`](../../../../.github/workflows/demo-watch.yml), for the socket, daily
@@ -463,7 +463,7 @@ Two checks from outside the box.
     - It runs while the repository variable `DEMO_WATCH` is `on`: Settings, Secrets and variables, Actions,
       Variables. Set it once the box runs a release that carries the tarball. Clear it while the box is down on
       purpose.
-    - `DEMO_URL`, where set, is the site in place of `https://opchub.trypoply.com`.
+    - `DEMO_URL`, where set, is the site in place of `https://demo.opcuahub.com`.
     - A failed run is mailed by GitHub to whoever last changed the workflow's schedule, under their notification
       settings: Notifications, Actions, failed workflows.
     - GitHub's schedule runs late under load, and stops after 60 days with no commit to the repository.

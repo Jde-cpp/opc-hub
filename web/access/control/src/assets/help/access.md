@@ -57,7 +57,7 @@ A user who holds nothing on the node or on its table is locked out of that part 
 
 When the list has no row for the node's table (the table is not enforced and the user holds no grant on it), the node row stands on its own in the list instead of under the table.
 
-Reading another user's **Effective rights** needs **Read** on `acl`; your own needs none. While `resources` is enforced, either needs **Read** on that too.
+Opening a user's page needs **Read** on `users` and on `acl`, your own page included. The **Effective rights** tab also needs **Read** on `resources` while that is enforced.
 
 ## Groups
 
@@ -123,7 +123,11 @@ A new installation enforces nothing. While a resource is unenforced the hub chec
 
 One exception: the bundled OPC server refuses history edits and deletes on its nodes until a node resource is enforced.
 
-Once a resource is enforced, only a user holding a grant gets through - you as well. So grant first and enforce second: enforcing a resource you hold no permission on shuts you out of it as surely as anyone else, which is why the toggle asks before it changes either way.
+Once a resource is enforced, only a user holding a grant gets through. That includes you.
+
+So grant first and enforce second. Enforcing a resource you hold no permission on shuts you out of it as surely as anyone else.
+
+That is why the **Enforced** toggle asks before it changes either way.
 
 A page whose table you may not read does not open. If you have not signed in, the sign-in page opens in its place and takes you on to the page once you have.
 
@@ -131,7 +135,11 @@ If you have signed in, or the site offers no sign-in, a **No access** page names
 
 A page that gathers several tables in tabs or tiles, such as a gateway's, still opens, and says each table's refusal in place.
 
-Granting on an enforced resource takes **Administer** on it, as do editing the resource and a service's claim to answer for its grants. Once the resources table is itself enforced, **Delete** on that table, which the **Enforced** toggle takes, counts as Administer on every resource: whoever may stop enforcing a resource may administer it as it stands, rather than open it to everyone to do so. A denied Administer on the resource still refuses.
+Granting on an enforced resource takes **Administer** on it. So do editing the resource and a service's claim to answer for its grants.
+
+Once the resources table is itself enforced, **Delete** on that table counts as **Administer** on every resource. The **Enforced** toggle takes that **Delete**. Whoever may stop enforcing a resource may administer it as it stands, rather than open it to everyone to do so.
+
+A denied **Administer** on the resource still refuses.
 
 ### A resource's page
 

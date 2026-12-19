@@ -1,6 +1,6 @@
 # Demo site spec
 
-2026-10-21, drafted from a three-line ask: a demo site with two lines and five PLCs, reachable from anywhere, with a page that maps the factory floor and outlines each machine by its state, with its OEE. Nothing here is built. Open questions #1 to #11 were ruled 2026-10-21, each as recommended; #12, the name and the host, was ruled 2026-11-15: `opchub.trypoply.com` on a Vultr `vc2-2c-4gb` in New Jersey. Its review's thirteen findings ([`demo-spec-review.md`](../../../reviews/demo-spec-review.md)) were ruled fix as recommended and folded in the same day, one of them into the OEE spec's *Live* as well. Its plan is [`plan.md`](plan.md) (2026-10-21), whose review ([`demo-plan-review.md`](../../../reviews/demo-plan-review.md)) was ruled fix as recommended and folded the same day, here where it touched the spec. Its issues are [#476](https://github.com/Jde-cpp/opc-hub/issues/476), the parent, and #477 to #487, one per plan phase.
+2026-10-21, drafted from a three-line ask: a demo site with two lines and five PLCs, reachable from anywhere, with a page that maps the factory floor and outlines each machine by its state, with its OEE. Nothing here is built. Open questions #1 to #11 were ruled 2026-10-21, each as recommended; #12, the name and the host, was ruled 2026-11-15: `opchub.trypoply.com` on a Vultr `vc2-2c-4gb` in New Jersey; the name became `demo.opcuahub.com` 2026-12-18. Its review's thirteen findings ([`demo-spec-review.md`](../../../reviews/demo-spec-review.md)) were ruled fix as recommended and folded in the same day, one of them into the OEE spec's *Live* as well. Its plan is [`plan.md`](plan.md) (2026-10-21), whose review ([`demo-plan-review.md`](../../../reviews/demo-plan-review.md)) was ruled fix as recommended and folded the same day, here where it touched the spec. Its issues are [#476](https://github.com/Jde-cpp/opc-hub/issues/476), the parent, and #477 to #487, one per plan phase.
 
 ## Overview
 
@@ -331,7 +331,7 @@ The hub's `readLimit` and `bodyLimit` still bound each request. A session is min
 
 - 2 vCPU, 4 GB of memory and 40 GB of disk.
 - Ubuntu 26.04: the .deb is built on 24.04, the oldest release it claims ([`setup/linux/README.md:19`](../../apps/OpcHub/setup/linux/README.md#L19)), with libxml2 and ICU bundled so that build installs on 26.04 ([`:48`](../../apps/OpcHub/setup/linux/README.md#L48)).
-- A static IPv4 and IPv6 address, and a DNS name, `opchub.trypoply.com`, an A and an AAAA record in the domain's zone (*Open questions* #12).
+- A static IPv4 and IPv6 address, and a DNS name, `demo.opcuahub.com`, an A and an AAAA record in the domain's zone (*Open questions* #12).
 - A firewall that opens 80 and 443, allows SSH by key from the admin's addresses, and nothing else. The hub's 1967 and the PLCs' 4842 to 4846 stay on loopback. The owner holds it, and the certbot account.
 - The hub's unit with 65,536 open files, over systemd's 1024: a visitor is two sockets, and one on a PLC's node browser a session to the PLC besides.
 - The hub's executor pool as it is: `workers.executor.threads`, 4 ([`Opc.Hub.jsonnet:81`](../../apps/OpcHub/config/Opc.Hub.jsonnet#L81)), runs the listener ([`execution.cpp:14`](../../libs/fwk/src/process/execution.cpp#L14)); `http.threads` ([`App.Server.jsonnet:16`](../../apps/AppServer/config/App.Server.jsonnet#L16)) is read by nothing, a dead key to remove.
@@ -439,7 +439,7 @@ Sizes are the GitHub project's Size field. Piece 1 comes after #407 and #387. Pi
 10. **The gateway's UA endpoint, public.** Recommended: later. The servers spec's endpoint ([`../servers/spec.md`](../servers/spec.md)) allows None for discovery only, so a public UA client would need an account. The alternative publishes 4841 with an anonymous read-only policy, so any UA client in the world could browse the plant. It is a strong showcase, and a second public listener. Ruled 2026-10-21: as recommended.
 11. **Coupled machines.** Recommended: independent machines in the first cut. The alternative starves a downstream machine when its feeder stops. That is more realistic, but the PLC processes would have to share state, either as one process or through a link between them. Ruled 2026-10-21: as recommended.
 12. **The name and the host.** The domain the site is published under, and who hosts the VM. These are the owner's to choose; nothing here depends on either. Ruled 2026-11-15:
-    - the name is `opchub.trypoply.com`, a subdomain of a domain the owner holds at Squarespace Domains, whose zone takes the A and the AAAA record;
+    - the name is `demo.opcuahub.com` since 2026-12-18, where it was ruled `opchub.trypoply.com`, each a subdomain of a domain the owner holds at Squarespace Domains, whose zone takes the A and the AAAA record;
     - the VM is a Vultr `vc2-2c-4gb` in New Jersey, 2 vCPU, 4 GB and 80 GB, over the 40 GB *Hosting* asks, ordered once the demo runs locally;
     - the owner holds the firewall and the certbot account;
     - the outside check is a hosted monitor on the page and the certificate's expiry, with a scheduled workflow running `smoke.sh --quick` for the socket.
