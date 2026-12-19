@@ -9,7 +9,9 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatTableModule } from '@angular/material/table';
 import { MatTabsModule } from '@angular/material/tabs';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { RightsStore } from 'jde-access';
 import { confirm, DetailActions, DetailPage, Properties } from 'jde-framework';
+import { Latest } from 'jde-spa';
 import { histPathText, histThresholdColumns, histThresholdFieldText, HistThresholdFields, histThresholdNames } from '../../../model/hist';
 import { HistConnection, histDataTypeLabel, HistGroup, HistGroupMember, HistGroupProps, histNodeLabel, histNodeText, HistRef, HistResolvedMember, HistTemplateMember } from '../../../model/hist-admin';
 import { ExNodeId } from '../../../model/ex-node-id';
@@ -23,7 +25,7 @@ import { HistoryService } from '../../../services/history-service';
 import { GatewayDetailData } from '../../../services/resolvers/client-resolver';
 import { OpcStore } from '../../../services/opc-store';
 import { HistThresholdsDialog } from '../../node-detail/node-history/hist-thresholds-dialog';
-import { HistGroupAccess } from './hist-group-access';
+import { HistGroupAccess, histGroupResourceKey } from './hist-group-access';
 import { HistMembers } from './hist-members';
 import { HistNodePickerDialog } from './hist-node-picker-dialog';
 import { HistThresholdFieldsEditor } from './hist-threshold-fields';
@@ -40,7 +42,7 @@ const excluded = ['root', 'guid', 'retention', ...histThresholdNames];
 //that set none, and its retention (#727) - saved as a connection's is.  Members lists the group's nodes, each with its template member and the columns
 //of its own, adds nodes picked from the connection's tree and removes one, each its own mutation, and opens the Thresholds dialog
 //for the effective values and overrides (#338).  Access (#339) grants roles on the group's own resource and says which row governs
-//it.  Resolution, last as only a group with a template has it, shows each member's node or why it has none, with Resolve, which
+//it, shown only to whoever may change those grants (#760, RightsStore.held).  Resolution, last as only a group with a template has it, shows each member's node or why it has none, with Resolve, which
 //retries the unresolved through resolveHistory.  The gateway is the row's, from HistAdminResolver.
 @Component({
 	templateUrl: './hist-group-detail.html',
@@ -63,6 +65,7 @@ export class HistGroupDetail extends DetailPage<HistGroup>{
 		this.endpoint.set( undefined );//not the last gateway's, while this one answers
 		this.rootPath.set( undefined );
 		this.#loadLists();
+		this.#readAdministers( this.row.guid );
 		if( this.row.id )
 			this.refresh();
 		else
@@ -340,8 +343,24 @@ export class HistGroupDetail extends DetailPage<HistGroup>{
 		if( picks?.length )
 			this.setRoot( histNodeText( picks[0].node ) );
 	}
+	//whether the caller may change the group's grants:  shown until known, and on a read that fails, as for a new group
+	administers = signal( true );
+	#rightsReads = new Latest();
+	async #readAdministers( guid:string|undefined ):Promise<void>{
+		const read = this.#rightsReads.next();
+		this.administers.set( true );
+		if( !guid )
+			return;
+		try{
+			const held = await this.#rights.held( `${histGroupResourceKey.schemaName}/${histGroupResourceKey.slug}`, guid );
+			if( this.#rightsReads.is( read ) )
+				this.administers.set( held.administers!==false );
+		}
+		catch{}
+	}
 	admin = inject( HistAdminService );
 	history = inject( HistoryService );
 	opcStore = inject( OpcStore );
+	#rights = inject( RightsStore );
 	gateway!:Gateway;
 }

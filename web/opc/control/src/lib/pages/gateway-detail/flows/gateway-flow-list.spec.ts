@@ -2,8 +2,10 @@ import { Component, input } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { MAT_DIALOG_DATA, MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { Router } from '@angular/router';
+import { HeldRights, Rights } from 'jde-access';
 import { SnackbarService } from 'jde-framework';
 import { dialogStub, snackbarStub } from 'jde-framework/testing';
+import { rightsStub } from 'jde-opc/testing';
 import { provideRoute, routerStub, stable } from 'jde-spa/testing';
 import { Flow, FlowGraph } from '../../../model/flow';
 import { ServerCnnctn } from '../../../model/server-cnnctn';
@@ -17,18 +19,19 @@ import { GatewayFlowList } from './gateway-flow-list';
 class ListStub{ gateway = input<unknown>(); kind = input<string>(); url = input<string>(); }
 
 const graph:FlowGraph = { nodes: [{id: 'a', type: 'debug', name: '', x: 0, y: 0, props: {}, wires: []}] };
-const create = async ( answer:FlowCreated|undefined )=>{
+const create = async ( answer:FlowCreated|undefined, held:Partial<HeldRights>={} )=>{
+	const rights = rightsStub( held );
 	const flows = { create: vi.fn( async ( _g:unknown, flow:{name:string; slug:string} )=>new Flow( {...flow, id: 9, guid: 'g-9'} ) ) };
 	const dialog = dialogStub( answer ), snackbar = snackbarStub(), router = routerStub(), gateway = { slug: 'g' };
 	TestBed.configureTestingModule( {providers: [
-		{ provide: FlowService, useValue: flows }, { provide: MatDialog, useValue: dialog }, { provide: SnackbarService, useValue: snackbar }, { provide: Router, useValue: router }, provideRoute()
+		{ provide: FlowService, useValue: flows }, { provide: MatDialog, useValue: dialog }, { provide: SnackbarService, useValue: snackbar }, { provide: Router, useValue: router }, provideRoute(), rights.provider
 	]} );
 	TestBed.overrideComponent( GatewayFlowList, {remove: {imports: [GatewayHistList]}, add: {imports: [ListStub]}} );
 	const fixture = TestBed.createComponent( GatewayFlowList );
 	fixture.componentRef.setInput( 'gateway', gateway );
 	fixture.componentRef.setInput( 'url', 'apps/gateways/g' );
 	await stable( fixture );
-	return { fixture, list: fixture.componentInstance, flows, dialog, snackbar, router, gateway, drafts: TestBed.inject( FlowDrafts ) };
+	return { fixture, list: fixture.componentInstance, flows, dialog, snackbar, router, gateway, drafts: TestBed.inject( FlowDrafts ), rights: rights.store };
 };
 
 describe( 'GatewayFlowList', ()=>{
@@ -58,6 +61,16 @@ describe( 'GatewayFlowList', ()=>{
 		expect( d.snackbar.exception ).toHaveBeenCalledWith( "Could not create 'Pump'.", expect.anything() );
 		expect( d.router.navigate ).not.toHaveBeenCalled();
 		expect( d.list.busy() ).toBe( false );
+	} );
+	//#760:  both take Create on the flows table, greyed with it for a caller who lacks it
+	it( 'greys Create and Import for a caller who may not make a flow', async ()=>{
+		const d = await create( {name: 'Pump', slug: 'pump'}, {table: Rights.Read | Rights.Update} );
+		expect( d.rights.may ).toHaveBeenCalledWith( 'gateway/flows', undefined, Rights.Create );
+		const buttons = Array.from( (<HTMLElement>d.fixture.nativeElement).querySelectorAll<HTMLButtonElement>( '.actions button' ) );
+		expect( buttons.map( b=>[b.textContent!.trim(), b.getAttribute( 'aria-disabled' )] ) ).toEqual( [['addCreate', 'true'], ['upload_fileImport', 'true']] );
+		expect( d.list.refusal() ).toBe( 'Needs Create on the flows table.' );
+		await d.list.create( false );//disabledInteractive:  a press still comes
+		expect( d.dialog.open ).not.toHaveBeenCalled();
 	} );
 } );
 

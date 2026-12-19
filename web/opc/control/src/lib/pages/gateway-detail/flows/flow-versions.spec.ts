@@ -102,4 +102,16 @@ describe( 'FlowVersions', ()=>{
 		expect( replayProblem( '2026-11-14T10:00', '2026-11-14T12:01', now ) ).toContain( 'To is no later than now' );
 		expect( localInput( new Date( 2026, 0, 5, 6, 7 ) ) ).toBe( '2026-01-05T06:07' );
 	} );
+	//#760:  Replay and Cancel take Update on the flow, greyed with it for a reader;  Open still puts a version on the canvas, to read
+	it( 'greys Replay and Cancel for a reader', async ()=>{
+		const { fixture, tab, element, flows, dialog } = await create( {from: new Date( 0 ), to: new Date( 1 ), mode: 'dry'} );
+		fixture.componentRef.setInput( 'refusal', 'Needs Update on the flow.' );
+		await stable( fixture );
+		const replay = element.querySelector<HTMLButtonElement>( '.tab-toolbar button' )!, cancel = element.querySelector<HTMLButtonElement>( '.runs button[aria-label="Cancel replay 2"]' )!;
+		expect( [replay.textContent!.trim(), replay.getAttribute( 'aria-disabled' ), cancel.getAttribute( 'aria-disabled' )] ).toEqual( ['replayReplay', 'true', 'true'] );
+		await tab.replay();
+		await tab.cancel( run( 2 ) );
+		expect( [dialog.open.mock.calls.length, flows.replay.mock.calls.length, flows.cancelRun.mock.calls.length] ).toEqual( [0, 0, 0] );
+		expect( element.querySelector( 'button[aria-label="Open version 2 in the editor"]' )!.hasAttribute( 'disabled' ) ).toBe( false );
+	} );
 } );

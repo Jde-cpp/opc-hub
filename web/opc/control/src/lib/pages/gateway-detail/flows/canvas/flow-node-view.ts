@@ -30,8 +30,9 @@ import { CanvasNode, FlowNodeDecor, inId, outId } from './flow-canvas-state';
 			<mat-icon class="erred" [matTooltip]="e" aria-hidden="true">error</mat-icon>
 		}
 		@if( node().type=='inject' ){
-			<button type="button" class="inject" fDragBlocker [disabled]="!injectable()" (click)="inject.emit()" (keydown.enter)="$event.stopPropagation()" (keydown.space)="$event.stopPropagation()"
-				[attr.aria-label]="'Inject ' + (node().name || 'a message')" [matTooltip]="injectable() ? 'Send its message' : 'Sends its message once the flow is deployed and enabled'"><mat-icon aria-hidden="true">play_arrow</mat-icon></button>
+			<!--refused, aria-disabled rather than disabled, so its tooltip says why (#760)-->
+			<button type="button" class="inject" fDragBlocker [disabled]="!injectable() && !injectRefusal()" [attr.aria-disabled]="injectRefusal() ? true : null" (click)="injectRefusal() || inject.emit()" (keydown.enter)="$event.stopPropagation()" (keydown.space)="$event.stopPropagation()"
+				[attr.aria-label]="'Inject ' + (node().name || 'a message')" [matTooltip]="injectRefusal() ?? (injectable() ? 'Send its message' : 'Sends its message once the flow is deployed and enabled')"><mat-icon aria-hidden="true">play_arrow</mat-icon></button>
 		}
 		<div class="outs">
 			@for( port of outPorts(); track port ){
@@ -61,6 +62,7 @@ export class FlowNodeView{
 	fault = input<string>();//what is wrong with its props, or its wires
 	refused = input( false );//the node the gateway's refusal names
 	injectable = input( false );
+	injectRefusal = input<string>();//why the caller may not inject
 	live = input<FlowNodeDecor>();
 	linked = input( false );
 	locked = input( false );

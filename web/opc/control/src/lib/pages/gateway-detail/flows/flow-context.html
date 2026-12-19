@@ -1,7 +1,7 @@
 <div class="tab-body">
 	<p class="hint">What the flow's nodes keep between messages:  a node's own values, the flow's, which its nodes share, and the gateway's, which every flow shares.  A value set here reaches a running flow at its next get;  one that is not running loads it at its start.</p>
 	<div class="tab-toolbar">
-		<button matButton="tonal" type="button" (click)="add()" [disabled]="busy() || !!editing()"><mat-icon>add</mat-icon>Add a value</button>
+		<button matButton="tonal" type="button" (click)="add()" [disabled]="busy() || !!editing() || !!addRefusal()" [disabledInteractive]="!!addRefusal()" [matTooltip]="addRefusal() ?? ''"><mat-icon>add</mat-icon>Add a value</button>
 		<button matIconButton type="button" (click)="load()" [disabled]="loading()" aria-label="Refresh" matTooltip="Refresh"><mat-icon>refresh</mat-icon></button>
 		<span class="count">{{ rows().length }} {{ rows().length==1 ? 'value' : 'values' }}</span>
 	</div>
@@ -22,8 +22,8 @@
 		<ng-container matColumnDef="actions">
 			<mat-header-cell *matHeaderCellDef></mat-header-cell>
 			<mat-cell *matCellDef="let r">
-				<button matIconButton type="button" (click)="edit(r)" [disabled]="busy()" [attr.aria-label]="'Edit ' + r.name" matTooltip="Edit"><mat-icon>edit</mat-icon></button>
-				<button matIconButton type="button" (click)="remove(r)" [disabled]="busy()" [attr.aria-label]="'Remove ' + r.name" matTooltip="Remove"><mat-icon>delete</mat-icon></button>
+				<button matIconButton type="button" (click)="edit(r)" [disabled]="busy() || !!rowRefusal(r)" [disabledInteractive]="!!rowRefusal(r)" [attr.aria-label]="'Edit ' + r.name" [matTooltip]="rowRefusal(r) ?? 'Edit'"><mat-icon>edit</mat-icon></button>
+				<button matIconButton type="button" (click)="remove(r)" [disabled]="busy() || !!rowRefusal(r)" [disabledInteractive]="!!rowRefusal(r)" [attr.aria-label]="'Remove ' + r.name" [matTooltip]="rowRefusal(r) ?? 'Remove'"><mat-icon>delete</mat-icon></button>
 			</mat-cell>
 		</ng-container>
 		<mat-header-row *matHeaderRowDef="columns"></mat-header-row>
@@ -43,9 +43,9 @@
 					<mat-form-field subscriptSizing="dynamic">
 						<mat-label>Scope</mat-label>
 						<mat-select [value]="e.scope" (selectionChange)="set('scope', $event.value)">
-							<mat-option value="flow">The flow</mat-option>
-							<mat-option value="node">A node</mat-option>
-							<mat-option value="global">The gateway, every flow's</mat-option>
+							<mat-option value="flow" [disabled]="!!refusal()">The flow</mat-option>
+							<mat-option value="node" [disabled]="!!refusal()">A node</mat-option>
+							<mat-option value="global" [disabled]="!!globalRefusal()">The gateway, every flow's</mat-option>
 						</mat-select>
 					</mat-form-field>
 					@if( e.scope=='node' ){
