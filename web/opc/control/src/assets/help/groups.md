@@ -25,6 +25,7 @@ Press **Add** on the Groups tab. A group's **Properties** tab holds, under its n
 - **Source** - the connection, the template, or none for a node list of the group's own, and the root the template's paths start from: a NodeId typed, or browsed for with the folder button; blank is the Objects folder. A saved group shows its root by its browse path, with its NodeId under it.
 - **Endpoint** - where the gateway's own OPC UA endpoint serves the group's members, with the group's history behind them: the endpoint's URL and the folder the members share under `Objects/<connection slug>`, each member at its path on the source. Or that it is not, and why: the gateway has no endpoint, the group is deleted, or the endpoint doesn't hold it because the historian isn't running or hasn't loaded it yet.
 - **Thresholds** - the group's defaults, for members whose own row and template member set none; blank leaves the historian's own default. Hover a field for what it does.
+- **Retention** - how long the group's history is kept, as [How long history is kept](#how-long-history-is-kept) describes.
 - **Guid** - the group's fixed id, which names its history files and its own resource; the button beside it copies it.
 
 The source is fixed once the group is saved. To change it, purge the group and make it again.
@@ -92,8 +93,10 @@ A deleted group keeps its rows, so its nodes stay held until it is restored or p
 
 ## How long history is kept
 
-Every day of a group's history is kept unless the gateway is given an age: `retention` in its `hist` settings, such as `P90D`. A day older than the age is removed at the next midnight, in the settings' `timeZone`, and a read over it then shows no values.
+Every day of a group's history is kept unless the gateway is given an age: `retention` in its `hist` settings, such as `P90D` or `P1Y6M`. The age is `P2D` or more, since the day just ended is still being written at midnight.
 
-A group can have an age of its own, its **Retention** on the **Properties** tab, longer or shorter than the gateway's, and it applies when the gateway has none. Empty takes the gateway's. Changing it needs **Delete** on the group as well as **Update**, since it can remove history.
+A day older than the age is removed a minute after the gateway starts (its `hist` `delay`), then at each midnight in the settings' `timeZone`. A read over it then shows no values.
+
+A group can have an age of its own, its **Retention** on the **Properties** tab. It replaces the gateway's age for that group, longer or shorter, and applies even when the gateway has none. Empty takes the gateway's. Changing it needs **Delete** on the group as well as **Update**, since it can remove history.
 
 A deleted group keeps its own age, and its history goes by it. Once the group is purged, the files it left go by the gateway's age, or stay when there is none.
