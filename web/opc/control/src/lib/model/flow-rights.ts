@@ -9,8 +9,9 @@ export const flowsResource = 'gateway/flows';
 //its own resource where it has one enforced, else the table's;  the gateway's context, the table's.  `administers`:  whether the
 //caller may change the flow's grants, which the Access tab is for.
 export type FlowRefusals = { update?:string; deploy?:string; delete?:string; purge?:string; global?:string; administers:boolean };
-//everything offered, until the rights are known
-export const flowOffers:FlowRefusals = { administers: true };
+//everything offered until the rights are known, but the Access tab, which waits for them:  shown first, it was the tab a reader's
+//saved index opened, and its reads went (reviews-issue/760-read-only-flow.md #1)
+export const flowOffers:FlowRefusals = { administers: false };
 export function flowRefusals( held:HeldRights ):FlowRefusals{
 	const lacks = ( bits:Rights|undefined, right:Rights )=>bits!==undefined && (bits & right)!=right;
 	const onFlow = ( right:Rights )=>lacks( held.row, right ) ? `Needs ${Rights[right]} on the flow.` : undefined;

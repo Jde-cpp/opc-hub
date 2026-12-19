@@ -216,9 +216,10 @@ through any `AppService` reads the rights again, one `MutationCount` for them al
 A page's actions ask the same store (#760):  `held( key, criteria? )` gives the table's rights, the row's (its own resource where
 that is enforced, else the table's, as `Authorize` resolves it) and whether the caller administers the row;  `may` tests one right.
 An action the caller lacks is greyed with `disabledInteractive` and a tooltip naming the right, its handler guarding too, and a
-page's Access tab is shown only where `administers` isn't false. A row's resource comes from `resources( schemaName, slug )`,
-which a caller who can't read the list (the demo's guest) is refused:  theirs is the row's own where they hold a grant on it, else
-the table's.
+page's Access tab is shown only once the read says `administers` isn't false, or fails.  A detail page whose rows hide a tab
+names its tabs (`DetailPage.tabs`), so the tab it was left on is kept by its label, never an index.  A row's resource comes from
+`resources( schemaName, slug )`, which a caller who can't read the list (the demo's guest) is refused:  theirs is the row's own
+where they hold a grant on it, else the table's.
 
 ## Shared styles
 

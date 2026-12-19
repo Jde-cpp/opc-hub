@@ -1,4 +1,4 @@
-import { Component } from '@angular/core';
+import { Component, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { defer, of } from 'rxjs';
 import { IGraphQL } from '../services/graphql';
@@ -16,6 +16,14 @@ class TestPage extends DetailPage<Widget>{
 	loaded = vi.fn();
 	mutated = vi.fn();
 	override ql:IGraphQL = <IGraphQL><unknown>{ mutate: vi.fn().mockResolvedValue({}) };
+}
+
+//a page whose rows hide a tab:  Access, here
+@Component( {template: '', host: {class: 'detail-page-spec'}} )
+class LabelledPage extends TestPage{
+	access = signal( true );
+	protected override get tabs(){ return ['Properties', ...(this.access() ? ['Access'] : []), 'History']; }
+	show( label:string ){ this.selectTab( label ); }
 }
 
 //review3 C2: this is the skeleton the four detail pages each carried a copy of.  One copy of the behaviour, one set of
@@ -76,6 +84,26 @@ describe( 'DetailPage', ()=>{
 		page.tabIndex.set( 2 );
 		fixture.detectChanges();//a component's effects run with the view that hosts it
 		expect( localStorage.getItem('testDetail/tabIndex') ).toBe( '2' );
+	} );
+
+	//reviews-issue/760-read-only-flow.md #1:  an index names another tab on a row that hides one before it
+	it( 'keeps the tab by its label on a page whose rows hide one, and the first stands in for a hidden one', ()=>{
+		localStorage.setItem( 'testDetail/tabLabel', '"History"' );
+		configureDetailPage( {id: 3, name: 'w', slug: 'w'} );
+		const fixture = TestBed.createComponent( LabelledPage ), page = fixture.componentInstance;
+		fixture.detectChanges();
+		expect( page.tabIndex() ).toBe( 2 );
+		page.access.set( false );
+		expect( page.tabIndex() ).toBe( 1 );//History still
+		page.tabIndex.set( 0 );//Properties, clicked
+		fixture.detectChanges();
+		expect( localStorage.getItem('testDetail/tabLabel') ).toBe( '"Properties"' );
+		page.show( 'Access' );//hidden:  kept for when it shows
+		fixture.detectChanges();
+		expect( [page.tabIndex(), localStorage.getItem('testDetail/tabLabel')] ).toEqual( [0, '"Access"'] );
+		page.access.set( true );
+		expect( page.tabIndex() ).toBe( 1 );
+		expect( localStorage.getItem('testDetail/tabIndex') ).toBeNull();
 	} );
 
 	it( 'marks the page dirty only once the edit is saveable', ()=>{

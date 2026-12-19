@@ -80,8 +80,9 @@ const create = async ( pageRow:any, render=false, endpoint:unknown={url: 'opc.tc
 };
 
 describe( 'HistGroupDetail', ()=>{
-	//reviews-issue/historian-group-access.md #10:  one ProfileStore index serves every group, so Resolution, which only a group with a
-	//template has, goes last, and Access is the third tab either way - before, a group left on Access opened another on Resolution
+	afterEach( ()=>localStorage.clear() );//the tab a page was left on
+	//reviews-issue/historian-group-access.md #10:  Resolution, which only a group with a template has, goes last, and Access is the third
+	//tab either way.  Once kept by an index that served every group;  by its label since reviews-issue/760-read-only-flow.md #1.
 	const labels = ( fixture:{ nativeElement:HTMLElement } )=>[...fixture.nativeElement.querySelectorAll( '.mdc-tab__text-label' )].map( ( e:Element )=>e.textContent!.trim() );
 	const tabs = async ( pageRow:any )=>labels( (await create( pageRow, true )).fixture );
 	it( 'keeps Access the third tab on a group with a template', async ()=>{
@@ -100,6 +101,32 @@ describe( 'HistGroupDetail', ()=>{
 		await flush( 3 );
 		expect( d.rights.held ).toHaveBeenLastCalledWith( 'gateway/histGroups', 'b2' );
 		expect( labels( d.fixture ) ).toEqual( ['Properties', 'Members', 'Access', 'Resolution'] );
+	} );
+	//reviews-issue/760-read-only-flow.md #1:  Access hides from a reader, so the index the page kept named another tab on the next group,
+	//and Access showed until the rights were read, a reader's saved index on it:  the page keeps the tab's label
+	it( 'opens each group on the tab the last was left on, Access shown or not', async ()=>{
+		const d = await create( row, true, undefined, undefined, {administers: false} );
+		const active = ()=>d.fixture.nativeElement.querySelector( '.mdc-tab--active' ).textContent.trim();
+		const show = async ( index:number )=>{
+			d.page.tabIndex.set( index );
+			d.fixture.detectChanges( false );
+			await flush( 3 );
+			d.fixture.detectChanges( false );
+			return active();
+		};
+		const open = async ( id:number, administers:boolean )=>{
+			d.rights.held.mockResolvedValue( {table: undefined, row: undefined, administers} );
+			d.data.next( {pageData: {row: {...row, id, guid: `b${id}`}, routing: {}, schema: {enums: new Map()}, gateway: d.gateway}} );
+			await flush( 3 );
+			d.fixture.detectChanges( false );
+			return active();
+		};
+		expect( await show( 2 ) ).toBe( 'Resolution' );
+		expect( await open( 6, true ) ).toBe( 'Resolution' );
+		expect( await show( 2 ) ).toBe( 'Access' );
+		expect( await open( 7, false ) ).toBe( 'Properties' );//the first, for the one the group hides
+		expect( d.made ).toHaveBeenCalledTimes( 1 );//the administered group's, and none for the reader's
+		expect( await open( 8, true ) ).toBe( 'Access' );//kept through the reader's group
 	} );
 	//#6:  the Access tab was lazy content the tab group destroyed on leaving, and its unsaved ticks with it
 	it( 'keeps a tab alive behind another, so a switch away keeps its unsaved state', async ()=>{

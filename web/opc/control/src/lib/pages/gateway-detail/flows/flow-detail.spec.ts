@@ -64,6 +64,7 @@ const create = async ( pageRow:object=row, {versions=[version( 2, graph( 'a', 'b
 };
 
 describe( 'FlowDetail', ()=>{
+	afterEach( ()=>localStorage.clear() );//the tab a page was left on
 	//the editor opens with the current version's graph, once the versions are read
 	it( "opens the editor on the current version's graph", async ()=>{
 		const d = await create();
@@ -171,7 +172,7 @@ describe( 'FlowDetail', ()=>{
 		const run:FlowRun = { id: 5, version: 2, mode: 'dry', userName: 'ann', status: 'completed' };
 		d.page.openRun( run );
 		await shown( d.fixture );
-		expect( [d.page.tabIndex(), activity.active()] ).toEqual( [FlowDetail.historyTab, false] );
+		expect( [d.page.tabIndex(), activity.active()] ).toEqual( [2, false] );
 		const history = <HistoryStub>d.fixture.debugElement.query( By.directive( HistoryStub ) ).componentInstance;
 		expect( history.request() ).toEqual( {run, n: 1} );
 		d.page.openRun( run );
@@ -234,6 +235,45 @@ describe( 'FlowDetail', ()=>{
 		await flush( 3 );
 		expect( d.rights.held ).toHaveBeenLastCalledWith( 'gateway/flows', 'g-8' );
 		expect( [d.page.refusals().deploy, d.page.refusals().update, d.page.refusals().administers] ).toEqual( ['Needs Update on the flow.', 'Needs Update on the flow.', false] );
+	} );
+	//reviews-issue/760-read-only-flow.md #1:  Access hides from a reader, so the index the page kept named another tab on the next flow,
+	//and Access showed until the rights were read, a reader's saved index on it:  the page keeps the tab's label
+	it( 'opens each flow on the tab the last was left on, Access shown or not', async ()=>{
+		const reader:HeldRights = { table: Rights.Read, row: Rights.Read, administers: false }, admin:HeldRights = { table: Rights.All, row: Rights.All, administers: true };
+		const d = await create( row, {held: reader} );
+		const active = ()=>d.fixture.nativeElement.querySelector( '.mdc-tab--active' ).textContent.trim();
+		const open = async ( id:number, held:HeldRights )=>{
+			d.rights.held.mockResolvedValue( held );
+			d.data.next( {pageData: {row: {...row, id, guid: `g-${id}`}, routing: {}, schema: {enums: new Map()}, gateway: d.gateway}} );
+			await shown( d.fixture );
+			return active();
+		};
+		d.page.tabIndex.set( 5 );
+		await shown( d.fixture );
+		expect( active() ).toBe( 'Properties' );
+		expect( await open( 8, admin ) ).toBe( 'Properties' );
+		d.page.tabIndex.set( 5 );
+		await shown( d.fixture );
+		expect( active() ).toBe( 'Access' );
+		expect( await open( 9, reader ) ).toBe( 'Editor' );//the first, for the one the flow hides
+		expect( d.fixture.debugElement.query( By.directive( AccessStub ) ) ).toBeNull();
+		expect( await open( 10, admin ) ).toBe( 'Access' );//kept through the reader's flow
+	} );
+	it( 'shows Access once the rights say so, and where they could not be read', async ()=>{
+		const d = await create();
+		let answer!:( held:HeldRights )=>void;
+		d.rights.held.mockReturnValue( new Promise<HeldRights>( r=>answer = r ) );
+		d.data.next( {pageData: {row: {...row, id: 8, guid: 'g-8'}, routing: {}, schema: {enums: new Map()}, gateway: d.gateway}} );
+		await stable( d.fixture );
+		expect( labels( d.fixture ) ).not.toContain( 'Access' );
+		answer( {table: Rights.All, row: Rights.All, administers: true} );
+		await stable( d.fixture );
+		expect( labels( d.fixture ) ).toContain( 'Access' );
+		d.rights.held.mockRejectedValue( new Error( 'down' ) );
+		d.data.next( {pageData: {row: {...row, id: 9, guid: 'g-9'}, routing: {}, schema: {enums: new Map()}, gateway: d.gateway}} );
+		await stable( d.fixture );
+		expect( d.page.refusals() ).toEqual( {administers: true} );//the gateway decides
+		expect( labels( d.fixture ) ).toContain( 'Access' );
 	} );
 	it( "grants on the flow's own resource, as a group's tab does", ()=>{
 		expect( flowAccessSubject.key ).toEqual( {schemaName: 'gateway', slug: 'flows'} );

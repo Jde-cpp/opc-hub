@@ -39,6 +39,16 @@ describe( 'LocalPrefs', ()=>{
 		localStorage.setItem( 'users/view', '3' );//not a key:  written by hand
 		expect( prefs.view('users') ).toBe( '' );
 	} );
+	//reviews-issue/760-read-only-flow.md #1:  a page whose rows hide a tab keeps the one it was left on by its label
+	it( 'keeps a tab label, and none as no entry', ()=>{
+		prefs.setTabLabel( 'flow-detail', 'Properties' );
+		expect( localStorage.getItem('flow-detail/tabLabel') ).toBe( '"Properties"' );
+		expect( prefs.tabLabel('flow-detail') ).toBe( 'Properties' );
+		prefs.setTabLabel( 'flow-detail', '' );
+		expect( localStorage.getItem('flow-detail/tabLabel') ).toBeNull();
+		localStorage.setItem( 'flow-detail/tabLabel', '5' );//an index, not a label
+		expect( prefs.tabLabel('flow-detail') ).toBe( '' );
+	} );
 } );
 
 //reviews/angular-refactor.md A4:  ten pages read the index into a field, forwarded selectedIndexChange into it and wrote it back in

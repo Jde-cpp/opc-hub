@@ -61,7 +61,7 @@ export class FlowDetail extends DetailPage<Flow>{
 		this.source.set( undefined );
 		const draft = this.#drafts.take( this.row.guid );
 		if( draft || !this.row.version )//a flow just made or imported, or one with nothing deployed:  the canvas, whichever tab the last flow was left on
-			this.tabIndex.set( 0 );
+			this.selectTab( 'Editor' );
 		this.#opening = { draft };
 		this.refreshVersions();
 		this.#readRights( this.row.guid );
@@ -69,6 +69,7 @@ export class FlowDetail extends DetailPage<Flow>{
 	protected override upsert():Flow{ return new Flow( <FlowProps>this.properties() ); }
 	protected override get title(){ return `${this.row.name} - Flow`; }
 	protected override get onlyPropertiesTab(){ return false; }
+	protected override get tabs(){ return ['Editor', 'Activity', 'History', 'Versions', 'Context', ...(this.refusals().administers ? ['Access'] : []), 'Properties']; }
 	protected override get deleteWarning(){ return 'The flow stops.  Its versions, its context and its trace stay, and Restore brings it back, started again if it is enabled.'; }
 	protected override get purgeWarning(){ return 'Its versions, its replays, its context values and its trace go with it.'; }
 	override get ql(){ return this.gateway; }//per-gateway, as ClientDetail's
@@ -88,7 +89,7 @@ export class FlowDetail extends DetailPage<Flow>{
 	nodes = computed<FlowNode[]>( ()=>this.#current( this.versions(), this.row?.version )?.nodes ?? [] );
 
 	#rightsReads = new Latest();
-	//Offered until known, and on a read that fails:  the gateway decides.
+	//Offered until known (flowOffers), and all of it on a read that fails, Access too:  the gateway decides.
 	async #readRights( guid:string|undefined ):Promise<void>{
 		const read = this.#rightsReads.next();
 		this.refusals.set( flowOffers );
@@ -99,7 +100,10 @@ export class FlowDetail extends DetailPage<Flow>{
 			if( this.#rightsReads.is( read ) )
 				this.refusals.set( flowRefusals( held ) );
 		}
-		catch{}
+		catch{
+			if( this.#rightsReads.is( read ) )
+				this.refusals.set( {...flowOffers, administers: true} );
+		}
 	}
 	#current( versions:FlowVersion[], version:number|undefined ):FlowGraph|undefined{ return versions.find( v=>v.version==version && !v.unread )?.graph; }
 	//What the editor opens with once a read of the versions lands, an import's draft kept until then, so Retry has it:  the
@@ -146,7 +150,7 @@ export class FlowDetail extends DetailPage<Flow>{
 		if( !await (this.editor()?.mayReplace( `Open version ${version.version} on the canvas?` ) ?? true) )
 			return;
 		this.source.set( { deployed: this.#current( this.versions(), this.row.version ) ?? {nodes: []}, draft: version.version==this.row.version ? undefined : version.graph } );
-		this.tabIndex.set( 0 );
+		this.selectTab( 'Editor' );
 		this.snackbar.info( version.version==this.row.version ? `Version ${version.version}, the current one, is on the canvas.` : this.refusals().deploy ? `Version ${version.version} is on the canvas.` : `Version ${version.version} is on the canvas, not deployed:  Deploy makes it the next version.` );
 	}
 	copied( ok:boolean ):void{
@@ -156,11 +160,10 @@ export class FlowDetail extends DetailPage<Flow>{
 			this.snackbar.error( 'Could not copy the guid.' );
 	}
 	//a replay opened from Versions:  History's range and trace, on its tab
-	static readonly historyTab = 2;
 	historyRequest = signal<FlowHistoryRequest|undefined>( undefined );
 	openRun( run:FlowRun ):void{
 		this.historyRequest.set( { run, n: (this.historyRequest()?.n ?? 0)+1 } );
-		this.tabIndex.set( FlowDetail.historyTab );
+		this.selectTab( 'History' );
 	}
 	editor = viewChild( FlowEditor );
 	#flows = inject( FlowService );

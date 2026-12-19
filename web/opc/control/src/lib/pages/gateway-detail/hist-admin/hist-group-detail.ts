@@ -73,6 +73,7 @@ export class HistGroupDetail extends DetailPage<HistGroup>{
 	}
 	protected override upsert():HistGroup{ return new HistGroup( <HistGroupProps>this.properties() ); }
 	protected override get title(){ return this.row.name ? `${this.row.name} - Group` : 'New Group'; }
+	protected override get tabs(){ return this.isNew ? ['Properties'] : ['Properties', 'Members', ...(this.administers() ? ['Access'] : []), ...(this.row.histTemplateId ? ['Resolution'] : [])]; }
 	override get ql(){ return this.gateway; }//per-gateway, as ClientDetail's
 
 	readonly fieldOrder = ['slug', 'name', 'description'];
@@ -343,12 +344,13 @@ export class HistGroupDetail extends DetailPage<HistGroup>{
 		if( picks?.length )
 			this.setRoot( histNodeText( picks[0].node ) );
 	}
-	//whether the caller may change the group's grants:  shown until known, and on a read that fails, as for a new group
-	administers = signal( true );
+	//whether the caller may change the group's grants, which the Access tab is for:  hidden until known, as shown first it was the tab a
+	//reader's saved index opened, and its reads went (reviews-issue/760-read-only-flow.md #1);  shown on a read that fails, the hub decides
+	administers = signal( false );
 	#rightsReads = new Latest();
 	async #readAdministers( guid:string|undefined ):Promise<void>{
 		const read = this.#rightsReads.next();
-		this.administers.set( true );
+		this.administers.set( false );
 		if( !guid )
 			return;
 		try{
@@ -356,7 +358,10 @@ export class HistGroupDetail extends DetailPage<HistGroup>{
 			if( this.#rightsReads.is( read ) )
 				this.administers.set( held.administers!==false );
 		}
-		catch{}
+		catch{
+			if( this.#rightsReads.is( read ) )
+				this.administers.set( true );
+		}
 	}
 	admin = inject( HistAdminService );
 	history = inject( HistoryService );

@@ -125,8 +125,7 @@
 		</mat-tab>
 		@if( administers() ){
 			<mat-tab><!--who may read the group's history and edit it (#339):  the group's own resource row, by the hub's access schema, for
-				whoever may change it (#760).  Ahead of Resolution, the one tab only some groups have, so its index - the one ProfileStore keeps
-				for every group - is the same on all of a user's who administers them-->
+				whoever may change it (#760).  It and Resolution each hide on some groups, so the page keeps the tab a group was left on by its label (`tabs`)-->
 				<ng-template mat-tab-label>Access</ng-template>
 				<ng-template matTabContent>
 					<hist-group-access [group]="row"></hist-group-access>
