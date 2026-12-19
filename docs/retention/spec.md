@@ -86,7 +86,7 @@ With these, Debug lasts a week, Information three months, and warnings and error
 
 Since each night compares rather than remembers, a missed night, a changed setting or a failed day is put right by the next sweep.
 
-**Locking.** An archive round rewrites day files under `ProtoLog`'s `_fileLock` ([`ArchiveAwait.cpp:61`](../../libs/app/shared/log/ArchiveAwait.cpp#L61)). The sweep takes the same lock for one day at a time, so a waiting flush is held for one day's work and not the whole sweep. At shutdown it stops after the read or write in hand. The shutdown function waits for that, up to 5 s, before the executor stops, which would otherwise drop the completion and leave the process to the watchdog.
+**Locking.** An archive round rewrites day files under `ProtoLog`'s `_fileLock` ([`ArchiveAwait.cpp:399`](../../libs/app/shared/log/ArchiveAwait.cpp#L399)). The sweep takes the same lock for one day at a time, so a waiting flush is held for one day's work and not the whole sweep. At shutdown it stops after the read or write in hand. The shutdown function waits for that, up to 5 s, before the executor stops, which would otherwise drop the completion and leave the process to the watchdog.
 
 **Trim.** The day is read twice, a window at a time, so a large one is never held whole: once for the strings its kept entries name, and once to write those and the entries to a temp file that replaces it.
 

@@ -135,6 +135,7 @@ namespace Jde::App::Log{
 			add( move(r) );
 		for( auto& r : records )
 			add( move(r) );
+		std::ranges::stable_sort( run, {}, []( let& r ){ return Time( r ); } );//none for a String, which sorts first.
 		auto built = IO::Records::BuildAppend<FileEntry>( known.Size, known.Chain, move(opening), move(run), {} );
 		y.End = built.End;
 		y.Chain = built.Chain;
@@ -301,11 +302,8 @@ namespace Jde::App::Log{
 						let w = *reader.Wants();
 						reader.Feed( co_await IO::ReadAwait{_file, IO::ReadOptions{.Offset=w.Offset, .Size=w.Size, .Tags=_tags}} );
 					}
-					else if( reader.Field()!=StartField && reader.Field()!=CheckpointField ){
+					else if( reader.Field()!=StartField && reader.Field()!=CheckpointField )
 						y.push_back( move(r) );
-						if( _ends )
-							_ends->push_back( reader.Offset() );
-					}
 				}
 				if( let stop = *reader.Stop(); stop!=EStop::End )
 					throw IO::IOException{ Source(), _file->Path(), ELogLevel::Error, "reads {} at byte {}, in what its scan kept, so it can't be read through", IO::Records::ToString(stop), reader.Offset() };

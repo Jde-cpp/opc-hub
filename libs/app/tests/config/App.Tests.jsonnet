@@ -4,7 +4,8 @@
 local logsDir = std.extVar("logsDir");
 {
 	testing:{
-		tests:: "*"
+		tests:: "*",
+		roundRuns:: 1000//the flushes, of 200 entries each, in the daily file LogTests' ARoundHoldsAWindowOfTheDailyFile archives:  20 MB.  40000 is the 820 MB of #681's day, a hand check.
 	},
 	instanceName: "AppTests",
 	logging:{

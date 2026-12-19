@@ -40,7 +40,6 @@ namespace Jde::IO::Records{
 namespace Jde::App::Log{//after the traits, which the layer's templates are constrained on.
 	using Appender = IO::Records::Appender<FileEntry>;
 	using Reader = IO::Records::Reader<FileEntry>;
-	using Rewrite = IO::Records::Rewrite<FileEntry>;
 
 	//The String ids a file holds, which an append leaves out:  the most recently used, up to Cap, so a day of distinct
 	//arguments stays bounded.  One forgotten is written again by the next run that names it.
@@ -79,8 +78,10 @@ namespace Jde::App::Log{//after the traits, which the layer's templates are cons
 		//them again, so a tear loses only the record it cut, and a query sees them meanwhile.
 		vector<FileEntry> Salvaged;
 		FileStrings Strings;//from its scan and its appends since.
-		//The run that writes records after what is known, Salvaged first, leaving out a String the file holds:  a file
-		//with nothing kept opens with its FileStart.
+		//The run that writes records after what is known, Salvaged with them, leaving out a String the file holds:  a file
+		//with nothing kept opens with its FileStart.  Its Strings come first, then its entries in time order, as the layer
+		//has a run, whatever order the threads that logged them reached the buffer in:  an archive round merges the runs, and
+		//writes a day in time order without holding it.
 		//Cuts a torn tail the scan found first.  Throws when the file holds other bytes than the log wrote, forgetting
 		//what it knew so the next write scans it again, and when the log won't write to it (Refused), at Error the first
 		//time and at Debug after.
@@ -125,16 +126,15 @@ namespace Jde::App::Log{//after the traits, which the layer's templates are cons
 		const DailyFile& _was;
 	};
 	//Every record of runs, in file order, read through the file awaitables, the layer's two records left out:  runs that
-	//follow each other are read as one span.  ends, when given, takes each record's end in the file, beside it.  Throws,
-	//at Error, when a run can't be read through:  the file no longer reads as its scan did.
+	//follow each other are read as one span.  Throws, at Error, when a run can't be read through:  the file no longer reads
+	//as its scan did.
 	struct RunsReadAwait final : AnyAwait<vector<FileEntry>>{
-		RunsReadAwait( sp<IO::OpenFile> file, vector<Run> runs, vector<uint>* ends=nullptr, SRCE )ι:AnyAwait<vector<FileEntry>>{ sl }, _file{ move(file) }, _runs{ move(runs) }, _ends{ ends }{}
+		RunsReadAwait( sp<IO::OpenFile> file, vector<Run> runs, SRCE )ι:AnyAwait<vector<FileEntry>>{ sl }, _file{ move(file) }, _runs{ move(runs) }{}
 		α Suspend()ι->void override{ Read(); }
 	private:
 		α Read()ι->VoidTask;
 		sp<IO::OpenFile> _file;
 		vector<Run> _runs;
-		vector<uint>* _ends;
 	};
 	//Every record of bytes, a whole file read already, the layer's two records left out.  Throws as RunsReadAwait does.
 	α ParseRecords( sv bytes, const fs::path& path, SRCE )ε->vector<FileEntry>;
