@@ -201,6 +201,48 @@ namespace Jde::Web{
 		Server::Sessions::Remove( sessionId );
 	}
 
+	//pre-auth-pass.md #4:  the gateway's copy lapsed, it asked the AppServer, and whatever the answer - live, expired or NotFound -
+	//the upsert slid the lapsed copy, user and all, a full timeout.  An expired answer is no session, and a lapsed copy is replaced.
+	TEST_F( SocketTests, ALapsedCopyIsNotRevived ){
+		using Server::SessionInfo; using Server::Sessions::UpsertAwait;
+		const string endpoint{ "10.9.9.5" };
+		let resume = [&]( SessionPK id, sp<App::IApp> appServer ){ return BlockAwait<UpsertAwait,sp<SessionInfo>>( UpsertAwait{Ƒ("{:x}", id), endpoint, false, move(appServer)} ); };
+		//UpdateExpiration trims lapsed sessions at most once per /http/timeout, 3 s here, and a trim would take the copy before the
+		//upsert sees it:  start just after one.
+		let live = Server::Sessions::Add( Jde::UserPK{9}, string{endpoint}, false );
+		optional<steady_clock::time_point> trimmed;
+		for( let deadline = steady_clock::now()+5s; !trimmed && steady_clock::now()<deadline; std::this_thread::sleep_for(100ms) ){
+			let marker = Server::Sessions::Add( Jde::UserPK{9}, string{endpoint}, false );
+			marker->Expiration = steady_clock::now()-1min;
+			resume( live->SessionId, nullptr );
+			if( !Server::Sessions::Find(marker->SessionId) )
+				trimmed = steady_clock::now();
+			Server::Sessions::Remove( marker->SessionId );
+		}
+		Server::Sessions::Remove( live->SessionId );
+		ASSERT_TRUE( trimmed ) << "no trim in 5 s";
+		//the copy, user 9, lapsed;  the AppServer's answer for it;  then what the next request finds.
+		let ask = [&]( sp<App::IApp> appServer )->std::pair<sp<SessionInfo>,sp<SessionInfo>> {
+			let copy = Server::Sessions::Add( Jde::UserPK{9}, string{endpoint}, false );
+			copy->Expiration = steady_clock::now()-1min;
+			let answered = resume( copy->SessionId, move(appServer) );
+			let held = Server::Sessions::Find( copy->SessionId );
+			Server::Sessions::Remove( copy->SessionId );
+			return { answered, held };
+		};
+		let expired = ask( Mock::ForeignAppClient(endpoint, Jde::UserPK{9}, -1min) );
+		let notFound = ask( Mock::FailingAppClient(EHttpStatus::NotFound) );
+		let alive = ask( Mock::ForeignAppClient(endpoint, Jde::UserPK{7}) );
+		ASSERT_LT( steady_clock::now()-*trimmed, 3s ) << "inconclusive:  a trim may have taken the copies";
+		ASSERT_TRUE( expired.first && expired.second );
+		EXPECT_EQ( Jde::UserPK{0}, expired.first->UserPK ) << "an expired answer ran as its user";
+		EXPECT_EQ( Jde::UserPK{0}, expired.second->UserPK ) << "and the lapsed copy came back";
+		ASSERT_TRUE( notFound.first && notFound.second );
+		EXPECT_EQ( Jde::UserPK{0}, notFound.second->UserPK ) << "NotFound, and the lapsed copy came back";
+		ASSERT_TRUE( alive.first && alive.second );
+		EXPECT_EQ( alive.second, alive.first ) << "a live answer slid the lapsed copy instead of replacing it";
+	}
+
 	flat_map<RequestId,string> _requests; flat_map<RequestId,string> _responses; flat_map<RequestId,string> _echoFailures; mutex _echoMutex;
 	//Records the outcome either way.  A failed echo used to skip the emplace, so EchoAttack's wait on _requests.size() could never
 	//be met and the suite hung instead of failing - which ql-review3 #16's message cap made routine.

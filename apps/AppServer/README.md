@@ -119,16 +119,16 @@ There is no default. The config's `import 'args.libsonnet'` resolves through it.
 suites:
 
 - `HttpRoutingTests`: the routes;
-- `SessionMapTests` and `ProcessTransmissionTests`: the socket protocol, including the failed-adoption close and the
-  delegated admin check;
+- `SessionMapTests` and `ProcessTransmissionTests`: the socket protocol, including the failed-adoption close, the
+  delegated admin check, and the `registration` resource a registration and each `AddSession` answer to;
 - `RegistrationTests`: concurrent registrations;
 - `InstanceTagLevelTests`: the log-level push;
 - `LogAccessTests`: the `logs` resource an instance's lines and tag levels answer to;
 - `LogSubscriptionTests`: a `logs` subscription over the socket;
 - `WebSessionTests`: the Web Sessions tab's queries, local and forwarded to an instance;
 - `WebSessionGateTests`: the `sessions` resource gate, where listing takes Read and purging takes Administer;
-- `WebGuestTests`: the guest a session with no sign-in acts as (`/access/guest`), and how it follows that user's
-  create, delete and rename;
+- `WebGuestTests`: the guest a session with no sign-in acts as (`/access/guest`), how it follows that user's
+  create, delete and rename, and that it is signed no jwt, nor logs in with one this server signed;
 - `ConnectionTests`: the connection rows;
 - `CalendarTests`: the shift calendar's tables, validation and its own operations
   ([spec](../../docs/calendar/spec.md)).

@@ -178,6 +178,11 @@ Signing out needs no grant. A user may end their own session, and a stand-alone 
 
 The registered services have one resource, `app/instances`. Every user may read which services are registered, by program and instance name, which the pages find a service by. **Read** on `app/instances` shows the rest: each service's host, process id, start and memory, as the [Applications](/apps) page lists them, and when its earlier runs ended.
 
+Registering a service has its own resource, `app/registration`. A service registers when it connects to the hub, and **Create** on `app/registration` lets it.
+
+- A registered service can sign users in to the hub, so only the services' own accounts should hold it: the shipped **OPC Server Instance** and **Gateway Instance** roles do.
+- Enforce it once those accounts have their roles. Until then, any signed-in user could register a service, then sign in as anyone.
+
 The gateway also has three resources with no table behind them:
 
 - `gateway/sessions` gates the gateway's OPC sessions.

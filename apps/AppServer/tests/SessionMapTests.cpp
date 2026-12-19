@@ -203,8 +203,11 @@ namespace Jde::App::Server::Tests{
 		EXPECT_TRUE( Web::Server::Sessions::Find(id) );
 	}
 
+	//pre-auth-pass.md #4:  an expired session not yet trimmed was answered as found, with its past expiration, and a split gateway
+	//took it as live.  It is NotFound, as a trimmed one is.
 	TEST_F( SessionMapTests, SessionInfoDoesNotReviveExpired ){
 		let id = MintSession();
+		absl::Cleanup remove{ [id]{ Web::Server::Sessions::Remove( id ); } };
 		auto info = Web::Server::Sessions::Find( id ); ASSERT_TRUE( info );
 		let past = steady_clock::now()-std::chrono::minutes{1};
 		info->Expiration = past;
@@ -212,6 +215,8 @@ namespace Jde::App::Server::Tests{
 		RegisterInstance( *client, "Tests.SessionSlide", "slide-2", "slide-host", 0 );
 		auto reply = sessionInfo( *client, id );
 		ASSERT_TRUE( reply );
+		ASSERT_EQ( reply->value_case(), FromServerMessage::kException ) << "answered as found";
+		EXPECT_EQ( reply->exception().status_code(), underlying(EHttpStatus::NotFound) );
 		EXPECT_EQ( info->Expiration, past );
 	}
 }

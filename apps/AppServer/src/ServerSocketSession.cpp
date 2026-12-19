@@ -1,4 +1,5 @@
 #include "ServerSocketSession.h"
+#include <jde/db/meta/AppSchema.h>
 #include <jde/access/Authorize.h>
 #include <jde/app/proto/app.FromServer.h>
 #include <jde/app/proto/app.FromClient.h>
@@ -24,6 +25,10 @@ namespace Jde::App::Server{
 			//`Jde.OpcGateway` into /opcGateways and knock out the real one (appserver-review3 #4/#5,
 			//reviews-issue/demo-0.4-preauth.md).  Endpoint possession (Adopt) is not identity.
 			THROW_IF( !info->UserPK || info->IsGuest, "Instance registration requires a signed-in (non-guest) session." );
+			//Signed in is not enough:  anyone with a Google account is, and AddSession then mints any user's session.  Create on
+			//app/registration is the grant (release roles opc-server-instance and gateway-instance), so an enforced install admits
+			//only the accounts it was given to (reviews-issue/pre-auth-pass.md #1).
+			Authorizer()->Test( AppSchema()->Name, "registration", Access::ERights::Create, info->UserPK );
 			SetSessionInfo( info );
 			_instanceSessionId = info->SessionId;
 			let claim = Server::ClaimInstance( Id(), instance );//held to the end of this block, past the publish below
@@ -66,6 +71,7 @@ namespace Jde::App::Server{
 		let _ = shared_from_this();
 		try{
 			LogRead( Ƒ("AddSession user: '{}', endpoint: '{}', provider: {}, is_socket: {}", m.domain()+"/"+m.login_name(), m.user_endpoint(), m.provider_pk(), m.is_socket()), requestId );
+			Authorizer()->Test( AppSchema()->Name, "registration", Access::ERights::Create, UserPK() );//again at each mint:  a registration outlives a grant taken away after it.
 			auto info = co_await AddSessionAwait{ move(*m.mutable_domain()), move(*m.mutable_login_name()), m.provider_pk(), move(*m.mutable_user_endpoint()), m.is_socket(), UserPK(), sl };
 			LogWrite( Ƒ("AddSession id: {:x}", info.session_id()), requestId );
 			Write( FromServer::Session(move(info), requestId) );
@@ -154,7 +160,7 @@ namespace Jde::App::Server{
 		//long as something is still asking about it - a dead browser's, for the life of its OPC subscription.  Only a registered
 		//instance may ask:  answered to any socket, this was an existence-and-owner oracle over the 32-bit id space that the
 		//failed-adoption cap does not throttle (appserver-review3 #8, reachable once this socket faces the internet,
-		//reviews-issue/demo-0.4-preauth.md).  An expired session is never revived either way.
+		//reviews-issue/demo-0.4-preauth.md).  An expired session is answered NotFound (Extend), never revived.
 		if( !InstancePK() ){//this function is noexcept - answer, do not throw.  Same opaque status as a miss:  no existence oracle.
 			WriteException( Exception{Ƒ("[{}] Session not found.", hex(sessionId)), ExceptionArgs{EHttpStatus::NotFound}}, requestId );
 			return;
@@ -182,7 +188,10 @@ namespace Jde::App::Server{
 	}
 	α ServerSocketSession::WriteFailedAdoption( runtime_error&& e, RequestId requestId )ι->void{
 		WriteException( move(e), requestId );
-		if( Session() || ++_failedAdoptions<_maxFailedAdoptions )//an authenticated socket, or still under the limit - a legitimate client adopts once, so only unauthenticated guessing accumulates.
+		//Signed in as AddInstance has it, not merely holding a session:  a visitor adopts its own guest or anonymous one first, and
+		//then guessed unthrottled at any session minted for its address (reviews-issue/pre-auth-pass.md #5).
+		let signedIn = InstancePK() || ( Session() && Session()->UserPK && !Session()->IsGuest );
+		if( signedIn || ++_failedAdoptions<_maxFailedAdoptions )//a legitimate client adopts once, so only a visitor's guessing accumulates.
 			return;
 		WARNT( ELogTags::SocketServerRead, "[{}]Closing socket after {} failed session-id adoptions.", hex(Id()), _failedAdoptions );
 		Close();
@@ -230,6 +239,7 @@ namespace Jde::App::Server{
 		let _ = shared_from_this();
 		try{
 			THROW_IF( !Session(), "Not logged in to system." );
+			THROW_IF( Session()->IsGuest, "A guest session gets no jwt." );//every visitor holds one (reviews-issue/pre-auth-pass.md #2).
 			jobject vars{ {"id", UserPK().Value} };
 			let user = co_await QL::QLAwait<jobject>( "user(id:$id, deleted:null){name slug}", move(vars), {UserPK::System}, QLPtr() );
 			let info = Web::Server::Sessions::Find( SessionId() );
@@ -315,6 +325,9 @@ namespace Jde::App::Server{
 					ForwardExecution( move(*forward), anonymous, requestId );
 					break;}
 				case kJwt:
+					//Only a registered instance relays a token (Login's comment).  Open, a visitor signed in at socket speed, past
+					//nginx's per-request limit, each token a session and an unknown kid a JWKS fetch (reviews-issue/pre-auth-pass.md #3).
+					THROW_IF( !InstancePK(), "Jwt is for a registered application instance; this socket has registered none." );
 					Login( move(*m.mutable_jwt()), requestId );
 					break;
 				[[likely]]case kQuery:{

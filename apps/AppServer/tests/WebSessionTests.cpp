@@ -1,6 +1,7 @@
 #include <absl/cleanup/cleanup.h>
 #include <jde/db/meta/AppSchema.h>
 #include <jde/app/server/LocalClient.h>
+#include <jde/app/server/WebServer.h>
 #include <jde/tests/Capture.h>
 #include <jde/tests/HttpTest.h>
 #include "helpers.h"
@@ -375,6 +376,35 @@ namespace Jde::App::Server::Tests{
 		let user = UserOf( *id );
 		EXPECT_TRUE( user && user.Value!=Jde::UserPK::System );
 		EXPECT_NE( user.Value, _user.Value ) << "the guest";
+	}
+
+	//pre-auth-pass.md #2:  a guest's socket asked for a jwt and was signed one with this server's key, which then logged in as the
+	//user enrolled under that key - the hub's collector, enrolled from the same certificate.  This server's own here.
+	TEST_F( WebGuestTests, AGuestSessionGetsNoJwt ){
+		let id = Minted();
+		absl::Cleanup remove{ [id]{ Web::Server::Sessions::Remove( id ); } };
+		ASSERT_EQ( UserOf(id).Value, _user.Value );
+		auto client = Connect();
+		absl::Cleanup close{ [&]{ BlockAwait( client->Close(true, SRCE_CUR) ); } };
+		let adopt = Send( *client, [id](auto& m){ m.set_session_id( id ); } );
+		ASSERT_TRUE( client->WaitFor([adopt](const FromServerMessage& m){ return m.request_id()==adopt && m.value_case()==FromServerMessage::VALUE_NOT_SET; }) ) << "the guest's session wasn't adopted";
+		let requestId = Send( *client, [](auto& m){ m.set_request_type( Proto::FromClient::ERequestType::Jwt ); } );
+		auto reply = client->WaitFor( [requestId](const FromServerMessage& m){ return m.request_id()==requestId; } );
+		ASSERT_TRUE( reply );
+		ASSERT_EQ( reply->value_case(), FromServerMessage::kException ) << "a guest was signed a jwt";
+		EXPECT_TRUE( reply->exception().what().contains("guest") ) << reply->exception().what();
+	}
+	TEST_F( WebGuestTests, ATokenThisServerSignedIsNoLogin ){
+		Crypto::CryptoSettings ssl{ Json::FindDefaultObject(Settings::AsObject("/http/app"), "ssl") };
+		auto certificate = Crypto::ReadCertificate( ssl.Certificate.Path );
+		ASSERT_EQ( Crypto::ExtractPublicKey(certificate), AppClient()->PublicKey() ) << "the key the server signs with";
+		const Crypto::Certificate info{ certificate };
+		Web::Jwt enroll{ {}, {0}, info.CommonName, info.CommonName, 0, {}, TimePoint::min(), "WebGuestTests", ssl.PrivateKey, move(certificate) };
+		let enrolled = Minted( Post(Port(), "/login", "{}", "Bearer "+enroll.Payload()) );
+		ASSERT_TRUE( enrolled ) << "a user under the server's key, as the hub's collector is";
+		absl::Cleanup remove{ [&]{ Web::Server::Sessions::Remove( *enrolled ); } };
+		let token = MintJwt( _user, "guest", Slug(), string{Host}, 0, Clock::now()+std::chrono::hours{1}, {} );
+		EXPECT_EQ( FailureStatus([&]{ Post(Port(), "/login", "{}", "Bearer "+token.Payload()); }), http::status::unauthorized ) << "logged in as the key's user";
 	}
 
 	//the guest's user deleted:  the next session with no sign-in is nobody's, with the Warning;  restored by id, which names no slug,
