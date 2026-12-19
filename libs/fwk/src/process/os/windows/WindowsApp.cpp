@@ -95,6 +95,10 @@ namespace Jde{
 		::GetProcessMemoryInfo( ::GetCurrentProcess(), &memCounter, sizeof(memCounter) );
 		return memCounter.WorkingSetSize;
 	}
+	α Process::FreeMemory()ι->uint{
+		MEMORYSTATUSEX status{ .dwLength=sizeof(status) };
+		return ::GlobalMemoryStatusEx( &status ) ? status.ullAvailPhys : 0;
+	}
 	α Process::ExePath()ι->fs::path{
 		char* pgmptr = nullptr;
 		_get_pgmptr( &pgmptr );

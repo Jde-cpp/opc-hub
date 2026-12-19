@@ -131,6 +131,9 @@ namespace Jde::Tests{
 		ASSERT_TRUE( settings.has_value() );
 		EXPECT_TRUE( settings->ends_with("Framework.Tests.jsonnet") ) << *settings;
 	}
+	TEST( ProcessTests, FreeMemoryIsSome ){
+		EXPECT_GT( Process::FreeMemory(), 0u );
+	}
 
 	Ω setEnv( const char* name, const char* value )ι->void{
 #ifdef _WIN32
