@@ -4,7 +4,7 @@
 # what the owner meets at the hub itself.  Run it after every deploy;  the watch's workflow runs it with --quick
 # (.github/workflows/demo-watch.yml).
 #   smoke.sh [--url <site>] [--resolve <address>] [--insecure] [--hub <hub>] [--quick | --chat]
-#     --url        the site                                   default: https://opchub.trypoply.com
+#     --url        the site                                   default: https://demo.opcuahub.com
 #     --resolve    dial the site's name at this address:  127.0.0.1 on the box, or before the DNS records exist
 #     --insecure   take any certificate - a container's self-signed pair.  TLS is then not checked, and the run says so
 #     --hub        the hub, not through nginx:  http://127.0.0.1:1967 on the box, or the tunnel's end.  The owner's
@@ -18,7 +18,7 @@
 # half apt's python3-websockets and python3-protobuf, with proto/ beside this file, the demo tarball's.
 set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-url=https://opchub.trypoply.com; resolve=; insecure=0; hub=; quick=0; ask=0
+url=https://demo.opcuahub.com; resolve=; insecure=0; hub=; quick=0; ask=0
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--url) url=${2:?}; shift 2;;          --url=*) url=${1#*=}; shift;;

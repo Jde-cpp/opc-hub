@@ -14,7 +14,7 @@ name: Demo Watch
 #
 # It runs only while the repository variable DEMO_WATCH is `on` (Settings -> Secrets and variables -> Actions -> Variables), set
 # once the box is deployed from a release that carries the demo's tarball, and cleared while the box is down on purpose.
-# DEMO_URL, where set, is the site in place of https://opchub.trypoply.com.  A run by hand (Actions -> Demo Watch -> Run
+# DEMO_URL, where set, is the site in place of https://demo.opcuahub.com.  A run by hand (Actions -> Demo Watch -> Run
 # workflow) needs neither.
 on:
   schedule:
@@ -58,5 +58,5 @@ jobs:
 
       - name: Smoke
         env:
-          DEMO_URL: ${{ vars.DEMO_URL || 'https://opchub.trypoply.com' }}
+          DEMO_URL: ${{ vars.DEMO_URL || 'https://demo.opcuahub.com' }}
         run: bash "$RUNNER_TEMP/demo/smoke.sh" --quick --url "$DEMO_URL"

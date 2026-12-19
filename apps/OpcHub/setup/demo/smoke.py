@@ -372,9 +372,9 @@ def main():
 	if a.mode=='guests':
 		asyncio.run( guests(Site((a.url or 'http://127.0.0.1:1967').rstrip('/'), a.resolve, a.insecure), a.n, a.connection, a.hold) )
 	elif a.mode=='chat':
-		chat( Site((a.url or 'https://opchub.trypoply.com').rstrip('/'), a.resolve, a.insecure), '/'+a.path.strip('/'), a.question )
+		chat( Site((a.url or 'https://demo.opcuahub.com').rstrip('/'), a.resolve, a.insecure), '/'+a.path.strip('/'), a.question )
 	else:
-		asyncio.run( smoke(Site((a.url or 'https://opchub.trypoply.com').rstrip('/'), a.resolve, a.insecure), a.live, a.margin) )
+		asyncio.run( smoke(Site((a.url or 'https://demo.opcuahub.com').rstrip('/'), a.resolve, a.insecure), a.live, a.margin) )
 	sys.exit( 1 if failed else 0 )
 
 if __name__=='__main__':
