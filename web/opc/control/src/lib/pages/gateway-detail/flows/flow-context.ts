@@ -31,6 +31,8 @@ export function contextValueProblem( text:string ):string|undefined{
 //A flow's Context tab (#455, docs/flows/spec.md *Context*):  the values the flow's nodes keep, at the three scopes - a node's own,
 //the flow's and the gateway's, which every flow shares - as their rows hold them, each edited through setFlowContext, which sets
 //the value in the running flow's store and writes its row before it answers.  A flow that is not running loads it at its start.
+//A value's edit takes Update on the flow, or on the flows table for the gateway's:  what the caller may not change is greyed with
+//why (#760).
 @Component({
 	selector: 'flow-context',
 	templateUrl: './flow-context.html',
@@ -41,6 +43,9 @@ export class FlowContext{
 	gateway = input.required<HistReader&HistPoster>();
 	flow = input.required<Flow>();
 	nodes = input<FlowNode[]>( [] );//the current version's, for a node's name
+	refusal = input<string>();//why the caller may not change the flow's values, or its nodes'
+	globalRefusal = input<string>();//why they may not change the gateway's
+	addRefusal = computed( ()=>this.globalRefusal() && this.refusal() && `${this.refusal()} ${this.globalRefusal()}` );
 	readonly columns = ['scope', 'name', 'value', 'actions'];
 	rows = signal<FlowContextValue[]>( [] );
 	loading = signal( false );
@@ -101,19 +106,28 @@ export class FlowContext{
 		const scope = flowContextScope( row );
 		return scope=='node' ? `Node ${row.nodeId}'s own` : scope=='flow' ? "The flow's, which its nodes share" : "The gateway's, which every flow shares";
 	}
-	add():void{ this.editing.set( {scope: 'flow', nodeId: '', name: '', text: '', isNew: true} ); }
-	edit( row:FlowContextValue ):void{ this.editing.set( {scope: flowContextScope( row ), nodeId: row.nodeId, name: row.name, text: row.value, isNew: false} ); }
+	scopeRefusal( scope:FlowContextScope ):string|undefined{ return scope=='global' ? this.globalRefusal() : this.refusal(); }
+	rowRefusal( row:Pick<FlowContextValue,'flowId'|'nodeId'> ):string|undefined{ return this.scopeRefusal( flowContextScope( row ) ); }
+	//disabledInteractive, each:  a disabled button still takes clicks
+	add():void{
+		if( !this.addRefusal() )
+			this.editing.set( {scope: this.refusal() ? 'global' : 'flow', nodeId: '', name: '', text: '', isNew: true} );
+	}
+	edit( row:FlowContextValue ):void{
+		if( !this.rowRefusal( row ) )
+			this.editing.set( {scope: flowContextScope( row ), nodeId: row.nodeId, name: row.name, text: row.value, isNew: false} );
+	}
 	set<K extends keyof FlowContextEdit>( key:K, value:FlowContextEdit[K] ):void{ this.editing.update( e=>e ? {...e, [key]: value} : e ); }
 	#key( e:Pick<FlowContextEdit,'scope'|'nodeId'|'name'> ){ return { flowId: e.scope=='global' ? undefined : this.flow().id, nodeId: e.scope=='node' ? e.nodeId : undefined, name: e.name.trim() }; }
 	async save():Promise<void>{
 		const e = this.editing();
-		if( !e || this.problem() )
+		if( !e || this.problem() || this.scopeRefusal( e.scope ) )
 			return;
 		if( await this.#send( ()=>this.#flows.setContext( this.gateway(), this.#key( e ), JSON.parse( e.text ) ), 'Could not set the value.' ) )
 			this.editing.set( undefined );
 	}
 	async remove( row:FlowContextValue ):Promise<void>{
-		if( !await confirm( this.#dialog, {title: `Remove ${row.name}?`, message: `The key leaves the ${flowContextScope( row )=='global' ? "gateway's" : flowContextScope( row )=='flow' ? "flow's" : "node's"} context:  a running flow reads none at its next get.`, confirm: 'Remove', destructive: true} ) )
+		if( this.rowRefusal( row ) || !await confirm( this.#dialog, {title: `Remove ${row.name}?`, message: `The key leaves the ${flowContextScope( row )=='global' ? "gateway's" : flowContextScope( row )=='flow' ? "flow's" : "node's"} context:  a running flow reads none at its next get.`, confirm: 'Remove', destructive: true} ) )
 			return;
 		await this.#send( ()=>this.#flows.setContext( this.gateway(), this.#key( {scope: flowContextScope( row ), nodeId: row.nodeId, name: row.name} ), undefined ), 'Could not remove the value.' );
 	}

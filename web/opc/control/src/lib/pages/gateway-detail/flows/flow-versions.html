@@ -1,7 +1,7 @@
 <div class="tab-body">
 	<p class="hint">Each deploy is a version, kept with who deployed it and why.  The flow runs its current one, under its deployer's rights.  Open puts a version's graph back on the canvas, where Deploy makes it the next.</p>
 	<div class="tab-toolbar">
-		<button matButton="tonal" type="button" (click)="replay()" [disabled]="busy() || !flow().version" matTooltip="Run the current version over its sources' history (needs Update on the flow)"><mat-icon>replay</mat-icon>Replay</button>
+		<button matButton="tonal" type="button" (click)="replay()" [disabled]="busy() || !flow().version || !!refusal()" [disabledInteractive]="!!refusal()" [matTooltip]="refusal() ?? 'Run the current version over its sources\' history (needs Update on the flow)'"><mat-icon>replay</mat-icon>Replay</button>
 		<button matIconButton type="button" (click)="onRefresh()" [disabled]="loading()" aria-label="Refresh" matTooltip="Refresh"><mat-icon>refresh</mat-icon></button>
 		<span class="count">{{ versions().length }} {{ versions().length==1 ? 'version' : 'versions' }}</span>
 	</div>
@@ -120,7 +120,7 @@
 				<mat-cell *matCellDef="let r">
 					<button matIconButton type="button" (click)="openRun.emit(r)" [attr.aria-label]="'Open replay ' + r.id + ' in History'" matTooltip="Its trace, in History"><mat-icon>history</mat-icon></button>
 					@if( !r.status ){
-						<button matIconButton type="button" (click)="cancel(r)" [disabled]="busy()" [attr.aria-label]="'Cancel replay ' + r.id" matTooltip="Cancel"><mat-icon>cancel</mat-icon></button>
+						<button matIconButton type="button" (click)="cancel(r)" [disabled]="busy() || !!refusal()" [disabledInteractive]="!!refusal()" [attr.aria-label]="'Cancel replay ' + r.id" [matTooltip]="refusal() ?? 'Cancel'"><mat-icon>cancel</mat-icon></button>
 					}
 				</mat-cell>
 			</ng-container>

@@ -24,9 +24,9 @@ import { FlowFields } from './flow-fields';
 		}
 		<mat-form-field subscriptSizing="dynamic">
 			<mat-label>Name</mat-label>
-			<input matInput type="text" autocomplete="off" [value]="node().name" (change)="patch.emit( {name: $any($event.target).value.trim()} )" [placeholder]="node().type">
+			<input matInput type="text" autocomplete="off" [value]="node().name" (change)="patch.emit( {name: $any($event.target).value.trim()} )" [placeholder]="node().type" [readonly]="readonly()">
 		</mat-form-field>
-		<flow-fields [fields]="fields()" [value]="node().props" [graph]="graph()" [self]="node().id" (valueChange)="setProps($event)" (blocks)="blocks.emit()"/>
+		<flow-fields [fields]="fields()" [value]="node().props" [graph]="graph()" [self]="node().id" [readonly]="readonly()" (valueChange)="setProps($event)" (blocks)="blocks.emit()"/>
 		<p class="id">Id <span>{{ node().id }}</span></p>`,
 	styles: `
 		:host{ display: flex; flex-direction: column; gap: 10px; }
@@ -52,6 +52,7 @@ export class FlowNodeForm{
 	node = input.required<FlowNode>();
 	graph = input.required<FlowGraph>();
 	fault = input<string>();
+	readonly = input( false );//a caller without Update on the flow reads it (#760)
 	patch = output<FlowNodePatch>();
 	blocks = output<void>();//the block editor asked for the node's body
 	type = computed( ()=>flowNodeType( this.node().type ) );

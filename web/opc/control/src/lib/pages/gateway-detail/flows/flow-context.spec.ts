@@ -92,4 +92,25 @@ describe( 'FlowContext', ()=>{
 		expect( flows.setContext ).toHaveBeenLastCalledWith( gateway, {flowId: 7, nodeId: undefined, name: 'limits'}, undefined );
 		expect( (<{message:string}>dialog.open.mock.lastCall![1]!.data).message ).toContain( "The key leaves the flow's context" );
 	} );
+	//#760:  the flow's values and its nodes' take Update on the flow, the gateway's on the flows table:  greyed apart, each with why
+	it( "greys what a reader may not change, by the value's scope", async ()=>{
+		const { fixture, tab, element, flows, dialog } = await create();
+		fixture.componentRef.setInput( 'refusal', 'Needs Update on the flow.' );
+		await stable( fixture );
+		const state = ( label:string )=>element.querySelector( `button[aria-label="${label}"]` )!.getAttribute( 'aria-disabled' );
+		expect( [state( 'Edit count' ), state( 'Remove limits' ), state( 'Edit site' ), state( 'Remove site' )] ).toEqual( ['true', 'true', null, null] );
+		tab.add();
+		expect( tab.editing()?.scope ).toBe( 'global' );//the one scope still theirs
+		tab.editing.set( undefined );
+		tab.edit( rows[0] );
+		await tab.remove( rows[1] );
+		expect( [tab.editing(), dialog.open.mock.calls.length, flows.setContext.mock.calls.length] ).toEqual( [undefined, 0, 0] );
+		fixture.componentRef.setInput( 'globalRefusal', 'Needs Update on the flows table.' );
+		await stable( fixture );
+		const add = element.querySelector<HTMLButtonElement>( '.tab-toolbar button' )!;
+		expect( add.getAttribute( 'aria-disabled' ) ).toBe( 'true' );
+		expect( tab.addRefusal() ).toBe( 'Needs Update on the flow. Needs Update on the flows table.' );//each scope's
+		tab.add();
+		expect( tab.editing() ).toBeUndefined();
+	} );
 } );

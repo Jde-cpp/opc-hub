@@ -23,7 +23,7 @@ const canvasNode = ( type:string, x:number, y:number ):CanvasNode=>canvasRecord(
 	templateUrl: './flow-canvas.html',
 	styleUrls: ['./flow-canvas.scss', './flow-canvas-live.scss'],
 	encapsulation: ViewEncapsulation.None,
-	host: {class: 'flow-canvas', '[class.readonly]': 'readonly()'},
+	host: {class: 'flow-canvas', '[class.readonly]': 'readonly()', '[class.locked]': '!!refusal()'},
 	providers: [ provideFFlow(
 		withFlowState( {
 			selectionInHistory: false, canvasTransformInHistory: false,
@@ -41,6 +41,10 @@ export class FlowCanvas{
 	canvas = viewChild.required( FCanvasComponent );
 	zoom = viewChild.required( FZoomDirective );
 	readonly = input( false );
+	//Why the graph may not be edited here, the right the caller lacks (#760):  the editor's canvas locked as a view's is, its palette
+	//and its inject buttons greyed with it.
+	refusal = input<string>();
+	locked = computed( ()=>this.readonly() || !!this.refusal() );
 	faults = input<Map<string,string>>( new Map() );//by node, what is wrong with it
 	refused = input<string>();//the node a deploy's refusal names
 	injectable = input<Set<string>>( new Set() );//the inject nodes the running flow has
@@ -62,7 +66,7 @@ export class FlowCanvas{
 		//Read-only, Delete and Backspace go no further:  the library's keyboard layer, on the f-flow below, would take the selection
 		//out of the state, and its config is the component's, not the input's.  A capture, so it runs ahead of the layer.
 		this.#host.addEventListener( 'keydown', ( e:KeyboardEvent )=>{
-			if( this.readonly() && (e.key=='Delete' || e.key=='Backspace') )
+			if( this.locked() && (e.key=='Delete' || e.key=='Backspace') )
 				e.stopPropagation();
 		}, {capture: true} );
 		effect( ()=>{
@@ -111,11 +115,15 @@ export class FlowCanvas{
 			this.canvas().fitToScreen( {x: 40, y: 40}, animated, false, 1 );
 	}
 	remove():void{
+		if( this.locked() )
+			return;
 		const {nodeIds, connectionIds} = this.state.selection();
 		this.state.removeItems( nodeIds, connectionIds );
 	}
 	//A palette item taken by the keyboard or a click, where a drag isn't to be had:  the node goes below the lowest one, and is selected.
 	add( type:string ):void{
+		if( this.locked() )
+			return;
 		const nodes = this.state.nodes();
 		const node = canvasNode( type, nodes.length ? Math.min( ...nodes.map( n=>n.position.x ) ) : 0, nodes.length ? Math.max( ...nodes.map( n=>n.position.y ) )+70 : 0 );
 		this.state.addNodes( node );
@@ -130,7 +138,7 @@ export class FlowCanvas{
 	//A node changed by its form, one step of the history:  with its wires where its ports moved or went.
 	patch( id:string, patch:FlowNodePatch ):void{
 		const node = this.state.getNode( id );
-		if( !node )
+		if( !node || this.locked() )
 			return;
 		const changed:CanvasNode = { ...node, ...( patch.name!==undefined ? {name: patch.name} : {} ), ...( patch.props ? {props: patch.props} : {} ) };
 		const outputs = flowOutputs( changed );

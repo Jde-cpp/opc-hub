@@ -51,6 +51,8 @@ A node from a template member keeps its member, so the next **Resolve** adds it 
 
 **Access**, on a saved group, says who may read its history and edit it. The card at the top says which resource governs the group.
 
+The tab shows only to whoever may change the group's grants.
+
 The `hist_groups` table's resource, switched on the [Resources](/access/resources) page, is the switch:
 
 - Until it is enforced, no grant is checked for any group. Anyone signed in reads the history and may press **Resolve**, which is configuration and passes as the tables' edits do. Every history edit - an insert, replacement, correction or purge - is refused, since those need a grant on an enforced resource, whatever a group's own row says.

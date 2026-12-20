@@ -267,6 +267,8 @@ The values are saved, so a counter survives a restart.
 
 **Access** grants roles rights on this flow alone. See [Rights](#rights).
 
+It shows only to whoever may change those grants.
+
 ### Properties
 
 **Properties** holds the flow's name, its description and its **Trace** level, with **Delete**, **Restore** and **Purge**.
@@ -410,6 +412,8 @@ Who may see and change the flow itself is the `flows` table's resource, switched
 - **Update** - editing, Deploy, Enable and Disable, an inject, a context value and Replay
 - **Delete** and **Purge**
 - **Administer** - changing these grants, once the flow's own resource governs it
+
+A button whose right you lack is greyed, and its tooltip names the right. A reader can still open any version on the canvas and read it.
 
 A flow's **Access** tab grants roles those rights on the flow alone. It works as a [group's Access tab](/help/gateways/groups#access) does.
 

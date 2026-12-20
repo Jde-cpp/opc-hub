@@ -19,7 +19,8 @@ type Props = Record<string,unknown>;
 //told as the whole object, a new one, once its input is left, so the canvas takes an edit as one step of its history.  A
 //Function body is typed, or built from blocks (#458), its workspace kept beside its code:  built, the code is the blocks' and
 //read-only, and the block editor is asked of whatever holds the form, which has the room for it;  typed again, the code stays
-//and the blocks go, once the form has said so.
+//and the blocks go, once the form has said so.  Read-only for a caller without Update on the flow (#760):  every field shown, none
+//changed, and no block editor asked for.
 @Component({
 	selector: 'flow-fields',
 	templateUrl: './flow-fields.html',
@@ -31,6 +32,7 @@ export class FlowFields{
 	value = input.required<Props>();
 	graph = input.required<FlowGraph>();
 	self = input<string>();//the node the form is of, which a scope does not offer
+	readonly = input( false );
 	valueChange = output<Props>();
 	blocks = output<FlowField>();//the block editor asked for a code field
 	#dialog = inject( MatDialog );
@@ -66,12 +68,17 @@ export class FlowFields{
 		[rules[index], rules[to]] = [rules[to], rules[index]];
 		this.#set( f.key, rules );
 	}
-	#set( key:string, value:unknown ):void{ this.valueChange.emit( flowWithField( this.value(), key, value ) ); }
+	#set( key:string, value:unknown ):void{
+		if( !this.readonly() )
+			this.valueChange.emit( flowWithField( this.value(), key, value ) );
+	}
 
 	//whether the field's code was built from blocks
 	built( f:FlowField ):boolean{ return !!f.blocks && isFlowBlocks( this.value()[f.blocks] ); }
 	//The block editor, which writes the code at its Done:  asked first where that would replace a body typed, a new node's aside.
 	async editBlocks( f:FlowField ):Promise<void>{
+		if( this.readonly() )
+			return;
 		const typed = this.text( f ).trim();
 		if( this.built( f ) || !typed || typed=='return msg;'
 			|| await confirm( this.#dialog, {title: 'Build the body from blocks?', message: "The blocks start as a new body's, and at Done their code takes the place of the code typed.", confirm: 'Build from blocks', destructive: true} ) )
@@ -79,7 +86,7 @@ export class FlowFields{
 	}
 	//Blockly turns no code back into blocks, so the code typed over is the blocks' no longer:  they go, and the form says so first.
 	async editAsCode( f:FlowField ):Promise<void>{
-		if( await confirm( this.#dialog, {title: 'Edit the body as code?', message: 'The code stays as the blocks wrote it, and the blocks go:  code is not turned back into blocks.', confirm: 'Edit as code', destructive: true} ) )
+		if( !this.readonly() && await confirm( this.#dialog, {title: 'Edit the body as code?', message: 'The code stays as the blocks wrote it, and the blocks go:  code is not turned back into blocks.', confirm: 'Edit as code', destructive: true} ) )
 			this.#set( f.blocks!, undefined );
 	}
 
@@ -90,7 +97,7 @@ export class FlowFields{
 			this.#leaving = true;
 			return;
 		}
-		if( event.key=='Tab' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && !this.#leaving ){
+		if( event.key=='Tab' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && !this.#leaving && !this.readonly() ){
 			event.preventDefault();
 			const area = <HTMLTextAreaElement>event.target;
 			area.setRangeText( '\t', area.selectionStart, area.selectionEnd, 'end' );

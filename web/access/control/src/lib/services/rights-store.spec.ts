@@ -7,7 +7,7 @@ import { UserRightsRow } from '../model/effective-right';
 import { Rights } from '../model/permission';
 import { Resource } from '../model/resource';
 import { AccessService } from './access-service';
-import { canRead, OwnRights, RightsStore } from './rights-store';
+import { canRead, heldRights, OwnRights, RightsStore, SlugResources } from './rights-store';
 
 //a table's resource row:  enforced, or as the install leaves it
 const table = ( key:string, enforced:boolean ):Resource=>{
@@ -48,6 +48,40 @@ describe( 'canRead', ()=>{
 	} );
 } );
 
+//#760:  what a page offers on a row, as Authorize::Check and TestAdmin would answer.  The table's row first:  nothing behind it is
+//looked at while it is not enforced;  then the row's own where it has one enforced, else the table's.
+describe( 'heldRights', ()=>{
+	const flows = 'gateway/flows', guid = 'f1';
+	const row = ( criteria:string|null, enforced=true )=>({ criteria, deleted: enforced ? null : '2026-09-21T00:00:00Z' });
+	const RU = Rights.Read | Rights.Update;
+	it.each<[string, OwnRights['resources'], OwnRights['rows'], SlugResources, [Rights|undefined, Rights|undefined, boolean|undefined]]>( [
+		['a table nothing enforces gives every right, the grants too', [table(flows, false)], [], [row(null, false), row(guid)], [Rights.All, Rights.All, true]],
+		["a row with none of its own is the table's", [table(flows, true)], [own(flows, Rights.Read)], [row(null)], [Rights.Read, Rights.Read, false]],
+		["a row of its own, enforced, is its own", [table(flows, true)], [own(flows, Rights.Read), own(flows, RU, {criteria: guid})], [row(null), row(guid)], [Rights.Read, RU, false]],
+		['and holds nothing for a caller with no grant there', [table(flows, true)], [own(flows, Rights.All)], [row(null), row(guid)], [Rights.All, Rights.None, false]],
+		["a row of its own that isn't enforced is the table's", [table(flows, true)], [own(flows, RU), own(flows, Rights.Read, {criteria: guid, enforced: false})], [row(null), row(guid, false)], [RU, RU, false]],
+		["the guest, who may read no list, sees the table's by its own row on it", 'refused', [own(flows, Rights.Read)], 'refused', [Rights.Read, Rights.Read, false]],
+		["and a row's own where they hold a grant on it", 'refused', [own(flows, Rights.Read), own(flows, RU, {criteria: guid})], 'refused', [Rights.Read, RU, false]],
+		["a row is not known where the table's rows did not load", [table(flows, true)], [own(flows, Rights.Read)], undefined, [Rights.Read, undefined, undefined]],
+		['nothing enforced is known without the rights', [table(flows, true)], undefined, [row(null)], [undefined, undefined, undefined]],
+		['nor where nothing says the table is enforced', undefined, [], undefined, [undefined, undefined, undefined]]
+	] )( '%s', ( _, resources, rows, slug, [table_, row_, administers] )=>{
+		expect( heldRights(flows, guid, {resources, rows}, slug) ).toEqual( {table: table_, row: row_, administers} );
+	} );
+	it( "grants on a row with Administer there, or with the Enforced switch where it is enforced, unless the row denies it", ()=>{
+		const tables = [table(flows, true), table('access/resources', true)], slug = [row(null), row(guid)];
+		const admin = own( flows, Rights.Read | Rights.Administer, {criteria: guid} ), switches = own( 'access/resources', Rights.Delete );
+		expect( heldRights(flows, guid, {resources: tables, rows: [admin]}, slug).administers ).toBe( true );
+		expect( heldRights(flows, guid, {resources: tables, rows: [own(flows, Rights.Read, {criteria: guid}), switches]}, slug).administers ).toBe( true );
+		expect( heldRights(flows, guid, {resources: [table(flows, true), table('access/resources', false)], rows: [switches]}, slug).administers ).toBe( false );//a switch nothing enforces is everyone's, not their administering
+		const denied = { ...own( flows, Rights.None, {criteria: guid} ), denied: Rights.Administer };
+		expect( heldRights(flows, guid, {resources: tables, rows: [denied, switches]}, slug).administers ).toBe( false );
+	} );
+	it( "takes the table's alone where no row is asked", ()=>{
+		expect( heldRights(flows, undefined, {resources: [table(flows, true)], rows: [own(flows, Rights.Create | Rights.Read), own(flows, Rights.All, {criteria: guid})]}) ).toEqual( {table: Rights.Create | Rights.Read, row: Rights.Create | Rights.Read, administers: false} );
+	} );
+} );
+
 describe( 'RightsStore.missing', ()=>{
 	const answer = { resources: [table('access/users', true), table('access/acl', true), table('access/roles', true)], rows: [own('access/users', Rights.Read)] };
 	it( 'names each of `all` the caller may not read', ()=>{
@@ -67,7 +101,7 @@ describe( 'RightsStore', ()=>{
 	const groups = 'gateway/histGroups';
 	//`server`:  what it answers now - the tables, the caller's rights, and whether it knows a user for the session
 	const create = ( {user, active=false}:{user?:Partial<SignedIn>; active?:boolean}={} )=>{
-		const server = { resources: [table(groups, true)] as Resource[]|HttpErrorResponse, rows: [] as UserRightsRow[]|HttpErrorResponse, active };
+		const server = { resources: [table(groups, true)] as Resource[]|HttpErrorResponse, rows: [] as UserRightsRow[]|HttpErrorResponse, slug: [{criteria: null, deleted: null}] as {criteria:string|null; deleted:string|null}[]|HttpErrorResponse, active };
 		const stored = signal<SignedIn|undefined>( user as SignedIn|undefined );
 		const signedIn = ()=>!!( stored()?.jwt || stored()?.id );
 		const answer = <T>( x:T|HttpErrorResponse )=>x instanceof HttpErrorResponse ? Promise.reject( x ) : Promise.resolve( x );
@@ -75,7 +109,8 @@ describe( 'RightsStore', ()=>{
 			user: stored, isLoggedIn: signedIn, isGuest: ()=>guest && !signedIn(), changes: signal( 0 ),
 			loadResources: vi.fn( ( _refresh?:boolean )=>answer( server.resources ) ),
 			readActive: vi.fn( async ()=>guest = server.active ),
-			ownRights: vi.fn( ()=>answer( server.rows ) )
+			ownRights: vi.fn( ()=>answer( server.rows ) ),
+			queryArray: vi.fn( ( _ql:string, _vars?:object )=>answer( server.slug ) )
 		};
 		let guest = false;
 		TestBed.configureTestingModule( {providers: [{ provide: AccessService, useValue: access }]} );
@@ -119,6 +154,26 @@ describe( 'RightsStore', ()=>{
 		expect( access.ownRights ).not.toHaveBeenCalled();
 	} );
 
+	//#760:  a row's own resource is read with the table's rows, which the list of tables' resource guards too
+	it( "reads a table's rows for a row's own resource, and not where the list of tables was refused", async ()=>{
+		const { store, server, access } = create( {user: {id: 'opc\\alice'}} );
+		server.rows = [own(groups, Rights.Read | Rights.Update)];
+		server.slug = [{criteria: null, deleted: null}, {criteria: 'g1', deleted: null}];
+		expect( await store.held( groups, 'g1' ) ).toEqual( {table: Rights.Read | Rights.Update, row: Rights.None, administers: false} );
+		expect( access.queryArray ).toHaveBeenCalledWith( RightsStore.slugQuery, {schemaName: 'gateway', slug: 'histGroups'} );
+		expect( [await store.may( groups, undefined, Rights.Update ), await store.may( groups, 'g1', Rights.Read )] ).toEqual( [true, false] );
+		access.queryArray.mockClear();
+		expect( await store.may( groups, undefined, Rights.Read ) ).toBe( true );
+		expect( access.queryArray ).not.toHaveBeenCalled();//the table's needs none
+		server.resources = refusal( 403 );
+		access.changes.set( 1 );
+		expect( await store.held( groups, 'g1' ) ).toEqual( {table: Rights.Read | Rights.Update, row: Rights.Read | Rights.Update, administers: false} );//the table's, by the caller's own row on it
+		expect( access.queryArray ).not.toHaveBeenCalled();
+		server.resources = [table(groups, true)];
+		server.slug = refusal( 403 );
+		access.changes.set( 2 );
+		expect( (await store.held( groups, 'g1' )).row ).toBe( Rights.Read | Rights.Update );
+	} );
 	it( 'reads again for another user', async ()=>{
 		const { store, server, access, stored } = create();
 		expect( await store.missing({all: [groups]}) ).toEqual( [groups] );
