@@ -10,6 +10,7 @@
 #include <jde/access/Authorize.h>
 #include <jde/access/client/accessClient.h>
 #include <jde/web/client/http/ClientHttpAwait.h>
+#include <jde/web/client/http/ClientHttpResException.h>
 #include <jde/web/client/socket/ClientQL.h>
 #include <jde/app/client/usings.h>
 #include <jde/app/client/AppClientSocketSession.h>
@@ -75,6 +76,16 @@ namespace Jde::App::Client{
 		auto description = Ƒ( "{} '{}' on {}", Process::AppName(), InstanceName(), Process::HostName() );
 		return Web::Jwt{ {}, {0}, move(name), info.CommonName, 0, {}, TimePoint::min(), move(description), cryptoSettings.PrivateKey, move(certificate) };
 	}
+	//The AppServer answered and said no - its /login, or the registration on the socket (app/registration) - where a registry
+	//still starting answers nothing.  A refused /login's status is the response's:  its exception carries it as the code.
+	Ω refused( const runtime_error& e )ι->bool{
+		EHttpStatus status{};
+		if( auto p = dynamic_cast<const Web::Client::ClientHttpResException*>(&e); p )
+			status = (EHttpStatus)p->Res().Status();
+		else if( auto p = dynamic_cast<const Exception*>(&e); p )
+			status = p->HttpStatus();
+		return status==EHttpStatus::Unauthorized || status==EHttpStatus::Forbidden;
+	}
 	Ω closeSession( sp<AppClientSocketSession> session, SL sl )ι->VoidTask{
 		try{
 			co_await session->Close( false, sl );
@@ -90,6 +101,7 @@ namespace Jde::App::Client{
 	{}
 
 	α ConnectAwait::Execute()ι->VoidAwait::Task{
+		string lastRefusal;//a refusal is said once, and again when its reason changes:  it lasts until an admin grants the right, and the retry every reconnectWait would bury the log.
 		for(;;){
 			let attemptStart = steady_clock::now();//the retry wait is measured from here, so the cadence is the setting's whatever a refused connect costs.
 			sp<AppClientSocketSession> session;
@@ -133,7 +145,12 @@ namespace Jde::App::Client{
 				//connect costs ~2 s per address on Windows, and `localhost` is two addresses, so "retrying in 5s" used to run at 9
 				//(the 09-15 rerun's retry table).  A floor of half a second keeps an attempt that outlasts the setting from spinning.
 				wait = std::max( duration_cast<Duration>(reconnectWait()-(steady_clock::now()-attemptStart)), duration_cast<Duration>(500ms) );
-				DBGT( ELogTags::App, "Could not connect to the AppServer at {}:{} - retrying in {}s: {}", ServerSettings::Host(), ServerSettings::Port(), Ƒ("{:.1f}", duration<double>(wait).count()), e.what() );
+				if( refused(e) && lastRefusal!=e.what() ){
+					lastRefusal = e.what();
+					WARNT( ELogTags::App, "The AppServer at {}:{} refused this instance - retrying every {}s until it is let in: {}", ServerSettings::Host(), ServerSettings::Port(), Ƒ("{:.1f}", duration<double>(reconnectWait()).count()), e.what() );
+				}
+				else
+					DBGT( ELogTags::App, "Could not connect to the AppServer at {}:{} - retrying in {}s: {}", ServerSettings::Host(), ServerSettings::Port(), Ƒ("{:.1f}", duration<double>(wait).count()), e.what() );
 			}
 			(void)co_await DurationTimer{ wait };
 		}

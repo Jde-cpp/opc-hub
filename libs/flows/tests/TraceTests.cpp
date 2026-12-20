@@ -9,6 +9,7 @@
 	#include <unistd.h>
 #endif
 #include <jde/flows/FileTrace.h>
+#include <jde/tests/Capture.h>
 #include "helpers.h"
 #include "../../fwk/tests/testsDir.h"
 
@@ -658,6 +659,15 @@ namespace Jde::Opc::Flows::Tests{
 		EXPECT_EQ( Time->Pending(), 1u );
 		Time->AdvanceTo( At(0)+days{1} );
 		EXPECT_EQ( Time->Pending(), 1u ) << "the midnight roll sets the next";
+	}
+
+	//A gateway's roll at its start, before any flow has written:  no root yet is no day yet, not a directory it couldn't list.
+	TEST_F( FileTraceTests, ARollBeforeAnyWriteWarnsOfNothing ){
+		ASSERT_FALSE( fs::exists(Dir) );
+		Logging::Capture capture{ ELogLevel::Warning };
+		Store->Roll();
+		let logged = capture.Find( []( const Logging::Entry& e ){ return e.File().contains( "FileTrace.cpp" ); } );
+		EXPECT_TRUE( logged.empty() ) << logged.front().Message();
 	}
 
 	//#451 review #13:  a purge after the store stopped still takes a flow's directory, one an earlier process wrote.

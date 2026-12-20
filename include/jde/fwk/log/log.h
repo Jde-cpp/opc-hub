@@ -45,7 +45,7 @@ namespace Jde{
 	struct Exception;
 	Φ ToString( ELogLevel l )ι->string;
 	Φ ToLogLevel( sv op )ι->ELogLevel;
-	α LogLevelStrings()ι->const std::array<sv,7>;
+	Φ LogLevelStrings()ι->const std::array<sv,7>;
 }
 
 namespace Jde::Logging{
