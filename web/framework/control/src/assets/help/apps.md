@@ -82,7 +82,11 @@ The entries this instance has logged, newest first, a page at a time. There is n
 
 The hub's log also holds the lines each connected application sends it.
 
-A day's entries are kept for a year, and after a month only those at Information or above, with an exception's Debug, unless the `retention` and the `trim` under `logging.proto` in the instance's settings file say otherwise.
+A day's entries are kept for a year.
+
+After a month a day keeps only the entries at Information or above, and an exception's at Debug or above.
+
+The `retention` and the `trim` under `logging.proto` in the instance's settings file change these.
 
 You see only the lines of applications whose log you may read, once that application's `logs` resource is enforced. For the hub it is `app/logs` on the Resources page.
 
@@ -90,10 +94,12 @@ The tabs above the toolbar switch between saved views. The toolbar holds:
 
 - the *Level* filter, which hides everything below the level picked
 - the refresh button, which reloads from the top
-- on the right, three buttons that act on the row you select by clicking it, or with Enter:
+- on the right, three buttons:
   - the hide button hides every entry with the selected entry's message
   - the next button goes to the next entry with that message, reading on through the log for one
   - the show button brings back every message you hid
+
+Select a row by clicking it, or with Enter. Hide and next act on that row. Show needs no row.
 
 The messages you hide stay hidden the next time you open a log, until you show them again.
 
@@ -123,6 +129,8 @@ Changing a configured row's level makes it an override, and the undo button reve
 
 To set a level for a tag that is not listed, pick the tag in the blank last row, then its level. The delete button on such a row removes the override, and the tag falls back to its configured level or the default.
 
+To silence a tag, set its level to *None*.
+
 Changes wait until you press **Save**; **Cancel** drops them and reloads what is saved. A saved change is pushed to the running service at once and kept, so the service applies it again at every start.
 
 An instance that is not connected cannot report what it runs with, so only its saved overrides are listed.
@@ -142,7 +150,7 @@ A row shows:
 
 The refresh button reloads the list.
 
-Every page asks the application server. It answers for its own instance, and asks a stand-alone gateway or an OPC server over the socket that instance registered on.
+Every instance's Web Sessions tab asks the application server. It answers for its own instance. For a stand-alone gateway or an OPC server it asks over the socket that instance registered on.
 
 An instance that is not connected cannot be listed.
 
