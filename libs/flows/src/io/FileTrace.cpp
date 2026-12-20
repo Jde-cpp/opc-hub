@@ -525,7 +525,7 @@ namespace Jde::Opc::Flows{
 				WARN( "[{}]The flow's trace days could not be listed, so none is removed:  {}", slug, e.what() );
 			}
 		}
-		if( ec )
+		if( ec && ec!=std::errc::no_such_file_or_directory )//none yet is no day yet:  the first flush makes it.
 			WARN( "The trace directory '{}' could not be listed, so no day is removed:  {}", settings.Root.string(), ec.message() );
 		std::ranges::stable_sort( all, []( let& a, let& b ){ return a.first>b.first; } );
 		uint total{};
