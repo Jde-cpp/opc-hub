@@ -895,6 +895,10 @@ namespace Jde::Access::Tests{
 			Ƒ(R"([{{"permissionRight":{{"id":{},"resource":{{"id":{},"deleted":null}}}}}}])", grant.Value, groupsPK.Value) );
 		expect( byUser, "identityId role{ id slug deleted }",
 			Ƒ(R"([{{"role":{{"id":{},"slug":"aclShapeRole","deleted":null}},"identity":{{"id":{}}}}}])", rolePK.Value, user.Value) );
+		expect( byUser, "identity{ id } permissionRight{ id }",
+			Ƒ(R"([{{"permissionRight":{{"id":{}}},"identity":{{"id":{}}}}}])", grant.Value, user.Value) );
+		expect( byUser, "identity{ id } role{ id }",
+			Ƒ(R"([{{"role":{{"id":{}}},"identity":{{"id":{}}}}}])", rolePK.Value, user.Value) );
 		expect( byUser, "identities{ name } permissionRight{ id }",
 			Ƒ(R"([{{"permissionRight":{{"id":{}}},"identity":{{"name":"{}"}}}}])", grant.Value, name) );
 		expect( Ƒ("permissionId:{}", grant.Value), "identities{ id isGroup }",

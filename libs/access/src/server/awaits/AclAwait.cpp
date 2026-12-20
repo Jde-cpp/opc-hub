@@ -176,10 +176,8 @@ namespace Jde::Access::Server{
 		statement.Select += move( aclStatement.Select );
 		statement.Where += aclStatement.Where;
 		statement.From += { joinColumn, table.GetColumnPtr("permission_id"), true };
-		if( auto identities = Query.FindTable("identities"); identities ){
-			if( !(identities->Columns.size()==1 && identities->Columns.front().JsonName=="id") )
-				statement.From += { table.GetColumnPtr("identity_id"), GetTable("identities").GetColumnPtr("identity_id"), true };
-		}
+		if( Query.FindTable("identities") ) //even for its id alone:  the select names identities' own column, and acl's from clause went with aclStatement.
+			statement.From += { table.GetColumnPtr("identity_id"), GetTable("identities").GetColumnPtr("identity_id"), true };
 		return statement;
 	}
 	AclQLSelectAwait::Nest::Nest( string table, vector<string> path )ε:
