@@ -100,7 +100,7 @@ namespace Jde::Opc::Emulator::Tests{
 				EXPECT_TRUE( machine.StatusTag && machine.ReasonTag ) << name;//a generated `status` and the stops' `reasonCode`.
 				EXPECT_TRUE( std::ranges::any_of(machine.Tags, [](let& t){ return t.Spec.Mode==EMode::Production; }) ) << name;
 				EXPECT_TRUE( std::ranges::any_of(machine.Tags, [](let& t){ return t.Spec.Mode==EMode::Follow && t.Spec.Follows=="totalCount"; }) ) << name;
-				EXPECT_EQ( machine.Slows.empty(), n!=2 ) << name;//the capper's slow half hours alone.
+				EXPECT_EQ( machine.Slows.empty(), n!=2 ) << name;//the capper's slow hours alone.
 			}
 			EXPECT_EQ( ports.size(), 5u );
 			EXPECT_EQ( toolPorts.size(), 4u );

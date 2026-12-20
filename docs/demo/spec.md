@@ -73,11 +73,13 @@ flowchart LR
 
 | PLC | Port | Machine | Line | Ideal cycle | Rejects | Stops and slow periods |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 4842 | Filler | Bottling | 1 s a bottle | 1 % | Jam: random, about every 40 minutes, for 2 to 6 minutes. Small stops: about every 10 minutes, for 20 to 90 s. Changeover: at each shift's start, for 20 minutes. |
-| 2 | 4843 | Capper | Bottling | 1 s a bottle | 0.5 % | Fault: random, about every 2 hours, for 5 to 15 minutes. A slow half hour each shift at 80 % speed. |
-| 3 | 4844 | Labeler | Bottling | 1 s a bottle | 3 % | Jam: random, about every hour, for 2 to 5 minutes. A stop with no code about every 3 hours. |
-| 4 | 4845 | Case packer | Packing | 24 s a case of 24 | 0.2 % | Starved: random, about every 90 minutes, for 5 to 20 minutes. |
-| 5 | 4846 | Palletizer | Packing | 60 s a layer | 0 | Cleaning: at the day shift's start, for 30 minutes. No orders: an hour a day. |
+| 1 | 4842 | Filler | Bottling | 1 s a bottle | 1 % | Jam: random, about every 21 minutes, for 2 to 6 minutes. Small stops: about every 5 minutes, for 20 to 90 s. Changeover: at each shift's start, for 20 minutes. |
+| 2 | 4843 | Capper | Bottling | 1 s a bottle | 0.5 % | Fault: random, about every 23 minutes, for 5 to 12 minutes. A slow hour each shift at about 70 % speed, two hours in. |
+| 3 | 4844 | Labeler | Bottling | 1 s a bottle | 3 % | Jam: random, about every 20 minutes, for 2 to 5 minutes. A stop with no code about every hour, for 3 to 10 minutes. Small stops: about every 5 minutes, for 15 to 60 s. |
+| 4 | 4845 | Case packer | Packing | 24 s a case of 24 | 0.2 % | Starved: random, about every 20 minutes, for 3 to 10 minutes. |
+| 5 | 4846 | Palletizer | Packing | 60 s a layer | 0 | Starved: random, about every 19 minutes, for 3 to 8 minutes. Cleaning: at the day shift's start, for 30 minutes. No orders: an hour a day. |
+
+The stops are the soak's, tuned on the box on 2026-12-01 toward an OEE of 60 to 85 percent a shift. Over the 57 shifts to 2026-12-20, the machines read 66 to 76 percent whole, with 12 of their 285 shifts outside the band, and Bottling and Packing read 68 and 76, none of their shifts outside it.
 
 The reasons are the gateway's single list (OEE spec *Reasons and codings*):
 
