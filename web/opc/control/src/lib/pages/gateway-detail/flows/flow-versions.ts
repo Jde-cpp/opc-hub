@@ -19,7 +19,8 @@ import { FlowReplayDialog } from './flow-replay-dialog';
 //A flow's Versions tab (#455, docs/flows/spec.md *Web*):  its deploys, newest first, each with who deployed it, when and why;  two
 //of them compared by node, what the later added, removed and changed;  a version put back on the canvas, to deploy again;  and the
 //replays of the current version (#453), started here, listed with how each ended, and cancelled.  A run is opened in History
-//(#456), its trace over its range.
+//(#456), its trace over its range.  A caller without Update on the flow reads them:  Replay and Cancel greyed with why (#760),
+//Open still putting a version on the canvas to look at.
 @Component({
 	selector: 'flow-versions',
 	templateUrl: './flow-versions.html',
@@ -31,6 +32,7 @@ export class FlowVersions{
 	flow = input.required<Flow>();
 	versions = input.required<FlowVersion[]>();//newest first
 	loading = input( false );
+	refusal = input<string>();//why the caller may not replay, nor cancel a replay
 	open = output<FlowVersion>();//onto the canvas
 	openRun = output<FlowRun>();//in History
 	refresh = output<void>();
@@ -94,6 +96,8 @@ export class FlowVersions{
 	}
 	runState( run:FlowRun ):'ok'|'bad'|'pending'{ return !run.status ? 'pending' : run.status.startsWith( 'failed' ) ? 'bad' : 'ok'; }
 	async replay():Promise<void>{
+		if( this.refusal() )//disabledInteractive:  the disabled button still takes clicks
+			return;
 		const flow = this.flow();
 		const asked = await FlowReplayDialog.open( this.#dialog, {name: flow.name, version: flow.version!} );
 		if( !asked )
@@ -104,6 +108,8 @@ export class FlowVersions{
 		}, 'Could not start the replay.' );
 	}
 	async cancel( run:FlowRun ):Promise<void>{
+		if( this.refusal() )
+			return;
 		await this.#run( ()=>this.#flows.cancelRun( this.gateway(), run.id ), 'Could not cancel the replay.' );
 	}
 	async #run( work:()=>Promise<void>, failed:string ):Promise<void>{

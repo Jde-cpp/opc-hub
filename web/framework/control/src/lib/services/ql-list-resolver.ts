@@ -135,7 +135,7 @@ export class QLListResolver implements Resolve<QLListData> {
 	//Those words are about an empty collection, so they are only said of one (reviews/m3-closing.md #24):  a list the view's
 	//filters narrowed may have rows the view hides, one QLSelector's excludedIds narrowed has none but those, and a selector
 	//tab has no Add to point at.
-	static emptyState( routing:ListRoute, narrowed:{filtered?:boolean, excluded?:boolean, selector?:boolean} = {} ):Required<Omit<EmptyState,"add">>{
+	static emptyState( routing:ListRoute, narrowed:{filtered?:boolean, excluded?:boolean, selector?:boolean, refused?:boolean} = {} ):Required<Omit<EmptyState,"add">>{
 		const settings = routing.tableSettings;
 		const noun = settings.noun ?? routing.title.toLowerCase();
 		const icon = settings.empty?.icon ?? "inbox";
@@ -143,7 +143,7 @@ export class QLListResolver implements Resolve<QLListData> {
 			return { title: `No ${noun} match this view.`, detail: "", icon: "filter_alt_off" };
 		if( narrowed.excluded )
 			return { title: `No other ${noun}.`, detail: "", icon };
-		const add = narrowed.selector || settings.canAdd===false ? "" : settings.empty?.add ?? (settings.empty?.detail ? "" : "Use Add to create the first one.");//a route's own detail with no `add` is the whole text, as before `add` existed
+		const add = narrowed.selector || narrowed.refused || settings.canAdd===false ? "" : settings.empty?.add ?? (settings.empty?.detail ? "" : "Use Add to create the first one.");//a route's own detail with no `add` is the whole text, as before `add` existed
 		return { title: settings.empty?.title ?? `No ${noun} yet.`, detail: [settings.empty?.detail, add].filter( s=>s ).join( "  " ), icon };
 	}
 	//everything but the rows:  the schema, the user's saved views or the route's, and the column display names.

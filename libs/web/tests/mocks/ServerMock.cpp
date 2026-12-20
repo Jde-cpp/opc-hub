@@ -40,16 +40,16 @@ namespace Jde::Web{
 		Web::FromServer::SessionInfo _info;
 	};
 	struct ForeignAppClientImpl final : TestAppClient{
-		ForeignAppClientImpl( string userEndpoint, UserPK userPK )ι:_userEndpoint{move(userEndpoint)}, _userPK{userPK}{}
+		ForeignAppClientImpl( string userEndpoint, UserPK userPK, steady_clock::duration expiresIn )ι:_userEndpoint{move(userEndpoint)}, _userPK{userPK}, _expiresIn{expiresIn}{}
 		α IsLocal()Ι->bool override{ return false; }
 		α SessionInfoAwait( SessionPK sessionId, SL sl )ι->up<TAwait<Web::FromServer::SessionInfo>> override{
-			Server::SessionInfo info{ sessionId, steady_clock::now()+1h, _userPK, _userEndpoint, true };
+			Server::SessionInfo info{ sessionId, steady_clock::now()+_expiresIn, _userPK, _userEndpoint, true };
 			return mu<SessionInfoStubAwait>( Server::ToProto(info), sl );
 		}
 	private:
-		string _userEndpoint; UserPK _userPK;
+		string _userEndpoint; UserPK _userPK; steady_clock::duration _expiresIn;
 	};
-	α Mock::ForeignAppClient( string userEndpoint, UserPK userPK )ι->sp<App::IApp>{ return ms<ForeignAppClientImpl>( move(userEndpoint), userPK ); }
+	α Mock::ForeignAppClient( string userEndpoint, UserPK userPK, steady_clock::duration expiresIn )ι->sp<App::IApp>{ return ms<ForeignAppClientImpl>( move(userEndpoint), userPK, expiresIn ); }
 
 	//#10: resumes with an exception carrying a chosen http status - the gateway's only way to tell a negative answer from a
 	//transport failure.  Posted for the same reason as SessionInfoStubAwait: ResumeExp destroys this awaitable with the frame.

@@ -63,6 +63,7 @@
 		padding: 0 8px;
 		font: var(--mat-sys-label-medium);
 		.face{ display: flex; align-items: center; gap: 6px; height: 100%; white-space: nowrap; }
+		&[aria-disabled=true]{ cursor: default; opacity: .38; }
 	}
 
 	f-flow{
@@ -105,7 +106,7 @@
 			border-radius: 50%;
 			cursor: pointer;
 			mat-icon{ color: inherit; }
-			&:disabled{ color: var(--mat-sys-on-surface-variant); background: var(--mat-sys-surface-container-highest); cursor: default; }
+			&:disabled, &[aria-disabled=true]{ color: var(--mat-sys-on-surface-variant); background: var(--mat-sys-surface-container-highest); cursor: default; }
 			&:focus-visible{ outline: 2px solid var(--mat-sys-primary); outline-offset: 2px; }
 		}
 	}

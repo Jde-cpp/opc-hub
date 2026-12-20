@@ -1,5 +1,6 @@
 import { Component, effect, inject, input, OnInit, signal, untracked, viewChild } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
+import { Rights, RightsStore } from 'jde-access';
 import { LocalPrefs, ProfileStore, RouteStore } from 'jde-spa';
 import { CellText, errorMessage, QLList, QLListData, QLListResolver, QLRow } from 'jde-framework';
 import { parseHistNodeText } from '../../../model/hist-admin';
@@ -12,12 +13,13 @@ import { GatewayListKind, gatewayListRoute } from '../gateway-list-route';
 //ql-list over the gateway's own table, resolved here when its tab opens rather than by the page's resolver, and a row opens
 //`templates/<slug>`, `groups/<slug>`, `machines/<slug>`, `lines/<slug>` or `reasons/<slug>` under the page
 //(QLList.linkPrefix).  The rows go under `<url>/<kind>` in the RouteStore, where the detail's resolver finds its siblings.  A group's
-//root shows by its browse path, as the group's Properties shows it, once its connection's server places it.
+//root shows by its browse path, as the group's Properties shows it, once its connection's server places it.  Add is greyed with the
+//right where the caller lacks Create on the table (#761).
 @Component({
 	selector: 'gateway-hist-list',
 	template: `
 		@if( listData(); as d ){
-			<ql-list [listData]=d [ql]=gateway() [linkPrefix]="[kind()]" [cellText]="kind()=='groups' ? rootText : undefined"></ql-list>
+			<ql-list [listData]=d [ql]=gateway() [linkPrefix]="[kind()]" [cellText]="kind()=='groups' ? rootText : undefined" [addRefusal]=addRefusal()></ql-list>
 		}
 		@else if( error(); as e ){
 			<div class="jde-empty" role="alert"><mat-icon aria-hidden="true">error_outline</mat-icon><p class="title">Could not open {{ kind() }}.</p><p class="detail">{{ e }}</p></div>
@@ -31,11 +33,13 @@ export class GatewayHistList implements OnInit{
 	url = input.required<string>();//the page's url, apps/gateways/<instance>:  the key the rows go under, with the kind
 	listData = signal<QLListData|undefined>( undefined );
 	error = signal<string|undefined>( undefined );
+	addRefusal = signal<string|undefined>( undefined );//why the caller may not add a row:  none until known
 	#profileStore = inject( ProfileStore );
 	#prefs = inject( LocalPrefs );
 	#routeStore = inject( RouteStore );
 	#admin = inject( HistAdminService );
 	#opcStore = inject( OpcStore );
+	#rights = inject( RightsStore );
 	list = viewChild( QLList );
 	#rootPaths = signal( new Map<string,string|undefined>() );//by rootKey, undefined where the gateway can't place the root
 	constructor(){
@@ -46,8 +50,11 @@ export class GatewayHistList implements OnInit{
 		} );
 	}
 	async ngOnInit(){
+		const route = gatewayListRoute( this.kind() );
+		if( route.tableSettings.canAdd!==false )
+			this.#rights.refusal( `gateway/${route.collectionName}`, undefined, Rights.Create, `the ${route.tableSettings.noun} table` ).then( r=>this.addRefusal.set( r ), ()=>{} );
 		try{
-			const data = await QLListResolver.data( this.gateway(), gatewayListRoute( this.kind() ), this.#profileStore, this.#prefs );
+			const data = await QLListResolver.data( this.gateway(), route, this.#profileStore, this.#prefs );
 			const paged = { ...data, childrenKey: `${this.url()}/${this.kind()}` };
 			this.listData.set( await QLListResolver.loadOrFail( this.gateway(), {...paged, skip: QLListResolver.savedSkip( paged )}, this.#routeStore ) );
 		}

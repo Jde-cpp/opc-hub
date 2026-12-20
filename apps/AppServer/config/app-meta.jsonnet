@@ -141,9 +141,12 @@ local common = import 'common-meta.libsonnet';
 	//its own, so an OpcServer's is `opc.<instance>/logs`.  `sessions`:  the web sessions of this process and of every instance
 	//(sessions{…}, session(id:…), sessions(instanceId:…) - SessionGraphQL, InstanceSessionsAwait) take Read, and purgeSession
 	//Administer - but for the caller's own session and one it signed in, a stand-alone gateway's at its logout.  Not the gateway's
-	//`sessions`, its OPC UA sessions.
+	//`sessions`, its OPC UA sessions.  `registration`:  Create registers an application instance on the app socket (kInstance),
+	//and with it the server-to-server calls - minting a session for any user (kAddSession), executing as itself, asking about a
+	//session - so only the server accounts hold it (release roles opc-server-instance, gateway-instance).
 	resources:{
 		logs:{ ops:["Read","Update","Administer"] },
-		sessions:{ ops:["Read","Administer"] }
+		sessions:{ ops:["Read","Administer"] },
+		registration:{ ops:["Create"] }
 	}
 }

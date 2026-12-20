@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
+import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { SnackbarService } from 'jde-framework';
 import { dialogStub, snackbarStub } from 'jde-framework/testing';
@@ -7,6 +8,7 @@ import { ConfirmDialog } from 'jde-framework';
 import { stable } from 'jde-spa/testing';
 import { Flow, FlowDeployed, FlowGraph } from '../../../../model/flow';
 import { normalizeFlowGraph } from '../../../../model/flow-nodes';
+import { FlowRefusals } from '../../../../model/flow-rights';
 import { flowBlocksLoader, FlowBlocksStub } from 'jde-opc/testing';
 import { FlowService } from '../../../../services/flow-service';
 import { FlowBlocksLoader } from '../blocks/flow-blocks-loader';
@@ -18,7 +20,7 @@ const node = ( id:string, type:string, more:object={} )=>({ id, type, name: '', 
 const deployed = ():FlowGraph=>normalizeFlowGraph( {nodes: [node( 'in', 'inject', {wires: [['fn']]} ), node( 'fn', 'function', {name: 'Scale', x: 220, props: {code: 'return msg;'}, wires: [['out']]} ), node( 'out', 'debug', {x: 440} )]} );
 const row = ( more:object={} )=>new Flow( {id: 7, name: 'Pump', slug: 'pump', guid: 'g', enabled: true, version: 2, ...more} );
 
-const create = async ( {flow=row(), source={deployed: deployed()}}:{flow?:Flow; source?:FlowEditorSource}={} )=>{
+const create = async ( {flow=row(), source={deployed: deployed()}, refusals}:{flow?:Flow; source?:FlowEditorSource; refusals?:FlowRefusals}={} )=>{
 	const answer:FlowDeployed = { version: 3, userName: 'ann', running: true, dropped: 0 };
 	const flows = { deploy: vi.fn( async ( ..._args:unknown[] )=>answer ), setEnabled: vi.fn( async ( ..._args:unknown[] )=>{} ), inject: vi.fn( async ( ..._args:unknown[] )=>{} ) };
 	const dialog = dialogStub( 'the comment' ), snackbar = snackbarStub(), gateway = { postQL: vi.fn() };
@@ -28,6 +30,8 @@ const create = async ( {flow=row(), source={deployed: deployed()}}:{flow?:Flow; 
 	fixture.componentRef.setInput( 'gateway', gateway );
 	fixture.componentRef.setInput( 'flow', flow );
 	fixture.componentRef.setInput( 'source', source );
+	if( refusals )
+		fixture.componentRef.setInput( 'refusals', refusals );
 	const deploys:FlowDeployed[] = [], enabled:boolean[] = [];
 	editor.deployed.subscribe( d=>deploys.push( d ) );
 	editor.enabledChange.subscribe( e=>enabled.push( e ) );
@@ -204,5 +208,40 @@ describe( 'FlowEditor', ()=>{
 		TestBed.resetTestingModule();//a second editor, on a flow with no version
 		const fresh = await create( {flow: row( {version: undefined} ), source: {deployed: {nodes: []}, draft: deployed()}} );
 		expect( [...fresh.editor.injectable()] ).toEqual( [] );
+	} );
+	//#760:  a reader sees the flow and changes nothing - the canvas and the form locked, each action greyed with the right it lacks,
+	//and a press of one sending nothing
+	it( 'locks the flow for a reader, each action greyed with the right it lacks', async ()=>{
+		const refusals:FlowRefusals = { deploy: 'Needs Update on the flow.', update: 'Needs Update on the flows table.', administers: false };
+		const { editor, element, fixture, flows, dialog } = await create( {refusals, source: {deployed: deployed(), draft: {nodes: [node( 'in', 'inject', {wires: [[]]} )]}}} );
+		expect( [editor.dirty(), editor.canDeploy()] ).toEqual( [true, false] );//a version opened from Versions, to read
+		const tip = ( text:string )=>{
+			const button = fixture.debugElement.queryAll( By.css( '.actions button' ) ).find( b=>(<HTMLElement>b.nativeElement).textContent!.includes( text ) )!;
+			return [button.nativeElement.getAttribute( 'aria-disabled' ), button.injector.get( MatTooltip ).message];
+		};
+		expect( [tip( 'Deploy' ), tip( 'Disable' )] ).toEqual( [['true', 'Needs Update on the flow.'], ['true', 'Needs Update on the flows table.']] );
+		expect( tip( 'Revert' )[0] ).toBeNull();//the canvas back to the version deployed:  a read
+		await editor.deploy();
+		await editor.setEnabled( false );
+		await editor.inject( 'in' );
+		expect( [dialog.open.mock.calls.length, flows.deploy.mock.calls.length, flows.setEnabled.mock.calls.length, flows.inject.mock.calls.length] ).toEqual( [0, 0, 0, 0] );
+		const canvas = <FlowCanvas>fixture.debugElement.query( By.directive( FlowCanvas ) ).componentInstance;
+		expect( [canvas.refusal(), canvas.locked()] ).toEqual( ['Needs Update on the flow.', true] );
+		const items = element.querySelectorAll( '.palette .item' );
+		expect( items.length ).toBeGreaterThan( 0 );
+		expect( element.querySelectorAll( '.palette .item[aria-disabled=true]' ).length ).toBe( items.length );
+		canvas.add( 'debug' );
+		expect( canvas.state.nodes().length ).toBe( 1 );
+		expect( element.querySelector( 'flow-node-view button.inject' )!.getAttribute( 'aria-disabled' ) ).toBe( 'true' );
+		fixture.componentRef.setInput( 'source', {deployed: deployed()} );
+		await stable( fixture );
+		editor.show( 'fn' );
+		await stable( fixture );
+		expect( editor.selectedNode()?.id ).toBe( 'fn' );//the form shows its node, read-only
+		expect( (<HTMLInputElement>element.querySelector( 'flow-node-form input' )).readOnly ).toBe( true );
+		expect( (<HTMLTextAreaElement>element.querySelector( 'flow-node-form textarea' )).readOnly ).toBe( true );
+		editor.patch( 'fn', {name: 'Changed'} );
+		await stable( fixture );
+		expect( [editor.selectedNode()?.name, editor.dirty()] ).toEqual( ['Scale', false] );
 	} );
 } );

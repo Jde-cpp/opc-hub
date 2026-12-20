@@ -1,4 +1,4 @@
-import { Directive, effect, inject, model, OnInit, signal, WritableSignal } from '@angular/core';
+import { Directive, effect, inject, linkedSignal, model, OnInit, signal, untracked, WritableSignal } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
 import { ComponentPageTitle, LocalPrefs, RouteItem } from 'jde-spa';
@@ -17,13 +17,18 @@ import { confirm } from '../shared/confirm/confirm-dialog';
 export abstract class DetailPage<T extends SlugRow<T> & {properties:Partial<T>}> implements OnInit{
 	constructor( tabKey:string ){
 		this.#tabKey = tabKey;
-		this.tabIndex = signal( this.#prefs.tabIndex(tabKey) );
+		this.#tabLabel = signal( this.#prefs.tabLabel(tabKey) );
+		this.tabIndex = linkedSignal( ()=>this.#storedTab() );//a page with `tabs` follows them, as a row hides or shows one
 		//persistedTabIndex's write-back, but never a new record's:  its only tab is Properties, and storing that 0 removed the tab an
 		//existing record was left on (reviews-issue/web-refactor-review.md #7)
 		effect( ()=>{
-			const index = this.tabIndex();
-			if( this.row && !this.onlyPropertiesTab )
+			const index = this.tabIndex(), tabs = this.tabs;
+			if( !this.row || this.onlyPropertiesTab )
+				return;
+			if( !tabs )
 				this.#prefs.setTabIndex( tabKey, index );
+			else if( tabs[index]!==undefined && (index>0 || tabs.includes(untracked(this.#tabLabel))) )//the first tab stands in for one the row hides, and is no choice
+				this.#keepTab( tabs[index] );
 		} );
 		effect( ()=>{
 			const edited = this.properties();
@@ -49,7 +54,7 @@ export abstract class DetailPage<T extends SlugRow<T> & {properties:Partial<T>}>
 		if( this.onlyPropertiesTab )
 			this.tabIndex.set( 0 );//review3 L2: every tab past Properties sits behind an @if a new record fails, and mat-tab-group hard-loops on an index it cannot resolve
 		else if( clamped )
-			this.tabIndex.set( this.#prefs.tabIndex(this.#tabKey) );
+			this.tabIndex.set( this.#storedTab() );
 		this.pageData.row = null;
 		this.properties.set( this.row.properties );
 		this.sideNav.set( this.pageData.routing );
@@ -119,6 +124,26 @@ export abstract class DetailPage<T extends SlugRow<T> & {properties:Partial<T>}>
 	protected get purgeWarning():string{ return ""; }//the same for the Purge's confirmation, after its own words
 	protected afterMutate():void{}//a save, delete, restore or purge landed - for a page whose row something else caches (ClientDetail, reviews/m3-closing.md #5)
 	protected get onlyPropertiesTab():boolean{ return !this.row.id; }
+	//The labels of the tabs the row shows, in order, for a page whose rows hide some:  it keeps the tab it was left on by its label,
+	//as an index names another tab on a row that hides one before it (reviews-issue/760-read-only-flow.md #1), and opens the first
+	//where the row hides that one.  It reads signals alone, so the tab follows as one shows or goes.  Undefined keeps the index.
+	protected get tabs():readonly string[]|undefined{ return undefined; }
+	//shows a tab of `tabs` by its label, kept as a click's is
+	protected selectTab( label:string ):void{
+		this.#keepTab( label );
+		const index = this.tabs?.indexOf( label ) ?? -1;
+		if( index>=0 )
+			this.tabIndex.set( index );
+	}
+	#keepTab( label:string ):void{
+		this.#tabLabel.set( label );
+		if( this.row && !this.onlyPropertiesTab )
+			this.#prefs.setTabLabel( this.#tabKey, label );
+	}
+	#storedTab():number{
+		const tabs = this.tabs;
+		return tabs ? Math.max( 0, tabs.indexOf(this.#tabLabel()) ) : untracked( ()=>this.#prefs.tabIndex(this.#tabKey) );
+	}
 	protected get title():string{ return this.row.name; }
 
 	//A signal behind the accessor:  the router reuses a page across ':slug', and in this zoneless app a tab's template that
@@ -136,6 +161,7 @@ export abstract class DetailPage<T extends SlugRow<T> & {properties:Partial<T>}>
 	sideNav = model.required<RouteItem>();
 	readonly tabIndex:WritableSignal<number>;
 	readonly #tabKey:string;
+	readonly #tabLabel:WritableSignal<string>;
 	#prefs = inject( LocalPrefs );
 	abstract ql:IGraphQL;
 

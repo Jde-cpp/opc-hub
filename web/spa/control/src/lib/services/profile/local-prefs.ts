@@ -27,6 +27,12 @@ export class LocalPrefs{
 	}
 	tabIndex( owner:string ):number{ return this.get( owner, "tabIndex", 0 ); }
 	setTabIndex( owner:string, index:number ):void{ this.set( owner, "tabIndex", index || null ); }
+	//the tab a page was left on by its label, for one whose rows hide some of its tabs (DetailPage.tabs).  "", and no entry, for none.
+	tabLabel( owner:string ):string{
+		const label = this.get<unknown>( owner, "tabLabel", "" );
+		return typeof label=="string" ? label : "";
+	}
+	setTabLabel( owner:string, label:string ):void{ this.set( owner, "tabLabel", label || null ); }
 	//the view a list was left on, by its key (View.key), since tabs reorder.  "", and no entry, for none.
 	view( owner:string ):string{
 		const key = this.get<unknown>( owner, "view", "" );

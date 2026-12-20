@@ -4,7 +4,8 @@ import { MatDialog } from '@angular/material/dialog';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { MAT_TABS_CONFIG } from '@angular/material/tabs';
-import { Mutation, Properties } from 'jde-framework';
+import { HeldRights, Rights } from 'jde-access';
+import { DetailActions, Mutation, Properties } from 'jde-framework';
 import { ExNodeId } from '../../../model/ex-node-id';
 import { endpointServedQuery } from '../../../model/gateway-endpoint';
 import { histThresholdBlank } from '../../../model/hist';
@@ -17,7 +18,7 @@ import { HistGroupDetail } from './hist-group-detail';
 import { HistNodePickerDialog } from './hist-node-picker-dialog';
 import { flush } from 'jde-spa/testing';
 import { configureDetailPage, dialogStub } from 'jde-framework/testing';
-import { Pumps, pumpsServer } from 'jde-opc/testing';
+import { Pumps, pumpsServer, rightsStub } from 'jde-opc/testing';
 
 const BadNodeIdExists = 0x805E0000;
 const row = { id: 5, name: 'Pumps', slug: 'pumps', guid: '0f8fad5b-d9cb-469f-a165-70867728950e', serverConnection: {id: 1, name: 'Local'}, histTemplate: {id: 2, name: 'Pump'}, root: '{"nsu":"urn:jde:pumps","i":5001}', maxTimeInterval: 60000 };
@@ -32,7 +33,8 @@ class AccessStub{
 //dialog answers a confirmation or the picker's picks.  `render` lets the fixture's first change detection run ngOnInit and draw the
 //page, where the rest drive the page by hand.
 const servedRpm = { id: 7, nodeId: 'ns=3;i=6012', path: 'Objects/local/pump1/motorRpm' };//member 7 as the endpoint serves it
-const create = async ( pageRow:any, render=false, endpoint:unknown={url: 'opc.tcp://hub:4841', served: [servedRpm]}, root:unknown={path: 'Objects/pumps/5~pump1'} )=>{
+const create = async ( pageRow:any, render=false, endpoint:unknown={url: 'opc.tcp://hub:4841', served: [servedRpm]}, root:unknown={path: 'Objects/pumps/5~pump1'}, held:Partial<HeldRights>={} )=>{
+	const rights = rightsStub( held );
 	//query:  endpoint{…}, and nodes( id ){ path }, the root's, which the admin service's own rootPaths sends
 	const gateway = { slug: 'g', mutate: vi.fn( async ( _m:Mutation[]|string )=>{} ), query: vi.fn( async ( ql:string, _vars?:unknown )=>ql==HistAdminService.rootPathsQuery ? {nodes: [root]} : {endpoint} ) };
 	const mutations = ()=>gateway.mutate.mock.calls.flatMap( ([m])=>Array.isArray( m ) ? m.map( x=>x.toString()! ) : [m] );
@@ -60,7 +62,8 @@ const create = async ( pageRow:any, render=false, endpoint:unknown={url: 'opc.tc
 		{ provide: OpcStore, useValue: {getConnection: async ()=>pumpsServer} },
 		{ provide: MatDialog, useValue: dialog },
 		{ provide: MAT_TABS_CONFIG, useValue: {animationDuration: '0ms'} },//a tab switch completes in its pass, not on a 100 ms fallback timer
-		{ provide: ACCESS_MADE, useValue: made }
+		{ provide: ACCESS_MADE, useValue: made },
+		rights.provider
 	]} );
 	if( render ){
 		TestBed.overrideComponent( Properties, {set: {template: '', imports: []}} );//the form reads a whole schema
@@ -73,21 +76,57 @@ const create = async ( pageRow:any, render=false, endpoint:unknown={url: 'opc.tc
 	else
 		page.ngOnInit();
 	await flush( 3 );
-	return { page, fixture, mutations, made, admin, snackbar, dialog, data, gateway };
+	return { page, fixture, mutations, made, admin, snackbar, dialog, data, gateway, rights: rights.store };
 };
 
 describe( 'HistGroupDetail', ()=>{
-	//reviews-issue/historian-group-access.md #10:  one ProfileStore index serves every group, so Resolution, which only a group with a
-	//template has, goes last, and Access is the third tab either way - before, a group left on Access opened another on Resolution
-	const tabs = async ( pageRow:any )=>{
-		const d = await create( pageRow, true );
-		return [...d.fixture.nativeElement.querySelectorAll( '.mdc-tab__text-label' )].map( ( e:Element )=>e.textContent!.trim() );
-	};
+	afterEach( ()=>localStorage.clear() );//the tab a page was left on
+	//reviews-issue/historian-group-access.md #10:  Resolution, which only a group with a template has, goes last, and Access is the third
+	//tab either way.  Once kept by an index that served every group;  by its label since reviews-issue/760-read-only-flow.md #1.
+	const labels = ( fixture:{ nativeElement:HTMLElement } )=>[...fixture.nativeElement.querySelectorAll( '.mdc-tab__text-label' )].map( ( e:Element )=>e.textContent!.trim() );
+	const tabs = async ( pageRow:any )=>labels( (await create( pageRow, true )).fixture );
 	it( 'keeps Access the third tab on a group with a template', async ()=>{
 		expect( await tabs( row ) ).toEqual( ['Properties', 'Members', 'Access', 'Resolution'] );
 	} );
 	it( 'keeps Access the third tab on a group without one', async ()=>{
 		expect( await tabs( {...row, histTemplate: null} ) ).toEqual( ['Properties', 'Members', 'Access'] );
+	} );
+	//#760:  the tab is for whoever may change the group's grants, which a reader can neither change nor, on the demo, read
+	it( 'shows Access only to whoever may change its grants', async ()=>{
+		const d = await create( row, true, undefined, undefined, {administers: false} );
+		expect( d.rights.held ).toHaveBeenCalledWith( 'gateway/histGroups', row.guid );
+		expect( labels( d.fixture ) ).toEqual( ['Properties', 'Members', 'Resolution'] );
+		d.rights.held.mockResolvedValue( {table: undefined, row: undefined, administers: undefined} );//not known:  shown, the hub decides
+		d.data.next( {pageData: {row: {...row, id: 6, guid: 'b2'}, routing: {}, schema: {enums: new Map()}, gateway: d.gateway}} );
+		await flush( 3 );
+		expect( d.rights.held ).toHaveBeenCalledWith( 'gateway/histGroups', 'b2' );
+		expect( labels( d.fixture ) ).toEqual( ['Properties', 'Members', 'Access', 'Resolution'] );
+	} );
+	//reviews-issue/760-read-only-flow.md #1:  Access hides from a reader, so the index the page kept named another tab on the next group,
+	//and Access showed until the rights were read, a reader's saved index on it:  the page keeps the tab's label
+	it( 'opens each group on the tab the last was left on, Access shown or not', async ()=>{
+		const d = await create( row, true, undefined, undefined, {administers: false} );
+		const active = ()=>d.fixture.nativeElement.querySelector( '.mdc-tab--active' ).textContent.trim();
+		const show = async ( index:number )=>{
+			d.page.tabIndex.set( index );
+			d.fixture.detectChanges( false );
+			await flush( 3 );
+			d.fixture.detectChanges( false );
+			return active();
+		};
+		const open = async ( id:number, administers:boolean )=>{
+			d.rights.held.mockResolvedValue( {table: undefined, row: undefined, administers} );
+			d.data.next( {pageData: {row: {...row, id, guid: `b${id}`}, routing: {}, schema: {enums: new Map()}, gateway: d.gateway}} );
+			await flush( 3 );
+			d.fixture.detectChanges( false );
+			return active();
+		};
+		expect( await show( 2 ) ).toBe( 'Resolution' );
+		expect( await open( 6, true ) ).toBe( 'Resolution' );
+		expect( await show( 2 ) ).toBe( 'Access' );
+		expect( await open( 7, false ) ).toBe( 'Properties' );//the first, for the one the group hides
+		expect( d.made ).toHaveBeenCalledTimes( 1 );//the administered group's, and none for the reader's
+		expect( await open( 8, true ) ).toBe( 'Access' );//kept through the reader's group
 	} );
 	//#6:  the Access tab was lazy content the tab group destroyed on leaving, and its unsaved ticks with it
 	it( 'keeps a tab alive behind another, so a switch away keeps its unsaved state', async ()=>{
@@ -351,5 +390,71 @@ describe( 'HistGroupDetail', ()=>{
 			if( tip.injector.get( MatTooltip ).message )
 				expect( host.tabIndex ).toBe( 0 );//a span of tabindex 0, or what is focusable already:  Remove's button.
 		}
+	} );
+	//#761:  a reader - the demo's guest, with Read on the groups and their members alone - was offered Delete, Add nodes and each member's
+	//Remove, all of which the gateway refuses, and a form it could not save
+	it( 'greys what the caller may not do, naming the right', async ()=>{
+		const d = await create( row, true, undefined, undefined, {table: Rights.Read, row: Rights.Read, administers: false} );
+		expect( d.rights.held ).toHaveBeenCalledWith( 'gateway/histGroupNodes' );
+		expect( d.page.refusals() ).toEqual( {
+			create: 'Needs Create on the groups table.', update: 'Needs Update on the groups table.', retention: 'Needs Delete on the group.',
+			delete: 'Needs Delete on the groups table.', purge: 'Needs Purge on the groups table.', resolve: 'Needs Update on the group.',
+			addNode: 'Needs Create on the group members table.', removeNode: 'Needs Purge on the group members table.'
+		} );
+		expect( d.page.readonlyFields() ).toEqual( d.page.fieldOrder );
+		const actions = d.fixture.debugElement.query( By.directive(DetailActions) ).componentInstance as DetailActions;
+		expect( [actions.saveRefusal(), actions.deleteRefusal(), actions.purgeRefusal()] ).toEqual( ['Needs Update on the groups table.', 'Needs Delete on the groups table.', 'Needs Purge on the groups table.'] );
+		expect( d.fixture.nativeElement.querySelector( 'section[aria-label="Retention"] input' ).readOnly ).toBe( true );
+		d.page.tabIndex.set( 1 );//Members
+		d.fixture.detectChanges( false );
+		await flush( 3 );
+		d.fixture.detectChanges( false );
+		const tip = ( label:RegExp )=>{
+			const button = d.fixture.debugElement.queryAll( By.css('button') ).find( b=>label.test( b.nativeElement.textContent+(b.nativeElement.getAttribute( 'aria-label' ) ?? '') ) )!;
+			return [button.nativeElement.getAttribute( 'aria-disabled' ), button.injector.get( MatTooltip ).message];
+		};
+		expect( tip( /Add nodes/ ) ).toEqual( ['true', 'Needs Create on the group members table.'] );
+		expect( tip( /Remove this node/ ) ).toEqual( ['true', 'Needs Purge on the group members table.'] );
+		expect( tip( /Thresholds/ )[0] ).not.toBe( 'true' );//the dialog shows the effective values, and offers overrides only where the gateway says
+		const pick = vi.spyOn( HistNodePickerDialog, 'open' );
+		await d.page.addNodes();
+		await d.page.removeNode( d.page.members.rows()[0] );
+		await d.page.resolve();
+		expect( pick ).not.toHaveBeenCalled();
+		expect( d.admin.purgeGroupMember ).not.toHaveBeenCalled();
+		expect( d.admin.resolve ).not.toHaveBeenCalled();
+	} );
+	it( 'offers everything to the owner', async ()=>{
+		expect( Object.values( (await create( row )).page.refusals() ).filter( r=>!!r ) ).toEqual( [] );
+	} );
+	it( 'and the retention only to whoever may delete the group', async ()=>{
+		const d = await create( row, false, undefined, undefined, {table: Rights.All, row: Rights.Read | Rights.Update} );
+		expect( [d.page.saveRefusal(), d.page.retentionRefusal(), d.page.refusals().resolve] ).toEqual( [undefined, 'Needs Delete on the group.', undefined] );
+		expect( d.page.readonlyFields() ).toEqual( ['slug'] );
+	} );
+	//#761:  the guest holds no Read on the endpoint, which the rights may not know of:  the page's every read warned on the console
+	it( 'asks the endpoint only where the caller may read it, and says nothing of a refusal', async ()=>{
+		const warn = vi.spyOn( console, 'warn' ).mockImplementation( ()=>{} );
+		const d = await create( row );
+		const endpointReads = ()=>d.gateway.query.mock.calls.filter( ([ql])=>ql==endpointServedQuery ).length;
+		const reads = endpointReads();
+		d.rights.may.mockResolvedValue( false );
+		( d.page as any ).onRow();
+		await flush( 3 );
+		expect( d.rights.may ).toHaveBeenCalledWith( 'gateway/endpoint', undefined, Rights.Read );
+		expect( endpointReads() ).toBe( reads );
+		expect( d.page.endpoint() ).toBeUndefined();
+		d.rights.may.mockResolvedValue( undefined );//not known:  asked, and refused
+		d.gateway.query.mockImplementation( async ( ql:string )=>{ if( ql==endpointServedQuery ) throw Object.assign( new Error( 'Forbidden' ), {status: 403} ); return {nodes: [{path: null}]}; } );
+		( d.page as any ).onRow();
+		await flush( 3 );
+		expect( endpointReads() ).toBe( reads+1 );
+		expect( d.page.endpoint() ).toBeUndefined();
+		expect( warn ).not.toHaveBeenCalledWith( "Could not read the gateway's endpoint.", expect.anything() );
+		d.gateway.query.mockImplementation( async ( ql:string )=>{ if( ql==endpointServedQuery ) throw new Error( 'down' ); return {nodes: [{path: null}]}; } );
+		( d.page as any ).onRow();
+		await flush( 3 );
+		expect( warn ).toHaveBeenCalledWith( "Could not read the gateway's endpoint.", expect.anything() );
+		warn.mockRestore();
 	} );
 } );

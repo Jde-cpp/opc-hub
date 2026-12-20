@@ -2,6 +2,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Component, input, output, ViewContainerRef } from '@angular/core';
 import { Observable, Subscriber } from 'rxjs';
+import { HeldRights, Rights, RightsStore } from 'jde-access';
 import { ETransport } from 'jde-framework';
 import { anonymousAuthStore, qlAnswering } from 'jde-framework/testing';
 import * as FromServer from 'jde-proto/Opc.FromServer';
@@ -138,3 +139,18 @@ export class FlowBlocksStub{
 	closed = output<void>();
 }
 export const flowBlocksLoader = ()=>({ load: vi.fn( async ( slot:ViewContainerRef )=>slot.createComponent( FlowBlocksStub ) ) });
+
+//RightsStore for a page that asks what the caller may do (#760):  `held` answers as given, every right and the grants otherwise,
+//and `may` and `refusal` from it.
+export const rightsStub = ( held:Partial<HeldRights>={} )=>{
+	const answer:HeldRights = { table: Rights.All, row: Rights.All, administers: true, ...held };
+	const store = {
+		held: vi.fn( async ( _key:string, _criteria?:string ):Promise<HeldRights>=>answer ),
+		may: vi.fn( async ( _key:string, criteria:string|undefined, right:Rights ):Promise<boolean|undefined>=>{
+			const bits = criteria ? answer.row : answer.table;
+			return bits===undefined ? undefined : (bits & right)==right;
+		} ),
+		refusal: vi.fn( async ( key:string, criteria:string|undefined, right:Rights, what:string ):Promise<string|undefined>=>await store.may( key, criteria, right )===false ? `Needs ${Rights[right]} on ${what}.` : undefined )
+	};
+	return { store, provider: { provide: RightsStore, useValue: store } };
+};

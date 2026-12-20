@@ -5,6 +5,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { ComponentPageTitle, Latest, persistedTabIndex } from 'jde-spa';
 import { AppService, CalendarList, errorMessage, InstanceTab, InstanceTabs, QLList, QLListData } from 'jde-framework';
 import { RouteItem } from 'jde-spa';
+import { Rights, RightsStore } from 'jde-access';
 import { GatewayService } from '../../services/gateway-service';
 import { Gateway } from '../../services/gateway-service';
 import { GatewayFlowList } from './flows/gateway-flow-list';
@@ -20,6 +21,11 @@ export class GatewayDetail implements OnInit{
 	#route = inject( ActivatedRoute );
 	#componentPageTitle = inject( ComponentPageTitle );
 	#loads = new Latest();//the page is reused across gateways:  a slower earlier one must not land on the one now shown
+	#rights = inject( RightsStore );
+
+	constructor(){//Add on the Connections list, greyed with the right where the caller lacks it (#761):  the hub refuses the row.  The Calendars list greys its own (ADD_REFUSAL)
+		this.#rights.refusal( 'gateway/serverConnections', undefined, Rights.Create, 'the server connections table' ).then( r=>this.addConnectionRefusal.set( r ), ()=>{} );
+	}
 
 	ngOnInit(): void {
 		this.#route.data.subscribe( async (routeData)=>{
@@ -66,4 +72,5 @@ export class GatewayDetail implements OnInit{
 	isHub = signal( false );//the application server and the gateway in one process, whose page this then is for both:  it has the application server's Calendars tab
 	error = signal<string|undefined>( undefined );
 	isLoading = signal<boolean>( true );
+	addConnectionRefusal = signal<string|undefined>( undefined );//none until known
 }

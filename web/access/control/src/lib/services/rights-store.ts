@@ -1,5 +1,5 @@
 import { inject, Service } from '@angular/core';
-import { httpStatus, isRefusal } from 'jde-framework';
+import { httpStatus, IAddRefusal, isRefusal } from 'jde-framework';
 import { UserRightsRow } from '../model/effective-right';
 import { Rights } from '../model/permission';
 import { Resource } from '../model/resource';
@@ -43,13 +43,76 @@ export function canRead( key:string, {resources, rows}:Pick<OwnRights,'resources
 	return enforced && rows ? false : undefined;
 }
 
+//A table's resource rows, its own and its rows' (a historian group's guid, a flow's), as `resources( schemaName, slug )` answers
+//them;  'refused' where the caller may not read them, undefined where they did not load.
+export type SlugResources = { criteria?:string|null; deleted?:string|null }[]|'refused'|undefined;
+//What the caller holds on a table and on a row of it, by the bits of Rights, and whether they may change the row's grants;  each
+//undefined where it can not be known from here.  `row` is the table's where no row is asked.
+export type HeldRights = { table:Rights|undefined; row:Rights|undefined; administers:boolean|undefined };
+
+//The resource that answers for a row of the table `key`, as the server's Authorize::Check finds it:  'open' where the table's
+//resource is not enforced, behind which no row's is looked at;  else the row's own where it has one enforced, else the table's,
+//with the caller's own rights on it, none where they hold nothing there.  undefined where it can not be known.  A caller who may
+//not read the table's rows sees a row's own resource only where they hold a grant on it, else the table's answers (#760).
+function governing( key:string, criteria:string|undefined, {resources, rows}:Pick<OwnRights,'resources'|'rows'>, slug?:SlugResources ):'open'|{ held?:UserRightsRow }|undefined{
+	const at = key.indexOf( '/' ), schema = key.substring( 0, at ), table = key.substring( at+1 );
+	const mine = rows?.filter( r=>r.resource.schemaName==schema && r.resource.slug==table ) ?? [];
+	const tableRow = mine.find( r=>!r.resource.criteria );
+	let enforced:boolean|undefined;
+	if( Array.isArray(resources) ){
+		const root = resources.find( r=>r.schema==schema && r.slug==table && !r.criteria );
+		enforced = !!root && !root.deleted;
+	}
+	else if( Array.isArray(slug) ){
+		const root = slug.find( r=>!r.criteria );
+		enforced = !!root && !root.deleted;
+	}
+	else if( resources=='refused' && key=='access/resources' )
+		enforced = true;
+	else if( tableRow )
+		enforced = !tableRow.resource.deleted;
+	if( enforced===false )
+		return 'open';
+	if( enforced===undefined || !rows )
+		return undefined;
+	if( criteria ){
+		const ownRow = mine.find( r=>r.resource.criteria==criteria );
+		const own = Array.isArray(slug) ? slug.find( r=>r.criteria==criteria ) : ownRow?.resource;
+		if( !own && slug===undefined )
+			return undefined;
+		if( own && !own.deleted )
+			return { held: ownRow };
+	}
+	return { held: tableRow };
+}
+//Whether the caller may change a row's grants, as Authorize::TestAdmin decides it:  Administer on the resource that answers for
+//the row, or, where `access/resources` is enforced, Delete there, its Enforced switch, unless the row denies them Administer.
+function administers( key:string, criteria:string|undefined, answer:Pick<OwnRights,'resources'|'rows'>, slug?:SlugResources ):boolean|undefined{
+	const row = governing( key, criteria, answer, slug );
+	if( row===undefined )
+		return undefined;
+	if( row=='open' )
+		return true;
+	if( ((row.held?.effective ?? Rights.None) & Rights.Administer)!=0 )
+		return true;
+	if( ((row.held?.denied ?? Rights.None) & Rights.Administer)!=0 )
+		return false;
+	const switches = governing( 'access/resources', undefined, answer );
+	return switches===undefined ? undefined : switches!='open' && ((switches.held?.effective ?? Rights.None) & Rights.Delete)!=0;
+}
+//What the caller holds on the table `key` and on its row `criteria` (#760):  every right where nothing enforces it.
+export function heldRights( key:string, criteria:string|undefined, answer:Pick<OwnRights,'resources'|'rows'>, slug?:SlugResources ):HeldRights{
+	const bits = ( resource:ReturnType<typeof governing> )=>resource===undefined ? undefined : resource=='open' ? Rights.All : resource.held?.effective ?? Rights.None;
+	return { table: bits( governing( key, undefined, answer, slug ) ), row: bits( governing( key, criteria, answer, slug ) ), administers: administers( key, criteria, answer, slug ) };
+}
+
 //What the signed-in user, the install's guest or a session nobody signed in to may read, for AuthGuard to refuse a page
 //before it is opened (#232).  The server stays the gate:  this only says ahead of it what it would, and passes what it can
 //not know.
 //It reads when a guard asks, never on a change of the user:  a password sign-in signs out and then posts, and a request sent
 //between the two opens a session whose answer, arriving late, replaces the one just signed in with.
 @Service()
-export class RightsStore{
+export class RightsStore implements IAddRefusal{
 	#access = inject( AccessService );
 	static refusalAge = 5_000;//ms - a refusal from an answer older than this is read again before it stands:  the grant may be new
 	static passAge = 60_000;//ms - an answer older than this is read again behind the page it let open
@@ -65,6 +128,38 @@ export class RightsStore{
 		else if( !missing.length && Date.now()-answer.at>RightsStore.passAge )
 			this.#answer( true, false );
 		return missing;
+	}
+	//What the caller holds on the table `key` and on its row `criteria` (a flow's guid, a historian group's), for a page to offer
+	//only what the server would let through (#760):  the server stays the gate.  The table's rows are read for the row's own
+	//resource, unless the list of tables was refused, which the same resource guards:  an anonymous session's refusal is a 401.
+	async held( key:string, criteria?:string ):Promise<HeldRights>{
+		const answer = await this.#answer( false );
+		return heldRights( key, criteria, answer, criteria ? await this.#slug( key, answer ) : undefined );
+	}
+	//Whether the caller holds `right` on the row, or on the table with no `criteria`, as Authorize::Check answers it;  undefined
+	//where it can not be known.  A row's grants take held's `administers`.
+	async may( key:string, criteria:string|undefined, right:Rights ):Promise<boolean|undefined>{
+		const {table, row} = await this.held( key, criteria );
+		const bits = criteria ? row : table;
+		return bits===undefined ? undefined : (bits & right)==right;
+	}
+	//Why the caller may not do what `right` allows, as a page greys the action with it:  `Needs <right> on <what>.`  None where it is
+	//allowed, or not known here (#761).
+	async refusal( key:string, criteria:string|undefined, right:Rights, what:string ):Promise<string|undefined>{
+		return await this.may( key, criteria, right )===false ? `Needs ${Rights[right]} on ${what}.` : undefined;
+	}
+	addRefusal( key:string, what:string ):Promise<string|undefined>{ return this.refusal( key, undefined, Rights.Create, what ); }//ADD_REFUSAL, for jde-framework's lists
+	static readonly slugQuery = 'resources( schemaName:$schemaName, slug:$slug ){ criteria deleted }';
+	async #slug( key:string, answer:OwnRights ):Promise<SlugResources>{
+		if( answer.resources=='refused' )
+			return 'refused';
+		const at = key.indexOf( '/' );
+		try{
+			return await this.#access.queryArray<{ criteria?:string|null; deleted?:string|null }>( RightsStore.slugQuery, {schemaName: key.substring( 0, at ), slug: key.substring( at+1 )} );
+		}
+		catch( e ){
+			return isRefusal( e ) ? 'refused' : undefined;
+		}
 	}
 	static missing( needs:RouteNeeds, answer:Pick<OwnRights,'resources'|'rows'> ):string[]{
 		const refused = ( key:string )=>canRead( key, answer )===false;

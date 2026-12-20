@@ -5,7 +5,7 @@
 		<ng-template mat-tab-label>Editor</ng-template>
 		<ng-template matTabContent>
 			@if( source(); as s ){
-				<flow-editor [gateway]="gateway" [flow]="row" [source]="s" (deployed)="onDeployed($event)" (enabledChange)="onEnabled($event)"></flow-editor>
+				<flow-editor [gateway]="gateway" [flow]="row" [source]="s" [refusals]="refusals()" (deployed)="onDeployed($event)" (enabledChange)="onEnabled($event)"></flow-editor>
 			}
 			@else if( versionsError(); as e ){
 				<div class="jde-empty" role="alert">
@@ -35,31 +35,33 @@
 	<mat-tab>
 		<ng-template mat-tab-label>Versions</ng-template>
 		<ng-template matTabContent>
-			<flow-versions [gateway]="gateway" [flow]="row" [versions]="versions()" [loading]="versionsLoading()" (open)="openVersion($event)" (openRun)="openRun($event)" (refresh)="refreshVersions()"></flow-versions>
+			<flow-versions [gateway]="gateway" [flow]="row" [versions]="versions()" [loading]="versionsLoading()" [refusal]="refusals().deploy" (open)="openVersion($event)" (openRun)="openRun($event)" (refresh)="refreshVersions()"></flow-versions>
 		</ng-template>
 	</mat-tab>
 	<mat-tab>
 		<ng-template mat-tab-label>Context</ng-template>
 		<ng-template matTabContent>
-			<flow-context [gateway]="gateway" [flow]="row" [nodes]="nodes()"></flow-context>
+			<flow-context [gateway]="gateway" [flow]="row" [nodes]="nodes()" [refusal]="refusals().deploy" [globalRefusal]="refusals().global"></flow-context>
 		</ng-template>
 	</mat-tab>
-	<mat-tab><!--who may see the flow and change it:  the flow's own resource row, by the hub's access schema, as a group's-->
-		<ng-template mat-tab-label>Access</ng-template>
-		<ng-template matTabContent>
-			<hist-group-access [group]="row" [subject]="accessSubject"></hist-group-access>
-		</ng-template>
-	</mat-tab>
+	@if( refusals().administers ){
+		<mat-tab><!--who may see the flow and change it:  the flow's own resource row, by the hub's access schema, as a group's;  only for whoever may change it-->
+			<ng-template mat-tab-label>Access</ng-template>
+			<ng-template matTabContent>
+				<hist-group-access [group]="row" [subject]="accessSubject"></hist-group-access>
+			</ng-template>
+		</mat-tab>
+	}
 	<mat-tab>
 		<ng-template mat-tab-label>Properties</ng-template>
 		<ng-template matTabContent>
-			<properties [ctor]=ctor [(record)]=properties type="flow" [schema]=schema [order]=fieldOrder [readonlyFields]="['slug']" [excludedColumns]=excludedFields [picks]=picks [hints]=hints></properties>
+			<properties [ctor]=ctor [(record)]=properties type="flow" [schema]=schema [order]=fieldOrder [readonlyFields]="readonlyFields()" [excludedColumns]=excludedFields [picks]=picks [hints]=hints></properties>
 			<section class="form-section" aria-label="Guid"><!--an id for the flow's own resource, never typed:  last, and copyable-->
 				<p class="hint guid">Guid <span class="value">{{ row.guid }}</span>
 					<button matIconButton type="button" [cdkCopyToClipboard]="row.guid ?? ''" (cdkCopyToClipboardCopied)="copied($event)" aria-label="Copy the guid" matTooltip="Copy"><mat-icon>content_copy</mat-icon></button>
 				</p>
 			</section>
-			<detail-actions [page]="this"/><!--the row's Save, with Delete, which stops the flow and keeps what it has, and Purge-->
+			<detail-actions [page]="this" [saveRefusal]="refusals().update" [deleteRefusal]="refusals().delete" [purgeRefusal]="refusals().purge"/><!--the row's Save, with Delete, which stops the flow and keeps what it has, and Purge-->
 		</ng-template>
 	</mat-tab>
 </mat-tab-group>

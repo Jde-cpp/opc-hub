@@ -2,9 +2,12 @@ import { Component, forwardRef, input, output } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { By } from '@angular/platform-browser';
-import { Mutation, Properties } from 'jde-framework';
+import { HeldRights, Rights } from 'jde-access';
+import { DetailActions, Mutation, Properties } from 'jde-framework';
 import { configureDetailPage, dialogStub } from 'jde-framework/testing';
+import { rightsStub } from 'jde-opc/testing';
 import { flush, stable } from 'jde-spa/testing';
+import { FlowRefusals } from '../../../model/flow-rights';
 import { Flow, FlowGraph, FlowRun, FlowVersion } from '../../../model/flow';
 import { FlowService } from '../../../services/flow-service';
 import { HistGroupAccess } from '../hist-admin/hist-group-access';
@@ -19,15 +22,15 @@ import { FlowHistory } from './history/flow-history';
 //the tabs' components, standing in for the real ones:  the page is what gives each its inputs.  The editor's is the page's query
 //of the editor, which asks it whether the canvas may be replaced.
 @Component( {selector: 'flow-editor', template: '', providers: [{ provide: FlowEditor, useExisting: forwardRef( ()=>EditorStub ) }]} )
-class EditorStub{ gateway = input<unknown>(); flow = input<unknown>(); source = input<unknown>(); deployed = output<unknown>(); enabledChange = output<boolean>(); mayReplace = vi.fn( async ( _title:string )=>true ); }
+class EditorStub{ gateway = input<unknown>(); flow = input<unknown>(); source = input<unknown>(); refusals = input<FlowRefusals>(); deployed = output<unknown>(); enabledChange = output<boolean>(); mayReplace = vi.fn( async ( _title:string )=>true ); }
 @Component( {selector: 'flow-activity', template: ''} )
 class ActivityStub{ gateway = input<unknown>(); flow = input<unknown>(); versions = input<unknown>(); active = input<boolean>(); refresh = output<void>(); }
 @Component( {selector: 'flow-history', template: ''} )
 class HistoryStub{ gateway = input<unknown>(); flow = input<unknown>(); versions = input<unknown>(); request = input<unknown>(); }
 @Component( {selector: 'flow-versions', template: ''} )
-class VersionsStub{ gateway = input<unknown>(); flow = input<unknown>(); versions = input<unknown>(); loading = input<boolean>(); open = output<unknown>(); openRun = output<FlowRun>(); refresh = output<void>(); }
+class VersionsStub{ gateway = input<unknown>(); flow = input<unknown>(); versions = input<unknown>(); loading = input<boolean>(); refusal = input<string>(); open = output<unknown>(); openRun = output<FlowRun>(); refresh = output<void>(); }
 @Component( {selector: 'flow-context', template: ''} )
-class ContextStub{ gateway = input<unknown>(); flow = input<unknown>(); nodes = input<unknown>(); }
+class ContextStub{ gateway = input<unknown>(); flow = input<unknown>(); nodes = input<unknown>(); refusal = input<string>(); globalRefusal = input<string>(); }
 @Component( {selector: 'hist-group-access', template: ''} )
 class AccessStub{ group = input<unknown>(); subject = input<unknown>(); }
 
@@ -38,15 +41,17 @@ const shown = async ( fixture:{ detectChanges():void; whenStable():Promise<unkno
 		fixture.nativeElement.querySelectorAll( '.mat-mdc-tab-body-content' ).forEach( e=>e.dispatchEvent( new Event( type, {bubbles: true} ) ) );
 	await stable( fixture );
 };
+const labels = ( fixture:{ nativeElement:HTMLElement } )=>Array.from( fixture.nativeElement.querySelectorAll( '.mdc-tab__text-label' ), e=>e.textContent!.trim() );
 const graph = ( ...ids:string[] ):FlowGraph=>({ nodes: ids.map( id=>({id, type: 'debug', name: '', x: 0, y: 0, props: {}, wires: []}) ) });
 const version = ( n:number, g:FlowGraph ):FlowVersion=>({ id: n, version: n, graph: g, identityId: 1, userName: 'ann' });
 const row = { id: 7, name: 'Pump', slug: 'pump', guid: 'g-7', enabled: true, version: 2, trace: 'counts' };
 
-const create = async ( pageRow:object=row, {versions=[version( 2, graph( 'a', 'b' ) ), version( 1, graph( 'a' ) )], draft}:{versions?:FlowVersion[]|Error; draft?:FlowGraph}={} )=>{
+const create = async ( pageRow:object=row, {versions=[version( 2, graph( 'a', 'b' ) ), version( 1, graph( 'a' ) )], draft, held}:{versions?:FlowVersion[]|Error; draft?:FlowGraph; held?:Partial<HeldRights>}={} )=>{
+	const rights = rightsStub( held );
 	const gateway = { slug: 'g', mutate: vi.fn( async ( _m:Mutation[]|string )=>{} ) };
 	const flows = { versions: vi.fn( async ( ..._args:unknown[] )=>{ if( versions instanceof Error ) throw versions; return versions; } ) };
 	const dialog = dialogStub( true );//a delete's confirmation
-	const {data, snackbar, router} = configureDetailPage( pageRow, {gateway, providers: [{ provide: FlowService, useValue: flows }, { provide: MatDialog, useValue: dialog }]} );
+	const {data, snackbar, router} = configureDetailPage( pageRow, {gateway, providers: [{ provide: FlowService, useValue: flows }, { provide: MatDialog, useValue: dialog }, rights.provider]} );
 	TestBed.overrideComponent( Properties, {set: {template: '', imports: []}} );//the form reads a whole schema
 	TestBed.overrideComponent( FlowDetail, {remove: {imports: [FlowEditor, FlowActivity, FlowHistory, FlowVersions, FlowContext, HistGroupAccess]}, add: {imports: [EditorStub, ActivityStub, HistoryStub, VersionsStub, ContextStub, AccessStub]}} );
 	if( draft )
@@ -55,10 +60,11 @@ const create = async ( pageRow:object=row, {versions=[version( 2, graph( 'a', 'b
 	fixture.detectChanges();//its first change detection runs ngOnInit
 	await flush( 3 );
 	const mutations = ()=>gateway.mutate.mock.calls.flatMap( ( [m] )=>Array.isArray( m ) ? m.map( x=>x.toString()! ) : [m] );
-	return { page, fixture, gateway, flows, snackbar, router, data, dialog, mutations };
+	return { page, fixture, gateway, flows, snackbar, router, data, dialog, mutations, rights: rights.store };
 };
 
 describe( 'FlowDetail', ()=>{
+	afterEach( ()=>localStorage.clear() );//the tab a page was left on
 	//the editor opens with the current version's graph, once the versions are read
 	it( "opens the editor on the current version's graph", async ()=>{
 		const d = await create();
@@ -166,7 +172,7 @@ describe( 'FlowDetail', ()=>{
 		const run:FlowRun = { id: 5, version: 2, mode: 'dry', userName: 'ann', status: 'completed' };
 		d.page.openRun( run );
 		await shown( d.fixture );
-		expect( [d.page.tabIndex(), activity.active()] ).toEqual( [FlowDetail.historyTab, false] );
+		expect( [d.page.tabIndex(), activity.active()] ).toEqual( [2, false] );
 		const history = <HistoryStub>d.fixture.debugElement.query( By.directive( HistoryStub ) ).componentInstance;
 		expect( history.request() ).toEqual( {run, n: 1} );
 		d.page.openRun( run );
@@ -185,6 +191,89 @@ describe( 'FlowDetail', ()=>{
 		await d.page.onDeleteClick();
 		expect( (<{message:string}>d.dialog.open.mock.lastCall![1]!.data).message ).toContain( 'The flow stops.' );
 		expect( d.mutations().at( -1 ) ).toBe( 'deleteFlow(id:7)' );
+	} );
+	//#760:  a reader is offered nothing the gateway would refuse, each greyed with the right it lacks, and Access, which they could
+	//neither read nor change, is not a tab of theirs
+	it( 'greys what a reader may not do, and shows Access only to whoever may grant', async ()=>{
+		const d = await create( row, {held: {table: Rights.Read, row: Rights.Read, administers: false}} );
+		expect( d.rights.held ).toHaveBeenCalledWith( 'gateway/flows', 'g-7' );
+		expect( d.page.refusals() ).toEqual( {update: 'Needs Update on the flows table.', deploy: 'Needs Update on the flow.', delete: 'Needs Delete on the flows table.', purge: 'Needs Purge on the flows table.', global: 'Needs Update on the flows table.', administers: false} );
+		d.page.tabIndex.set( 0 );//not the tab a test before left saved
+		await shown( d.fixture );
+		expect( labels( d.fixture ) ).toEqual( ['Editor', 'Activity', 'History', 'Versions', 'Context', 'Properties'] );
+		expect( (<EditorStub>d.fixture.debugElement.query( By.directive( EditorStub ) ).componentInstance).refusals() ).toBe( d.page.refusals() );
+		d.page.tabIndex.set( 3 );
+		await shown( d.fixture );
+		expect( (<VersionsStub>d.fixture.debugElement.query( By.directive( VersionsStub ) ).componentInstance).refusal() ).toBe( 'Needs Update on the flow.' );
+		d.page.tabIndex.set( 4 );
+		await shown( d.fixture );
+		const context = <ContextStub>d.fixture.debugElement.query( By.directive( ContextStub ) ).componentInstance;
+		expect( [context.refusal(), context.globalRefusal()] ).toEqual( ['Needs Update on the flow.', 'Needs Update on the flows table.'] );
+		d.page.tabIndex.set( 5 );
+		await shown( d.fixture );
+		expect( d.page.readonlyFields() ).toEqual( ['slug', 'name', 'description', 'trace'] );
+		const actions = <DetailActions>d.fixture.debugElement.query( By.directive( DetailActions ) ).componentInstance;
+		expect( [actions.saveRefusal(), actions.deleteRefusal(), actions.purgeRefusal()] ).toEqual( ['Needs Update on the flows table.', 'Needs Delete on the flows table.', 'Needs Purge on the flows table.'] );
+		await d.page.openVersion( d.page.versions()[1] );
+		expect( d.snackbar.info ).toHaveBeenCalledWith( 'Version 1 is on the canvas.' );//not a deploy's first step, for them
+	} );
+	//a flow's own row may grant what the table holds back:  a deploy is the row's alone, an edit of the row the table's as well
+	it( "takes a flow's own row for a deploy, and the table's too for an edit of the row", async ()=>{
+		const d = await create( row, {held: {table: Rights.Read, row: Rights.Read | Rights.Update | Rights.Administer, administers: true}} );
+		expect( d.page.refusals() ).toEqual( {update: 'Needs Update on the flows table.', delete: 'Needs Delete on the flows table.', purge: 'Needs Purge on the flows table.', global: 'Needs Update on the flows table.', administers: true} );
+		expect( d.page.readonlyFields() ).toEqual( ['slug', 'name', 'description', 'trace'] );
+		await stable( d.fixture );
+		expect( labels( d.fixture ) ).toContain( 'Access' );
+	} );
+	//nothing is greyed that isn't known:  the gateway decides
+	it( 'offers everything until the rights are known, and asks them of each flow', async ()=>{
+		const d = await create( row, {held: {table: undefined, row: undefined, administers: undefined}} );
+		expect( d.page.refusals() ).toEqual( {administers: true} );
+		expect( d.page.readonlyFields() ).toEqual( ['slug'] );
+		d.rights.held.mockResolvedValue( {table: Rights.All, row: Rights.Read, administers: false} );
+		d.data.next( {pageData: {row: {...row, id: 8, guid: 'g-8'}, routing: {}, schema: {enums: new Map()}, gateway: d.gateway}} );
+		await flush( 3 );
+		expect( d.rights.held ).toHaveBeenLastCalledWith( 'gateway/flows', 'g-8' );
+		expect( [d.page.refusals().deploy, d.page.refusals().update, d.page.refusals().administers] ).toEqual( ['Needs Update on the flow.', 'Needs Update on the flow.', false] );
+	} );
+	//reviews-issue/760-read-only-flow.md #1:  Access hides from a reader, so the index the page kept named another tab on the next flow,
+	//and Access showed until the rights were read, a reader's saved index on it:  the page keeps the tab's label
+	it( 'opens each flow on the tab the last was left on, Access shown or not', async ()=>{
+		const reader:HeldRights = { table: Rights.Read, row: Rights.Read, administers: false }, admin:HeldRights = { table: Rights.All, row: Rights.All, administers: true };
+		const d = await create( row, {held: reader} );
+		const active = ()=>d.fixture.nativeElement.querySelector( '.mdc-tab--active' ).textContent.trim();
+		const open = async ( id:number, held:HeldRights )=>{
+			d.rights.held.mockResolvedValue( held );
+			d.data.next( {pageData: {row: {...row, id, guid: `g-${id}`}, routing: {}, schema: {enums: new Map()}, gateway: d.gateway}} );
+			await shown( d.fixture );
+			return active();
+		};
+		d.page.tabIndex.set( 5 );
+		await shown( d.fixture );
+		expect( active() ).toBe( 'Properties' );
+		expect( await open( 8, admin ) ).toBe( 'Properties' );
+		d.page.tabIndex.set( 5 );
+		await shown( d.fixture );
+		expect( active() ).toBe( 'Access' );
+		expect( await open( 9, reader ) ).toBe( 'Editor' );//the first, for the one the flow hides
+		expect( d.fixture.debugElement.query( By.directive( AccessStub ) ) ).toBeNull();
+		expect( await open( 10, admin ) ).toBe( 'Access' );//kept through the reader's flow
+	} );
+	it( 'shows Access once the rights say so, and where they could not be read', async ()=>{
+		const d = await create();
+		let answer!:( held:HeldRights )=>void;
+		d.rights.held.mockReturnValue( new Promise<HeldRights>( r=>answer = r ) );
+		d.data.next( {pageData: {row: {...row, id: 8, guid: 'g-8'}, routing: {}, schema: {enums: new Map()}, gateway: d.gateway}} );
+		await stable( d.fixture );
+		expect( labels( d.fixture ) ).not.toContain( 'Access' );
+		answer( {table: Rights.All, row: Rights.All, administers: true} );
+		await stable( d.fixture );
+		expect( labels( d.fixture ) ).toContain( 'Access' );
+		d.rights.held.mockRejectedValue( new Error( 'down' ) );
+		d.data.next( {pageData: {row: {...row, id: 9, guid: 'g-9'}, routing: {}, schema: {enums: new Map()}, gateway: d.gateway}} );
+		await stable( d.fixture );
+		expect( d.page.refusals() ).toEqual( {administers: true} );//the gateway decides
+		expect( labels( d.fixture ) ).toContain( 'Access' );
 	} );
 	it( "grants on the flow's own resource, as a group's tab does", ()=>{
 		expect( flowAccessSubject.key ).toEqual( {schemaName: 'gateway', slug: 'flows'} );

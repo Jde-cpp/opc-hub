@@ -18,6 +18,8 @@ Above a list are its views, a row of tabs, and under them the bar with **Add**, 
 
 **Add** starts a new record. A list whose rows are not created by hand has no **Add**, and nor does **Flows**, whose tab has **Create** and **Import** instead.
 
+Where you may not make a record, **Add** is greyed, and its tooltip names the right you lack.
+
 The refresh button re-reads the list; the rows stay on screen while it runs. Not every list has one.
 
 Click a row to open the record. Two kinds of list differ:

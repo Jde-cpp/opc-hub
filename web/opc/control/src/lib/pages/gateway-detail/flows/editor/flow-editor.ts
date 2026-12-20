@@ -7,6 +7,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { confirm, errorMessage, saveFile, SnackbarService } from 'jde-framework';
 import { exportFlow, Flow, FlowDeployed, FlowFault, flowFaultText, FlowGraph, FlowNode, sameFlowGraph, toFlowFault } from '../../../../model/flow';
 import { flowGraphFault, flowNodeFaults, FlowNodePatch, normalizeFlowGraph } from '../../../../model/flow-nodes';
+import { flowOffers, FlowRefusals } from '../../../../model/flow-rights';
 import { FlowService } from '../../../../services/flow-service';
 import { HistPoster } from '../../../../services/history-service';
 import type { FlowBlockEditor } from '../blocks/flow-block-editor';
@@ -25,7 +26,9 @@ export type FlowEditorSource = { deployed:FlowGraph; draft?:FlowGraph };
 //imported once the tab is shown (FlowCanvas), as marked is by the help page:  behind the page's loader alone they would sit in
 //its chunk, which every tab preloads.  A Function node's block editor (#458) loads the same way once its form asks for it, and
 //takes the canvas's room and the form's until its Done or Cancel:  the node's props are one step of the canvas's history at
-//Done, and a deploy waits for it, since what the blocks hold is not yet the graph's.
+//Done, and a deploy waits for it, since what the blocks hold is not yet the graph's.  A caller without Update on the flow reads
+//it (#760):  the canvas and the form locked, the palette, Deploy and Inject greyed with that reason, Enable and Disable with
+//theirs;  Revert and Export stay, the one only putting back the version deployed and the other a read.
 @Component({
 	selector: 'flow-editor',
 	templateUrl: './flow-editor.html',
@@ -36,6 +39,7 @@ export class FlowEditor{
 	gateway = input.required<HistPoster>();
 	flow = input.required<Flow>();
 	source = input.required<FlowEditorSource>();
+	refusals = input<FlowRefusals>( flowOffers );//what the caller may not do, and why
 	deployed = output<FlowDeployed>();
 	enabledChange = output<boolean>();
 	slot = viewChild.required( 'slot', {read: ViewContainerRef} );
@@ -54,7 +58,7 @@ export class FlowEditor{
 	selectedNode = computed( ()=>this.graph().nodes.find( n=>n.id==this.selected() ) );
 	//the inject nodes of the version running:  one drawn since is not there to send
 	injectable = computed( ()=>new Set( this.flow().enabled && this.flow().version ? this.base().nodes.filter( n=>n.type=='inject' ).map( n=>n.id ) : [] ) );
-	canDeploy = computed( ()=>this.ready() && !this.busy() && !this.blocksOf() && (this.dirty() || !this.flow().version) );
+	canDeploy = computed( ()=>this.ready() && !this.busy() && !this.blocksOf() && (this.dirty() || !this.flow().version) && !this.refusals().deploy );
 	#canvas?:ComponentRef<FlowCanvas>;
 	#blocks?:ComponentRef<FlowBlockEditor>;
 	#blocksLoader = inject( FlowBlocksLoader );
@@ -71,12 +75,13 @@ export class FlowEditor{
 			untracked( ()=>this.#open( source ) );
 		} );
 		effect( ()=>{
-			const faults = this.faults(), refused = this.refusal()?.node, injectable = this.injectable();
+			const faults = this.faults(), refused = this.refusal()?.node, injectable = this.injectable(), locked = this.refusals().deploy;
 			if( this.ready() )
 				untracked( ()=>{
 					this.#canvas!.setInput( 'faults', faults );
 					this.#canvas!.setInput( 'refused', refused );
 					this.#canvas!.setInput( 'injectable', injectable );
+					this.#canvas!.setInput( 'refusal', locked );
 				} );
 		} );
 	}
@@ -107,11 +112,14 @@ export class FlowEditor{
 		this.#canvas?.instance.load( graph );
 	}
 
-	patch( id:string, patch:FlowNodePatch ):void{ this.#canvas?.instance.patch( id, patch ); }
+	patch( id:string, patch:FlowNodePatch ):void{
+		if( !this.refusals().deploy )
+			this.#canvas?.instance.patch( id, patch );
+	}
 	//The block editor of a Function node's body, over the canvas and the form:  its Done is the node's `blocks` and the `code`
 	//they wrote, together.
 	async openBlocks( node:FlowNode ):Promise<void>{
-		if( this.blocksOf() )
+		if( this.blocksOf() || this.refusals().deploy )
 			return;
 		this.blocksOf.set( node.id );
 		try{
@@ -157,6 +165,8 @@ export class FlowEditor{
 	}
 	//deployFlow:  the graph as the flow's next version.  A refusal names its node, which the canvas marks and selects.
 	async deploy():Promise<void>{
+		if( !this.canDeploy() )//disabledInteractive for a refusal:  the disabled button still takes clicks
+			return;
 		const flow = this.flow(), graph = this.graph();
 		const fault = flowGraphFault( graph );
 		const comment = await FlowDeployDialog.open( this.#dialog, { name: flow.name, version: (flow.version ?? 0)+1, enabled: flow.enabled, fault: fault ? flowFaultText( fault, graph ) : undefined } );
@@ -183,6 +193,8 @@ export class FlowEditor{
 		}
 	}
 	async setEnabled( enabled:boolean ):Promise<void>{
+		if( this.busy() || this.refusals().update )
+			return;
 		this.busy.set( true );
 		try{
 			await this.#flows.setEnabled( this.gateway(), this.flow().id, enabled );
@@ -196,6 +208,8 @@ export class FlowEditor{
 		}
 	}
 	async inject( node:string ):Promise<void>{
+		if( this.refusals().deploy )
+			return;
 		try{
 			await this.#flows.inject( this.gateway(), this.flow().id, node );
 			this.#snackbar.info( 'Injected.' );

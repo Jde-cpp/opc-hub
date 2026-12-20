@@ -213,6 +213,18 @@ a user for (`isLoggedIn()`, or `readActive()` for the guest's):  an anonymous on
 anonymous session refused the `resources` list, the same 401, is not asked it again until No access' Try again.  A mutation
 through any `AppService` reads the rights again, one `MutationCount` for them all, not `AccessService`'s alone.
 
+A page's actions ask the same store (#760):  `held( key, criteria? )` gives the table's rights, the row's (its own resource where
+that is enforced, else the table's, as `Authorize` resolves it) and whether the caller administers the row;  `may` tests one right.
+An action the caller lacks is greyed with `disabledInteractive` and a tooltip naming the right, its handler guarding too, and a
+page's Access tab is shown only once the read says `administers` isn't false, or fails.  A detail page whose rows hide a tab
+names its tabs (`DetailPage.tabs`), so the tab it was left on is kept by its label, never an index.  A row's resource comes from
+`resources( schemaName, slug )`, which a caller who can't read the list (the demo's guest) is refused:  theirs is the row's own
+where they hold a grant on it, else the table's.  A list's Add takes the same (#761), as QLList's `addRefusal`, which the page above
+it reads, jde-framework being below jde-access, or a list of jde-framework's own reads through `ADD_REFUSAL`, which the site fills
+with `RightsStore` (CalendarList, on the application server's page and a hub's);  `RightsStore.refusal` words it.  An instance page's tab whose list has a url of its
+own that redirects to the page (a gateway's `flows`, where a flow's breadcrumb, Back and Cancel land) names it, `instanceTabPath`,
+and InstanceTabs opens that tab when the router's last navigation lost the segment to the redirect.
+
 ## Shared styles
 
 A component sheet cannot `@use` another library's partial, so a rule two libraries share is a global class in

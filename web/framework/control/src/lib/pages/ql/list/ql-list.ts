@@ -10,6 +10,7 @@ import { ComponentPageTitle, Latest, RouteItem, RouteStore, HELP_TOPICS, helpTop
 import { MatIcon } from '@angular/material/icon';
 import { MatButton } from '@angular/material/button';
 import { MatTabNavPanel } from '@angular/material/tabs';
+import { MatTooltip } from '@angular/material/tooltip';
 import { NgTemplateOutlet } from '@angular/common';
 import { CellText, GraphQLTable } from '../../graphql/table/graphql-table';
 import { EmptyState, QLListData, QLListResolver, TableSettings } from '../../../services/ql-list-resolver';
@@ -33,7 +34,7 @@ import { Grouping } from '../../../model/ql/group';
 	selector: 'ql-list',
 	templateUrl: './ql-list.html',
 	host: {class:'main-content my-content'},
-	imports: [FailureState, GraphQLTable, MatButton, MatIcon, MatTabNavPanel, NgTemplateOutlet, Paginator, RouterLink, SlicePanel, ViewToolbar]
+	imports: [FailureState, GraphQLTable, MatButton, MatIcon, MatTabNavPanel, MatTooltip, NgTemplateOutlet, Paginator, RouterLink, SlicePanel, ViewToolbar]
 })
 export class QLList implements OnInit{
 	#route = inject( ActivatedRoute );
@@ -143,6 +144,8 @@ export class QLList implements OnInit{
 	}
 
 	onAdd(){
+		if( this.addRefusal() )//disabledInteractive:  the disabled button still takes clicks
+			return;
 		this.#router.navigate( [...this.linkPrefix(), '$new'], {relativeTo: this.#route} );
 	}
 
@@ -258,6 +261,9 @@ export class QLList implements OnInit{
 	linkPrefix = input<string[]>( [] );//the segments between the host's route and a row's slug - a list in a page's tab whose detail route is `templates/:slug`, not `:slug` (gateway-detail's Templates and Groups tabs)
 	selector = input<boolean>( false );//pick-rows mode:  always multi-select, no Add, a row click selects instead of navigating
 	cellText = input<CellText>();//the host's text for a text cell (ql-table)
+	//Why the caller may not add a row, the right they lack (#761), from a host that knows their rights - jde-access is above this
+	//library:  Add is greyed with it, and the empty list's words leave Add out.  None where it is offered, or not known.
+	addRefusal = input<string>();
 
 	isLoading = signal<boolean>( true );
 	isRefreshing = signal<boolean>( false );
@@ -323,9 +329,9 @@ export class QLList implements OnInit{
 	//the whole list where it was read:  a header then says *12 of 40* on a page that holds a part of its group.
 	#groupCounts = signal<SliceCount[]|undefined>( undefined );
 	grouping = computed<Grouping|undefined>( ()=>this.view()?.grouping( this.columns(), this.profile().routeDefault, this.#groupCounts() ) );
-	emptyState = computed<Required<Omit<EmptyState,"add">>>( ()=>QLListResolver.emptyState(this.resolvedData().routing, {filtered: this.viewFiltered(), excluded: !!this.resolvedData().fixedFilter?.includes( "-id:" ), selector: this.selector()}) );
+	emptyState = computed<Required<Omit<EmptyState,"add">>>( ()=>QLListResolver.emptyState(this.resolvedData().routing, {filtered: this.viewFiltered(), excluded: !!this.resolvedData().fixedFilter?.includes( "-id:" ), selector: this.selector(), refused: !!this.addRefusal()}) );
 	showEmpty = computed<boolean>( ()=>!this.isRefreshing() && this.error()===undefined && !this.data().length );//not while a reload has the rows cleared
-	addFilled = computed<boolean>( ()=>this.showEmpty() && !this.viewFiltered() );//Add is the one useful action only on a genuinely empty list - not under a filter, a refusal or a failure (#fail and loadOrFail empty the rows too)
+	addFilled = computed<boolean>( ()=>this.showEmpty() && !this.viewFiltered() && !this.addRefusal() );//Add is the one useful action only on a genuinely empty list - not under a filter, a refusal or a failure (#fail and loadOrFail empty the rows too)
 	//the help topic for wherever the list is showing - its own page or a detail page's tab - resolved as the navbar's ? does;
 	//the fallback topic (the '' route) is navigation help, not this page's, so it is left out
 	#helpTopics = helpTopics( inject(HELP_TOPICS, {optional: true}) );

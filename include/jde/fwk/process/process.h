@@ -29,6 +29,7 @@ namespace Process{
 	Φ PrepareConsole()ι->bool; // The terminal stdout is on, readied for the console sink:  whether it draws escape sequences (the dev pattern's links).
 	Φ RaiseTimerResolution()ι->void; // For the process's life, to 1 ms:  windows otherwise stretches a shorter wait to its 15.6 ms tick.  A no-op on linux.
 	Φ MemorySize()ι->uint;
+	Φ FreeMemory()ι->uint; // The bytes the system says a program could take now without swapping.  0 where it does not say.
 	Φ ProcessId()ι->uint32;
 	constexpr static sv ProductVersion="2026.02.01";
 	Φ ProgramDataFolder()ι->fs::path;

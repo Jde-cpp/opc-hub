@@ -5,35 +5,35 @@
 	@else{
 		<instance-tabs [logs]=gateway() [instanceId]=instanceId() noun="gateway" [(selectedIndex)]="tabIndex">
 			<ng-template instanceTab="Connections">
-				<ql-list [(sideNav)]=sideNav [ql]=gateway()></ql-list>
+				<ql-list [(sideNav)]=sideNav [ql]=gateway() [addRefusal]=addConnectionRefusal()></ql-list>
 			</ng-template>
-			<ng-template instanceTab="Templates" instanceTabHelp="historian-groups-and-templates"><!--the historian's templates and groups (#337):  lists the tab resolves itself, each keyed on the gateway as Logs is-->
+			<ng-template instanceTab="Templates" instanceTabPath="templates" instanceTabHelp="historian-groups-and-templates"><!--the historian's templates and groups (#337):  lists the tab resolves itself, each keyed on the gateway as Logs is-->
 				@for( g of [gateway()]; track g ){
 					<gateway-hist-list [gateway]=g! kind="templates" [url]=url()></gateway-hist-list>
 				}
 			</ng-template>
-			<ng-template instanceTab="Groups" instanceTabHelp="historian-groups-and-templates">
+			<ng-template instanceTab="Groups" instanceTabPath="groups" instanceTabHelp="historian-groups-and-templates">
 				@for( g of [gateway()]; track g ){
 					<gateway-hist-list [gateway]=g! kind="groups" [url]=url()></gateway-hist-list>
 				}
 			</ng-template>
-			<ng-template instanceTab="Flows" instanceTabHelp="flows"><!--the flows the gateway runs (#455):  their list, with Create and Import-->
+			<ng-template instanceTab="Flows" instanceTabPath="flows" instanceTabHelp="flows"><!--the flows the gateway runs (#455):  their list, with Create and Import-->
 				@for( g of [gateway()]; track g ){
 					<gateway-flow-list [gateway]=g! [url]=url()></gateway-flow-list>
 				}
 			</ng-template>
-			<ng-template instanceTab="Machines" instanceTabHelp="oee-machines-and-reasons"><!--OEE's machines and reasons (#404), lists as the historian's two are-->
+			<ng-template instanceTab="Machines" instanceTabPath="machines" instanceTabHelp="oee-machines-and-reasons"><!--OEE's machines and reasons (#404), lists as the historian's two are-->
 				<div><a matButton [routerLink]="['./oee']"><mat-icon>monitoring</mat-icon>OEE dashboard</a></div><!--the machines live (#406), a page of its own under this one-->
 				@for( g of [gateway()]; track g ){
 					<gateway-hist-list [gateway]=g! kind="machines" [url]=url()></gateway-hist-list>
 				}
 			</ng-template>
-			<ng-template instanceTab="Lines" instanceTabHelp="oee-machines-and-reasons"><!--the lines the machines are in (#409)-->
+			<ng-template instanceTab="Lines" instanceTabPath="lines" instanceTabHelp="oee-machines-and-reasons"><!--the lines the machines are in (#409)-->
 				@for( g of [gateway()]; track g ){
 					<gateway-hist-list [gateway]=g! kind="lines" [url]=url()></gateway-hist-list>
 				}
 			</ng-template>
-			<ng-template instanceTab="Reasons" instanceTabHelp="oee-machines-and-reasons">
+			<ng-template instanceTab="Reasons" instanceTabPath="reasons" instanceTabHelp="oee-machines-and-reasons">
 				@for( g of [gateway()]; track g ){
 					<gateway-hist-list [gateway]=g! kind="reasons" [url]=url()></gateway-hist-list>
 				}
@@ -52,7 +52,7 @@
 				</div>
 			</ng-template>
 			@if( isHub() ){<!--the shift calendars (#396) are the application server's, whose page a hub's is too:  a stand-alone gateway's are on its application server's page.  After the shared tabs, so the other tabs' indexes are a gateway's-->
-				<ng-template instanceTab="Calendars" instanceTabHelp="calendars" instanceTabAfter>
+				<ng-template instanceTab="Calendars" instanceTabPath="calendars" instanceTabHelp="calendars" instanceTabAfter>
 					@for( u of [url()]; track u ){
 						<calendar-list [url]=u></calendar-list>
 					}

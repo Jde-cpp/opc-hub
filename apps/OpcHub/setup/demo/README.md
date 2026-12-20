@@ -72,7 +72,7 @@ It ends by checking that nginx's own logrotate file keeps the access log 14 days
 - grants itself `owner`, the shipped role that holds every right on every resource;
 - purges the package's bundled `OpcServer` connection, which the demo never serves;
 - creates the `guest` user and the `visitor` role with the pages' reads, and puts the guest in it;
-- creates `demo-plc`, Read on `users`, and puts the PLCs in it;
+- creates `demo-plc`, Read on `users` and Create on `app/registration`, and puts the PLCs in it;
 - enforces every resource, last.
 
 `seed.sh plant` runs `seed.sh access` first, waiting for the five PLCs' users, a minute by default, and dies where one

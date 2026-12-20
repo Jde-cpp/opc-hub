@@ -64,6 +64,21 @@ namespace Jde{
 		}
 		return size;
 	}
+	α Process::FreeMemory()ι->uint{
+		uint size{};
+		if( FILE* fp = fopen("/proc/meminfo", "r") ){
+			char line[256];
+			unsigned long kB{};
+			while( fgets(line, sizeof(line), fp) ){
+				if( sscanf(line, "MemAvailable: %lu", &kB)==1 ){
+					size = (uint)kB*1024;
+					break;
+				}
+			}
+			fclose( fp );
+		}
+		return size;
+	}
 
 	α Process::ExePath()ι->fs::path{ return fs::canonical( "/proc/self/exe" ); }
 

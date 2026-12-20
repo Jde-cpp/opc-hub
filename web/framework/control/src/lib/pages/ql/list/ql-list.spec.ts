@@ -1,4 +1,6 @@
 import { TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
+import { By } from '@angular/platform-browser';
 import { Router } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 import { HELP_TOPICS, LocalPrefs, ProfileStore, RouteStore } from 'jde-spa';
@@ -263,11 +265,13 @@ describe( 'QLList chip filters', ()=>{
 //tab's excluded rows, and a selector tab (no Add) all read "No <things> yet … use Add".
 describe( 'QLList empty state on a narrowed list', ()=>{
 	const view = ( filter="" )=>View.fromConfig( {name: filter || undefined, configColumns: [], sort: [], filter}, schemaOf("User", id(), scalar("provider"), scalar("criteria")) );
-	const create = ( routing:ListRoute, options:{views?:View[], current?:View, fixedFilter?:string, selector?:boolean} = {} )=>{
+	const create = ( routing:ListRoute, options:{views?:View[], current?:View, fixedFilter?:string, selector?:boolean, addRefusal?:string} = {} )=>{
 		configure( '/access/users' );
 		const fixture = TestBed.createComponent( QLList );
 		if( options.selector )
 			fixture.componentRef.setInput( 'selector', true );
+		if( options.addRefusal )
+			fixture.componentRef.setInput( 'addRefusal', options.addRefusal );
 		const page = fixture.componentInstance;
 		const views = options.views ?? [view()];
 		page.resolvedData.set( {routing, schema: {collectionName: routing.collectionName}, profile: viewSet( views ), fixedFilter: options.fixedFilter} as unknown as QLListData );
@@ -297,6 +301,13 @@ describe( 'QLList empty state on a narrowed list', ()=>{
 		const page = create( new ListRoute('groups'), {selector: true} );
 		expect( page.emptyState().title ).toBe( "No groups yet." );
 		expect( page.emptyState().detail ).toBe( "" );
+	} );
+
+	//#761:  Add greyed, for a caller who lacks Create
+	it( 'drops the Add pointer, and does not fill Add, where the caller may not add', ()=>{
+		const page = create( new ListRoute('groups'), {addRefusal: 'Needs Create on the groups table.'} );
+		expect( page.emptyState().detail ).toBe( "" );
+		expect( page.addFilled() ).toBe( false );
 	} );
 
 	it( 'a selector tab whose only rows are excluded reads "No other …"', ()=>{
@@ -377,6 +388,18 @@ describe( 'QLList paging', ()=>{
 		pick.detectChanges();
 		expect( pick.nativeElement.querySelector( 'ql-table' ) ).not.toBeNull();
 		expect( pick.nativeElement.querySelector( 'mat-tab-nav-panel' ) ).toBeNull();
+	} );
+
+	//#761:  a caller who lacks Create on the table - the demo's guest on a gateway's Connections - was offered Add, then refused
+	it( 'greys Add with the reason its host gives, and adds nothing', ()=>{
+		const { page, fixture } = create( rows(3) );
+		fixture.componentRef.setInput( 'addRefusal', 'Needs Create on the users table.' );
+		fixture.detectChanges();
+		const add = fixture.debugElement.queryAll( By.css('button') ).find( b=>b.nativeElement.textContent.includes( 'Add' ) )!;
+		expect( add.nativeElement.getAttribute( 'aria-disabled' ) ).toBe( 'true' );
+		expect( add.injector.get( MatTooltip ).message ).toBe( 'Needs Create on the users table.' );
+		page.onAdd();//disabledInteractive:  the button still takes the click
+		expect( TestBed.inject( Router ).navigate ).not.toHaveBeenCalled();
 	} );
 
 	it( 'shows the pager only when there is more than a page', ()=>{

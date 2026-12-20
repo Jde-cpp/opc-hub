@@ -1,6 +1,7 @@
 //The gateway's own OPC UA endpoint as endpoint{…} answers it (apps/OpcGateway/src/ql/OpcSessionsQLAwait.h, servers spec *Web*):
 //null where the gateway has no /gateway/server block.  Its own gate, gateway/endpoint;  the sessions gateway/sessions as well, so
 //they're read apart:  a refusal of the sessions leaves the url and policies to show.
+export const endpointResource = 'gateway/endpoint';
 export type EndpointPolicy = { uri:string; mode:string };
 export type EndpointSession = { id:string; type:string; policy:string; mode:string; since:string; user:{ id:number; name?:string }|null };
 export type EndpointDescription = { url:string; policies:EndpointPolicy[]; trustedCertDirs:string[]; rejectedCertDir:string|null };

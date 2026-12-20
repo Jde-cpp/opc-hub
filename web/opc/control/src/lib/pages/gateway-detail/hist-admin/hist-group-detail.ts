@@ -9,11 +9,14 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatTableModule } from '@angular/material/table';
 import { MatTabsModule } from '@angular/material/tabs';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { confirm, DetailActions, DetailPage, Properties } from 'jde-framework';
+import { Rights, RightsStore } from 'jde-access';
+import { confirm, DetailActions, DetailPage, isRefusal, Properties } from 'jde-framework';
+import { Latest } from 'jde-spa';
 import { histPathText, histThresholdColumns, histThresholdFieldText, HistThresholdFields, histThresholdNames } from '../../../model/hist';
 import { HistConnection, histDataTypeLabel, HistGroup, HistGroupMember, HistGroupProps, histNodeLabel, histNodeText, HistRef, HistResolvedMember, HistTemplateMember } from '../../../model/hist-admin';
 import { ExNodeId } from '../../../model/ex-node-id';
-import { EndpointServed, endpointServedQuery, endpointUrlQuery, servedFolder, servedUnder } from '../../../model/gateway-endpoint';
+import { endpointResource, EndpointServed, endpointServedQuery, endpointUrlQuery, servedFolder, servedUnder } from '../../../model/gateway-endpoint';
+import { histGroupNodesResource, HistGroupRefusals, histGroupRefusals, histGroupsResource } from '../../../model/hist-group-rights';
 import { OpcError } from '../../../model/opc-error';
 import { Server } from '../../../model/server';
 import { StatusCode } from '../../../model/types';
@@ -40,8 +43,9 @@ const excluded = ['root', 'guid', 'retention', ...histThresholdNames];
 //that set none, and its retention (#727) - saved as a connection's is.  Members lists the group's nodes, each with its template member and the columns
 //of its own, adds nodes picked from the connection's tree and removes one, each its own mutation, and opens the Thresholds dialog
 //for the effective values and overrides (#338).  Access (#339) grants roles on the group's own resource and says which row governs
-//it.  Resolution, last as only a group with a template has it, shows each member's node or why it has none, with Resolve, which
-//retries the unresolved through resolveHistory.  The gateway is the row's, from HistAdminResolver.
+//it, shown only to whoever may change those grants (#760, RightsStore.held).  Resolution, last as only a group with a template has it, shows each member's node or why it has none, with Resolve, which
+//retries the unresolved through resolveHistory.  Each action the caller lacks the right for is greyed with it, and the form is read-only
+//where Save is (#761, histGroupRefusals).  The gateway is the row's, from HistAdminResolver.
 @Component({
 	templateUrl: './hist-group-detail.html',
 	styleUrls: ['./hist-admin-shared.scss', './hist-group-detail.scss'],
@@ -63,6 +67,7 @@ export class HistGroupDetail extends DetailPage<HistGroup>{
 		this.endpoint.set( undefined );//not the last gateway's, while this one answers
 		this.rootPath.set( undefined );
 		this.#loadLists();
+		this.#readRights( this.row.guid );
 		if( this.row.id )
 			this.refresh();
 		else
@@ -70,9 +75,16 @@ export class HistGroupDetail extends DetailPage<HistGroup>{
 	}
 	protected override upsert():HistGroup{ return new HistGroup( <HistGroupProps>this.properties() ); }
 	protected override get title(){ return this.row.name ? `${this.row.name} - Group` : 'New Group'; }
+	protected override get tabs(){ return this.isNew ? ['Properties'] : ['Properties', 'Members', ...(this.administers() ? ['Access'] : []), ...(this.row.histTemplateId ? ['Resolution'] : [])]; }
 	override get ql(){ return this.gateway; }//per-gateway, as ClientDetail's
 
 	readonly fieldOrder = ['slug', 'name', 'description'];
+	//What the caller may not do (histGroupRefusals):  everything offered until the rights are known.  Each a computed off it, as onRow
+	//sets it anew for each row, and isNew with it:  the form's binding is read each check, and a new array has Properties rebuild its fields.
+	refusals = signal<HistGroupRefusals>( {} );
+	saveRefusal = computed( ()=>this.isNew ? this.refusals().create : this.refusals().update );
+	retentionRefusal = computed( ()=>this.saveRefusal() ?? (this.isNew ? undefined : this.refusals().retention) );
+	readonlyFields = computed( ()=>this.saveRefusal() ? this.fieldOrder : this.isNew ? [] : ['slug'] );
 	readonly excludedFields = excluded;
 	readonly columns = histThresholdColumns;
 	readonly memberColumns = ['node', 'name', 'type', 'member', ...histThresholdNames, 'actions'];
@@ -136,16 +148,21 @@ export class HistGroupDetail extends DetailPage<HistGroup>{
 		}
 	}
 	//the gateway's own endpoint (#388), for where it serves the group, and its members as served - the server's word, not a path built
-	//here:  null for none, left unread when the gateway can't say.  A new group asks the url alone.
+	//here:  null for none, left unread when the gateway can't say.  A new group asks the url alone.  It takes Read on the endpoint,
+	//which a reader of the group may not hold (the demo's guest, #761):  not asked where the rights say so, and a refusal of what they
+	//couldn't tell leaves the section out quietly.
 	async #loadEndpoint():Promise<void>{
 		const gateway = this.gateway, groupId = this.row?.id;
 		try{
+			if( await this.#rights.may( endpointResource, undefined, Rights.Read )===false )
+				return;
 			const y = await gateway.query<{endpoint:EndpointServed|null}>( groupId ? endpointServedQuery : endpointUrlQuery, groupId ? {groupId} : undefined );
 			if( gateway==this.gateway && this.row?.id==groupId )
 				this.endpoint.set( y?.endpoint ?? null );
 		}
 		catch( e ){
-			console.warn( "Could not read the gateway's endpoint.", e );
+			if( !isRefusal( e ) )
+				console.warn( "Could not read the gateway's endpoint.", e );
 		}
 	}
 	connectionSlug():string|undefined{
@@ -231,6 +248,8 @@ export class HistGroupDetail extends DetailPage<HistGroup>{
 	//Nodes picked from the connection's tree, from the group's root, each joining by its URI.  A node another group on the connection
 	//holds is refused naming that group (spec *Templates*).
 	async addNodes():Promise<void>{
+		if( this.refusals().addNode )//disabledInteractive:  the disabled button still takes clicks
+			return;
 		const gateway = this.gateway;
 		const slug = this.connectionSlug();
 		if( !slug )
@@ -243,6 +262,8 @@ export class HistGroupDetail extends DetailPage<HistGroup>{
 		await this.refresh();
 	}
 	async removeNode( m:HistGroupMember ):Promise<void>{
+		if( this.refusals().removeNode )
+			return;
 		const name = this.nodeLabel( m.node );
 		const member = m.templateNodeId!=undefined ? '  Its template member stays, and Resolve would add the node again.' : '';
 		if( !await confirm( this.dialog, {title: `Remove ${name}?`, message: `The node leaves the group:  the history kept of it stays on disk, and another group on the connection may take it.${member}`, confirm: 'Remove', destructive: true} ) )
@@ -293,6 +314,8 @@ export class HistGroupDetail extends DetailPage<HistGroup>{
 	}
 	//resolveHistory:  the members with no row are tried again on the connection, and every member answers
 	async resolve():Promise<void>{
+		if( this.refusals().resolve )
+			return;
 		await this.members.mutate( async ()=>{
 			const answer = await this.admin.resolve( this.gateway, this.row.id );
 			this.resolved.set( new Map( answer.map( a=>[a.templateNode, a] ) ) );
@@ -340,8 +363,31 @@ export class HistGroupDetail extends DetailPage<HistGroup>{
 		if( picks?.length )
 			this.setRoot( histNodeText( picks[0].node ) );
 	}
+	//whether the caller may change the group's grants, which the Access tab is for:  hidden until known, as shown first it was the tab a
+	//reader's saved index opened, and its reads went (reviews-issue/760-read-only-flow.md #1);  shown on a read that fails, the hub decides
+	administers = signal( false );
+	#rightsReads = new Latest();
+	//the refusals and administers, from the group's rights - the table's for a new one - and the members table's;  on a read that fails,
+	//everything is offered, Access too:  the gateway decides
+	async #readRights( guid:string|undefined ):Promise<void>{
+		const read = this.#rightsReads.next();
+		this.administers.set( false );
+		this.refusals.set( {} );
+		try{
+			const [group, members] = await Promise.all( [this.#rights.held( histGroupsResource, guid ), this.#rights.held( histGroupNodesResource )] );
+			if( this.#rightsReads.is( read ) ){
+				this.refusals.set( histGroupRefusals( group, members ) );
+				this.administers.set( !!guid && group.administers!==false );
+			}
+		}
+		catch{
+			if( this.#rightsReads.is( read ) )
+				this.administers.set( !!guid );
+		}
+	}
 	admin = inject( HistAdminService );
 	history = inject( HistoryService );
 	opcStore = inject( OpcStore );
+	#rights = inject( RightsStore );
 	gateway!:Gateway;
 }
