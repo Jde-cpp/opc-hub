@@ -2,6 +2,7 @@ import { Component, input } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { ProfileStore, RouteStore } from 'jde-spa';
+import { ADD_REFUSAL } from '../../../services/add-refusal';
 import { AppService } from '../../../services/app/app-service';
 import { QLListData } from '../../../services/ql-list-resolver';
 import { CellText } from '../../graphql/table/graphql-table';
@@ -17,18 +18,21 @@ class ListStub{ listData = input<QLListData>(); ql = input<unknown>(); linkPrefi
 describe( 'CalendarList', ()=>{
 	afterEach( ()=>localStorage.clear() );
 	const rows = [{id: 3, name: 'Plant', slug: 'plant', timeZone: 'America/New_York', dayStart: 360}, {id: 4, name: 'Line 2', slug: 'line2', timeZone: 'Europe/Berlin', dayStart: 0}];
-	const create = async ( schemaWithEnums:()=>Promise<unknown> = async ()=>slugSchema( 'Calendar', required( 'timeZone' ), required( 'dayStart', 'UInt' ), scalar( 'description' ), scalar( 'deleted', 'DateTime' ) ) )=>{
+	//`refused`, the site's ADD_REFUSAL answer;  none, a site that provides none
+	const create = async ( schemaWithEnums:()=>Promise<unknown> = async ()=>slugSchema( 'Calendar', required( 'timeZone' ), required( 'dayStart', 'UInt' ), scalar( 'description' ), scalar( 'deleted', 'DateTime' ) ), refused?:string )=>{
 		const app = { schemaWithEnums: vi.fn( schemaWithEnums ), query: qlAnswering( {calendars: rows} ) };
+		const refusals = { addRefusal: vi.fn( async ( _key:string, _what:string )=>refused ) };
 		TestBed.configureTestingModule({ providers: [
 			{ provide: AppService, useValue: app },
-			{ provide: ProfileStore, useValue: profileStoreStub() }
+			{ provide: ProfileStore, useValue: profileStoreStub() },
+			...refused===undefined ? [] : [{ provide: ADD_REFUSAL, useValue: refusals }]
 		]});
 		TestBed.overrideComponent( CalendarList, {remove: {imports: [QLList]}, add: {imports: [ListStub]}} );
 		const fixture = TestBed.createComponent( CalendarList );
 		fixture.componentRef.setInput( 'url', 'apps/appServers/main' );
 		await stable( fixture );
 		const list = ():ListStub|undefined=>fixture.debugElement.query( By.directive( ListStub ) )?.componentInstance;
-		return { fixture, app, list };
+		return { fixture, app, list, refusals };
 	};
 
 	it( "lists the application server's calendars, their rows under the page's url for a calendar's page to find", async ()=>{
@@ -48,13 +52,14 @@ describe( 'CalendarList', ()=>{
 		expect( text( 'dayStart', rows[1] ) ).toBe( '00:00' );
 		expect( text( 'name', rows[0] ) ).toBeUndefined();//the row's own value
 	} );
-	//#761:  Add greyed where the page says the caller may not add a calendar
-	it( "passes its page's refusal of Add to the list", async ()=>{
-		const { fixture, list } = await create();
-		expect( list()!.addRefusal() ).toBeUndefined();
-		fixture.componentRef.setInput( 'addRefusal', 'Needs Create on the calendars table.' );
-		await stable( fixture );
+	//#761:  Add greyed where the caller lacks Create on the table, on the application server's page as on a hub's
+	it( 'greys Add with the refusal the site gives', async ()=>{
+		const { list, refusals } = await create( undefined, 'Needs Create on the calendars table.' );
+		expect( refusals.addRefusal ).toHaveBeenCalledWith( 'app/calendars', 'the calendars table' );
 		expect( list()!.addRefusal() ).toBe( 'Needs Create on the calendars table.' );
+	} );
+	it( 'offers Add where the site gives no refusal', async ()=>{
+		expect( (await create()).list()!.addRefusal() ).toBeUndefined();
 	} );
 	it( 'says so where the application server has no calendars table', async ()=>{
 		const { fixture, list } = await create( async ()=>{ throw new Error( "Could not find type 'Calendar'." ); } );

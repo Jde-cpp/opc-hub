@@ -23,9 +23,8 @@ export class GatewayDetail implements OnInit{
 	#loads = new Latest();//the page is reused across gateways:  a slower earlier one must not land on the one now shown
 	#rights = inject( RightsStore );
 
-	constructor(){//Add on the Connections and Calendars lists, greyed with the right where the caller lacks it (#761):  the hub refuses the row
+	constructor(){//Add on the Connections list, greyed with the right where the caller lacks it (#761):  the hub refuses the row.  The Calendars list greys its own (ADD_REFUSAL)
 		this.#rights.refusal( 'gateway/serverConnections', undefined, Rights.Create, 'the server connections table' ).then( r=>this.addConnectionRefusal.set( r ), ()=>{} );
-		this.#rights.refusal( 'app/calendars', undefined, Rights.Create, 'the calendars table' ).then( r=>this.addCalendarRefusal.set( r ), ()=>{} );
 	}
 
 	ngOnInit(): void {
@@ -74,5 +73,4 @@ export class GatewayDetail implements OnInit{
 	error = signal<string|undefined>( undefined );
 	isLoading = signal<boolean>( true );
 	addConnectionRefusal = signal<string|undefined>( undefined );//none until known
-	addCalendarRefusal = signal<string|undefined>( undefined );
 }

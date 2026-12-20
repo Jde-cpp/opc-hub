@@ -32,7 +32,7 @@ class EndpointStub{ gateway = input<unknown>(); }
 @Component( {selector: 'gateway-flow-list', template: ''} )
 class FlowListStub{ gateway = input<unknown>(); url = input<string>(); }
 @Component( {selector: 'calendar-list', template: ''} )
-class CalendarListStub{ url = input<string>(); addRefusal = input<string>(); }
+class CalendarListStub{ url = input<string>(); }
 
 //reviews/m3-closing.md #31:  the router reuses this page from one gateway to the next, and the log tabs loaded once - after a
 //switch they kept A's levels and entries under B's title, and a Save sent the edits, diffed against A's, to B's id.
@@ -164,14 +164,10 @@ describe( 'GatewayDetail switching gateway', ()=>{
 	} );
 
 	//#761:  a reader - the demo's guest - was offered Add on Connections, which the hub refuses
-	it( "greys Connections' Add, and the calendars', where the caller lacks Create", async ()=>{
-		const { fixture, go, rights } = await open( 0, {table: Rights.Read} );
+	it( "greys Connections' Add where the caller lacks Create", async ()=>{//the Calendars list greys its own (CalendarList)
+		const { fixture, rights } = await open( 0, {table: Rights.Read} );
 		expect( rights.refusal ).toHaveBeenCalledWith( 'gateway/serverConnections', undefined, Rights.Create, 'the server connections table' );
 		expect( fixture.debugElement.query( By.directive(ListStub) ).componentInstance.addRefusal() ).toBe( 'Needs Create on the server connections table.' );
-		await go( 'Hub' );
-		fixture.componentInstance.tabIndex.set( 12 );
-		await stable( fixture );
-		expect( fixture.debugElement.query( By.directive(CalendarListStub) ).componentInstance.addRefusal() ).toBe( 'Needs Create on the calendars table.' );
 	} );
 	it( 'and offers it to whoever holds Create', async ()=>{
 		const { fixture } = await open( 0 );

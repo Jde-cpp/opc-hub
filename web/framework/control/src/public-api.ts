@@ -33,6 +33,7 @@ export * from './lib/pages/logs/detail/log-detail';
 export * from './lib/pages/logs/settings/log-settings-panel';
 export * from './lib/pages/logs/tags/log-tags';
 export * from './lib/services/graphql'
+export * from './lib/services/add-refusal';
 export * from './lib/services/auth-store'
 export * from './lib/services/google-auth-service'
 export * from './lib/services/profile-service'

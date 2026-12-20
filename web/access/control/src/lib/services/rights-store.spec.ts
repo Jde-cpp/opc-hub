@@ -181,6 +181,7 @@ describe( 'RightsStore', ()=>{
 		expect( await store.refusal( groups, undefined, Rights.Create, 'the groups table' ) ).toBe( 'Needs Create on the groups table.' );
 		expect( await store.refusal( groups, undefined, Rights.Read, 'the groups table' ) ).toBeUndefined();
 		expect( await store.refusal( 'gateway/endpoint', undefined, Rights.Read, 'the endpoint' ) ).toBeUndefined();//not enforced
+		expect( await store.addRefusal( groups, 'the groups table' ) ).toBe( 'Needs Create on the groups table.' );//ADD_REFUSAL, a list's Add in jde-framework
 	} );
 	it( 'reads again for another user', async ()=>{
 		const { store, server, access, stored } = create();
