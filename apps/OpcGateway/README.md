@@ -260,18 +260,21 @@ Under ctest it runs on in-memory sqlite: `ctest -R Jde.Opc.Tests`.  ctest stops 
 ## Soak
 
 [`soak/`](soak) is `Jde.Opc.Soak` and `soak.sh`, the 24-hour soak harness.  It launches the split AppServer, OpcServer
-and gateway plus the soak client against fresh sqlite files, watches liveness and memory, and writes a verdict.  It is
-shaped around the three split exes, not the hub.
+and gateway plus the soak client against fresh sqlite files, watches liveness and memory, and writes a verdict.
 
-`soak.sh` is the entry point; it runs `Jde.Opc.Soak` three ways, each with `-settings=soak/config/Opc.Soak.jsonnet`:
+`soak.sh --hub` runs `Jde.Opc.Hub`, the product the installers ship, in place of the AppServer and the gateway.  The
+OpcServer, the client and `--emulator` run as before, on overlays that anchor the hub's certificate.
+
+`soak.sh` is the entry point; it runs `Jde.Opc.Soak` three ways, each with `-settings=soak/config/Opc.Soak.jsonnet`
+(`Opc.Soak.Hub.jsonnet` with `--hub`):
 
 - `-createCert`: issues the gateway's client certificate for each leg with a certificateUri, into the gateway's own
-  cert tree, and prints the file an external server has to trust.
+  cert tree (the hub's with `--hub`), and prints the file an external server has to trust.
 - `-grant`: grants the soak user AllAccess on the OpcServer's `nodeIds` resource.  `soak.sh` runs it after the
   OpcServer's first boot, then restarts the OpcServer to load it.
 - No mode flag: the run itself.  It writes on every leg, checks that each push comes back, samples status and writes
   the summary the verdict reads.
 
-`soak.sh --smoke` is a 10-minute validation run.  `--duration`, `--external*`, `--session-timeout` and the rest are
-documented at the top of [`soak.sh`](soak/soak.sh), with the verdict criteria.  `UA_NODE_SETS` must be set, as for the
-tests.
+`soak.sh --smoke` is a 10-minute validation run.  `--hub`, `--duration`, `--external*`, `--session-timeout` and the
+rest are documented at the top of [`soak.sh`](soak/soak.sh), with the verdict criteria.  `UA_NODE_SETS` must be set,
+as for the tests.

@@ -1,4 +1,5 @@
-// Soak-client config. No database - the client only speaks to the AppServer (:1967) and the gateway's WebSocket (:1968).
+// Soak-client config. No database - the client only speaks to the AppServer (:1967) and the gateway's WebSocket (:1968), or
+// with `hub` (Opc.Soak.Hub.jsonnet, soak.sh --hub) to a Jde.Opc.Hub, which serves both on 1967.
 // Durations/paths under `soak` are defaults; soak.sh overrides per-run via CLI flags (-duration=… beats the setting).
 // `soak.servers` lists the gateway connections to drive; an entry with `flag` only runs when that CLI arg is present
 // (-external here - soak.sh --external), so Linux/CI runs are unchanged. For the flagged entry, -externalUrl=/
@@ -6,7 +7,9 @@
 local logsDir = std.extVar("logsDir");
 local paths = import '../../../../libs/db/config/paths-common.libsonnet'; //certsDir - the one spelling of the company root.
 local soakLogging = import 'soak-logging.libsonnet';
-local gatewayProduct = "OpcGateway"; //must match the gateway process's ProductName - that is whose cert tree -createCert writes into.
+function( hub=false )
+	local gatewayProduct = if hub then "OpcHub" else "OpcGateway"; //must match the gateway process's ProductName - that is whose cert tree -createCert writes into.
+	local appServerCert = if hub then paths.certsDir("OpcHub")+"/OpcHub.pem" else paths.certsDir("AppServer")+"/AppServer.pem"; //the http certificate's commonName, Opc.Hub.jsonnet's or App.Server.jsonnet's.
 {
 	//-createCert pre-creates the gateway's per-leg client certs through UAClient's own helpers, so this block has to
 	//resolve to the same files the gateway process would: its product (not the soak exe's "Opc.Soak") and the CN
@@ -30,12 +33,12 @@ local gatewayProduct = "OpcGateway"; //must match the gateway process's ProductN
 	},
 	web:{
 		//the AppServer is its own root - without this anchor the client rejects the self-signed cert localhost:1967 presents on the /login call
-		//(the same entry Opc.Gateway.jsonnet carries).
-		client:{ ssl:{ caFile: paths.certsDir("AppServer")+"/AppServer.pem" } }
+		//(the same entry Opc.Gateway.jsonnet carries;  a hub's, as Opc.Server.Hub.jsonnet's).
+		client:{ ssl:{ caFile: appServerCert } }
 	},
 	soak:{
 		gatewayHost: "localhost",
-		gatewayPort: 1968,
+		gatewayPort: if hub then 1967 else 1968, //a hub's gateway socket is the one listener's, on the `/opc` path GatewayClientSocket::Open asks for.
 		duration: "PT24H",
 		writePeriod: "PT1S",
 		pushTimeout: "PT5S",
