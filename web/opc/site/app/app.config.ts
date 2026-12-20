@@ -3,12 +3,12 @@ import { ApplicationConfig, inject, provideAppInitializer } from '@angular/core'
 import { MAT_TABS_CONFIG } from '@angular/material/tabs';
 import { MAT_NATIVE_DATE_FORMATS, MatDateFormats, provideNativeDateAdapter } from '@angular/material/core';
 import { PreloadAllModules, provideRouter, Router, TitleStrategy, withNavigationErrorHandler, withPreloading } from '@angular/router';
-import { APP_SERVICE, AppCardStatus, AppService, AUTH_STORE, AuthStore, CARD_STATUS, frameworkHelpTopics, HelpCardStatus, listHelpTopics, ProfileService } from 'jde-framework'
+import { ADD_REFUSAL, APP_SERVICE, AppCardStatus, AppService, AUTH_STORE, AuthStore, CARD_STATUS, frameworkHelpTopics, HelpCardStatus, listHelpTopics, ProfileService } from 'jde-framework'
 import { GATEWAY_SERVICE, GatewayCardStatus, GatewayConnectionsStatus, GatewayService, nodeSegmentName, NodeSearchProvider, OPC_STORE, OpcAuthService, opcHelpTopics, OpcNodeLinkResolver, OpcStore} from 'jde-opc';
 import { APP_LOGO, APP_NAME, AppTitleStrategy, HELP_LINKS, HELP_TOPICS, HelpLink, HelpTopic, IAUTH, IENVIRONMENT, IPROFILE_SERVICE, reloadOnChunkLoadError, RouteSearchProvider, SEARCH_PROVIDERS, SEGMENT_NAME, spaHelpTopics } from 'jde-spa';
 import {EnvironmentService} from './services/environment-service';
 import { applyConfig, routes } from './app.routes';
-import { ACCESS_SERVICE, AccessCardStatus, AccessCollectionStatus, accessHelpTopics, AccessSearchProvider, AccessService, NODE_LINK_RESOLVER } from "jde-access";
+import { ACCESS_SERVICE, AccessCardStatus, AccessCollectionStatus, accessHelpTopics, AccessSearchProvider, AccessService, NODE_LINK_RESOLVER, RightsStore } from "jde-access";
 
 //the site's own help topics - the libraries export theirs.  Served from src/assets (web/opc/site/assets, linked by setup.sh).
 const siteOverview:HelpTopic[] = [ {id: 'overview', title: 'Overview', summary: 'What this site is and where to start', icon: 'menu_book', url: 'assets/site/help/overview.md'} ];
@@ -52,7 +52,8 @@ export const appConfig: ApplicationConfig = {
 		provideAppInitializer( ()=>applyConfig(inject(IENVIRONMENT) as EnvironmentService, inject(Router)) ),
 		{provide: GATEWAY_SERVICE, useExisting: GatewayService},//useExisting, not useClass:  useClass is a construction recipe, so each token would build its own GatewayService (and its own sockets/queries)
 		{provide: OPC_STORE, useExisting: OpcStore},//string-token writers (GatewayService, NodeResolver, NodeRoute) and class-token readers (ClientResolver) must share one store
-		{provide: NODE_LINK_RESOLVER, useExisting: OpcNodeLinkResolver},//jde-access's Effective rights tab links a node-scoped resource to its node page; only jde-opc can place a node
+		{provide: NODE_LINK_RESOLVER, useExisting: OpcNodeLinkResolver},
+		{provide: ADD_REFUSAL, useExisting: RightsStore},//jde-framework's Calendars list greys its Add with the caller's rights, which only jde-access reads (#761)//jde-access's Effective rights tab links a node-scoped resource to its node page; only jde-opc can place a node
 		{provide: IPROFILE_SERVICE, useExisting: ProfileService},//ProfileStore (jde-spa) persists via this token; jde-spa can't import the framework implementation
 		//the navbar search (jde-spa) fans out through this multi token, same reason;  registration order is result precedence.
 		{provide: SEARCH_PROVIDERS, useExisting: RouteSearchProvider, multi: true},

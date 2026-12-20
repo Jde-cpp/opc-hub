@@ -42,7 +42,7 @@ export class GatewayFlowList{
 	#rights = inject( RightsStore );
 
 	constructor(){
-		this.#rights.may( flowsResource, undefined, Rights.Create ).then( may=>this.refusal.set( may===false ? 'Needs Create on the flows table.' : undefined ), ()=>{} );
+		this.#rights.refusal( flowsResource, undefined, Rights.Create, 'the flows table' ).then( r=>this.refusal.set( r ), ()=>{} );
 	}
 	async create( imported:boolean ):Promise<void>{
 		if( this.refusal() )//disabledInteractive:  the disabled button still takes clicks

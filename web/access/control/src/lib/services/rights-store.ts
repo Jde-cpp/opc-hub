@@ -1,5 +1,5 @@
 import { inject, Service } from '@angular/core';
-import { httpStatus, isRefusal } from 'jde-framework';
+import { httpStatus, IAddRefusal, isRefusal } from 'jde-framework';
 import { UserRightsRow } from '../model/effective-right';
 import { Rights } from '../model/permission';
 import { Resource } from '../model/resource';
@@ -112,7 +112,7 @@ export function heldRights( key:string, criteria:string|undefined, answer:Pick<O
 //It reads when a guard asks, never on a change of the user:  a password sign-in signs out and then posts, and a request sent
 //between the two opens a session whose answer, arriving late, replaces the one just signed in with.
 @Service()
-export class RightsStore{
+export class RightsStore implements IAddRefusal{
 	#access = inject( AccessService );
 	static refusalAge = 5_000;//ms - a refusal from an answer older than this is read again before it stands:  the grant may be new
 	static passAge = 60_000;//ms - an answer older than this is read again behind the page it let open
@@ -143,6 +143,12 @@ export class RightsStore{
 		const bits = criteria ? row : table;
 		return bits===undefined ? undefined : (bits & right)==right;
 	}
+	//Why the caller may not do what `right` allows, as a page greys the action with it:  `Needs <right> on <what>.`  None where it is
+	//allowed, or not known here (#761).
+	async refusal( key:string, criteria:string|undefined, right:Rights, what:string ):Promise<string|undefined>{
+		return await this.may( key, criteria, right )===false ? `Needs ${Rights[right]} on ${what}.` : undefined;
+	}
+	addRefusal( key:string, what:string ):Promise<string|undefined>{ return this.refusal( key, undefined, Rights.Create, what ); }//ADD_REFUSAL, for jde-framework's lists
 	static readonly slugQuery = 'resources( schemaName:$schemaName, slug:$slug ){ criteria deleted }';
 	async #slug( key:string, answer:OwnRights ):Promise<SlugResources>{
 		if( answer.resources=='refused' )

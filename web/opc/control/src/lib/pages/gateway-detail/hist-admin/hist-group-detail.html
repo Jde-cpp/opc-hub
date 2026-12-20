@@ -5,7 +5,7 @@
 	<mat-tab>
 		<ng-template mat-tab-label>Properties</ng-template>
 		<ng-template matTabContent>
-			<properties [ctor]=ctor [(record)]=properties type="histGroup" [schema]=schema [order]=fieldOrder [readonlyFields]="isNew ? [] : ['slug']" [excludedColumns]=excludedFields></properties>
+			<properties [ctor]=ctor [(record)]=properties type="histGroup" [schema]=schema [order]=fieldOrder [readonlyFields]="readonlyFields()" [excludedColumns]=excludedFields></properties>
 			<section class="form-section" aria-label="Source">
 				<h3>Source</h3>
 				@if( isNew ){ <p class="hint">Where the group's nodes are:  one connection, with a template applied from a root on it, or none for a node list of the group's own.  Fixed once the group is made.</p> }
@@ -47,7 +47,7 @@
 			<section class="form-section" aria-label="Thresholds">
 				<h3>Thresholds</h3>
 				<p class="hint">Defaults for the group's members, used where neither a member's own row nor its template member sets a value.</p>
-				<hist-threshold-fields [fields]="group.thresholds" (fieldsChange)="setThresholds($event)" blank="Default"></hist-threshold-fields>
+				<hist-threshold-fields [fields]="group.thresholds" (fieldsChange)="setThresholds($event)" blank="Default" [disabled]="!!saveRefusal()"></hist-threshold-fields>
 			</section>
 			<section class="form-section" aria-label="Retention">
 				<h3>Retention</h3>
@@ -55,7 +55,7 @@
 				<div class="fields">
 					<mat-form-field subscriptSizing="dynamic">
 						<mat-label>Retention</mat-label>
-						<input matInput [value]="group.retention ?? ''" (input)="setRetention($any($event.target).value)" placeholder="The gateway's setting" maxlength="16">
+						<input matInput [value]="group.retention ?? ''" (input)="setRetention($any($event.target).value)" placeholder="The gateway's setting" maxlength="16" [readonly]="!!retentionRefusal()">
 						<mat-hint [class.error]="!!group.retentionError">{{ retentionHint() }}</mat-hint>
 					</mat-form-field>
 				</div>
@@ -76,7 +76,7 @@
 				<div class="tab-body">
 					<p class="hint">The nodes the group historizes, each from its template member or added by hand, with its name and type as its server gives them once the collector has its item, and the thresholds its own row sets;  a blank column inherits the member's, then the group's.  Thresholds shows what each resolves to, and overrides it.</p>
 					<div class="tab-toolbar">
-						<button matButton="tonal" type="button" (click)="addNodes()" [disabled]="members.busy()"><mat-icon>add</mat-icon>Add nodes</button>
+						<button matButton="tonal" type="button" (click)="addNodes()" [disabled]="members.busy() || !!refusals().addNode" [disabledInteractive]="!!refusals().addNode" [matTooltip]="refusals().addNode ?? ''"><mat-icon>add</mat-icon>Add nodes</button>
 						<button matButton="outlined" type="button" (click)="openThresholds()" [disabled]="members.busy()" matTooltip="Each member's effective thresholds, where each comes from, and overrides"><mat-icon>tune</mat-icon>Thresholds</button>
 						<button matIconButton type="button" (click)="refresh()" [disabled]="members.loading()" aria-label="Refresh" matTooltip="Refresh"><mat-icon>refresh</mat-icon></button>
 						<span class="count">{{ members.rows().length }} {{ members.rows().length==1 ? 'node' : 'nodes' }}</span>
@@ -108,7 +108,7 @@
 						<ng-container matColumnDef="actions">
 							<mat-header-cell *matHeaderCellDef></mat-header-cell>
 							<mat-cell *matCellDef="let m">
-								<button matIconButton type="button" (click)="removeNode(m)" [disabled]="members.busy()" aria-label="Remove this node" matTooltip="Remove"><mat-icon>delete</mat-icon></button>
+								<button matIconButton type="button" (click)="removeNode(m)" [disabled]="members.busy() || !!refusals().removeNode" [disabledInteractive]="!!refusals().removeNode" aria-label="Remove this node" [matTooltip]="refusals().removeNode ?? 'Remove'"><mat-icon>delete</mat-icon></button>
 							</mat-cell>
 						</ng-container>
 						<mat-header-row *matHeaderRowDef="memberColumns"></mat-header-row>
@@ -139,7 +139,7 @@
 					<div class="tab-body">
 						<p class="hint">Each of the template's members, resolved from the group's root on its connection to a node, or not.  Resolve retries the members with no node - a path the server doesn't have, a server that was down, a node another group holds - and says why each still has none.</p>
 						<div class="tab-toolbar">
-							<button matButton="tonal" type="button" (click)="resolve()" [disabled]="members.busy()" matTooltip="Retry the unresolved members (needs Update on the group)"><mat-icon>sync</mat-icon>Resolve</button>
+							<button matButton="tonal" type="button" (click)="resolve()" [disabled]="members.busy() || !!refusals().resolve" [disabledInteractive]="!!refusals().resolve" [matTooltip]="refusals().resolve ?? 'Retry the unresolved members (needs Update on the group)'"><mat-icon>sync</mat-icon>Resolve</button>
 							<span class="count">{{ unresolved() ? unresolved() + ' of ' + resolution().length + ' unresolved' : resolution().length + ' resolved' }}</span>
 						</div>
 						<mat-progress-bar class="refresh-bar" [mode]="members.loading() || members.busy() ? 'indeterminate' : 'determinate'" [value]="0" aria-label="Resolving"></mat-progress-bar>
@@ -173,4 +173,4 @@
 		}
 	}
 </mat-tab-group>
-<detail-actions [page]="this"/><!--a deleted group keeps its rows and its nodes stay held (spec *Templates*):  Purge frees them-->
+<detail-actions [page]="this" [saveRefusal]="saveRefusal()" [deleteRefusal]="refusals().delete" [purgeRefusal]="refusals().purge"/><!--a deleted group keeps its rows and its nodes stay held (spec *Templates*):  Purge frees them-->

@@ -4,8 +4,8 @@ import { MatDialog } from '@angular/material/dialog';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { MAT_TABS_CONFIG } from '@angular/material/tabs';
-import { HeldRights } from 'jde-access';
-import { Mutation, Properties } from 'jde-framework';
+import { HeldRights, Rights } from 'jde-access';
+import { DetailActions, Mutation, Properties } from 'jde-framework';
 import { ExNodeId } from '../../../model/ex-node-id';
 import { endpointServedQuery } from '../../../model/gateway-endpoint';
 import { histThresholdBlank } from '../../../model/hist';
@@ -99,7 +99,7 @@ describe( 'HistGroupDetail', ()=>{
 		d.rights.held.mockResolvedValue( {table: undefined, row: undefined, administers: undefined} );//not known:  shown, the hub decides
 		d.data.next( {pageData: {row: {...row, id: 6, guid: 'b2'}, routing: {}, schema: {enums: new Map()}, gateway: d.gateway}} );
 		await flush( 3 );
-		expect( d.rights.held ).toHaveBeenLastCalledWith( 'gateway/histGroups', 'b2' );
+		expect( d.rights.held ).toHaveBeenCalledWith( 'gateway/histGroups', 'b2' );
 		expect( labels( d.fixture ) ).toEqual( ['Properties', 'Members', 'Access', 'Resolution'] );
 	} );
 	//reviews-issue/760-read-only-flow.md #1:  Access hides from a reader, so the index the page kept named another tab on the next group,
@@ -390,5 +390,71 @@ describe( 'HistGroupDetail', ()=>{
 			if( tip.injector.get( MatTooltip ).message )
 				expect( host.tabIndex ).toBe( 0 );//a span of tabindex 0, or what is focusable already:  Remove's button.
 		}
+	} );
+	//#761:  a reader - the demo's guest, with Read on the groups and their members alone - was offered Delete, Add nodes and each member's
+	//Remove, all of which the gateway refuses, and a form it could not save
+	it( 'greys what the caller may not do, naming the right', async ()=>{
+		const d = await create( row, true, undefined, undefined, {table: Rights.Read, row: Rights.Read, administers: false} );
+		expect( d.rights.held ).toHaveBeenCalledWith( 'gateway/histGroupNodes' );
+		expect( d.page.refusals() ).toEqual( {
+			create: 'Needs Create on the groups table.', update: 'Needs Update on the groups table.', retention: 'Needs Delete on the group.',
+			delete: 'Needs Delete on the groups table.', purge: 'Needs Purge on the groups table.', resolve: 'Needs Update on the group.',
+			addNode: 'Needs Create on the group members table.', removeNode: 'Needs Purge on the group members table.'
+		} );
+		expect( d.page.readonlyFields() ).toEqual( d.page.fieldOrder );
+		const actions = d.fixture.debugElement.query( By.directive(DetailActions) ).componentInstance as DetailActions;
+		expect( [actions.saveRefusal(), actions.deleteRefusal(), actions.purgeRefusal()] ).toEqual( ['Needs Update on the groups table.', 'Needs Delete on the groups table.', 'Needs Purge on the groups table.'] );
+		expect( d.fixture.nativeElement.querySelector( 'section[aria-label="Retention"] input' ).readOnly ).toBe( true );
+		d.page.tabIndex.set( 1 );//Members
+		d.fixture.detectChanges( false );
+		await flush( 3 );
+		d.fixture.detectChanges( false );
+		const tip = ( label:RegExp )=>{
+			const button = d.fixture.debugElement.queryAll( By.css('button') ).find( b=>label.test( b.nativeElement.textContent+(b.nativeElement.getAttribute( 'aria-label' ) ?? '') ) )!;
+			return [button.nativeElement.getAttribute( 'aria-disabled' ), button.injector.get( MatTooltip ).message];
+		};
+		expect( tip( /Add nodes/ ) ).toEqual( ['true', 'Needs Create on the group members table.'] );
+		expect( tip( /Remove this node/ ) ).toEqual( ['true', 'Needs Purge on the group members table.'] );
+		expect( tip( /Thresholds/ )[0] ).not.toBe( 'true' );//the dialog shows the effective values, and offers overrides only where the gateway says
+		const pick = vi.spyOn( HistNodePickerDialog, 'open' );
+		await d.page.addNodes();
+		await d.page.removeNode( d.page.members.rows()[0] );
+		await d.page.resolve();
+		expect( pick ).not.toHaveBeenCalled();
+		expect( d.admin.purgeGroupMember ).not.toHaveBeenCalled();
+		expect( d.admin.resolve ).not.toHaveBeenCalled();
+	} );
+	it( 'offers everything to the owner', async ()=>{
+		expect( Object.values( (await create( row )).page.refusals() ).filter( r=>!!r ) ).toEqual( [] );
+	} );
+	it( 'and the retention only to whoever may delete the group', async ()=>{
+		const d = await create( row, false, undefined, undefined, {table: Rights.All, row: Rights.Read | Rights.Update} );
+		expect( [d.page.saveRefusal(), d.page.retentionRefusal(), d.page.refusals().resolve] ).toEqual( [undefined, 'Needs Delete on the group.', undefined] );
+		expect( d.page.readonlyFields() ).toEqual( ['slug'] );
+	} );
+	//#761:  the guest holds no Read on the endpoint, which the rights may not know of:  the page's every read warned on the console
+	it( 'asks the endpoint only where the caller may read it, and says nothing of a refusal', async ()=>{
+		const warn = vi.spyOn( console, 'warn' ).mockImplementation( ()=>{} );
+		const d = await create( row );
+		const endpointReads = ()=>d.gateway.query.mock.calls.filter( ([ql])=>ql==endpointServedQuery ).length;
+		const reads = endpointReads();
+		d.rights.may.mockResolvedValue( false );
+		( d.page as any ).onRow();
+		await flush( 3 );
+		expect( d.rights.may ).toHaveBeenCalledWith( 'gateway/endpoint', undefined, Rights.Read );
+		expect( endpointReads() ).toBe( reads );
+		expect( d.page.endpoint() ).toBeUndefined();
+		d.rights.may.mockResolvedValue( undefined );//not known:  asked, and refused
+		d.gateway.query.mockImplementation( async ( ql:string )=>{ if( ql==endpointServedQuery ) throw Object.assign( new Error( 'Forbidden' ), {status: 403} ); return {nodes: [{path: null}]}; } );
+		( d.page as any ).onRow();
+		await flush( 3 );
+		expect( endpointReads() ).toBe( reads+1 );
+		expect( d.page.endpoint() ).toBeUndefined();
+		expect( warn ).not.toHaveBeenCalledWith( "Could not read the gateway's endpoint.", expect.anything() );
+		d.gateway.query.mockImplementation( async ( ql:string )=>{ if( ql==endpointServedQuery ) throw new Error( 'down' ); return {nodes: [{path: null}]}; } );
+		( d.page as any ).onRow();
+		await flush( 3 );
+		expect( warn ).toHaveBeenCalledWith( "Could not read the gateway's endpoint.", expect.anything() );
+		warn.mockRestore();
 	} );
 } );
