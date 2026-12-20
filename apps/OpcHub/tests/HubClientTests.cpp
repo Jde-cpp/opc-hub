@@ -54,6 +54,17 @@ namespace Jde::Opc::Hub::Tests{
 		EXPECT_TRUE( QL::AsId<Jde::UserPK::Type>(user)!=Jde::UserPK::System );
 	}
 
+	//status's historianUser, the user the soak grants the collector (apps/OpcGateway/soak):  the certificate's, which an OPC server
+	//finds for it, not the System the hub's app client answers as.
+	TEST_F( HubClientTests, StatusNamesTheCollector ){
+		auto client = Gateway::AppClient();
+		ASSERT_TRUE( client->SslSettings );
+		let key = Crypto::ExtractPublicKey( Crypto::ReadCertificate(client->SslSettings->Certificate.Path) );
+		let user = client->QuerySync( Ƒ("user( modulus: \"{}\", exponent: {}, deleted: null ){{id}}", key.ModulusHex(), key.ExponentInt()), {} );
+		let status = client->QuerySync<jobject>( "status{ historianUser }", {} );
+		EXPECT_EQ( Json::FindNumber<Jde::UserPK::Type>(status, "historianUser").value_or(0), QL::AsId<Jde::UserPK::Type>(user) );
+	}
+
 	//GraphQL to the app db (the provider lookups the OPC login path makes) through the local QL, as System.
 	TEST_F( HubClientTests, ProviderRoundTrip ){
 		let slug = "hubTestsProvider";
