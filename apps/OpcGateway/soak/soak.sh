@@ -2,7 +2,8 @@
 # 24-hour soak test orchestration (MVP.md M1 acceptance gate).
 #
 # Launches AppServer -> OpcServer -> OpcGateway -> Jde.Opc.Soak as separate processes against fresh file-backed
-# sqlite dbs, monitors liveness + RSS for all four, and writes a PASS/FAIL verdict.
+# sqlite dbs, monitors liveness + RSS for all four, and writes a PASS/FAIL verdict.  With --hub, Jde.Opc.Hub takes the
+# AppServer's and the gateway's place:  Hub -> OpcServer -> Jde.Opc.Soak.
 #
 # Runs under Linux bash and Windows Git Bash (the win11 workstation has no pwsh; the PowerShell uses below are
 # powershell.exe -Command one-liners for what bash cannot do on Windows: Ctrl-C delivery to native console apps, the
@@ -20,7 +21,7 @@
 #   - no idle sleep.  The guest's AC standby timeout is 5h and a sleep ends the run; this script holds ES_SYSTEM_REQUIRED for
 #     its own lifetime and reads it back.  It cannot stop a VM *host* from suspending the guest (H3) - that is a host setting.
 #
-#   soak.sh [--duration PT24H] [--run-dir DIR] [--smoke] [--build-dir DIR]
+#   soak.sh [--duration PT24H] [--run-dir DIR] [--smoke] [--hub] [--build-dir DIR]
 #           [--warmup PT1H] [--quiet-interval PT6H] [--quiet-period PT10M]
 #           [--no-grant-restart] [--read-back] [--session-timeout PT2M] [--emulator]
 #           [--flow] [--open-protocol] [--oee]
@@ -28,6 +29,15 @@
 #           [--external-user USER] [--external-pwd PWD]
 #
 #   --smoke   10-minute validation run: PT30S status samples, quiet window at 3m for 1m.
+#
+#   --hub     run Jde.Opc.Hub, the installers' product, in place of the AppServer and the gateway:  one process carrying
+#             both roles on 1967, its gateway socket at /opc, on config/Opc.Hub.Soak.jsonnet and one sqlite file (db/hub.db).
+#             The OpcServer, the client and the emulator take their *.Soak.Hub.jsonnet overlays, which anchor the hub's
+#             certificate in place of the AppServer's and give the client the hub's port and cert tree;  everything else -
+#             the grant, the restart, ENFORCING, every leg - runs as it does against the split processes.  Teardown stops
+#             the OpcServer before the hub, so it stops with its AppServer up, as in the split run (on Linux;  Windows'
+#             Ctrl-C reaches every process at once).  The liveness, stop and RSS criteria are the hub's where they were
+#             the AppServer's and the gateway's, and the RSS bound is one process's for both roles.
 #
 #   --no-grant-restart  grant and enforce node rights but do NOT restart OpcServer afterwards, so the acl and the
 #               enforced nodeIds resource reach it only as live access events (AccessListener -> OpcAuthorize), the way
@@ -81,8 +91,9 @@
 #                                cert; without it the gateway connects with SecurityPolicy None and no cert.
 #               --external-user/--external-pwd  server account with tag-write access; the client logs in with it
 #                                (POST /login) and runs the leg on that session.
-#               One-time setup: trust <ProgramData>/Jde-Cpp/OpcGateway/ssl/certs/ExternalSoak.pem in the external
-#               server (created by the -createCert step below), and make sure the configured node exists writable.
+#               One-time setup: trust <ProgramData>/Jde-Cpp/OpcGateway/ssl/certs/ExternalSoak.pem (OpcHub's with --hub)
+#               in the external server (created by the -createCert step below), and make sure the configured node exists
+#               writable.
 #
 #   The remaining three exist because the defaults are tuned for the 24h run and do not scale down on their own:
 #   --warmup          RSS baseline offset from start (default 1h, 2m under --smoke). MUST be shorter than
@@ -100,9 +111,10 @@
 #   - soak client exit 0 (completed, zero misses/writeFailures/socketDrops/statusFailures; a failed write is re-sent up to
 #     /soak/writeRetries times and a missed push re-tried with a fresh value up to /soak/missRetries times (both default 2)
 #     before they count, and both retry counts are reported so a PASS still shows them)
-#   - all three servers alive the whole run and stopped within the 60s grace on request (a SIGINT-stopped app
-#     exits 255 - ::pause() returns -1 - so the exit CODE is informational; a hard kill is the failure)
-#     (with --emulator the PLC emulator is a fourth monitored process, held to the same liveness and stop criteria)
+#   - all three servers (the hub and the OpcServer with --hub) alive the whole run and stopped within the 60s grace on
+#     request (a SIGINT-stopped app exits 255 - ::pause() returns -1 - so the exit CODE is informational; a hard kill is
+#     the failure)
+#     (with --emulator the PLC emulator is monitored as well, held to the same liveness and stop criteria)
 #   - no crash events since start (journalctl+coredumpctl / Application event log)
 #   - per-process RSS growth from warmup end to last sample < max(10%, 50MB)
 #   - per-process RSS peak after warmup end < max(100%, 256MB) over the warmup sample: a spike that falls back by the
@@ -120,6 +132,7 @@ appServerPort=1967 opcServerPort=4840 gatewayPort=1968 externalPort=49320 # as c
 duration="PT24H"
 runDir=""
 smoke=0
+hub=0
 buildDirOverride=""
 noGrantRestart=0
 readBack=0
@@ -146,6 +159,7 @@ while [[ $# -gt 0 ]]; do
 		--quiet-period) quietPeriod="$2"; shift 2;;
 		--session-timeout) sessionTimeout="$2"; shift 2;;
 		--smoke) smoke=1; duration="PT10M"; shift;;
+		--hub) hub=1; shift;;
 		--no-grant-restart) noGrantRestart=1; shift;;
 		--read-back) readBack=1; shift;;
 		--emulator) emulator=1; shift;;
@@ -178,13 +192,24 @@ if [[ $external -eq 1 ]]; then
 fi
 
 # A leftover AppServer/OpcServer/Gateway from another session answers waitPort/waitHttp instantly, silently routing
-# the whole run (and its db writes) to the wrong stack - every criterion then measures the wrong processes.
-for stale in "appserver:$appServerPort" "opcserver:$opcServerPort" "gateway:$gatewayPort"; do
+# the whole run (and its db writes) to the wrong stack - every criterion then measures the wrong processes.  A --hub run
+# checks the gateway's port too:  a split gateway there holds the UA endpoint the hub's gateway role serves.
+for stale in "appserver/hub:$appServerPort" "opcserver:$opcServerPort" "gateway:$gatewayPort"; do
 	if (exec 3<>"/dev/tcp/127.0.0.1/${stale#*:}") 2>/dev/null; then
 		echo "FATAL: :${stale#*:} (${stale%:*}) is already in use - stop the stale stack before a soak run" >&2
 		exit 2
 	fi
 done
+
+# The servers, in teardown order, and the process the gateway role runs in.  The split stops each client before what it
+# talks to;  the hub is both the OpcServer's AppServer and its OPC client, so the OpcServer stops first, while its
+# AppServer is still up, as it does in the split run.
+if [[ $hub -eq 1 ]]; then
+	servers=( opcserver hub ) gatewayRole=hub
+	gatewayPort=$appServerPort # the hub serves the gateway role on its one listener
+else
+	servers=( gateway opcserver appserver ) gatewayRole=gateway
+fi
 
 ctrlC(){ # <winpid> - attach to its console and broadcast Ctrl-C to every process on it (windows).  The event is
 	# asynchronous, and reaches this script as well, so the caller masks INT around it and waits for it to land.
@@ -295,12 +320,21 @@ findExe(){ # <relative-path-without-suffix> ; windows builds may also drop exes 
 	return 1
 }
 
-appServerExe="$(findExe apps/AppServer/exe/Jde.App.Server)" || exit 1
+appServerExe="" gatewayExe="" hubExe=""
+if [[ $hub -eq 1 ]]; then
+	hubExe="$(findExe apps/OpcHub/exe/Jde.Opc.Hub)" || exit 1
+else
+	appServerExe="$(findExe apps/AppServer/exe/Jde.App.Server)" || exit 1
+	gatewayExe="$(findExe apps/OpcGateway/exe/Jde.Opc.Gateway)" || exit 1
+fi
 opcServerExe="$(findExe apps/OpcServer/exe/Jde.Opc.Server)" || exit 1
-gatewayExe="$(findExe apps/OpcGateway/exe/Jde.Opc.Gateway)" || exit 1
 soakExe="$(findExe apps/OpcGateway/soak/Jde.Opc.Soak)" || exit 1
 emulatorExe=""
-emulatorCfg="$scriptDir/config/Opc.PlcEmulator.Soak.jsonnet" # overlay: a distinct login CN so the emulator and the soak client don't collide on the users.slug index (both debug exes fall back to 'Jde-cpp')
+# The overlays the OpcServer, the client and the emulator run under;  against a hub, those that anchor its certificate.
+hubCfg=""; [[ $hub -eq 0 ]] || hubCfg=".Hub"
+opcServerCfg="$scriptDir/config/Opc.Server.Soak$hubCfg.jsonnet"
+clientCfg="$scriptDir/config/Opc.Soak$hubCfg.jsonnet"
+emulatorCfg="$scriptDir/config/Opc.PlcEmulator.Soak$hubCfg.jsonnet" # overlay: a distinct login CN so the emulator and the soak client don't collide on the users.slug index (both debug exes fall back to 'Jde-cpp')
 if [[ $emulator -eq 1 ]]; then
 	emulatorExe="$(findExe apps/OpcServer/emulator/Jde.Opc.PlcEmulator)" || exit 1
 fi
@@ -311,8 +345,8 @@ export REPO_BUILD_DIR="$(np "$(dirname "$buildDir")")"
 
 runRoot="${JDE_SOAK_DIR:-$HOME/soak-runs}"
 [[ -n "$runDir" ]] || runDir="$runRoot/$(date +%Y%m%d-%H%M%S)"
-mkdir -p "$runDir"/{appserver,opcserver,gateway,client}/logs "$runDir/db"
-[[ $emulator -eq 0 ]] || mkdir -p "$runDir/emulator/logs"
+for name in "${servers[@]}" client ${emulatorExe:+emulator}; do mkdir -p "$runDir/$name/logs"; done
+mkdir -p "$runDir/db"
 procStats="$runDir/procstats.csv"
 echo "epoch,time,name,pid,rssBytes" >"$procStats"
 startEpoch=$(date +%s)
@@ -322,7 +356,7 @@ ulimit -c unlimited 2>/dev/null
 
 cat >"$runDir/manifest.json" <<EOF
 { "sha": "$(git -C "$repo" rev-parse HEAD 2>/dev/null)", "start": "$startIso", "duration": "$duration", "sessionTimeout": "$sessionTimeout",
-  "buildDir": "$(np "$buildDir")", "os": "$(uname -s)", "smoke": $smoke, "noGrantRestart": $noGrantRestart, "emulator": $emulator, "host": "$(hostname)" }
+  "buildDir": "$(np "$buildDir")", "os": "$(uname -s)", "smoke": $smoke, "hub": $hub, "noGrantRestart": $noGrantRestart, "emulator": $emulator, "host": "$(hostname)" }
 EOF
 
 echo "=== soak run: $runDir (duration $duration, session timeout $sessionTimeout, build $buildDir) ==="
@@ -351,7 +385,7 @@ stopGraceful(){ # <pid> - SIGINT / console Ctrl-C; caller waits+escalates
 		# the same worker-stop path SIGINT takes on Linux. powershell.exe gets its own console, so FreeConsole is safe.
 		#
 		# NOT per-process: GenerateConsoleCtrlEvent's group 0 signals every process on the attached console, and MSYS
-		# bash hands all its children its own console rather than creating one each - so this reaches all three servers,
+		# bash hands all its children its own console rather than creating one each - so this reaches every server,
 		# the keep-awake watcher AND this script.  Harmless for teardown (they are all stopping anyway), but the INT mask is
 		# required or the script trips its own `trap failEarly INT` and aborts the run.  Callers needing to stop ONE app
 		# must hardKill - a process group cannot be targeted instead, MSYS's children are not group leaders.
@@ -373,10 +407,11 @@ hardKill(){
 	if [[ $isWindows -eq 1 ]]; then taskkill //F //PID "$(winpid "$1")" >/dev/null 2>&1; else kill -9 "$1" 2>/dev/null; fi
 }
 
-stopAll(){ # graceful teardown: gateway -> opcserver -> appserver; 60s grace each, then hard kill.  The emulator is a
-	# feeder, hard-killed before this (no clean-stop assertion), so only the three servers are stopped gracefully here.
+stopAll(){ # graceful teardown in $servers' order - gateway -> opcserver -> appserver, or opcserver -> hub; 60s grace each,
+	# then hard kill.  The emulator is a feeder, hard-killed before this (no clean-stop assertion), so only the servers are
+	# stopped gracefully here.
 	local name pid deadline clean
-	for name in gateway opcserver appserver; do
+	for name in "${servers[@]}"; do
 		pid=${pids[$name]:-}
 		[[ -n "$pid" ]] || continue
 		#Already gone: premature death (unclean) unless a console-wide Ctrl-C has already gone out, in which case this
@@ -424,13 +459,13 @@ waitFor(){ # <name> <what> <probe...> - until the probe succeeds, 120s at most, 
 portOpen(){ (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 httpOk(){ curl -fsS -m 5 "$1" >/dev/null 2>&1; }
 waitPort(){ waitFor "$1" ":$2" portOpen "$2"; } # <name> <port>
-gatewayUrl="http://localhost:$gatewayPort/ErrorCodes"
+gatewayUrl="http://localhost:$gatewayPort/ErrorCodes" # the gateway role's REST route, the hub's too
 
 soakClient(){ # [args...] - the soak client in the foreground, as -createCert and -grant run it
-	"$soakExe" -c -tests "-settings=$(np "$scriptDir/config/Opc.Soak.jsonnet")" "$@"
+	"$soakExe" -c -tests "-settings=$(np "$clientCfg")" "$@"
 }
 launchOpcServer(){ # on its per-run sqlite db, which a restart reloads from disk
-	launch opcserver "$opcServerExe" "$scriptDir/config/Opc.Server.Soak.jsonnet" "../../../OpcServer/config/args/sqlite" \
+	launch opcserver "$opcServerExe" "$opcServerCfg" "../../../OpcServer/config/args/sqlite" \
 		-arg "path=$(np "$runDir/db/opc.db")"
 	waitPort opcserver $opcServerPort
 }
@@ -453,7 +488,8 @@ waitEnforcing(){ # the client runs only against an ENFORCING OpcServer - a live 
 # ---------------------------------------------------------------- crash + rss verdict helpers
 crashEvents(){ # crash records since start touching our binaries -> stdout (empty = none)
 	local e names=""
-	for e in "$appServerExe" "$opcServerExe" "$gatewayExe" "$soakExe"; do
+	for e in "$appServerExe" "$opcServerExe" "$gatewayExe" "$hubExe" "$soakExe"; do
+		[[ -n "$e" ]] || continue
 		e=${e##*/}
 		names+="${names:+|}${e%"$exeSuffix"}"
 	done
@@ -507,7 +543,7 @@ writeVerdict(){ # <PASS|FAIL> <reason>
 		echo "{"
 		echo "  \"verdict\": \"$verdict\", \"reason\": \"$reason\","
 		echo "  \"clientExit\": ${exitCodes[client]:-null}, \"gatewayExit\": ${exitCodes[gateway]:-null},"
-		echo "  \"opcServerExit\": ${exitCodes[opcserver]:-null}, \"appServerExit\": ${exitCodes[appserver]:-null},"
+		echo "  \"opcServerExit\": ${exitCodes[opcserver]:-null}, \"appServerExit\": ${exitCodes[appserver]:-null}, \"hubExit\": ${exitCodes[hub]:-null},"
 		echo "  \"start\": \"$startIso\", \"end\": \"$(date -u +%Y-%m-%dT%H:%M:%S)\""
 		echo "}"
 	} >"$runDir/verdict.json"
@@ -528,16 +564,27 @@ if [[ $emulator -eq 1 ]]; then
 	echo "emulator certificate bootstrapped"
 fi
 
-# ---------------------------------------------------------------- launch: AppServer -> OpcServer -> Gateway -> client
-launch appserver "$appServerExe" "$scriptDir/config/App.Server.Soak.jsonnet" "../../../AppServer/config/args/sqlite" \
-	-arg "path=$(np "$runDir/db/app.db")" -arg "sessionTimeout=$sessionTimeout"
-waitPort appserver $appServerPort
+# ---------------------------------------------------------------- launch: the servers, in the header's order
+if [[ $hub -eq 1 ]]; then
+	# The hub before the OpcServer, which logs in to its AppServer role;  the gateway role connects to an OPC server only
+	# once the client creates the connection.  Its listener opens once both roles are configured, so the gateway's route
+	# answering says both are up.
+	launch hub "$hubExe" "$scriptDir/config/Opc.Hub.Soak.jsonnet" "../../../OpcHub/config/args/sqlite" \
+		-arg "path=$(np "$runDir/db/hub.db")" -arg "sessionTimeout=$sessionTimeout"
+	waitFor hub "$gatewayUrl" httpOk "$gatewayUrl"
 
-launchOpcServer
+	launchOpcServer
+else
+	launch appserver "$appServerExe" "$scriptDir/config/App.Server.Soak.jsonnet" "../../../AppServer/config/args/sqlite" \
+		-arg "path=$(np "$runDir/db/app.db")" -arg "sessionTimeout=$sessionTimeout"
+	waitPort appserver $appServerPort
 
-launch gateway "$gatewayExe" "$scriptDir/config/Opc.Gateway.Soak.jsonnet" "../../config/args/sqlite" \
-	-arg "path=$(np "$runDir/db/gateway.db")"
-waitFor gateway "$gatewayUrl" httpOk "$gatewayUrl"
+	launchOpcServer
+
+	launch gateway "$gatewayExe" "$scriptDir/config/Opc.Gateway.Soak.jsonnet" "../../config/args/sqlite" \
+		-arg "path=$(np "$runDir/db/gateway.db")"
+	waitFor gateway "$gatewayUrl" httpOk "$gatewayUrl"
+fi
 
 # Node rights, after OpcServer's first boot declared its nodeIds resource - soft-deleted, as every resource ships
 # (ResourceSyncAwait), which is why the grant alone left every boot OPEN and no soak write was ever authorized (#236).
@@ -569,8 +616,8 @@ if [[ $noGrantRestart -eq 1 ]]; then
 else
 	echo "soak user granted and nodeIds enforced - restarting opcserver to load them at startup"
 	# Hard kill on windows: a console Ctrl-C cannot be aimed at one process (see stopGraceful), and signalling the whole
-	# console here would take the AppServer and gateway down mid-startup.  This is a restart, not a shutdown assertion -
-	# the verdict never reads this stop - and OpcServer reloads its per-run sqlite db from disk on the way back up.
+	# console here would take the AppServer and gateway (or the hub) down mid-startup.  This is a restart, not a shutdown
+	# assertion - the verdict never reads this stop - and OpcServer reloads its per-run sqlite db from disk on the way back up.
 	if [[ $isWindows -eq 1 ]]; then hardKill "${pids[opcserver]}"; else stopGraceful "${pids[opcserver]}"; fi
 	for i in $(seq 1 30); do alive "${pids[opcserver]}" || break; sleep 1; done
 	alive "${pids[opcserver]}" && { hardKill "${pids[opcserver]}"; sleep 1; }
@@ -608,12 +655,12 @@ fi
 [[ $openProtocol -eq 0 ]] || clientArgs+=( "-openProtocol" )
 [[ $oee -eq 0 ]] || clientArgs+=( "-oee" )
 [[ $external -eq 0 ]] || clientArgs+=( "${externalArgs[@]}" )
-launch client "$soakExe" "$scriptDir/config/Opc.Soak.jsonnet" "" "${clientArgs[@]}"
+launch client "$soakExe" "$clientCfg" "" "${clientArgs[@]}"
 
 # ---------------------------------------------------------------- monitor until the client finishes
 sampleRss(){
 	local name pid rss
-	for name in appserver opcserver gateway client emulator; do
+	for name in "${servers[@]}" client emulator; do
 		pid=${pids[$name]:-}; [[ -n "$pid" ]] || continue
 		alive "$pid" || continue
 		rss=$(rssBytes "$pid"); [[ -n "$rss" ]] || continue
@@ -623,7 +670,7 @@ sampleRss(){
 
 serversOk=1
 while alive "${pids[client]}"; do
-	for name in appserver opcserver gateway ${pids[emulator]:+emulator}; do
+	for name in "${servers[@]}" ${pids[emulator]:+emulator}; do
 		if ! alive "${pids[$name]}"; then
 			serversOk=0
 			echo "ERROR: $name exited prematurely - see $runDir/$name/console.log" >&2
@@ -652,7 +699,7 @@ stopAll
 failReasons=()
 [[ ${exitCodes[client]} -eq 0 ]] || failReasons+=( "client exit ${exitCodes[client]}" )
 [[ $serversOk -eq 1 ]] || failReasons+=( "server died mid-run" )
-for name in gateway opcserver appserver; do
+for name in "${servers[@]}"; do
 	[[ ${cleanStop[$name]:-0} -eq 1 ]] || failReasons+=( "$name unclean stop" )
 	case "${exitCodes[$name]:-}" in # fatal-signal exits: 134=SIGABRT 135=SIGBUS 139=SIGSEGV (a clean SIGINT stop exits 255)
 		134|135|139) failReasons+=( "$name crashed on shutdown (exit ${exitCodes[$name]})" );;
@@ -689,10 +736,11 @@ if [[ $emulator -eq 1 ]]; then
 fi
 
 # --flow:  the flow's trace, a day file a UTC day (<root>/<slug>/<yyyy>/<m>/<d>/trace.binpb, /gateway/flows/path under the
-# gateway's logs dir), so a 24h run that crossed midnight shows two.  Reported, as the historian's are;  the client judges the flow.
+# gateway's logs dir, the hub's with --hub), so a 24h run that crossed midnight shows two.  Reported, as the historian's are;
+# the client judges the flow.
 if [[ $flow -eq 1 ]]; then
 	{
-		days=$(find "$runDir/gateway" -path '*/soak-flow/*' -name trace.binpb 2>/dev/null | sort)
+		days=$(find "$runDir/$gatewayRole" -path '*/soak-flow/*' -name trace.binpb 2>/dev/null | sort)
 		echo "flow trace day files: $(printf '%s' "$days" | grep -c .)"
 		[[ -z "$days" ]] || printf '%s\n' "$days"
 	} >"$runDir/flows-report.txt"

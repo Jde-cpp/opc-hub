@@ -7,7 +7,7 @@
 // One listener (/http, 1967) for both roles: the AppServer's REST and app-protocol socket at `/` (login, access, logs, the
 // registry the OpcServer and the PLC emulator connect to) and the gateway's at `/opc` (the browser's OPC socket) - see
 // src/WebServer.cpp.  One /graphql over access + app + gateway.  Launch: -settings=<this file> -include=args/mysql (or
-// args/sqlite -arg path=…).
+// args/sqlite -arg path=…).  The soak harness's Opc.Hub.Soak.jsonnet overlay imports it with sync=true (soak.sh --hub).
 local args = import 'args.libsonnet';
 local logsDir = args.logsDir;
 function( sync=false )

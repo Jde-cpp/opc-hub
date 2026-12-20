@@ -29,14 +29,15 @@ namespace Jde::Opc{
 		status["monitoredItems"] = monitoredItems;
 		status["pendingItems"] = pendingItems;//subscriptions a lost connection parked for its reconnect - monitoredItems counts only what is on a client.
 		//The historian, for the soak (apps/OpcGateway/soak):  how many groups are hosted, the memory every group's buffer
-		//holds together (maxBuffer caps it), and the gateway's own AppServer user - the identity its collector presents to
-		//an OPC server (a Certificate token, the app client's own cert), which an enforcing OpcServer must grant Read and
-		//Subscribe before a group fills.  0 groups with a hist block says the historian is off (its lock is held elsewhere).
+		//holds together (maxBuffer caps it), and the user of the process's own certificate - the identity its collector
+		//presents to an OPC server (a Certificate token), which an enforcing OpcServer must grant Read and Subscribe before a
+		//group fills.  A hub's app client answers as System, so it is the certificate's user, not the app client's.  0 groups
+		//with a hist block says the historian is off (its lock is held elsewhere).
 		auto& hist = HistHost::Instance();
 		status["historianGroups"] = hist.Groups().size();
 		auto historian = hist.Historian();
 		status["historianBytes"] = historian ? historian->Buffered() : 0;
-		status["historianUser"] = AppClient()->UserPK().Value;
+		status["historianUser"] = CertificateUser().Value;
 	}
 	α Gateway::CustomQuery( QL::TableQL& q, QL::Creds creds, SL sl )ι->up<TAwait<jvalue>>{
 		if( FlowQLAwait::IsApplicable(q) )//the trace's reads, flowTrace, flowMessage and flowCounts:  files, no server.
