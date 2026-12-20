@@ -174,6 +174,14 @@ describe( 'RightsStore', ()=>{
 		access.changes.set( 2 );
 		expect( (await store.held( groups, 'g1' )).row ).toBe( Rights.Read | Rights.Update );
 	} );
+	//#761:  what a page greys an action with
+	it( 'names the right the caller lacks, and nothing where it is held', async ()=>{
+		const { store, server } = create( {user: {id: 'opc\\alice'}} );
+		server.rows = [own(groups, Rights.Read)];
+		expect( await store.refusal( groups, undefined, Rights.Create, 'the groups table' ) ).toBe( 'Needs Create on the groups table.' );
+		expect( await store.refusal( groups, undefined, Rights.Read, 'the groups table' ) ).toBeUndefined();
+		expect( await store.refusal( 'gateway/endpoint', undefined, Rights.Read, 'the endpoint' ) ).toBeUndefined();//not enforced
+	} );
 	it( 'reads again for another user', async ()=>{
 		const { store, server, access, stored } = create();
 		expect( await store.missing({all: [groups]}) ).toEqual( [groups] );

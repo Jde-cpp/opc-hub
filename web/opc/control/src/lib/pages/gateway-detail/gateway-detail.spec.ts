@@ -4,7 +4,8 @@ import { MAT_TABS_CONFIG } from '@angular/material/tabs';
 import { By } from '@angular/platform-browser';
 import { DefaultUrlSerializer, PRIMARY_OUTLET } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
-import { AppService, CalendarList, QLList } from 'jde-framework';
+import { HeldRights, Rights } from 'jde-access';
+import { AppService, CalendarList, InstanceTabs, QLList } from 'jde-framework';
 import { GatewayService } from '../../services/gateway-service';
 import { GatewayDetail } from './gateway-detail';
 import { GatewayFlowList } from './flows/gateway-flow-list';
@@ -12,11 +13,12 @@ import { GatewayEndpoint } from './gateway-endpoint/gateway-endpoint';
 import { GatewayHistList } from './hist-admin/gateway-hist-list';
 import { pageTitleStub, provideRoute, stable } from 'jde-spa/testing';
 import { stubLogTabs } from 'jde-framework/testing';
+import { rightsStub } from 'jde-opc/testing';
 
 //the list tabs' components, standing in for the real ones (the log tabs' are stubLogTabs').  A blanked QLList
 //would still subscribe to the route's data in ngOnInit and read a resolver's results off it.
 @Component( {selector: 'ql-list', template: ''} )
-class ListStub{ sideNav = model<unknown>(); ql = input<unknown>(); }
+class ListStub{ sideNav = model<unknown>(); ql = input<unknown>(); addRefusal = input<string>(); }
 type HistListInputs = { gateway:unknown; kind:string|undefined; url:string|undefined };
 const HIST_LIST_CREATED = new InjectionToken<( inputs:HistListInputs )=>void>( 'HistListCreated' );//told each list built, with its inputs
 @Component( {selector: 'gateway-hist-list', template: ''} )
@@ -30,7 +32,7 @@ class EndpointStub{ gateway = input<unknown>(); }
 @Component( {selector: 'gateway-flow-list', template: ''} )
 class FlowListStub{ gateway = input<unknown>(); url = input<string>(); }
 @Component( {selector: 'calendar-list', template: ''} )
-class CalendarListStub{ url = input<string>(); }
+class CalendarListStub{ url = input<string>(); addRefusal = input<string>(); }
 
 //reviews/m3-closing.md #31:  the router reuses this page from one gateway to the next, and the log tabs loaded once - after a
 //switch they kept A's levels and entries under B's title, and a Save sent the edits, diffed against A's, to B's id.
@@ -39,8 +41,9 @@ describe( 'GatewayDetail switching gateway', ()=>{
 	const ids:Record<string, number> = { A: 1, B: 2, 'My Hub': 3 };
 	const hubIds:Record<string, number> = { Hub: 4 };//registered as an OpcHub, not as a gateway
 	const routeData = ( instance:string )=>({ data: {routing: {path: `gateways/${instance}`}} });
-	//the page on `tab`, with `go` to switch its gateway and `created`, told each historian list built
-	const open = async ( tab:number )=>{
+	//the page on `tab`, with `go` to switch its gateway and `created`, told each historian list built;  `mine`, the caller's rights
+	const open = async ( tab:number, mine:Partial<HeldRights>={} )=>{
+		const rights = rightsStub( mine );
 		let instance = 'A';
 		const down = new Set<string>();//a lookup that rejects:  the gateway's by its name, its instance id's by `<name>#pk`
 		const held = new Map<string, Promise<void>>();//a gateway's lookup that waits for the test
@@ -63,6 +66,7 @@ describe( 'GatewayDetail switching gateway', ()=>{
 				return gateways[name];
 			}} },
 			{ provide: HIST_LIST_CREATED, useValue: created },
+			rights.provider,
 			{ provide: MAT_TABS_CONFIG, useValue: {animationDuration: '0ms'} }//a tab switch completes in its pass, not on a fallback timer
 		]});
 		TestBed.overrideComponent( GatewayDetail, {remove: {imports: [QLList, GatewayHistList, GatewayFlowList, GatewayEndpoint, CalendarList]}, add: {imports: [ListStub, HistListStub, FlowListStub, EndpointStub, CalendarListStub]}} );
@@ -76,7 +80,7 @@ describe( 'GatewayDetail switching gateway', ()=>{
 			held.set( name, new Promise<void>( resolve=>release = resolve ) );
 			return release;
 		};
-		return { fixture, go, hold, logTabs, created: ()=>created.mock.calls.map( ([c])=>c ), fail: ( lookup:string )=>down.add( lookup ) };
+		return { fixture, go, hold, logTabs, rights: rights.store, created: ()=>created.mock.calls.map( ([c])=>c ), fail: ( lookup:string )=>down.add( lookup ) };
 	};
 
 	//the tabs:  Connections, Templates, Groups, Flows, Machines, Lines, Reasons, Endpoint, Watch, Logs, Log Settings (#337 put the two historian tabs beside Connections, #455 the flows' beside Groups, #404 OEE's two after them and #409 Lines between those, #388 the endpoint, #419 the watch list's)
@@ -157,6 +161,28 @@ describe( 'GatewayDetail switching gateway', ()=>{
 		await go( 'A' );
 		expect( fixture.componentInstance.isHub() ).toBe( false );
 		expect( labels(fixture) ).not.toContain( 'Calendars' );
+	} );
+
+	//#761:  a reader - the demo's guest - was offered Add on Connections, which the hub refuses
+	it( "greys Connections' Add, and the calendars', where the caller lacks Create", async ()=>{
+		const { fixture, go, rights } = await open( 0, {table: Rights.Read} );
+		expect( rights.refusal ).toHaveBeenCalledWith( 'gateway/serverConnections', undefined, Rights.Create, 'the server connections table' );
+		expect( fixture.debugElement.query( By.directive(ListStub) ).componentInstance.addRefusal() ).toBe( 'Needs Create on the server connections table.' );
+		await go( 'Hub' );
+		fixture.componentInstance.tabIndex.set( 12 );
+		await stable( fixture );
+		expect( fixture.debugElement.query( By.directive(CalendarListStub) ).componentInstance.addRefusal() ).toBe( 'Needs Create on the calendars table.' );
+	} );
+	it( 'and offers it to whoever holds Create', async ()=>{
+		const { fixture } = await open( 0 );
+		expect( fixture.debugElement.query( By.directive(ListStub) ).componentInstance.addRefusal() ).toBeUndefined();
+	} );
+	//#761:  each list's url - where a detail's breadcrumb, Back and Cancel land - redirects to the page, which opens on the list's tab
+	it( "names each list tab's url", async ()=>{
+		const { fixture, go } = await open( 0 );
+		await go( 'Hub' );
+		const tabs = ( fixture.debugElement.query( By.directive(InstanceTabs) ).componentInstance as InstanceTabs ).tabs();
+		expect( tabs.filter( t=>t.path() ).map( t=>[t.label(), t.path()] ) ).toEqual( [['Templates', 'templates'], ['Groups', 'groups'], ['Flows', 'flows'], ['Machines', 'machines'], ['Lines', 'lines'], ['Reasons', 'reasons'], ['Calendars', 'calendars']] );
 	} );
 
 	//the router reuses the page, so a slow lookup answers after the page has moved on

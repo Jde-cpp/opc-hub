@@ -143,6 +143,11 @@ export class RightsStore{
 		const bits = criteria ? row : table;
 		return bits===undefined ? undefined : (bits & right)==right;
 	}
+	//Why the caller may not do what `right` allows, as a page greys the action with it:  `Needs <right> on <what>.`  None where it is
+	//allowed, or not known here (#761).
+	async refusal( key:string, criteria:string|undefined, right:Rights, what:string ):Promise<string|undefined>{
+		return await this.may( key, criteria, right )===false ? `Needs ${Rights[right]} on ${what}.` : undefined;
+	}
 	static readonly slugQuery = 'resources( schemaName:$schemaName, slug:$slug ){ criteria deleted }';
 	async #slug( key:string, answer:OwnRights ):Promise<SlugResources>{
 		if( answer.resources=='refused' )

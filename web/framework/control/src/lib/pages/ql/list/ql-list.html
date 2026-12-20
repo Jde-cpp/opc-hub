@@ -2,7 +2,7 @@
 	<ng-template #toolbar let-panel>
 		<view-toolbar [views]="profile()" [tabPanel]="panel" [tabs]="!selector()" [paged]="true" [columns]="columns()" [selectable]="!selector()" [filterValues]="filterValues()" [refreshing]="isRefreshing()" [count]="paged() ? undefined : data().length" (viewChange)="onChangeView()" (refresh)="onRefresh()"><!--no count on more than a page:  the pager under the table carries the range instead-->
 			@if( canAdd() && !selector() ){
-				<button left [matButton]="addFilled() ? 'filled' : 'tonal'" (click)="onAdd()"><mat-icon>add</mat-icon>Add</button><!--filled only on a genuinely empty list, where Add is the one useful action (addFilled); showEmpty suppresses the flash while a reload has the rows cleared-->
+				<button left [matButton]="addFilled() ? 'filled' : 'tonal'" (click)="onAdd()" [disabled]="!!addRefusal()" [disabledInteractive]="!!addRefusal()" [matTooltip]="addRefusal() ?? ''"><mat-icon>add</mat-icon>Add</button><!--filled only on a genuinely empty list, where Add is the one useful action (addFilled); showEmpty suppresses the flash while a reload has the rows cleared-->
 			}
 		</view-toolbar>
 	</ng-template>

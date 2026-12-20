@@ -11,7 +11,7 @@ import { profileStoreStub, stable } from 'jde-spa/testing';
 import { qlAnswering, required, scalar, slugSchema } from 'jde-framework/testing';
 
 @Component( {selector: 'ql-list', template: ''} )
-class ListStub{ listData = input<QLListData>(); ql = input<unknown>(); linkPrefix = input<string[]>(); cellText = input<CellText>(); }
+class ListStub{ listData = input<QLListData>(); ql = input<unknown>(); linkPrefix = input<string[]>(); cellText = input<CellText>(); addRefusal = input<string>(); }
 
 //#396:  the Calendars tab resolves its own list over the application server, as the gateway's historian tabs do theirs.
 describe( 'CalendarList', ()=>{
@@ -47,6 +47,14 @@ describe( 'CalendarList', ()=>{
 		expect( text( 'dayStart', rows[0] ) ).toBe( '06:00' );
 		expect( text( 'dayStart', rows[1] ) ).toBe( '00:00' );
 		expect( text( 'name', rows[0] ) ).toBeUndefined();//the row's own value
+	} );
+	//#761:  Add greyed where the page says the caller may not add a calendar
+	it( "passes its page's refusal of Add to the list", async ()=>{
+		const { fixture, list } = await create();
+		expect( list()!.addRefusal() ).toBeUndefined();
+		fixture.componentRef.setInput( 'addRefusal', 'Needs Create on the calendars table.' );
+		await stable( fixture );
+		expect( list()!.addRefusal() ).toBe( 'Needs Create on the calendars table.' );
 	} );
 	it( 'says so where the application server has no calendars table', async ()=>{
 		const { fixture, list } = await create( async ()=>{ throw new Error( "Could not find type 'Calendar'." ); } );

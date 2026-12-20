@@ -17,7 +17,7 @@ import { calendarListRoute, calendarsPath } from './calendar-list-route';
 	selector: 'calendar-list',
 	template: `
 		@if( listData(); as d ){
-			<ql-list [listData]=d [ql]=app [linkPrefix]=linkPrefix [cellText]=cellText></ql-list>
+			<ql-list [listData]=d [ql]=app [linkPrefix]=linkPrefix [cellText]=cellText [addRefusal]=addRefusal()></ql-list>
 		}
 		@else if( error(); as e ){
 			<div class="jde-empty" role="alert"><mat-icon aria-hidden="true">error_outline</mat-icon><p class="title">Could not open the calendars.</p><p class="detail">{{ e }}</p></div>
@@ -27,6 +27,7 @@ import { calendarListRoute, calendarsPath } from './calendar-list-route';
 })
 export class CalendarList implements OnInit{
 	url = input.required<string>();//the page's url, apps/appServers/<instance>:  the key the rows go under, with `calendars`
+	addRefusal = input<string>();//why the caller may not add a calendar, from a page that knows their rights (QLList.addRefusal)
 	listData = signal<QLListData|undefined>( undefined );
 	error = signal<string|undefined>( undefined );
 	app = inject( AppService );

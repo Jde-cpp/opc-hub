@@ -23,7 +23,7 @@ Adding a member resolves it in every group made from the template at once. Remov
 Press **Add** on the Groups tab. A group's **Properties** tab holds, under its name:
 
 - **Source** - the connection, the template, or none for a node list of the group's own, and the root the template's paths start from: a NodeId typed, or browsed for with the folder button; blank is the Objects folder. A saved group shows its root by its browse path, with its NodeId under it.
-- **Endpoint** - where the gateway's own OPC UA endpoint serves the group's members, with the group's history behind them: the endpoint's URL and the folder the members share under `Objects/<connection slug>`, each member at its path on the source. Or that it is not, and why: the gateway has no endpoint, the group is deleted, or the endpoint doesn't hold it because the historian isn't running or hasn't loaded it yet.
+- **Endpoint** - where the gateway's own OPC UA endpoint serves the group's members, with the group's history behind them: the endpoint's URL and the folder the members share under `Objects/<connection slug>`, each member at its path on the source. Or that it is not, and why: the gateway has no endpoint, the group is deleted, or the endpoint doesn't hold it because the historian isn't running or hasn't loaded it yet. It is left out where you may not read the gateway's `endpoint`.
 - **Thresholds** - the group's defaults, for members whose own row and template member set none; blank leaves the historian's own default. Hover a field for what it does.
 - **Retention** - how long the group's history is kept, as [How long history is kept](#how-long-history-is-kept) describes.
 - **Guid** - the group's fixed id, which names its history files and its own resource; the button beside it copies it.
@@ -52,6 +52,15 @@ A node from a template member keeps its member, so the next **Resolve** adds it 
 **Access**, on a saved group, says who may read its history and edit it. The card at the top says which resource governs the group.
 
 The tab shows only to whoever may change the group's grants.
+
+A button whose right you lack is greyed, and its tooltip names the right:
+
+- **Save** needs Update on the `hist_groups` table, and a changed retention Delete on the group too. Where Save is greyed, the form is read-only.
+- **Delete** and **Purge** need Delete and Purge on the table.
+- **Add nodes** needs Create on the `hist_group_nodes` table, and a node's remove Purge there.
+- **Resolve** needs Update on the group.
+
+**Thresholds** stays open to a reader. It shows the effective values, and offers overrides only where you may make them.
 
 The `hist_groups` table's resource, switched on the [Resources](/access/resources) page, is the switch:
 

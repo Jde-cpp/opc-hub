@@ -141,7 +141,7 @@ export class FlowBlocksStub{
 export const flowBlocksLoader = ()=>({ load: vi.fn( async ( slot:ViewContainerRef )=>slot.createComponent( FlowBlocksStub ) ) });
 
 //RightsStore for a page that asks what the caller may do (#760):  `held` answers as given, every right and the grants otherwise,
-//and `may` from it.
+//and `may` and `refusal` from it.
 export const rightsStub = ( held:Partial<HeldRights>={} )=>{
 	const answer:HeldRights = { table: Rights.All, row: Rights.All, administers: true, ...held };
 	const store = {
@@ -149,7 +149,8 @@ export const rightsStub = ( held:Partial<HeldRights>={} )=>{
 		may: vi.fn( async ( _key:string, criteria:string|undefined, right:Rights ):Promise<boolean|undefined>=>{
 			const bits = criteria ? answer.row : answer.table;
 			return bits===undefined ? undefined : (bits & right)==right;
-		} )
+		} ),
+		refusal: vi.fn( async ( key:string, criteria:string|undefined, right:Rights, what:string ):Promise<string|undefined>=>await store.may( key, criteria, right )===false ? `Needs ${Rights[right]} on ${what}.` : undefined )
 	};
 	return { store, provider: { provide: RightsStore, useValue: store } };
 };
