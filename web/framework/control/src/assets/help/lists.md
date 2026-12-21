@@ -3,7 +3,11 @@
 Most of the site is a **list** of records that opens onto a page for one **record**. The lists are:
 
 - the users, groups, roles and resources under [Access](/access)
-- a gateway's server connections, historian templates and groups, flows, and OEE machines, lines and reasons, on the **Connections**, **Templates**, **Groups**, **Flows**, **Machines**, **Lines** and **Reasons** tabs of the gateway's page under [Applications](/apps)
+- a gateway's lists, each on a tab of the gateway's page under [Applications](/apps):
+  - **Connections**: its server connections
+  - **Templates** and **Groups**: its historian templates and groups
+  - **Flows**: its flows
+  - **Machines**, **Lines** and **Reasons**: its OEE machines, lines and reasons
 - the shift calendars, on the **Calendars** tab of an application server's or a hub's page
 
 They all work the same way, which is described here.
@@ -20,7 +24,7 @@ Above a list are its views, a row of tabs, and under them the bar with **Add**, 
 
 Where you may not make a record, **Add** is greyed, and its tooltip names the right you lack.
 
-The refresh button re-reads the list; the rows stay on screen while it runs. Not every list has one.
+The refresh button re-reads the list; the rows stay on screen while it runs.
 
 Click a row to open the record. Two kinds of list differ:
 
@@ -71,7 +75,9 @@ A list longer than its view's page size is read a page at a time. **Page size** 
 
 The pager under the table steps through the pages. Its inner pair of buttons steps one row at a time. It shows which rows are on screen, and the total once the last page has been reached.
 
-Switching or changing the view returns to the first page, except a change to its columns, which keeps the page you are on. So does the refresh button. So does opening a record and coming back, for as long as the browser tab stays open.
+Switching or changing the view returns to the first page. A change to its columns keeps the page you are on.
+
+The refresh button keeps the page you are on too. So does opening a record and coming back, for as long as the browser tab stays open.
 
 Deleted records are left out of every view that does not filter on **Deleted**. The **Deleted** view, after a list's other built-in views, lists only them, and so does `has:deleted` typed in the filter box of a list's own page. That is how to reach one and restore it.
 
@@ -120,10 +126,15 @@ A chip in a row - a user's provider, say - is a shortcut: click it to add `provi
 
 **Filter by…** in a column header's menu does the same from a list of the column's values, each ticked while the filter holds it. The menu stays open for the next tick. It is offered on a column of chips, of fixed choices or of yes and no.
 
-Three kinds of list differ:
+Some lists differ:
 
 - On **Resources** under [Access](/access) only `has:enforced` and `no:enforced` are read on the **Enforced** column.
-- A node's **Children** and the **Watch list** filter the rows already on screen. There `field:value` must match the cell exactly, a comparison works on any column - as numbers when both sides are numbers - a range or a date can be excluded, and a word is looked for in every text cell, whatever its case. In the other lists the database decides whether upper and lower case differ.
+- A node's **Children** and the **Watch list** filter the rows already on screen:
+  - `field:value` must match the cell exactly.
+  - A comparison works on any column, as numbers when both sides are numbers.
+  - A range or a date can be excluded.
+  - A word is looked for in every text cell, whatever its case.
+- In the other lists the database decides whether upper and lower case differ.
 - The pick lists on a record's tabs never list deleted rows, whatever is typed. **Logs** has no filter box.
 
 ### Slicing
@@ -179,9 +190,17 @@ The tabs of a list's [views](#views) are one stop too: the arrow keys move betwe
 
 ## Views
 
-A **view** is the [filter](#filtering) on the rows, which columns are shown and in what order, how the rows are sorted, the column they are [grouped](#grouping) by with the sums in its headers, and the column the list is [sliced](#slicing) by.
+A **view** is how a list is shown:
 
-The tabs above the bar are a list's views; click one to switch. Every list comes with a *Default* view and some with more. They are a starting set: the first change you make to them - a save, a rename, a new view, a duplicate, a move or a deletion - keeps the whole set as your own. From then the tabs are your views alone, to change, add to and delete as you like.
+- the [filter](#filtering) on the rows
+- which columns are shown, and in what order
+- how the rows are sorted
+- the column the rows are [grouped](#grouping) by, with the sums in its headers
+- the column the list is [sliced](#slicing) by
+
+The tabs above the bar are a list's views; click one to switch. Every list comes with a *Default* view and some with more.
+
+They are a starting set. The first change you make to them keeps the whole set as your own: a save, a rename, a new view, a duplicate, a move or a deletion. From then the tabs are your views alone, to change, add to and delete as you like.
 
 A name is one view's within a list, whatever its case: *users* and *Users* are the same name.
 
