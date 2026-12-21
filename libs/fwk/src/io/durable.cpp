@@ -7,6 +7,7 @@
 	#include <cstdio>
 	#include <fcntl.h>
 	#include <sys/file.h>
+	#include <sys/stat.h>
 	#include <unistd.h>
 #endif
 
@@ -151,20 +152,36 @@ namespace IO{
 	}
 namespace IO{
 	α PathLock::TryLock( const fs::path& dir, sv lockFileName, SL sl )ε->optional<PathLock>{
-		IO::CreateDirs( dir, sl );
 		let file = dir/lockFileName;
-		let fd = ::open( file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0666 );
-		if( fd==-1 )
-			throw failed( file, "open", sl );
-		//Held by the open file, not the process, so a second open of the path is refused in this process as in another.
-		if( ::flock(fd, LOCK_EX | LOCK_NB)==-1 ){
-			let code = lastError();
+		for( ;; ){
+			IO::CreateDirs( dir, sl );
+			let fd = ::open( file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0666 );
+			if( fd==-1 )
+				throw failed( file, "open", sl );
+			//Held by the open file, not the process, so a second open of the path is refused in this process as in another.
+			if( ::flock(fd, LOCK_EX | LOCK_NB)==-1 ){
+				let code = lastError();
+				::close( fd );
+				if( code==EWOULDBLOCK )
+					return nullopt;
+				throw Failed( file, code, "flock", sl );
+			}
+			//Where a holder deleted the file and let go of it after this opened it, the lock is of a file no other opens
+			//again, and refuses none:  the path's own is taken instead, as by one that opened it after.
+			struct stat held, named;
+			if( ::fstat(fd, &held)==-1 ){
+				let code = lastError();
+				::close( fd );
+				throw Failed( file, code, "fstat", sl );
+			}
+			let found = ::stat( file.c_str(), &named )==0;
+			if( found && named.st_dev==held.st_dev && named.st_ino==held.st_ino )
+				return PathLock{ fd };
+			let code = lastError();//stat's, where it found none.
 			::close( fd );
-			if( code==EWOULDBLOCK )
-				return nullopt;
-			throw Failed( file, code, "flock", sl );
+			if( !found && code!=ENOENT )
+				throw Failed( file, code, "stat", sl );
 		}
-		return PathLock{ fd };
 	}
 	PathLock::~PathLock(){
 		if( _handle!=closed() )

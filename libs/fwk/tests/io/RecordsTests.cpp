@@ -1,8 +1,10 @@
 //The record layer (include/jde/fwk/io/records):  frames with CRC-32C checkpoints, the first-open scan and the truncation
 //that drops a torn append whole, the run merge, the rewrite in parts, the .flushed slots, the day walk and the OS
 //primitives, over a test record with a delta-encoded time, as the historian's.
+#include <atomic>
 #include <fstream>
 #include <ranges>
+#include <thread>
 #include <jde/fwk/co/BlockAwait.h>
 #include <jde/fwk/io/crc.h>
 #include <jde/fwk/io/durable.h>
@@ -1378,6 +1380,36 @@ namespace Jde::IO::Records::Tests{
 		EXPECT_TRUE( fs::exists(Dir/DayDirectory(eve)/"g.binpb") );
 	}
 
+#ifndef _WIN32
+	//A holder that deletes the lock file before it lets go, as a model set's removal does:  one that opened the file before
+	//and locks it after holds no file beside another that finds the path gone and makes it anew.  Windows deletes no file
+	//that is open.
+	TEST_F( LayerTests, ALockFileDeletedAsItIsHeld ){
+		constexpr sv name{ "race.lock" };
+		std::atomic<uint> taken{}, holders{}, overlaps{}, unnamed{};
+		auto take = [&]{
+			for( uint i=0; i<20'000; ++i ){
+				auto lock = PathLock::TryLock( Dir, name );
+				if( !lock )
+					continue;
+				++taken;
+				overlaps += holders++ ? 1 : 0;
+				unnamed += fs::exists( Dir/name ) ? 0 : 1;
+				--holders;
+				std::error_code ec;
+				fs::remove( Dir/name, ec );
+			}
+		};
+		{
+			vector<std::jthread> threads;
+			for( uint i=0; i<4; ++i )
+				threads.emplace_back( take );
+		}
+		EXPECT_GT( taken.load(), 0u );
+		EXPECT_EQ( overlaps.load(), 0u ) << "two held the lock at once";
+		EXPECT_EQ( unnamed.load(), 0u ) << "a lock was of a file the path no longer named";
+	}
+#endif
 	//The OS primitives:  a lock one holder has, a rename over a file and the directory syncs, and a temp file's removal.
 	TEST_F( LayerTests, LockReplaceSync ){
 		auto lock = PathLock::TryLock( Dir, "test.lock" );

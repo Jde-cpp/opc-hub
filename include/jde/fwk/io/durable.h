@@ -29,7 +29,9 @@ namespace Jde::IO{
 	Φ RemoveTemp( const fs::path& temp )ι->bool;
 
 	//The exclusive OS lock a process takes on <dir>/<lockFileName>, flock on Linux and LockFileEx on Windows, so two
-	//processes never append to the same files.  The OS drops it when its process dies, so a crash leaves none stale.
+	//processes never append to the same files.  The OS drops it when its process dies, so a crash leaves none stale.  A
+	//holder may delete the file, and dir, as it lets go:  one who opened the file before and locks it after takes the
+	//path's again, so it never holds a file that another, who finds the path gone, makes anew and takes too.
 	struct Γ PathLock final{
 		//None when another holds it, in this process or any other.  Makes dir when it isn't there, and throws when it or
 		//the lock file can't be made.
