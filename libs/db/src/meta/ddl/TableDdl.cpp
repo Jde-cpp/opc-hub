@@ -36,7 +36,21 @@ namespace Jde::DB{
 				suffix = ",";
 			}
 		}
-		return y+")";
+		return y+")"+syntax.CommentClause( Comment );
+	}
+
+	α TableDdl::CommentStatements()Ι->vector<string>{
+		let& syntax = Syntax();
+		let table = DBName.substr( DBName.find('.')+1 ); //without a `schema.`, which is level0name.
+		vector<string> y;
+		auto add = [&]( sv column, sv comment ){
+			if( auto statement = syntax.CommentStatement(Schema->DBSchema->Name, table, column, comment); statement.size() )
+				y.push_back( move(statement) );
+		};
+		add( {}, Comment );
+		for( let& c : Columns )
+			add( c->Name, c->Comment );
+		return y;
 	}
 
 	α TableDdl::InsertProcCreateStatement( const Table& config )Ι->string{

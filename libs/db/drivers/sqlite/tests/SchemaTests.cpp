@@ -305,6 +305,8 @@ namespace Jde::DB::Sqlite::Tests{
 		EXPECT_EQ( syntax.SetDefault("tbl", "col", Value{1}, {}), "" ); //#241: none - not the base dialect's T-SQL `add default … for`.
 		EXPECT_TRUE( syntax.DefaultConstraint("tbl", "col").empty() );
 		EXPECT_EQ( syntax.DefaultLiteral(Value{"C:\\temp"}), "'C:\\temp'" ); //no backslash escapes.
+		EXPECT_TRUE( syntax.CommentClause("Used for RSA").empty() ); //#321: sqlite keeps no comment - not the base dialect's MS_Description.
+		EXPECT_TRUE( syntax.CommentStatement("main", "tbl", "col", "Used for RSA").empty() );
 
 		//Limit(): OFFSET requires a LIMIT, so skip-only must use a negative (=unbounded) limit, not 'limit 0' which returns zero rows.
 		let sql = string{"select * from t"};

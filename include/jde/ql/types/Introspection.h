@@ -17,6 +17,7 @@ namespace Jde::QL{
 		α ToJson( const TableQL& query )Ε->jobject;
 		string Name;
 		Type FieldType;
+		string Description;
 	};
 
 	struct EnumValue final{
@@ -35,6 +36,7 @@ namespace Jde::QL{
 		α ToJson( const TableQL& query )Ε->jobject;
 
 		string Name;
+		string Description;
 		vector<Field> Fields;
 		vector<EnumValue> EnumValues;
 		bool Extend{}; //jsonnet `extend: true`: Fields are appended to the DB table's introspected fields instead of replacing them (e.g. a live field a custom query grafts onto DB rows).

@@ -40,6 +40,6 @@ namespace Jde::DB{
 		let defaultClause = defaultLiteral.size() ? " default "+defaultLiteral : string{};
 		let collation = config.CaseSensitive ? syntax.BinaryCollation() : sv{};
 		let collate = collation.size() ? Ƒ( " collate {}", collation ) : string{};
-		return Ƒ( "{} {}{} {}{}{}", config.Name, DataTypeString(config), collate, null, sequence, defaultClause );
+		return Ƒ( "{} {}{} {}{}{}{}", config.Name, DataTypeString(config), collate, null, sequence, defaultClause, syntax.CommentClause(config.Comment) );
 	}
 }

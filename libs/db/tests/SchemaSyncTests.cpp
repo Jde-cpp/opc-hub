@@ -1,8 +1,45 @@
 #include <gtest/gtest.h>
+#include <jde/db/IDataSource.h>
+#include <jde/db/generators/Syntax.h>
+#include <jde/db/meta/Catalog.h>
+#include <jde/db/meta/Column.h>
 #include "../src/meta/ServerMetaFold.h"
 #include "../src/meta/ddl/SchemaDdl.h"
+#include "../src/meta/ddl/TableDdl.h"
 
 namespace Jde::DB::Tests{
+	//Answers the base dialect, SQL Server's, and nothing else - TableDdl reaches it through Table > AppSchema > DBSchema > Catalog.
+	struct SqlServerSyntaxDS final : IDataSource{
+		α Disconnect()ε->void override{}
+		α SetConfig( const jobject& )ε->void override{}
+		α ServerMeta()ι->IServerMeta& override{ std::abort(); }
+		α Query( Sql&&, bool, SL )ε->QueryAwait override{ throw std::logic_error{"no server"}; }
+		α Syntax()ι->const DB::Syntax& override{ return DB::Syntax::Instance(); }
+	protected:
+		α Execute( Sql&&, SL, Params )ε->uint override{ throw std::logic_error{"no server"}; }
+		α InsertSeqSyncUInt( InsertClause&&, SL )ε->uint override{ throw std::logic_error{"no server"}; }
+	};
+
+	//#321: SQL Server's comments are extended properties set after the create - the table's, then each commented column's
+	//- named by the bare table:  level0name is the schema a qualified DBName carries (AppSchema::Initialize).
+	TEST( TableDdlTests, SqlServerCommentsFollowTheCreate ){
+		auto schema = ms<AppSchema>( "access", flat_map<string,sp<Table>>{}, "access_" );
+		schema->DBSchema = ms<DBSchema>( "jde", flat_map<string,sp<Table>>{}, "" );
+		schema->DBSchema->Catalog = ms<Catalog>( ms<SqlServerSyntaxDS>() );
+		auto table = ms<Table>( "seeds", boost::json::parse(R"({"comment":"The seed files applied","columns":{"name":{"sk":0,"i":0,"comment":"the file's name"},"applied":{"type":"DateTime","i":1}}})").as_object() );
+		table->Schema = schema;
+		table->DBName = "jde.access_seeds";
+		for( auto& c : table->Columns )
+			c->Table = table;
+		TableDdl ddl{ *table };
+		EXPECT_EQ( ddl.CreateStatement().find("comment"), string::npos );
+		EXPECT_EQ( ddl.CommentStatements(), (vector<string>{
+			"exec sp_addextendedproperty @name=N'MS_Description', @value=N'The seed files applied', @level0type=N'SCHEMA', @level0name=N'jde', @level1type=N'TABLE', @level1name=N'access_seeds'",
+			"exec sp_addextendedproperty @name=N'MS_Description', @value=N'the file''s name', @level0type=N'SCHEMA', @level0name=N'jde', @level1type=N'TABLE', @level1name=N'access_seeds', @level2type=N'COLUMN', @level2name=N'name'" }) );
+		for( auto& c : table->Columns )
+			c->Table = nullptr; //the table holds its columns.
+	}
+
 	//db-review3 #39: MySQL's loadTables passed `isId!=0` where ColumnDdl takes `optional<uint8> skIndex`, and a bool converts to an
 	//*engaged* optional{0} - "column 0 of the primary key", not "no primary key" - so every MySQL-loaded column claimed
 	//to be the first pk column.  It sat next to `isIdentity!=0`, which is spelled identically and is genuinely a bool.

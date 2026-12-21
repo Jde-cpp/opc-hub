@@ -48,6 +48,29 @@ namespace Jde::DB::Tests{
 		EXPECT_EQ( t.Map->Child->Name, "member_id" );
 	}
 
+	//#321: a meta's `comment` is kept on the table and each column, for the ddl and introspection.
+	TEST( TableTests, KeepsComments ){
+		const Table t{ "widgets", parse(R"({"comment":"A widget","columns":{"widget_id":{"sk":0},"name":{"comment":"it's \"named\""},"color":{}}})") };
+		EXPECT_EQ( t.Comment, "A widget" );
+		EXPECT_EQ( t.FindOwnColumn("name")->Comment, R"(it's "named")" );
+		EXPECT_TRUE( t.FindOwnColumn("color")->Comment.empty() );
+	}
+	//#321: MySQL refuses a column's comment over 1024 characters and a table's over 2048 - characters, not bytes - and the
+	//load refuses them first, in every dialect, rather than a MySQL create.
+	TEST( TableTests, CommentLimits ){
+		const auto column = []( string comment ){ return Column{ "c", jobject{{"comment", comment}} }; };
+		EXPECT_NO_THROW( column(string(1024, 'a')) );
+		EXPECT_THROW( column(string(1025, 'a')), Exception );
+		string ellipses;
+		for( uint i=0; i<1024; ++i )
+			ellipses += "…"; //three bytes, one character.
+		EXPECT_NO_THROW( column(ellipses) );
+		EXPECT_THROW( column(ellipses+"a"), Exception );
+		const auto table = []( string comment ){ return Table{ "t", jobject{{"comment", comment}} }; };
+		EXPECT_NO_THROW( table(string(2048, 'a')) );
+		EXPECT_THROW( table(string(2049, 'a')), Exception );
+	}
+
 	//db-review2 #10: SchemaDdl::Sync now delegates to ObjectPrefix (was a swapped-ternary duplicate that yielded "" for a "db.um_" prefix). Lock in ObjectPrefix.
 	TEST( AppSchemaTests, ObjectPrefix ){
 		EXPECT_EQ( (AppSchema{ "s", {}, "db.um_" }).ObjectPrefix(), "um_" ); //MSSQL-style schema.prefix -> the object prefix after the dot.

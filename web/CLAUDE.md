@@ -259,7 +259,6 @@ are the rules of it the repo holds, and where the repo differs.
 - Host bindings and listeners go in the decorator's `host` object, not `@HostBinding`/`@HostListener`.
 - `inject()`, never constructor injection;  a new root singleton is `@Service()`.
 - Prefer Signal Forms (`@angular/forms/signals`) for a new form;  never template-driven.
-- It passes AXE and meets WCAG AA:  focus management, contrast, ARIA - and no positive `tabindex`.
 - Where the repo differs from the CLI:  type strictness stays off, and a value a page must load before it renders starts as
   `null as any` (otherwise `unknown` over `any`).  Components keep their template and styles in files of their own
   (`templateUrl`, `styleUrl`) as a rule, inline only when small.

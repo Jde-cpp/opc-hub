@@ -11,6 +11,7 @@ namespace Jde::DB{
 
 		α InsertProcCreateStatement( const Table& config )Ι->string;
 		α CreateStatement()Ε->string;
+		α CommentStatements()Ι->vector<string>; //Syntax::CommentStatement's for the table and its columns, run after CreateStatement.
 
 		vector<Index> Indexes;
 	};

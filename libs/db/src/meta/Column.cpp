@@ -34,6 +34,15 @@ namespace Jde::DB{
 		return table;
 	}
 
+	//#321: MySQL refuses a column comment over 1024 characters and a table's over 2048 (SQL Server's MS_Description holds 3750),
+	//so a longer one is refused here, at load and in every dialect, rather than by a MySQL create.
+	α Column::ReadComment( const jobject& j, sv kind, sv name, uint maxLength )ε->string{
+		auto comment = Json::FindDefaultSV( j, "comment" );
+		let length = std::ranges::count_if( comment, []( char ch ){ return (static_cast<uint8_t>(ch) & 0xC0)!=0x80; } ); //characters, as MySQL counts them:  bytes past a UTF-8 lead byte are not.
+		THROW_IF( (uint)length>maxLength, "The comment on {} '{}' is {} characters, over the {} a database keeps.", kind, name, length, maxLength );
+		return string{ comment };
+	}
+
 	Column::Column( sv name )ι:
 		Name{ name }
 	{}
@@ -52,7 +61,8 @@ namespace Jde::DB{
 		QLAppend{ FindDefaultSV(j, "qlAppend") },
 		Type{ ToType(FindSV(j, "type").value_or("VarChar")) },
 		Updateable{ FindBool(j, "updateable").value_or(true) },
-		Default{ getDefault(j, IsNullable, Type) }
+		Default{ getDefault(j, IsNullable, Type) },
+		Comment{ ReadComment(j, "column", name, 1024) }
 	{}
 
 	α Column::Initialize( sp<DB::Table> table )ε->void{
