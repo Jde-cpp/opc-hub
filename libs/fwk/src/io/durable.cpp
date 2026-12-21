@@ -27,6 +27,25 @@ namespace Jde{
 			let code = lastError();
 			return IO::Failed( path, code, string{call}, sl );
 		}
+		//TryLock's tries before it gives up on a path deleted under it, or one whose stat and fstat never agree:  a try is
+		//lost only to a holder's delete between its making dir and its lock, so contention seldom costs a second.
+		constexpr uint lockTries = 64;
+		Ω lockLost( const fs::path& file, SL sl )ι->IO::IOException{
+			return IO::IOException{ sl, file, ELogLevel::Error, "was gone, or another file than the one locked, at each of {} tries", lockTries };
+		}
+		//Makes TryLock's dir, false where a holder deleted it as it let go, or another made it, as create_directories
+		//looked:  libc++'s answers EEXIST where its mkdir found dir and its stat after did not.
+		Ω makeLockDir( const fs::path& dir, SL sl )ε->bool{
+			std::error_code ec;
+			fs::create_directories( dir, ec );
+			if( !ec )
+				return true;
+			std::error_code statusEc;
+			let now = fs::status( dir, statusEc );
+			if( (ec==std::errc::file_exists || ec==std::errc::no_such_file_or_directory) && (now.type()==fs::file_type::not_found || fs::is_directory(now)) )
+				return false;
+			throw IO::Failed( dir, ec, sl );
+		}
 	}
 	α IO::Failed( const fs::path& path, uint32 code, string call, SL sl )ι->IOException{
 		IOException e{ path, code, move(call), sl };
@@ -84,21 +103,28 @@ namespace IO{
 	}
 namespace IO{
 	α PathLock::TryLock( const fs::path& dir, sv lockFileName, SL sl )ε->optional<PathLock>{
-		IO::CreateDirs( dir, sl );
 		let file = dir/lockFileName;
-		//Shared, so a second holder gets as far as the lock, whose refusal can only mean that it is held.
-		let handle = ::CreateFileW( file.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr );
-		if( handle==INVALID_HANDLE_VALUE )
-			throw failed( file, "CreateFile", sl );
-		OVERLAPPED at{};
-		if( !::LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &at) ){
-			let code = lastError();
-			::CloseHandle( handle );
-			if( code==ERROR_LOCK_VIOLATION || code==ERROR_IO_PENDING )
-				return nullopt;
-			throw Failed( file, code, "LockFileEx", sl );
+		for( uint i=0; i<lockTries; ++i ){
+			if( !makeLockDir(dir, sl) )
+				continue;
+			//Shared, so a second holder gets as far as the lock, whose refusal can only mean that it is held.
+			let handle = ::CreateFileW( file.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr );
+			if( handle==INVALID_HANDLE_VALUE ){
+				if( lastError()==ERROR_PATH_NOT_FOUND )//dir, deleted by a holder as it let go, since makeLockDir found it.
+					continue;
+				throw failed( file, "CreateFile", sl );
+			}
+			OVERLAPPED at{};
+			if( !::LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &at) ){
+				let code = lastError();
+				::CloseHandle( handle );
+				if( code==ERROR_LOCK_VIOLATION || code==ERROR_IO_PENDING )
+					return nullopt;
+				throw Failed( file, code, "LockFileEx", sl );
+			}
+			return PathLock{ handle };
 		}
-		return PathLock{ handle };
+		throw lockLost( file, sl );
 	}
 	PathLock::~PathLock(){
 		if( _handle!=closed() )
@@ -153,11 +179,15 @@ namespace IO{
 namespace IO{
 	α PathLock::TryLock( const fs::path& dir, sv lockFileName, SL sl )ε->optional<PathLock>{
 		let file = dir/lockFileName;
-		for( ;; ){
-			IO::CreateDirs( dir, sl );
+		for( uint i=0; i<lockTries; ++i ){
+			if( !makeLockDir(dir, sl) )
+				continue;
 			let fd = ::open( file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0666 );
-			if( fd==-1 )
+			if( fd==-1 ){
+				if( lastError()==ENOENT )//dir, deleted by a holder as it let go, since makeLockDir found it.
+					continue;
 				throw failed( file, "open", sl );
+			}
 			//Held by the open file, not the process, so a second open of the path is refused in this process as in another.
 			if( ::flock(fd, LOCK_EX | LOCK_NB)==-1 ){
 				let code = lastError();
@@ -182,6 +212,7 @@ namespace IO{
 			if( !found && code!=ENOENT )
 				throw Failed( file, code, "stat", sl );
 		}
+		throw lockLost( file, sl );
 	}
 	PathLock::~PathLock(){
 		if( _handle!=closed() )

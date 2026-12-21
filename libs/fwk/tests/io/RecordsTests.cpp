@@ -1380,24 +1380,33 @@ namespace Jde::IO::Records::Tests{
 		EXPECT_TRUE( fs::exists(Dir/DayDirectory(eve)/"g.binpb") );
 	}
 
-#ifndef _WIN32
-	//A holder that deletes the lock file before it lets go, as a model set's removal does:  one that opened the file before
-	//and locks it after holds no file beside another that finds the path gone and makes it anew.  Windows deletes no file
-	//that is open.
-	TEST_F( LayerTests, ALockFileDeletedAsItIsHeld ){
+	//Four threads take dir's lock 20,000 times each, and each deletes the file, and dir too with removeDir, as it lets go:
+	//before it does on Linux, as a model set's removal does, and after on Windows, which deletes no file that is open.  A
+	//flock is the open file's, so threads contend as processes do.
+	Ω deletedAsHeld( const fs::path& dir, bool removeDir )->void{
 		constexpr sv name{ "race.lock" };
-		std::atomic<uint> taken{}, holders{}, overlaps{}, unnamed{};
+		std::atomic<uint> taken{}, holders{}, overlaps{}, unnamed{}, thrown{};
 		auto take = [&]{
 			for( uint i=0; i<20'000; ++i ){
-				auto lock = PathLock::TryLock( Dir, name );
-				if( !lock )
-					continue;
-				++taken;
-				overlaps += holders++ ? 1 : 0;
-				unnamed += fs::exists( Dir/name ) ? 0 : 1;
-				--holders;
-				std::error_code ec;
-				fs::remove( Dir/name, ec );
+				try{
+					auto lock = PathLock::TryLock( dir, name );
+					if( !lock )
+						continue;
+					++taken;
+					overlaps += holders++ ? 1 : 0;
+					unnamed += fs::exists( dir/name ) ? 0 : 1;
+					--holders;
+#ifdef _WIN32
+					lock.reset();
+#endif
+					std::error_code ec;
+					fs::remove( dir/name, ec );
+					if( removeDir )
+						fs::remove( dir, ec );
+				}
+				catch( const std::exception& ){
+					++thrown;
+				}
 			}
 		};
 		{
@@ -1408,8 +1417,19 @@ namespace Jde::IO::Records::Tests{
 		EXPECT_GT( taken.load(), 0u );
 		EXPECT_EQ( overlaps.load(), 0u ) << "two held the lock at once";
 		EXPECT_EQ( unnamed.load(), 0u ) << "a lock was of a file the path no longer named";
+		EXPECT_EQ( thrown.load(), 0u ) << "TryLock threw on a path deleted under it";
+	}
+#ifndef _WIN32
+	//One that opened the file before a holder deleted it, and locks it after, holds no file beside another that finds the
+	//path gone and makes it anew.
+	TEST_F( LayerTests, ALockFileDeletedAsItIsHeld ){
+		deletedAsHeld( Dir, false );
 	}
 #endif
+	//One that made dir before a holder deleted it, and opens the file after, makes dir again.
+	TEST_F( LayerTests, ALockFolderDeletedAsItIsHeld ){
+		deletedAsHeld( Dir/"set", true );
+	}
 	//The OS primitives:  a lock one holder has, a rename over a file and the directory syncs, and a temp file's removal.
 	TEST_F( LayerTests, LockReplaceSync ){
 		auto lock = PathLock::TryLock( Dir, "test.lock" );

@@ -34,7 +34,7 @@ namespace Jde::IO{
 	//path's again, so it never holds a file that another, who finds the path gone, makes anew and takes too.
 	struct Γ PathLock final{
 		//None when another holds it, in this process or any other.  Makes dir when it isn't there, and throws when it or
-		//the lock file can't be made.
+		//the lock file can't be made, or when a holder deletes them under it time after time.
 		Ω TryLock( const fs::path& dir, sv lockFileName, SRCE )ε->optional<PathLock>;
 		PathLock( PathLock&& x )ι;
 		~PathLock();
