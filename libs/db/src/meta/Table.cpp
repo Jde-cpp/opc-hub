@@ -81,7 +81,8 @@ namespace Jde::DB{
 		Operations{ Json::FindArray(o, "ops") ? Access::ToRights(Json::AsArray(o, "ops")) : DefaultOps },
 		NaturalKeys{ getNaturalKeys(o) },
 		PurgeProcName{ o.contains("purgeProc") ? string{o.at("purgeProc").as_string()} : string{} },
-		NoSelect{ Json::FindString(o, "noSelect").value_or(string{}) }
+		NoSelect{ Json::FindString(o, "noSelect").value_or(string{}) },
+		Comment{ Column::ReadComment(o, "table", name, 2048) }
 	{}
 	Table::~Table()=default;
 

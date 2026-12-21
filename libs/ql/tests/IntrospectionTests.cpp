@@ -67,6 +67,27 @@ namespace Jde::QL::Tests{
 		EXPECT_TRUE( names.contains("guid") ) << "a Guid column is a String";
 		EXPECT_FALSE( names.contains("secret") ) << "and VarBinary never had one";
 	}
+	//#321: a column's meta comment is its field's description, and the table's the type's;  null where there is none, and
+	//absent where it was not asked for.
+	TEST( IntrospectionTests, CommentsAreDescriptions ){
+		auto ql = ms<NullQL>();
+		let schema = schemas();
+		let y = query( R"(__type(name:"Node"){ description fields{ name description } })", ql, schema );
+		let& type = y.get_object();
+		EXPECT_EQ( Json::AsSV(type, "description"), "A node" );
+		flat_map<string,jvalue> descriptions;
+		for( let& f : Json::AsArray(type, "fields") )
+			descriptions.emplace( Json::AsString(Json::AsObject(f), "name"), Json::AsObject(f).at("description") );
+		EXPECT_EQ( descriptions["name"], jvalue{"The node's name"} );
+		ASSERT_TRUE( descriptions.contains("id") );
+		EXPECT_TRUE( descriptions["id"].is_null() );
+
+		let bare = query( R"(__type(name:"Node"){ fields{ name } })", ql, schema );
+		EXPECT_FALSE( bare.get_object().contains("description") );
+		EXPECT_FALSE( Json::AsArray(bare.get_object(), "fields")[0].get_object().contains("description") );
+		let other = query( R"(__type(name:"ProviderType"){ description fields{ name } })", ql, schema );
+		EXPECT_TRUE( other.get_object().at("description").is_null() ); //no comment.
+	}
 	//the control: a table whose columns all map is unaffected - the skip must not eat anything else.
 	TEST( IntrospectionTests, AFullyMappableTypeKeepsEveryField ){
 		auto ql = ms<NullQL>();

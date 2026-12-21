@@ -112,6 +112,15 @@ namespace DB{
 		return Ƒ( "DF_{}_{}", tableName.substr(tableName.rfind('.')+1), columnName ); //constraint names are schema-scoped - no schema in one.
 	}
 
+	α Syntax::CommentStatement( sv schema, sv table, sv column, sv comment )Ι->string{
+		if( comment.empty() )
+			return {};
+		auto y = Ƒ( "exec sp_addextendedproperty @name=N'MS_Description', @value=N{}, @level0type=N'SCHEMA', @level0name=N{}, @level1type=N'TABLE', @level1name=N{}", QuoteLiteral(comment), QuoteLiteral(schema), QuoteLiteral(table) );
+		if( column.size() )
+			y += Ƒ( ", @level2type=N'COLUMN', @level2name=N{}", QuoteLiteral(column) );
+		return y;
+	}
+
 	α Syntax::EscapeDdl( sv sql )Ι->string{
 		let [open, close] = QuoteChars();
 		string y;

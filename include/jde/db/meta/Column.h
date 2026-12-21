@@ -18,6 +18,7 @@ namespace Jde::DB{
 		α operator==( const Column& b )Ι->bool;
 
 		Ω Count()ι->sp<Column>;
+		Ω ReadComment( const jobject& j, sv kind, sv name, uint maxLength )ε->string; //the meta's `comment`, refused over maxLength characters.
 		α FQName()Ι->string;
 		α IsEnum()Ι->bool; //cache=true
 		α IsFlags()Ι->bool;
@@ -43,5 +44,6 @@ namespace Jde::DB{
 		EType Type{ EType::None };
 		bool Updateable{ true };
 		optional<Value> Default; //nullable=Value{}
+		string Comment; //the meta's `comment`:  MySQL's COMMENT, SQL Server's MS_Description, introspection's field description.
 	};
 }

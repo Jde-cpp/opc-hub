@@ -300,6 +300,8 @@ namespace Jde::DB{
 			else{
 				dbTable = ms<TableDdl>( *table );
 				ds.ExecuteSync( {dbTable->CreateStatement()} );
+				for( auto&& statement : dbTable->CommentStatements() ) //#321: comments are written with the table only - an existing table's are not reconciled.
+					ds.ExecuteSync( {move(statement)} );
 				INFO( "Created table '{}'.", table->DBName );
 				dbTable = ds.ServerMeta().LoadTable( schemaName, dbTableName );
 				dbTable->Initialize( FindAppSchema( "" ), dbTable );

@@ -47,6 +47,12 @@ namespace Jde::DB{
 		//drop.  sqlite has no in-place form and answers empty:  SqliteServerMeta::SetDefault rewrites the table's stored text instead.
 		β SetDefault( sv tableName, sv columnName, const Value& dflt, sv constraintName )Ε->string;
 		β DefaultConstraint( sv tableName, sv columnName )Ι->string; //the name SetDefault gives the default it adds - DF_<table>_<column> - where the dialect names them; empty elsewhere.
+		//#321: a meta's `comment` in ddl.  CommentClause is what a create statement adds to a column's definition, or after the
+		//table's, where the dialect writes it inline (MySQL);  CommentStatement the statement run after the create where it keeps
+		//them apart (SQL Server's MS_Description), the table's own with `column` empty.  Each empty where its dialect writes
+		//none, and for an empty comment.
+		β CommentClause( sv /*comment*/ )Ι->string{ return {}; }
+		β CommentStatement( sv schema, sv table, sv column, sv comment )Ι->string;
 		β CanAddForeignKeys()Ι->bool{ return true; } //false (sqlite): no 'alter table add constraint' - fks only enforced when inline in create table.
 		β CanSetDefaultSchema()Ι->bool{ return false; }
 		β CatalogSelect()Ι->sv{ return "select db_name();"; }

@@ -56,7 +56,8 @@ namespace QL{
 
 	Field::Field( const jobject& j )ε:
 		Name{ AsSV(j, "name") },
-		FieldType{ AsObject(j, "type") }
+		FieldType{ AsObject(j, "type") },
+		Description{ FindDefaultSV(j, "description") }
 	{}
 
 	α Field::ToJson( const TableQL& query )Ε->jobject{
@@ -65,6 +66,8 @@ namespace QL{
 			jField["name"] = Name;
 		if( auto pTable = query.FindTable("type"); pTable )
 			jField["type"] = FieldType.ToJson( *pTable, false );
+		if( query.FindColumn("description") )
+			jField["description"] = Description.size() ? jvalue{Description} : jvalue{};
 		return jField;
 	}
 
@@ -94,6 +97,7 @@ namespace QL{
 
 	Object::Object( sv name, const jobject& j )ε:
 		Name{ name },
+		Description{ FindDefaultSV(j, "description") },
 		Extend{ FindBool(j, "extend").value_or(false) }{
 		for( let& field : FindDefaultArray(j, "fields") )
 			Fields.emplace_back( AsObject(field) );
@@ -136,15 +140,18 @@ namespace QL{
 	Ω introspectFields( const DB::Table& mainTable, const TableQL& fieldTable )ε->jobject{
 		jarray fields;
 		let haveName = fieldTable.FindColumn( "name" )!=nullptr;
+		let haveDescription = fieldTable.FindColumn( "description" )!=nullptr;
 		let typeTable = fieldTable.FindTable( "type" );
 		let ofTypeTable = typeTable ? typeTable->FindTable( "ofType" ) : nullptr;
 		jobject jTable;
 		jTable["name"] = mainTable.JsonName();
 
-		auto addField = [&]( sv name, sv typeName, EFieldKind typeKind, sv ofTypeName, optional<EFieldKind> ofTypeKind ){
+		auto addField = [&]( sv name, sv typeName, EFieldKind typeKind, sv ofTypeName, optional<EFieldKind> ofTypeKind, sv description ){
 			jobject field;
 			if( haveName )
 				field["name"] = name;
+			if( haveDescription ) //#321: the column's meta comment.
+				field["description"] = description.size() ? jvalue{description} : jvalue{};
 			if( typeTable ){
 				jobject type;
 				auto setField = []( const TableQL& t, jobject& j, str key, sv x ){ if( t.FindColumn(key) ){ if(x.size()) j[key]=x; else j[key]=nullptr; } };
@@ -226,7 +233,7 @@ namespace QL{
 				let ofTypeName = isNullable ? "" : qlTypeName;
 				let ofTypeKind = isNullable ? optional<EFieldKind>{} : rootType;
 
-				addField( fieldName, typeName2, typeKind, ofTypeName, ofTypeKind );
+				addField( fieldName, typeName2, typeKind, ofTypeName, ofTypeKind, column.Comment );
 			}
 		};
 		addColumns( mainTable, mainTable.Map.has_value(), {} );
@@ -236,7 +243,7 @@ namespace QL{
 					if( pColumn1->PKTable->Name==mainTable.Name ){
 						let pTable2 = pColumn2->PKTable;
 						let jsonType = pTable->Columns.size()==2 ? pTable2->JsonName() : pTable->JsonName();
-						addField( ToPlural( ToJson(jsonType) ), {}, EFieldKind::List, jsonType, EFieldKind::Object );
+						addField( ToPlural( ToJson(jsonType) ), {}, EFieldKind::List, jsonType, EFieldKind::Object, {} );
 					}
 				}
 			};
@@ -325,6 +332,10 @@ namespace QL{
 			}
 			else
 				THROW( "__type data for '{}' not supported", qlTable.JsonName );
+		}
+		if( typeTable.FindColumn("description") ){ //#321: the table's meta comment, or a config type's own.
+			let description = preDefined && !extend ? preDefined->Description : dbTable ? dbTable->Comment : string{};
+			y["description"] = description.size() ? jvalue{description} : jvalue{};
 		}
 		return y;
 	}

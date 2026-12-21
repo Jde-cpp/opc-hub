@@ -11,6 +11,7 @@ namespace Jde::DB::Sqlite{
 		α CanAddForeignKeys()Ι->bool override{ return false; } //no 'alter table add constraint' - fks only enforced when inline in create table.
 		α CanSetDefaultSchema()Ι->bool override{ return false; } //single db per connection; ATTACH could emulate schemas.
 		α CatalogSelect()Ι->sv override{ return {}; }
+		α CommentStatement( sv, sv, sv, sv )Ι->string override{ return {}; } //#321: sqlite keeps no comments, and the stored create text, which would, is what SqliteDdl.h rewrites.
 		α DateTimeSelect( sv columnName )Ι->string override{ return string{columnName}; } //stored as unix epoch integer - see SqliteRow.
 		α QuoteChars()Ι->std::pair<char,char> override{ return {'"','"'}; }
 		α GuidType()Ι->sv override{ return "blob"; }

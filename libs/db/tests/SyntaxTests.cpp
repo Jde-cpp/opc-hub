@@ -72,6 +72,16 @@ namespace Jde::DB::Tests{
 
 	//SQL Server has LIKE but no regex before 2025, so `glob:` translates and `regex:` is refused at build time rather
 	//than sent to the server to fail.
+	//#321: T-SQL has no inline comment - the create is followed by an MS_Description extended property for the table, and
+	//one for each column at level2.  `'` doubles, and the literals are N'' so a comment's non-ASCII text survives.
+	TEST( SyntaxTests, CommentStatement ){
+		const Syntax s;
+		EXPECT_EQ( s.CommentStatement("dbo", "access_users", "modulus", "Used for RSA"), "exec sp_addextendedproperty @name=N'MS_Description', @value=N'Used for RSA', @level0type=N'SCHEMA', @level0name=N'dbo', @level1type=N'TABLE', @level1name=N'access_users', @level2type=N'COLUMN', @level2name=N'modulus'" );
+		EXPECT_EQ( s.CommentStatement("dbo", "access_seeds", {}, "The seed files (.roles) applied - an admin's edits survive"), "exec sp_addextendedproperty @name=N'MS_Description', @value=N'The seed files (.roles) applied - an admin''s edits survive', @level0type=N'SCHEMA', @level0name=N'dbo', @level1type=N'TABLE', @level1name=N'access_seeds'" );
+		EXPECT_TRUE( s.CommentStatement("dbo", "access_users", "modulus", {}).empty() );
+		EXPECT_TRUE( s.CommentClause("Used for RSA").empty() );
+	}
+
 	TEST( SyntaxTests, PatternOperators ){
 		const auto& s = Syntax::Instance();
 		EXPECT_EQ( s.PatternOperator(EOperator::Glob), "like" );

@@ -69,6 +69,27 @@ namespace Jde::DB::MySql::Tests{
 			c->Table = nullptr; //the table holds its columns.
 	}
 
+	//#321: MySQL writes a comment inline - on the column's definition, and after the table's - quoted as a default is,
+	//its `'` doubled and its backslash too.  Nothing runs after the create.
+	TEST( SyntaxTests, CommentsAreInline ){
+		auto schema = ms<AppSchema>( "access", flat_map<string,sp<Table>>{}, "access_" );
+		schema->DBSchema = ms<DBSchema>( "", flat_map<string,sp<Table>>{}, "" );
+		schema->DBSchema->Catalog = ms<Catalog>( ms<SyntaxOnlyDS>() );
+		auto table = ms<Table>( "profiles", boost::json::parse(R"({"comment":"Per-user UI profile blobs","columns":{"profile_id":{"sk":0,"type":"UInt","i":0},"url":{"comment":"profile key, e.g. 'favorites', C:\\temp","i":1},"value":{"i":2}}})").as_object() );
+		table->Schema = schema;
+		table->DBName = "access_profiles";
+		for( auto& c : table->Columns )
+			c->Table = table;
+		TableDdl ddl{ *table };
+		let create = ddl.CreateStatement();
+		EXPECT_NE( create.find(R"(url varchar not null comment 'profile key, e.g. ''favorites'', C:\\temp',)"), string::npos ) << create;
+		EXPECT_NE( create.find("value varchar not null,"), string::npos ) << create; //no comment, no clause.
+		EXPECT_TRUE( create.ends_with(") comment 'Per-user UI profile blobs'") ) << create;
+		EXPECT_TRUE( ddl.CommentStatements().empty() );
+		for( auto& c : table->Columns )
+			c->Table = nullptr; //the table holds its columns.
+	}
+
 	//#355: `using(identity_id)` coalesces against every table already in the from clause, and the user's aliased
 	//identities row has an identity_id too - mysql refused UserAwait::GroupStatement at prepare (1052 ambiguous).
 	TEST( JoinTests, GroupStatementJoinsWithOn ){
