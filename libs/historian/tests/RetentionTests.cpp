@@ -304,6 +304,8 @@ namespace Jde::Opc::Hist::Tests{
 			DataChange( *group, node, 1, T0 );
 			EXPECT_TRUE( Flush(*group) );
 		}
+		for( let& [group,_] : groups )
+			Settle( *group );
 		let pending = Time->Pending();
 		Library->Retain( own->Name(), Chrono::Period{.Days=days{2}} );
 		EXPECT_EQ( Time->Pending(), pending+1 ) << "the sweep";

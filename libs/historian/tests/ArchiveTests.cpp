@@ -218,6 +218,7 @@ namespace Jde::Opc::Hist::Tests{
 		let late = sys_days{March6}+12h;
 		DataChange( *group, speed, 1, late );
 		EXPECT_TRUE( Flush(*group) );
+		Settle( *group );
 		let file = File( *group, March6 );
 		ASSERT_EQ( archived(file, Made, March6).size(), 2 );
 		let flushed = group->Flushed();
@@ -254,6 +255,7 @@ namespace Jde::Opc::Hist::Tests{
 		DataChange( *group, speed, 1, late );
 		EXPECT_TRUE( Flush(*group) );
 		let file = File( *group, March6 );
+		Settle( *group );
 		let pending = Time->Pending();
 
 		Time->Step( -1h );
@@ -276,6 +278,7 @@ namespace Jde::Opc::Hist::Tests{
 		EXPECT_TRUE( Flush(*group) );
 		let file = File( *group, March6 );
 		ASSERT_EQ( generation(file), Made );
+		Settle( *group );
 		let pending = Time->Pending();
 
 		Time->Advance( 10s );
@@ -328,6 +331,7 @@ namespace Jde::Opc::Hist::Tests{
 		let late = sys_days{March6}+12h;
 		DataChange( *group, speed, 1, late );
 		EXPECT_TRUE( Flush(*group) );
+		Settle( *group );
 		let file = File( *group, March6 );
 		ASSERT_EQ( generation(file), Made );
 

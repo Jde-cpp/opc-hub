@@ -71,7 +71,8 @@ namespace Jde::Opc::Hist::Tests{
 		}
 		//A flush of what group buffered, waited for:  false when it didn't write all it took.
 		static bool Flush( Group& group )ε{ return BlockAwait( group.Flush() ); }
-		//Waits out the flushes the clock started, which write on the executor's threads.
+		//Waits out the flushes the clock started, which write on the executor's threads, and the end of one Flush answered for,
+		//which schedules `delay`'s timer again:  a test settles before it counts Pending().
 		static bool Settle( Group& group )ε{ return BlockAwait( group.Settled() ); }
 		Ŧ Records()Ι->vector<T>{
 			vector<T> y;
