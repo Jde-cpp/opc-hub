@@ -212,25 +212,48 @@ namespace Jde::Opc::Gateway::Tests{
 		EXPECT_EQ( after.channelAbortCount, before.channelAbortCount ) << "the channel was aborted, not closed";
 	}
 
-	//A subscribed client's close:  the server answers the Publishes still out after its CloseSession reply, and a chunk read before
-	//the close reached a channel already CLOSING, which open62541 refused with BadInvalidState, logging an error.
+	//A chunk read before the close, and not yet taken by the loop, stays with the manager:  on a channel already CLOSING open62541
+	//refuses it with BadInvalidState.  The manager alone, with no UA client:  open62541 also replays what is left of its own buffer
+	//after the close (delayedNetworkCallback), logging the same error, which a client's log can't tell from the manager's.
 	TEST_F( ConnectionManagerTests, NothingReachesTheClientAfterItsClose ){
-		Logging::Capture warnings{ ELogLevel::Warning };//open62541 logs the refusal at Error.
-		optional<TestUaServer> server;
-		ASSERT_NO_THROW( server.emplace(Port, Configure) );
-		GetConnection( Slug, Url(Port), "" );
-		Attempt( Slug, Credential{} );
-		ASSERT_FALSE( _exception ) << _exception->what();
-		ASSERT_TRUE( _client );
-		auto listener = ms<PushCount>();
-		absl::Cleanup purge = [&]{ UAClient::PurgePending( listener ); };
-		ASSERT_NO_THROW( SubscribeCounting(_client, listener, {CurrentTime}) );
-		let prefix = Ƒ( "[{:x}]", _client->Handle() );
-		wp<UAClient> weak = _client;
-		UAClient::RemoveClient( move(_client) );
-		ASSERT_TRUE( WaitUntil([&]{ return weak.expired(); }, 10s) ) << "the client never went away";
-		let refused = Logging::Find( [&]( const Logging::Entry& e ){ let m = e.Message(); return m.starts_with( prefix ) && m.contains( "Processing the message returned the error code" ); } );
-		EXPECT_TRUE( refused.empty() ) << refused.front().Message();
+		struct Heard final{ uintptr_t Id{}; vector<UA_ConnectionState> States; uint Bytes{}; } heard;
+		Opc::Logger logger{};
+		atomic<uint> events{};//the manager wakes once per event handed to the loop.
+		asio::io_context ctx;
+		tcp::acceptor acceptor{ ctx, tcp::endpoint{asio::ip::address_v4::loopback(), underlying(Port)} };
+		auto cm = AsioConnectionManager::Create( 0, ms<const function<void()>>([&events]{ ++events; }) );
+		auto el = UA_EventLoop_new_POSIX( &logger );
+		ASSERT_TRUE( el );
+		el->registerEventSource( el, &cm->eventSource );
+		absl::Cleanup free = [el]{
+			el->stop( el );
+			EXPECT_TRUE( WaitUntil([el]{ el->run( el, 10 ); return el->state==UA_EVENTLOOPSTATE_STOPPED; }, 5s) );
+			EXPECT_EQ( el->free(el), UA_STATUSCODE_GOOD );
+		};
+		ASSERT_EQ( el->start(el), UA_STATUSCODE_GOOD );
+
+		UA_UInt16 port{ underlying(Port) };
+		UA_String address = UA_STRING( (char*)"127.0.0.1" );
+		array<UA_KeyValuePair,2> pairs{};
+		pairs[0].key = UA_QUALIFIEDNAME( 0, (char*)"port" );
+		UA_Variant_setScalar( &pairs[0].value, &port, &UA_TYPES[UA_TYPES_UINT16] );
+		pairs[1].key = UA_QUALIFIEDNAME( 0, (char*)"address" );
+		UA_Variant_setScalar( &pairs[1].value, &address, &UA_TYPES[UA_TYPES_STRING] );
+		const UA_KeyValueMap params{ pairs.size(), pairs.data() };
+		ASSERT_EQ( cm->openConnection(cm, &params, &heard, nullptr, []( UA_ConnectionManager*, uintptr_t id, void* application, void**, UA_ConnectionState state, const UA_KeyValueMap*, UA_ByteString msg ){
+			auto& heard = *(Heard*)application;
+			heard.Id = id;
+			heard.States.push_back( state );
+			heard.Bytes += msg.length;
+		}), UA_STATUSCODE_GOOD );
+		ASSERT_TRUE( WaitUntil([&]{ el->run( el, 10 ); return heard.States.size()==2; }, 5s) ) << "never established";
+		auto peer = acceptor.accept();
+		asio::write( peer, asio::buffer("late", 4) );
+		ASSERT_TRUE( WaitUntil([&]{ return events==2; }, 5s) ) << "the chunk was never handed to the loop";
+		ASSERT_EQ( cm->closeConnection(cm, heard.Id), UA_STATUSCODE_GOOD );
+		ASSERT_TRUE( WaitUntil([&]{ el->run( el, 10 ); return heard.States.back()==UA_CONNECTIONSTATE_CLOSING; }, 5s) ) << "never closed";
+		EXPECT_EQ( heard.States, (vector{UA_CONNECTIONSTATE_OPENING, UA_CONNECTIONSTATE_ESTABLISHED, UA_CONNECTIONSTATE_CLOSING}) );
+		EXPECT_EQ( heard.Bytes, 0u );
 	}
 
 	//Shutdown stops every client at once, each disconnect spinning el->run on a pool thread:  with as many as the pool has threads,

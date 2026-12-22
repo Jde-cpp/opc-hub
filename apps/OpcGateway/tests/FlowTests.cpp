@@ -899,7 +899,7 @@ namespace Jde::Opc::Gateway::Tests{
 		ScopeFlow( to, ERights::Read );
 		Inject( from );
 		ASSERT_TRUE( Errors(from, "to", 1) ) << "the deployer lost Update on the flow it reaches";
-		EXPECT_TRUE( Has(Flows().Status(from, "to").Text, "A link to flow 'Flow link-taker' needs Update on it") ) << Flows().Status( from, "to" ).Text;
+		EXPECT_TRUE( Says(from, "to", "A link to flow 'Flow link-taker' needs Update on it") ) << Flows().Status( from, "to" ).Text;
 		EXPECT_EQ( Counts(to, "d").Received, 0u ) << "and nothing is delivered";
 		UnscopeFlow( to );
 		Inject( from );
@@ -925,7 +925,7 @@ namespace Jde::Opc::Gateway::Tests{
 
 		request( web.Url("127.0.0.1", "/ok") );
 		ASSERT_TRUE( Errors(flow, "http", 1) ) << "an empty list allows none";
-		EXPECT_TRUE( Has(status(), "'127.0.0.1' is not a host /gateway/flows/http/allow lets a flow reach") ) << status();
+		EXPECT_TRUE( Says(flow, "http", "'127.0.0.1' is not a host /gateway/flows/http/allow lets a flow reach") ) << status();
 		EXPECT_EQ( web.Requests, 0u ) << "nothing was sent";
 
 		Allow( {"hooks.example.org", "127.0.0.1"} );
@@ -941,7 +941,7 @@ namespace Jde::Opc::Gateway::Tests{
 		EXPECT_EQ( web.Requests, 4u );
 		request( web.Url("127.0.0.1", "/redirect?to="+web.Url("localhost", "/ok")) );
 		ASSERT_TRUE( Errors(flow, "http", 2) ) << "and one to a host off it is not";
-		EXPECT_TRUE( Has(status(), "(302) It was redirected to 'http://localhost:") ) << "with the redirect as its answer";
+		EXPECT_TRUE( Says(flow, "http", "(302) It was redirected to 'http://localhost:") ) << "with the redirect as its answer:  " << status();
 		EXPECT_EQ( web.Requests, 5u ) << "the redirect was asked for, and its target never";
 		EXPECT_EQ( lines().size(), 3u );
 
