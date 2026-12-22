@@ -494,6 +494,7 @@ namespace Jde::Opc::Hist::Tests{
 		EXPECT_EQ( Library->Buffered(), buffered );
 		EXPECT_FALSE( group->Flushed() );
 
+		Settle( *group );
 		for( uint i=1; i<=300; ++i )//past 8 KB.
 			DataChange( *group, speed, i, Time->Now()+i*1ms );
 		EXPECT_EQ( Time->Pending(), 2 );
@@ -538,6 +539,7 @@ namespace Jde::Opc::Hist::Tests{
 		EXPECT_TRUE( isValue(readFile(today).back(), speed, 2, Time->Now()+1s) );
 
 		fs::remove( Path()/"2025" );//writable again, but `delay` isn't up.
+		Settle( *group );
 		uint i{};
 		for( ; Time->Pending()==2; ++i )
 			DataChange( *group, speed, 3+i, Time->Now()+2s+i*1ms );
@@ -806,6 +808,7 @@ namespace Jde::Opc::Hist::Tests{
 		EXPECT_FALSE( Flush(*group) );//today's written, March 8's held.
 		let opened = opens();
 		ASSERT_GT( opened, 0u ) << "the opens aren't logged";
+		Settle( *group );
 		let pending = Time->Pending();
 		for( uint flush=0; flush<2; ++flush ){
 			uint count{};

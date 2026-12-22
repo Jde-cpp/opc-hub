@@ -329,7 +329,7 @@ An upgrade needs no step of its own: `install-demo.sh` restarts the PLCs onto th
 
 Tests: the emulator's suite for the station's new keys and for the overlays; the seed's step and the smoke's half against a hub with four stations; a visitor's walk of a tool's pages. Size S.
 
-Built 2026-12-10, where it differs from the text above, and what was not ruled.
+Built 2026-12-10, where it differs from the text above, and the calls made in it.
 
 - **The row names no time zone.** The plan had the seed write one. The station stamps a result in its process's zone and a row with none reads it in the gateway's own, so on one box the two agree whatever the box's zone is. `_Op.Skew` read under a second.
 - **A work piece.** A VIN belongs to a batch. A set with no batch takes a new one at each OK rundown, a NOK there keeping the piece's to do again, and a selection leaves a piece a result carried, OK or NOK, for a new piece. The number starts at the station's start in seconds, so a restart repeats none while pieces come no faster than one a second.
@@ -339,7 +339,7 @@ Built 2026-12-10, where it differs from the text above, and what was not ruled.
 - **A tool's node browser takes 100 sessions**, open62541's own: the driver's server has no limits block. The runbook says so. Not raised here.
 - **Found, not fixed:** the Alarms tab on a tool's `Result` says the refresh answered `BadInternalError`. A driver's server has alarms and conditions off (Open Protocol spec *Events*), and the tab is offered all the same.
 
-My calls, not ruled:
+My calls, accepted as built by the owner 2026-12-22:
 
 - The names and the figures: `tool1` to `tool4`, `Torque tool N`, `PF6000 tool N`, the spec's table, a serial number `JDE-ST61-000N` and a VIN of the prefix `JDETN00` and ten digits.
 - Two sets a tool, though nobody can select the second.
@@ -381,7 +381,7 @@ An upgrade needs no step of its own where the box's overlay is the release's: `i
 
 Tests: the seed's step and the smoke's half against a hub with the four stations; a visitor's walk of the flow's pages. Size S.
 
-Built 2026-12-10, where it differs from the text above, and what was not ruled.
+Built 2026-12-10, where it differs from the text above, and the calls made in it.
 
 - **A result is a message by its timestamp.** A status equal to the last is no data change, so each `opc in` asks for `statusValueTimestamp`. The driver stamps every variable of a result with the result's time.
 - **The tools' groups store more.** A flow and the collector share one item a node, the stricter trigger winning (flows spec *Sources*). With the flow running, a tool's group holds `Result.Status` and `Result.Torque` at every result, where it held a status at each change.
@@ -390,13 +390,13 @@ Built 2026-12-10, where it differs from the text above, and what was not ruled.
 - **The figures**, measured over twenty minutes on a dev box. The trace grows by 82 MB a day at the block's defaults, every hop: 2.4 GB at its thirty days, of the box's 40. The flow's group grows by 0.75 MB a day and a tool's by 1.5, the ten groups by 10 together. The log's archive, at the dev levels, by 1.9.
 - **Found, not fixed:** a visitor is offered the editor's palette, Deploy and Disable, the Versions tab's Replay, the Context tab's Add and the Properties tab's Save and Delete. The server refuses each: the flow's pages ask no rights. The Access tab reads three tables a visitor may not, as a group's does.
 
-My calls, not ruled:
+My calls, accepted as built by the owner 2026-12-19:
 
 - One flow for the four tools, each its topic, and not a flow a tool.
 - The names and the figures: `tool-quality`, the variables' names, windows of 50 and 20 rundowns, the limit of 12 percent.
 - The alert at Information, so the journal has none of it.
 - A flow with a version is kept, as a floor with shapes is, and the group's members are the file's.
-- No read-only editor: it is a web change of its own (spec *Later*).
+- No read-only editor in this phase: it was a web change of its own, since built as [#760](https://github.com/Jde-cpp/opc-hub/issues/760).
 - The assistant's prompt names the flow. Its own reads do not reach it. The banner is as it was.
 
 Run:
