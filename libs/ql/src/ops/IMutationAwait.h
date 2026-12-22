@@ -1,19 +1,23 @@
 #pragma once
-#include <jde/fwk/co/AnyAwait.h>
+#include <jde/db/ITransaction.h>
 #include <jde/ql/LocalSubscriptions.h>
 #include <jde/ql/types/MutationQL.h>
 
-namespace Jde::DB{ struct Table; }
+namespace Jde::DB{ struct IDataSource; struct Table; }
 namespace Jde::QL{
 	//What the crud ops (Insert/Update/Purge/AddRemove) share:  the mutation, its table and executer, the refusal await_ready parks
 	//before anything suspends, and the one place a result reaches subscribers.  An AnyAwait: any coroutine can await an op, and a
 	//refusal - or nothing to do - completes it inside await_ready natively, in _error/_result, with no promise involved.
+	//transaction:  the caller's, which the op writes through and leaves open, its event queued on the commit.
 	struct IMutationAwait : AnyAwait<jvalue>{
 		using base=AnyAwait<jvalue>;
-		IMutationAwait( sp<DB::Table> table, MutationQL mutation, UserPK userPK, SRCE )ι:
-			base{ sl }, _mutation{ move(mutation) }, _table{ move(table) }, _userPK{ userPK }{}
+		IMutationAwait( sp<DB::Table> table, MutationQL mutation, UserPK userPK, sp<DB::ITransaction> transaction={}, SRCE )ι:
+			base{ sl }, _mutation{ move(mutation) }, _table{ move(table) }, _userPK{ userPK }, _transaction{ move(transaction) }{}
 		virtual ~IMutationAwait()=0;
 	protected:
+		//Runs `statements` in the caller's transaction, else, when `atomic`, in one of the op's own, committed or rolled back
+		//before this answers, else on the data source, each on its own.
+		α Write( DB::IDataSource& ds, bool atomic, function<AnyVoidTask(DB::ISqlRunner&)> statements )ι->AnyVoidTask;
 		α Resume( jvalue&& v )ι->void;//publishes, then hands the value to the awaiter - the caller's last use of `this`.
 		α Publish( const jvalue& v )Ι->void;
 		α Refuse( Exception&& e )ι->void{ _error = e.Move(); }//#25: raised in await_ready (an in-memory acl check needs no suspension), rethrown by the awaiter's co_await.
@@ -22,6 +26,7 @@ namespace Jde::QL{
 		const MutationQL _mutation;
 		sp<DB::Table> _table;
 		UserPK _userPK;
+		sp<DB::ITransaction> _transaction;
 	};
 	inline IMutationAwait::~IMutationAwait(){}
 
@@ -33,7 +38,9 @@ namespace Jde::QL{
 	//subscribers a row they could not identify had appeared.  (OnMutation reads a non-empty array's first element itself.)
 	Ξ IMutationAwait::Publish( const jvalue& v )Ι->void{
 		const uint rows = v.is_number() ? v.to_number<uint>() : v.is_array() ? (uint)v.get_array().size() : 1;
-		if( rows )
+		if( rows && _transaction )
+			_transaction->AfterCommit( [m=_mutation, v]{ Subscriptions::OnMutation( m, v ); } );
+		else if( rows )
 			Subscriptions::OnMutation( _mutation, v );
 	}
 	Ξ IMutationAwait::Resume( jvalue&& v )ι->void{

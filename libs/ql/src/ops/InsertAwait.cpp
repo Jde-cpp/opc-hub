@@ -1,5 +1,4 @@
 #include "InsertAwait.h"
-#include <jde/fwk/co/AnyAwait.h>
 #include <jde/fwk/utils/collections.h>
 #include <jde/db/IDataSource.h>
 #include <jde/db/generators/Functions.h>
@@ -17,8 +16,8 @@ namespace Jde::QL{
 	constexpr ELogTags _tags{ ELogTags::QL };
 	Ω getEnumValue( const DB::Column& c, const JsonColumn& qlCol, const jvalue& v )->Value;
 
-	InsertAwait::InsertAwait( sp<DB::Table> table, MutationQL m, UserPK executer, bool identityInsert, SL sl )ι:
-		base{ move(table), move(m), executer, sl },
+	InsertAwait::InsertAwait( sp<DB::Table> table, MutationQL m, UserPK executer, bool identityInsert, sp<DB::ITransaction> transaction, SL sl )ι:
+		base{ move(table), move(m), executer, move(transaction), sl },
 		_identityInsert{ identityInsert }
 	{}
 
@@ -125,42 +124,45 @@ namespace Jde::QL{
 		}
 	}
 
-	//One coroutine, the statements' QueryAwaits through Any().  A db failure goes out through ResumeExp, whose dynamic type survives
-	//(#28: a duplicate key stays a DBException, and a 409).  A table with rules or a live side of its own wraps this from its
-	//IQL's CustomMutation (the gateway's ServerCnnctnMAwait), which is where the hooks that used to run here went.
+	α InsertAwait::Insert( DB::ISqlRunner& runner, jarray& y )ε->AnyVoidTask{
+		for( uint i=0; i<_statements.size(); ++i ){
+			auto& statement = _statements[i];
+			for( auto&& missingCol : _missingColumns[i] ){
+				if( auto missingValue = _nestedIds.find(missingCol->Name); missingValue!=_nestedIds.end() )
+					statement.SetValue( missingCol, move(missingValue->second) );
+			}
+
+			uint id{};
+			if( _identityInsert )
+				statement.IsStoredProc = false;
+			auto sql = statement.Move();
+			if( statement.IsStoredProc ){
+				let result = co_await Any( runner.Query(move(sql), true, _sl) );
+				for( let& row : result.Rows ){
+					ASSERT( row.Size() );
+					id = row.Size() ? row.Get<int32_t>( 0 ) : 0;
+				}
+				y.push_back( jobject{ {"id", id}, {"rowCount",result.RowsAffected} } );
+			}else{
+				if( _identityInsert && runner.Syntax().NeedsIdentityInsert() )
+					sql.Text = Ƒ("SET IDENTITY_INSERT {0} ON;{1};SET IDENTITY_INSERT {0} OFF;", _table->SqlName(), sql.Text );
+				let rowCount = ( co_await Any(runner.Query(move(sql), false, _sl)) ).RowsAffected;
+				y.push_back( jobject{ {"rowCount",rowCount} } );
+			}
+
+			auto table = statement.Values.size() ? statement.Values.begin()->first->Table : nullptr;
+			if( auto sequence = statement.Values.size() && table->SurrogateKeys.size() ? table->SurrogateKeys[0] : nullptr; sequence )
+				_nestedIds.emplace( sequence->Name, id );
+		}
+	}
+	//One coroutine, several statements - the row extended or nested, then its own - in one transaction.  A db failure goes out
+	//through ResumeExp, whose dynamic type survives (#28: a duplicate key stays a DBException, and a 409).  A table with rules or
+	//a live side of its own wraps this from its IQL's CustomMutation (the gateway's ServerCnnctnMAwait), which is where the hooks
+	//that used to run here went.
 	α InsertAwait::Execute()ι->TAwait<jvalue>::Task{
 		jarray y;
 		try{
-			auto& ds = *_table->Schema->DS();
-			for( uint i=0; i<_statements.size(); ++i ){
-				auto& statement = _statements[i];
-				for( auto&& missingCol : _missingColumns[i] ){
-					if( auto missingValue = _nestedIds.find(missingCol->Name); missingValue!=_nestedIds.end() )
-						statement.SetValue( missingCol, move(missingValue->second) );
-				}
-
-				uint id{};
-				if( _identityInsert )
-					statement.IsStoredProc = false;
-				auto sql = statement.Move();
-				if( statement.IsStoredProc ){
-					let result = co_await Any( ds.Query(move(sql), true, _sl) );
-					for( let& row : result.Rows ){
-						ASSERT( row.Size() );
-						id = row.Size() ? row.Get<int32_t>( 0 ) : 0;
-					}
-					y.push_back( jobject{ {"id", id}, {"rowCount",result.RowsAffected} } );
-				}else{
-					if( _identityInsert && ds.Syntax().NeedsIdentityInsert() )
-						sql.Text = Ƒ("SET IDENTITY_INSERT {0} ON;{1};SET IDENTITY_INSERT {0} OFF;", _table->SqlName(), sql.Text );
-					let rowCount = ( co_await Any(ds.Query(move(sql), false, _sl)) ).RowsAffected;
-					y.push_back( jobject{ {"rowCount",rowCount} } );
-				}
-
-				auto table = statement.Values.size() ? statement.Values.begin()->first->Table : nullptr;
-				if( auto sequence = statement.Values.size() && table->SurrogateKeys.size() ? table->SurrogateKeys[0] : nullptr; sequence )
-					_nestedIds.emplace( sequence->Name, id );
-			}
+			co_await Write( *_table->Schema->DS(), _statements.size()>1, [&]( DB::ISqlRunner& runner ){ return Insert( runner, y ); } );
 			TRACE( "InsertAwait::Execute: {}", serialize(y) );
 		}
 		catch( runtime_error& e ){

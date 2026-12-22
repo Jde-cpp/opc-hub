@@ -1,5 +1,6 @@
 #include <jde/ql/ops/MutationAwait.h>
 #include <jde/db/EnumCache.h>
+#include <jde/db/ITransaction.h>
 #include <jde/db/meta/Table.h>
 #include <jde/ql/IQL.h>
 #include "AddRemoveAwait.h"
@@ -16,6 +17,12 @@ namespace Jde::QL{
 		_mutation{ move(mutation) },
 		_creds{ move(creds) },
 		_ql{ move(ql) }
+	{}
+	MutationAwait::MutationAwait( sp<DB::ITransaction> transaction, MutationQL mutation, QL::Creds creds, SL sl )ι:
+		TAwait<jvalue>{ sl },
+		_mutation{ move(mutation) },
+		_creds{ move(creds) },
+		_transaction{ move(transaction) }
 	{}
 
 	α MutationAwait::Execute()ι->TAwait<jvalue>::Task{
@@ -37,24 +44,26 @@ namespace Jde::QL{
 				case Update:
 				case Delete:
 				case Restore:
-					y = co_await UpdateAwait{ move(table), move(_mutation), _creds.UserPK(), _sl };
+					y = co_await UpdateAwait{ move(table), move(_mutation), _creds.UserPK(), _transaction, _sl };
 					break;
 				case Add:
 				case Remove:
-					y = co_await AddRemoveAwait{ move(table), move(_mutation), _creds.UserPK(), _sl };
+					y = co_await AddRemoveAwait{ move(table), move(_mutation), _creds.UserPK(), _transaction, _sl };
 					break;
 				case Create:
-					y = co_await InsertAwait( move(table), move(_mutation), _creds.UserPK(), false, _sl );
+					y = co_await InsertAwait( move(table), move(_mutation), _creds.UserPK(), false, _transaction, _sl );
 					break;
 				case Purge:
-					y = co_await PurgeAwait{ move(table), move(_mutation), _creds.UserPK(), _sl };
+					y = co_await PurgeAwait{ move(table), move(_mutation), _creds.UserPK(), _transaction, _sl };
 					break;
 				case Start:
 				case Stop:
 				case Execute://no table, and nothing stock:  a verb only an IQL's CustomMutation answers (stopApplicationInstance, App::Server).
 					throw Exception{ Ƒ("'{}' has no handler:  a start, stop or execute is a custom mutation's.", _mutation.CommandName), {ELogTags::QL}, _sl };
 				}
-				if( enumTable )
+				if( enumTable && _transaction )
+					_transaction->AfterCommit( [enumTable]{ DB::EnumCache::Clear( *enumTable ); } );
+				else if( enumTable )
 					DB::EnumCache::Clear( *enumTable );
 			}
 			Resume( move(y) );
@@ -68,7 +77,7 @@ namespace Jde{
 	α QL::CheckCreate( const MutationQL& m, UserPK executer, SL sl )ε->void{
 		m.CheckVariables( sl );
 		THROW_IFSL( !m.DBTable, "Table not found for mutation '{}'.", m.ToString() );
-		InsertAwait{ m.DBTable, m, executer, false, sl }.Check();
+		InsertAwait{ m.DBTable, m, executer, false, nullptr, sl }.Check();
 	}
 	α QL::StockRights( EMutationQL type )ι->Access::ERights{
 		using enum EMutationQL;

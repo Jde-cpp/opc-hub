@@ -1,5 +1,4 @@
 #include "AddRemoveAwait.h"
-#include <jde/fwk/co/AnyAwait.h>
 #include <jde/db/IDataSource.h>
 #include <jde/db/meta/AppSchema.h>
 #include <jde/db/names.h>
@@ -55,7 +54,7 @@ namespace Jde::QL{
 		return Ƒ( "insert into {}({},{}{})values(?,?{})", table.SqlName(), parentId, childId, extraColumns, extraParamsString );
 	}
 
-	//One coroutine, the statements through Any().  A proc-backed table (access `roles`, its access_role_add/access_role_remove procs) has no map and is
+	//One coroutine, the statements through Any(), several in one transaction.  A proc-backed table (access `roles`, its access_role_add/access_role_remove procs) has no map and is
 	//refused here:  its add and remove are its IQL's CustomMutation's (RoleMAwait).  A map table with a rule of its own (access
 	//`groups`) is wrapped there too (GroupAddMAwait), the stock add running as this.
 	α AddRemoveAwait::Execute()ι->TAwait<jvalue>::Task{
@@ -68,21 +67,25 @@ namespace Jde::QL{
 			let& map = *_table->Map;
 			let input = _mutation.ExtrapolateVariables();
 			let params = getChildParentParams( map.Parent, map.Child, input );//a missing column is refused here, by name (access GroupTests).
-			auto& ds = *_table->Schema->DS();
+			vector<DB::Sql> statements;
 			if( isAdd ){
 				vector<DB::Value> extraParams;
 				let sql = addSql( *_table, input, extraParams );
 				for( let& p : params.ChildParams ){
 					vector<DB::Value> values{ params.ParentParam, p };
 					values.insert( end(values), begin(extraParams), end(extraParams) );
-					rowCount += co_await Any( ds.Execute({sql, move(values)}, _sl) );
+					statements.push_back( {sql, move(values)} );
 				}
 			}
 			else{
 				let sql = Ƒ( "delete from {} where {}=? and {}=?", _table->SqlName(), map.Parent->Name, map.Child->Name );
 				for( let& p : params.ChildParams )
-					rowCount += co_await Any( ds.Execute({sql, {params.ParentParam, p}}, _sl) );
+					statements.push_back( {sql, {params.ParentParam, p}} );
 			}
+			co_await Write( *_table->Schema->DS(), statements.size()>1, [&]( DB::ISqlRunner& runner )->AnyVoidTask{
+				for( auto& statement : statements )
+					rowCount += co_await Any( runner.Execute(move(statement), _sl) );
+			} );
 		}
 		catch( runtime_error& e ){
 			ResumeExp( move(e) );

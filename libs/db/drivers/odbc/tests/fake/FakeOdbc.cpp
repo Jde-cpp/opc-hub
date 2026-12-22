@@ -621,6 +621,9 @@ namespace Jde::DB::Odbc{
 			if( explicitly )
 				BlockAwait( transaction->Rollback() );
 			transaction = nullptr;
+			const auto open = []{ std::lock_guard _{ connections }; return connected.size(); };
+			for( const auto until = steady_clock::now()+5s; open() && steady_clock::now()<until; )//the statement's thread may be the last to let go.
+				std::this_thread::sleep_for( std::chrono::milliseconds{1} );
 			EXPECT_EQ( transactionCalls, (Calls{"autocommit off", "a", "rollback", "autocommit on", "disconnect"}) ) << explicitly;
 		}
 	}

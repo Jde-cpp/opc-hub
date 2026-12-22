@@ -4,16 +4,21 @@
 #include <jde/ql/IQLSession.h>
 #include <jde/ql/types/MutationQL.h>
 
+namespace Jde::DB{ struct ITransaction; }
 namespace Jde::QL{
 	struct IQL;
 	struct MutationAwait final: TAwait<jvalue>{
 		MutationAwait( MutationQL mutation, Creds creds, sp<IQL> ql, SRCE )ι;
+		//The stock op in the caller's transaction, one step of its several:  its event and the enum cache's clear wait for the
+		//commit.  No IQL:  a custom mutation wouldn't write through it.  One that throws leaves the caller to roll back.
+		MutationAwait( sp<DB::ITransaction> transaction, MutationQL mutation, Creds creds, SRCE )ι;
 	private:
 		α Suspend()ι->void override{ Execute(); }
 		α Execute()ι->TAwait<jvalue>::Task;
 		MutationQL _mutation;
 		Creds _creds;
 		sp<IQL> _ql;
+		sp<DB::ITransaction> _transaction;
 	};
 	//The stock create's own refusals, raised without writing:  the variables, the table, the Create right and the statement's (a
 	//column with no default, one no create sets, a value that does not convert).  For a custom mutation with a side effect of its
