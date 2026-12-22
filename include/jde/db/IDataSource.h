@@ -51,6 +51,8 @@ namespace Jde::DB{
 		using ISqlRunner::Execute;
 		//A transaction, open:  `auto transaction = co_await ds.Begin();`.  See ITransaction.
 		[[nodiscard]] α Begin( SRCE )ε->BeginAwait{ return BeginAwait{ NewTransaction(sl), sl }; }
+		//`work` in a transaction of its own:  committed once it ends, or rolled back, before this answers, when it throws.
+		[[nodiscard]] α Transact( function<AnyVoidTask(sp<ITransaction>)> work, SRCE )ι->AnyVoidTask;
 		α ExecuteSync( Sql&& sql, SRCE )ε->uint;
 		//outValue: a non-Null one asks for the first column of the first row back.  On a *proc* (`Sql::IsProc`) it also
 		//declares the trailing placeholder an OUT param - `call p(?,?,?)` where the last `?` is the sequence the proc

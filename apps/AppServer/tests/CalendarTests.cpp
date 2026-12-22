@@ -1,3 +1,4 @@
+#include <absl/cleanup/cleanup.h>
 #include <jde/db/meta/AppSchema.h>
 #include <jde/db/meta/Table.h>
 #include <jde/ql/LocalSubscriptions.h>
@@ -504,7 +505,7 @@ namespace Jde::App::Server::Tests{
 	}
 
 	//A copy whose shift is refused leaves no pattern:  Monday's night shift runs 420 minutes into Tuesday, the copy takes effect
-	//that Tuesday, and its Tuesday shift starts first thing - refused at the seam, and the pattern made for it purged.
+	//that Tuesday, and its Tuesday shift starts first thing - refused at the seam before anything is written.
 	TEST_F( CalendarTests, CopyWhoseShiftFailsLeavesNoPattern ){
 		let calendarId = Fresh( "calCopyFails" );
 		Shift( FirstPattern(calendarId), "Night", 1, 1380, 480 );
@@ -552,6 +553,119 @@ namespace Jde::App::Server::Tests{
 		let isLive = [&]( uint id ){ return std::ranges::any_of( live, [id]( const jvalue& p ){ return Id(p)==id; } ); };
 		EXPECT_TRUE( isLive(revived) ) << serialize( live );
 		EXPECT_FALSE( isLive(sourceId) ) << "the source stays deleted:  " << serialize( live );
+		RunQL( Ƒ("purgeCalendar( id:{} )", calendarId) );
+	}
+
+	//#577:  each write of several rows, failed part way by a trigger, leaves no row changed and tells no listener;  let through, it
+	//lands.
+	struct CalendarTransactionTests : CalendarTests{
+		α SetUp()->void override{
+			_listener = ms<CalendarListener>();
+			uint i{};
+			for( sv table : {"calendar", "calendarPattern", "calendarShift", "calendarException"} ){
+				let capitalized = Ƒ( "{}{}", (char)std::toupper(table[0]), table.substr(1) );
+				for( sv event : {"Created", "Updated", "Purged"} )
+					BlockAwait( move(*Server::QLPtr()->Subscribe( Ƒ("subscription {0}{2}{{ {1}{2}(subscriptionId:$id){{ id }} }}", capitalized, table, event), jobject{{"id", ++i}}, _listener, Jde::UserPK{Jde::UserPK::System} )) );
+			}
+		}
+		α TearDown()->void override{ QL::Subscriptions::StopListen( _listener ); }
+		//The events heard since the last call.
+		α Heard()->uint{
+			lg _{ _listener->Mutex };
+			return std::exchange( _listener->Changes, {} ).size();
+		}
+		//A trigger that fails each `op` on `table` until the end of the scope, `condition` spelling the row as `$row`.
+		Ω Failing( sv table, sv op, string condition )ε{
+			let name = Server::AppSchema()->GetTable( string{table} ).SqlName();
+			let execute = []( string sql ){ Server::AppSchema()->DS()->ExecuteSync( {move(sql), {}} ); };
+			let& syntax = Server::AppSchema()->DS()->Syntax();
+			let sqlServer = syntax.HasProcs() && !syntax.HasUnsigned();
+			let row = op=="delete" ? sv{"old"} : sv{"new"};
+			let when = Str::Replace( condition, "$row.", sqlServer ? string{} : Ƒ("{}.", row) );
+			execute( sqlServer
+				? Ƒ( "create trigger calendar_tests_fail on {} for {} as if exists( select 1 from {} where {} ) begin rollback transaction; throw 50000, 'refused by the test', 1; end", name, op, op=="delete" ? "deleted" : "inserted", when )
+				: syntax.HasProcs()
+					? Ƒ( "create trigger calendar_tests_fail before {} on {} for each row begin if {} then signal sqlstate '45000' set message_text='refused by the test'; end if; end", op, name, when )
+					: Ƒ( "create trigger calendar_tests_fail before {} on {} when {} begin select raise(abort, 'refused by the test'); end", op, name, when ) );
+			return absl::Cleanup{ [execute, trigger=name.substr(0, name.find('.')+1)+"calendar_tests_fail"]{
+				try{ execute( "drop trigger "+trigger ); }catch( const std::exception& e ){ ADD_FAILURE() << "the trigger wasn't dropped:  " << e.what(); }
+			} };
+		}
+	private:
+		sp<CalendarListener> _listener;
+	};
+	#define EXPECT_FAILS( call ) { let what = Refused( [&]{ call; } ).second; EXPECT_NE( what.find("refused by the test"), string::npos ) << #call << " - '" << what << "'"; EXPECT_EQ( Heard(), 0u ) << #call; }
+
+	TEST_F( CalendarTransactionTests, ACreateLandsWithItsFirstPattern ){
+		RunQL( Ƒ("purgeCalendar( id:{} )", Fresh("calTxCreate")) );
+		let create = Ƒ( R"(createCalendar( name:"calTxCreate", slug:"calTxCreate", timeZone:"{}" ){{ id }})", NewYork );
+		Heard();
+		{
+			let failing = Failing( "calendar_patterns", "insert", "$row.cycle_days=7" );
+			EXPECT_FAILS( RunQL(create) );
+			EXPECT_TRUE( RunQL(R"(calendars( slug:"calTxCreate" ){ id })").as_array().empty() );
+		}
+		let calendarId = Id( RunQL(create) );
+		EXPECT_EQ( Heard(), 2u ) << "the calendar and its pattern";
+		EXPECT_EQ( Patterns(calendarId).size(), 1u );
+		RunQL( Ƒ("purgeCalendar( id:{} )", calendarId) );
+	}
+
+	TEST_F( CalendarTransactionTests, APurgeTakesAllOrNone ){
+		let calendarId = Fresh( "calTxPurge" );
+		let patternId = FirstPattern( calendarId );
+		Shift( patternId, "Day", Weekdays, 0, 480 );
+		Shift( patternId, "Night", Weekdays, 960, 480 );
+		RunQL( Ƒ(R"(createCalendarException( calendarId:{}, name:"Holiday", start:"2026-07-03T06:00:00", finish:"2026-07-04T06:00:00" ){{ id }})", calendarId) );
+		Heard();
+		{
+			let failing = Failing( "calendar_patterns", "delete", Ƒ("$row.calendar_id={}", calendarId) );
+			EXPECT_FAILS( RunQL(Ƒ("purgeCalendar( id:{} )", calendarId)) );
+			EXPECT_FAILS( RunQL(Ƒ("purgeCalendarPattern( id:{} )", patternId)) );
+			EXPECT_EQ( Shifts(patternId).size(), 2u );
+			EXPECT_EQ( Exceptions(calendarId).size(), 1u );
+			EXPECT_EQ( Patterns(calendarId).size(), 1u );
+		}
+		RunQL( Ƒ("purgeCalendar( id:{} )", calendarId) );
+		EXPECT_EQ( Heard(), 5u ) << "two shifts, the exception, the pattern and the calendar";
+	}
+
+	//A change of zone re-anchors the pattern, then the exception, whose rewrite fails:  the zone and the pattern stand.
+	TEST_F( CalendarTransactionTests, AReanchorLandsWithItsSettings ){
+		let calendarId = Fresh( "calTxZone" );
+		RunQL( Ƒ(R"(createCalendarPattern( calendarId:{}, effective:"2026-07-06T06:00:00" ){{ id }})", calendarId) );
+		RunQL( Ƒ(R"(createCalendarException( calendarId:{}, name:"Holiday", start:"2026-07-03T06:00:00", finish:"2026-07-04T06:00:00" ){{ id }})", calendarId) );
+		let update = Ƒ( R"(updateCalendar( id:{}, timeZone:"America/Chicago" ))", calendarId );
+		let zone = [&]{ return Json::AsString( RunQL(Ƒ("calendars( id:{} ){{ timeZone }}", calendarId)).as_array().at(0).as_object(), "timeZone" ); };
+		Heard();
+		{
+			let failing = Failing( "calendar_exceptions", "update", Ƒ("$row.calendar_id={}", calendarId) );
+			EXPECT_FAILS( RunQL(update) );
+			EXPECT_EQ( zone(), NewYork );
+			EXPECT_TP( Time(Patterns(calendarId).back(), "effective"), Utc(2026,7,6,10) );
+		}
+		RunQL( update );
+		EXPECT_EQ( Heard(), 3u ) << "the calendar, the pattern and the exception";
+		EXPECT_EQ( zone(), "America/Chicago" );
+		EXPECT_TP( Time(Patterns(calendarId).back(), "effective"), Utc(2026,7,6,11) );
+		EXPECT_TP( Time(Exceptions(calendarId).front(), "start"), Utc(2026,7,3,11) );
+		RunQL( Ƒ("purgeCalendar( id:{} )", calendarId) );
+	}
+
+	TEST_F( CalendarTransactionTests, ACopyLandsWithItsShifts ){
+		let calendarId = Fresh( "calTxCopy" );
+		let patternId = FirstPattern( calendarId );
+		Shift( patternId, "Day", Weekdays, 0, 480 );
+		Shift( patternId, "Night", Weekdays, 960, 480 );
+		let copy = Ƒ( R"(copyCalendarPattern( id:{}, effective:"2026-08-03T06:00:00" ){{ id }})", patternId );
+		Heard();
+		{
+			let failing = Failing( "calendar_shifts", "insert", "$row.name='Night'" );
+			EXPECT_FAILS( RunQL(copy) );
+			EXPECT_EQ( Patterns(calendarId, true).size(), 1u ) << "and the date is free for the next try";
+		}
+		EXPECT_EQ( Shifts(Id(RunQL(copy))).size(), 2u );
+		EXPECT_EQ( Heard(), 3u ) << "the pattern and its shifts";
 		RunQL( Ƒ("purgeCalendar( id:{} )", calendarId) );
 	}
 
