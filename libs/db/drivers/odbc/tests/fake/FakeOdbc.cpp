@@ -46,6 +46,7 @@ namespace fake{
 	std::mutex connections; std::set<SQLHDBC> connected; size_t peakConnected{}, refused{}; //#733:  the sessions the server holds.
 	size_t serverLimit{}; //its connection limit, 0 for none.
 	std::vector<std::string> transactionCalls; std::string failTransaction; //#577:  a session's connect, disconnect, autocommit and SQLEndTran calls and its statements, and the one that fails.
+	std::atomic<bool> autoCommit{ true }; //the one pooled connection's, which outlives a disconnect.
 	SQLRETURN transactionCall( std::string call );
 
 	void writeOut(){
@@ -64,7 +65,7 @@ namespace fake{
 			}
 			step.Columns = (SQLSMALLINT)step.Cols.size();
 		}
-		peakConnected=refused=serverLimit=0; transactionCalls.clear(); failTransaction.clear();
+		peakConnected=refused=serverLimit=0; transactionCalls.clear(); failTransaction.clear(); autoCommit=true;
 		script=std::move(s); current=row=0; outBuffer=nullptr; outIndicator=nullptr; diagPending=false; moreCalls=getDataCalls=0; maxPiece=0; inExec=execDone=false; connectDiags.clear(); params.clear(); strings.clear(); stamps.clear(); fractions.clear();
 		bound.clear(); lastGot=0; offsets.clear();
 	}
@@ -121,7 +122,16 @@ extern "C"{
 		}
 		strcpy( (char*)out, "DSN=fake" ); *outLen=8; return SQL_SUCCESS; }
 	SQLRETURN SQLSetConnectAttr( SQLHDBC, SQLINTEGER attribute, SQLPOINTER value, SQLINTEGER ){
-		return attribute==SQL_ATTR_AUTOCOMMIT ? transactionCall( (SQLULEN)value==SQL_AUTOCOMMIT_ON ? "autocommit on" : "autocommit off" ) : SQL_ERROR;
+		if( attribute!=SQL_ATTR_AUTOCOMMIT ) return SQL_ERROR;
+		const bool on = (SQLULEN)value==SQL_AUTOCOMMIT_ON;
+		const auto rc = transactionCall( on ? "autocommit on" : "autocommit off" );
+		if( rc==SQL_SUCCESS ) autoCommit = on;
+		return rc;
+	}
+	SQLRETURN SQLGetConnectAttr( SQLHDBC, SQLINTEGER attribute, SQLPOINTER value, SQLINTEGER, SQLINTEGER* ){
+		if( attribute!=SQL_ATTR_AUTOCOMMIT ) return SQL_ERROR;
+		*(SQLUINTEGER*)value = autoCommit ? SQL_AUTOCOMMIT_ON : SQL_AUTOCOMMIT_OFF;
+		return SQL_SUCCESS;
 	}
 	SQLRETURN SQLEndTran( SQLSMALLINT type, SQLHANDLE, SQLSMALLINT completion ){
 		return type==SQL_HANDLE_DBC ? transactionCall( completion==SQL_COMMIT ? "commit" : "rollback" ) : SQL_ERROR;
@@ -652,6 +662,41 @@ namespace Jde::DB::Odbc{
 		}
 		EXPECT_FALSE( acted );
 		EXPECT_EQ( transactionCalls, (Calls{"autocommit off", "commit", "rollback", "autocommit on", "disconnect"}) );
+	}
+	//Autocommit on would commit what the rollback left open, so whoever takes the connection next rolls it back first.
+	TEST( FakeOdbc, AFailedRollbackCommitsNothing ){
+		reset( {} );
+		failTransaction = "rollback";
+		auto transaction = BlockAwait( ds()->Begin() );
+		run( *transaction, "a" );
+		EXPECT_NO_THROW( BlockAwait(transaction->Rollback()) );
+		EXPECT_EQ( transactionCalls, (Calls{"autocommit off", "a", "rollback", "disconnect"}) );
+
+		transactionCalls.clear();
+		EXPECT_THROW( ds()->ExecuteSync(Sql{"b"}), DBException ) << "it still can't be rolled back";
+		EXPECT_EQ( transactionCalls, (Calls{"rollback", "disconnect"}) );
+
+		transactionCalls.clear(); failTransaction.clear();
+		ds()->ExecuteSync( Sql{"c"} );
+		EXPECT_EQ( transactionCalls, (Calls{"rollback", "autocommit on", "c", "disconnect"}) );
+	}
+	//With autocommit left off, a plain statement would report success and never be committed.
+	TEST( FakeOdbc, AutocommitLeftOffIsTurnedOnBeforeTheNextStatement ){
+		reset( {} );
+		failTransaction = "autocommit on";
+		auto transaction = BlockAwait( ds()->Begin() );
+		run( *transaction, "a" );
+		EXPECT_NO_THROW( BlockAwait(transaction->Commit()) ) << "the writes landed";
+		EXPECT_EQ( transactionCalls, (Calls{"autocommit off", "a", "commit", "autocommit on", "disconnect"}) );
+
+		transactionCalls.clear();
+		EXPECT_THROW( ds()->ExecuteSync(Sql{"b"}), DBException ) << "it still can't be turned on, so b must not run";
+		EXPECT_EQ( transactionCalls, (Calls{"rollback", "autocommit on", "disconnect"}) );
+
+		transactionCalls.clear(); failTransaction.clear();
+		ds()->ExecuteSync( Sql{"c"} );
+		ds()->ExecuteSync( Sql{"d"} );
+		EXPECT_EQ( transactionCalls, (Calls{"rollback", "autocommit on", "c", "disconnect", "d", "disconnect"}) );
 	}
 	TEST( FakeOdbc, ABeginThatFailsGivesItsSessionBack ){
 		reset( {} );

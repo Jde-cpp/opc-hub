@@ -40,7 +40,7 @@ namespace Jde::DB::Sqlite{
 		α NewTransaction( SL sl )ε->sp<ITransaction> override;
 		α Execute( Sql&& sql, SL sl, Params exeParams, const SqliteTransaction* transaction )ε->uint;
 		α ExecuteProc( DB::Sql& sql, SL sl, Params& exeParams )ε->uint; //dispatch to SqliteProcs registry inside a transaction, or a savepoint of the one open.
-		α WaitForTransaction( std::unique_lock<std::mutex>& l, str sql, SL sl )ε->void; //until none is open:  a Timeout past _busyTimeoutMs.
+		α WaitForTransaction( std::unique_lock<std::mutex>& l, str sql, SL sl )ε->void; //until none is open:  a Timeout past _transactionWaitMs.
 		struct Close final{ α operator()( sqlite3* db )Ι->void; }; //sqlite3_close_v2, where sqlite3.h is included.
 		using DbPtr = up<sqlite3,Close>;
 
@@ -56,6 +56,7 @@ namespace Jde::DB::Sqlite{
 		//second connection on the same file (another service, the CLI, a second cluster) hits it; catalog `busyTimeoutMs`
 		//overrides, 0 restores sqlite's own behaviour.
 		uint32 _busyTimeoutMs{ 5000 };
+		uint32 _transactionWaitMs{ 5000 }; //how long a write waits for this data source's open transaction; catalog `transactionWaitMs` overrides.
 		up<SqliteServerMeta> _serverMeta;
 	};
 }

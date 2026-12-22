@@ -53,6 +53,8 @@ namespace Jde::DB::Sqlite{
 				_path = *path; //defaults to ':memory:' when no catalog supplies a path.
 			if( let busyMs = Json::FindNumber<uint32>(catalog, "busyTimeoutMs") )
 				_busyTimeoutMs = *busyMs;
+			if( let waitMs = Json::FindNumber<uint32>(catalog, "transactionWaitMs") )
+				_transactionWaitMs = *waitMs;
 			for( auto&& [dbSchemaName, dbSchema] : Json::AsObject(catalog, "schemas") ){
 				if( dbSchemaName.starts_with('_') ) //internal schema, not a real db schema.
 					continue;
@@ -167,8 +169,8 @@ namespace Jde::DB::Sqlite{
 	}
 
 	α SqliteDataSource::WaitForTransaction( std::unique_lock<std::mutex>& l, str sql, SL sl )ε->void{
-		if( !_transactionEnded.wait_for(l, milliseconds{_busyTimeoutMs}, [this]{ return !_transaction; }) )
-			throw SqliteException{ sl, SQLITE_BUSY, Sql{sql}, "database is locked:  the open transaction did not end within {} ms.", _busyTimeoutMs };
+		if( !_transactionEnded.wait_for(l, milliseconds{_transactionWaitMs}, [this]{ return !_transaction; }) )
+			throw SqliteException{ sl, SQLITE_BUSY, Sql{sql}, "database is locked:  the open transaction did not end within {} ms.", _transactionWaitMs };
 	}
 
 	α SqliteDataSource::NewTransaction( SL )ε->sp<ITransaction>{

@@ -41,7 +41,12 @@ namespace Jde::DB{
 			failed = std::current_exception();
 		}
 		if( failed ){
-			co_await transaction->Rollback( sl );
+			try{
+				co_await transaction->Rollback( sl );
+			}
+			catch( const runtime_error& e ){//the caller's is the work's failure.
+				ERRT( ELogTags::Sql, "A transaction whose work failed could not be rolled back:  {}", e.what() );
+			}
 			std::rethrow_exception( failed );
 		}
 		co_await transaction->Commit( sl );

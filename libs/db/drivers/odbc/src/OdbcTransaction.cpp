@@ -1,4 +1,5 @@
 #include "OdbcTransaction.h"
+#include <jde/db/DBException.h>
 #include "OdbcQueryAwait.h"
 
 #define let const auto
@@ -45,25 +46,32 @@ namespace Jde::DB::Odbc{
 	α OdbcTransaction::Close( bool commit, SL sl )ε->void{
 		auto session = move( _session );
 		std::exception_ptr failed;
-		let attempt = [&failed]( auto&& f )ι{
+		bool ended{};
+		let end = [&]( bool commit )ι{
 			try{
-				f();
+				session->EndTransaction( commit, sl );
+				ended = true;
 			}
-			catch( ... ){
+			catch( const DBException& e ){
+				if( !commit )
+					ERR( "A transaction could not be rolled back, so its session is let go of with autocommit off:  {}", e.what() );
 				if( !failed )
 					failed = std::current_exception();
 			}
 		};
 		if( commit )
-			attempt( [&]{ session->EndTransaction(true, sl); } );
-		if( !commit || failed )
-			attempt( [&]{ session->EndTransaction(false, sl); } );//where a trigger has rolled it back, nothing is left to do, and it succeeds.
-		//The driver manager pools the connection as it is.  One this fails on is dead, which the driver manager doesn't pool.
-		try{
-			session->SetAutoCommit( true, sl );
-		}
-		catch( const std::exception& e ){
-			WARN( "Autocommit could not be turned back on:  {}", e.what() );//a commit before it stands.
+			end( true );
+		if( !ended )
+			end( false );//where a trigger has rolled it back, nothing is left to do, and it succeeds.
+		//The driver manager pools the connection as it is.  Autocommit on commits an open transaction, so one that didn't
+		//end keeps it off, and Session's constructor rolls it back if the pool hands the connection out again.
+		if( ended ){
+			try{
+				session->SetAutoCommit( true, sl );
+			}
+			catch( const DBException& e ){
+				ERR( "Autocommit could not be turned back on:  {}", e.what() );//a commit before it stands, and Session's constructor tries again.
+			}
 		}
 		session = nullptr;
 		if( failed && commit )//a rollback fails with its connection, and the server rolls back for it.

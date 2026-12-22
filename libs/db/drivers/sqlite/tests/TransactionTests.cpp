@@ -113,8 +113,8 @@ namespace Jde::DB::Sqlite::Tests{
 		writer.join();
 		EXPECT_EQ( Count(), 1u ) << "the outside write alone";
 	}
-	TEST( ConnectionTests, AWritePastTheBusyTimeoutIsATimeout ){
-		auto ds = DS( "busyWaiter" ); //busyTimeoutMs: 500.
+	TEST( ConnectionTests, AWritePastTheTransactionWaitIsATimeout ){
+		auto ds = DS( "transactionWaiter" ); //transactionWaitMs: 500.
 		ds->ExecuteSync( Sql{"create table if not exists zz_577(c)"} );
 		auto transaction = begin( *ds );
 		let refused = [&]( auto&& f ){
@@ -133,6 +133,29 @@ namespace Jde::DB::Sqlite::Tests{
 		run( *transaction, "insert into zz_577 values(2)" );
 		BlockAwait( transaction->Commit() );
 		EXPECT_NO_THROW( begin(*ds) );
+		ds->ExecuteSync( Sql{"drop table zz_577"} );
+	}
+	//busyTimeoutMs is for the file's other connections:  0 doesn't refuse a write behind this one's transaction.
+	TEST( ConnectionTests, AWriteWaitsForATransactionWithNoBusyTimeout ){
+		auto ds = DS( "noBusyTimeout" );
+		ds->ExecuteSync( Sql{"create table if not exists zz_577(c)"} );
+		auto transaction = begin( *ds );
+		std::atomic<bool> written{};
+		string error;
+		std::jthread writer{ [&]{
+			try{
+				ds->ExecuteSync( Sql{"insert into zz_577 values(1)"} );
+				written = true;
+			}
+			catch( const std::exception& e ){
+				error = e.what();
+			}
+		} };
+		std::this_thread::sleep_for( 100ms );
+		EXPECT_FALSE( written ) << "it joined the transaction";
+		BlockAwait( transaction->Commit() );
+		writer.join();
+		EXPECT_TRUE( written ) << error;
 		ds->ExecuteSync( Sql{"drop table zz_577"} );
 	}
 
