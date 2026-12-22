@@ -1,5 +1,6 @@
 #include "Session.h"
-#include <jde/db/DBException.h>
+#include <sqlext.h>
+#include "Utilities.h"
 
 #define let const auto
 namespace Jde::DB::Odbc{
@@ -46,4 +47,18 @@ namespace Jde::DB::Odbc{
 		_slot{ move(limit), sl },
 		_handle{ connectionString }
 	{}
+
+	Ω check( SQLRETURN rc, sv function, sv sql, HDBC session, SL sl )ε->void{
+		if( rc==SQL_SUCCESS || rc==SQL_SUCCESS_WITH_INFO )
+			return;
+		DiagnosticRecord rec;
+		let message = HandleDiagnosticRecord( function, session, SQL_HANDLE_DBC, rc, sl, &rec );
+		throw DBException{ rec.Error, Sql{string{sql}}, message, {ELogLevel::Error, _tags, (uint32)rec.Native}, sl };
+	}
+	α Session::SetAutoCommit( bool on, SL sl )ε->void{
+		check( ::SQLSetConnectAttr(_handle, SQL_ATTR_AUTOCOMMIT, reinterpret_cast<SQLPOINTER>(static_cast<uintptr_t>(on ? SQL_AUTOCOMMIT_ON : SQL_AUTOCOMMIT_OFF)), SQL_IS_UINTEGER), "SQLSetConnectAttr", on ? "autocommit on" : "autocommit off", _handle, sl );
+	}
+	α Session::EndTransaction( bool commit, SL sl )ε->void{
+		check( ::SQLEndTran(SQL_HANDLE_DBC, _handle, commit ? SQL_COMMIT : SQL_ROLLBACK), "SQLEndTran", commit ? "commit" : "rollback", _handle, sl );
+	}
 }

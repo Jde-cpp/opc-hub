@@ -8,6 +8,7 @@
 #include "MySqlRow.h"
 #include "MySqlServerMeta.h"
 #include "MySqlSslMode.h"
+#include "MySqlTransaction.h"
 #include "../../../src/DBLog.h"
 
 
@@ -217,6 +218,10 @@ namespace Jde::DB::MySql{
 
 	α MySqlDataSource::Query( Sql&& sql, bool outParams, SL sl )ε->QueryAwait{
 		return QueryAwait{ mu<MySqlQueryAwait>(dynamic_pointer_cast<MySqlDataSource>(shared_from_this()), move(sql), outParams, sl), sl };
+	}
+
+	α MySqlDataSource::NewTransaction( SL )ε->sp<ITransaction>{
+		return ms<MySqlTransaction>( dynamic_pointer_cast<MySqlDataSource>(shared_from_this()) );
 	}
 
 }

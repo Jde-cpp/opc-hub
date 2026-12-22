@@ -27,6 +27,10 @@ namespace Jde::DB{
 		return Execute( move(sql), sl, {.Function=&f} );
 	}
 
+	α IDataSource::NewTransaction( SL sl )ε->sp<ITransaction>{
+		THROW_IFSL( true, "Transactions are not implemented by this driver." );
+	}
+
 	α IDataSource::AtCatalog( sv catalog, SL sl )ε->sp<IDataSource>{
 		THROW_IFSL( Syntax().HasCatalogs(), "AtCatalog('{}') is not implemented by this driver.", catalog );
 		LOGSL( ELogLevel::Critical, sl, ELogTags::Sql, "This dialect has no catalogs - AtCatalog('{}') answers the same data source.", catalog );

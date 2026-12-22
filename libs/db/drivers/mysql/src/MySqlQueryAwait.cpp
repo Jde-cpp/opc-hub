@@ -7,22 +7,31 @@
 #include "MySqlException.h"
 #include "MySqlPool.h"
 #include "MySqlRow.h"
+#include "MySqlTransaction.h"
 #include "../../../src/DBLog.h"
 
 #define let const auto
 
 namespace Jde::DB::MySql{
-	MySqlQueryAwait::MySqlQueryAwait( sp<MySqlDataSource> ds, Sql&& s, bool outParams, SL sl )ι:
+	MySqlQueryAwait::MySqlQueryAwait( sp<MySqlDataSource> ds, Sql&& s, bool outParams, SL sl, sp<MySqlTransaction> transaction, bool control )ι:
 		TAwait<Result>{ sl },
 		_ctx{ Executor() },
 		_ds{ ds },
 		_outParams{ outParams },
-		_sql{ move(s) }
+		_sql{ move(s) },
+		_transaction{ move(transaction) },
+		_control{ control }
 	{}
 
 	α MySqlQueryAwait::Main()ε->asio::awaitable<Result>{
 		CallText( _sql );
 		DB::Log( _sql, _sl );
+		if( _control ){
+			co_await _transaction->Control( _sql.Text, _sl );
+			co_return Result{};
+		}
+		if( _transaction )
+			co_return co_await _transaction->Run( _sql, _outParams, _sl );
 		let params = ToFields( _sql, _outParams, _sl );
 
 		auto session = co_await _ds->TakeSession( _sl );

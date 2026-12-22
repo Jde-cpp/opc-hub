@@ -1,5 +1,5 @@
 #include <jde/db/awaits/ExecuteAwait.h>
-#include <jde/db/IDataSource.h>
+#include <jde/db/ISqlRunner.h>
 
 namespace Jde::DB{
 	Ω rowsAffected( Result&& r )ι->uint32{ return (uint32)r.RowsAffected; }

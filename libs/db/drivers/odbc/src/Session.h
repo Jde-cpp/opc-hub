@@ -22,10 +22,12 @@ namespace Jde::DB::Odbc{
 	};
 
 	//A connected session, counted against its server's limit until it is destroyed:  a statement holds one while it runs,
-	//and a transaction would hold one across its statements (#577).
+	//and a transaction holds one across its statements (OdbcTransaction).
 	struct Session final : noncopyable{
 		Session( sp<SessionLimit> limit, sv connectionString, SL sl )ε;
 		operator HDBC()Ι{ return _handle; }
+		α SetAutoCommit( bool on, SL sl )ε->void;
+		α EndTransaction( bool commit, SL sl )ε->void;
 	private:
 		struct Slot final : noncopyable{
 			Slot( sp<SessionLimit> limit, SL sl )ε;

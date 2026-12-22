@@ -25,6 +25,7 @@ namespace Jde::DB::MySql{
 		α TakeSession( SL sl )ε->asio::awaitable<AsyncSession>; //an awaited statement's, from the server's pool, at this schema.
 	private:
 		α Execute( Sql&& sql, SL sl, Params exeParams )ε->uint override; //C1: the one primitive; IDataSource implements the sync wrappers over it.
+		α NewTransaction( SL sl )ε->sp<ITransaction> override;
 		α InsertSeqSyncUInt( DB::InsertClause&& insert, SL sl )ε->uint override;
 		α AcquireSession( SL sl )ε->up<Session>; //pooled or fresh connection.
 		α ReleaseSession( up<Session>&& session )ι->void;

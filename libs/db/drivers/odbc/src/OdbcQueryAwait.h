@@ -1,16 +1,15 @@
 ﻿#pragma once
+#include <absl/functional/any_invocable.h>
 #include <jde/fwk/co/Await.h>
 #include <jde/db/awaits/QueryAwait.h>
-#include "OdbcDataSource.h"
 
 namespace Jde::DB::Odbc{
+	//Runs `run`, a statement's, on a thread of its own.
 	struct OdbcQueryAwait final : TAwait<Result>{
 		using base = TAwait<Result>;
-		OdbcQueryAwait( sp<OdbcDataSource> ds, Sql&& s, bool outParams, SL sl ):base{ sl }, _ds{ move(ds) }, _sql{ move(s) }, _outParams{outParams}{}
+		OdbcQueryAwait( absl::AnyInvocable<Result()> run, SL sl )ι:base{ sl }, _run{ std::move(run) }{}
 		α Suspend()ι->void override;
 	private:
-		sp<OdbcDataSource> _ds;
-		Sql _sql;
-		bool _outParams;
+		absl::AnyInvocable<Result()> _run;
 	};
 }

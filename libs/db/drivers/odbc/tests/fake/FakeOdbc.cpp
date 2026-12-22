@@ -45,6 +45,8 @@ namespace fake{
 	std::vector<std::string> params; //input varbinary parameters, as SQL Server stores them in a uniqueidentifier:  byte for byte.
 	std::mutex connections; std::set<SQLHDBC> connected; size_t peakConnected{}, refused{}; //#733:  the sessions the server holds.
 	size_t serverLimit{}; //its connection limit, 0 for none.
+	std::vector<std::string> transactionCalls; std::string failTransaction; //#577:  a session's connect, disconnect, autocommit and SQLEndTran calls and its statements, and the one that fails.
+	SQLRETURN transactionCall( std::string call );
 
 	void writeOut(){
 		if( outBuffer && script.Out ){
@@ -62,7 +64,7 @@ namespace fake{
 			}
 			step.Columns = (SQLSMALLINT)step.Cols.size();
 		}
-		peakConnected=refused=serverLimit=0;
+		peakConnected=refused=serverLimit=0; transactionCalls.clear(); failTransaction.clear();
 		script=std::move(s); current=row=0; outBuffer=nullptr; outIndicator=nullptr; diagPending=false; moreCalls=getDataCalls=0; maxPiece=0; inExec=execDone=false; connectDiags.clear(); params.clear(); strings.clear(); stamps.clear(); fractions.clear();
 		bound.clear(); lastGot=0; offsets.clear();
 	}
@@ -97,6 +99,12 @@ namespace fake{
 		else{ *(double*)p = stored; *ind=8; }
 		return true;
 	}
+	SQLRETURN transactionCall( std::string call ){
+		transactionCalls.push_back( call );
+		if( call!=failTransaction ) return SQL_SUCCESS;
+		setDiag( "08S01", 10054 );
+		return SQL_ERROR;
+	}
 	SQLLEN terminator( SQLSMALLINT cType ){ return cType==SQL_C_CHAR ? 1 : cType==SQL_C_WCHAR ? 2 : 0; }
 	const Cell& cell( SQLUSMALLINT column ){ return script.Results[current].Cells[row-1][column-1]; }
 }
@@ -112,7 +120,13 @@ extern "C"{
 			connected.insert( dbc ); peakConnected = std::max( peakConnected, connected.size() );
 		}
 		strcpy( (char*)out, "DSN=fake" ); *outLen=8; return SQL_SUCCESS; }
-	SQLRETURN SQLDisconnect( SQLHDBC dbc ){ std::lock_guard _{ connections }; connected.erase( dbc ); return SQL_SUCCESS; }
+	SQLRETURN SQLSetConnectAttr( SQLHDBC, SQLINTEGER attribute, SQLPOINTER value, SQLINTEGER ){
+		return attribute==SQL_ATTR_AUTOCOMMIT ? transactionCall( (SQLULEN)value==SQL_AUTOCOMMIT_ON ? "autocommit on" : "autocommit off" ) : SQL_ERROR;
+	}
+	SQLRETURN SQLEndTran( SQLSMALLINT type, SQLHANDLE, SQLSMALLINT completion ){
+		return type==SQL_HANDLE_DBC ? transactionCall( completion==SQL_COMMIT ? "commit" : "rollback" ) : SQL_ERROR;
+	}
+	SQLRETURN SQLDisconnect( SQLHDBC dbc ){ std::lock_guard _{ connections }; transactionCalls.push_back( "disconnect" ); connected.erase( dbc ); return SQL_SUCCESS; }
 	SQLRETURN SQLFreeHandle( SQLSMALLINT type, SQLHANDLE h ){ if( type==SQL_HANDLE_DBC ) delete (int*)h; return SQL_SUCCESS; }
 	SQLRETURN SQLFreeStmt( SQLHSTMT, SQLUSMALLINT option ){ if( option==SQL_UNBIND ) bound.clear(); return SQL_SUCCESS; }
 	SQLRETURN SQLBindParameter( SQLHSTMT, SQLUSMALLINT, SQLSMALLINT io, SQLSMALLINT cType, SQLSMALLINT, SQLULEN columnSize, SQLSMALLINT scale, SQLPOINTER p, SQLLEN, SQLLEN* ind ){
@@ -125,8 +139,9 @@ extern "C"{
 		else if( cType==SQL_C_TIMESTAMP || cType==SQL_C_TYPE_TIMESTAMP ) stamps.push_back( Stamp{(SQL_TIMESTAMP_STRUCT*)p, scale, ind} );
 		return SQL_SUCCESS;
 	}
-	SQLRETURN SQLExecDirect( SQLHSTMT, SQLCHAR*, SQLINTEGER ){
+	SQLRETURN SQLExecDirect( SQLHSTMT, SQLCHAR* text, SQLINTEGER length ){
 		inExec = true;
+		{ std::lock_guard _{ connections }; transactionCalls.emplace_back( (const char*)text, (size_t)length ); }
 		if( execDelayMs ) std::this_thread::sleep_for( std::chrono::milliseconds{execDelayMs.load()} );
 		execDone = true;
 		for( const auto& stamp : stamps ){//SQL Server's driver:  a fraction finer than the bound scale is refused, not rounded.
@@ -583,6 +598,63 @@ namespace Jde::DB::Odbc{
 		first.join();
 		execDelayMs = 0;
 		EXPECT_EQ( rows, 1u );
+	}
+	//#577:  one session for the whole transaction, given back with autocommit on, which the driver manager's pool doesn't reset.
+	using Calls = vector<string>;
+	Ω run( ISqlRunner& runner, string sql )->void{ BlockAwait( runner.Execute(Sql{move(sql)}) ); }
+	TEST( FakeOdbc, TransactionCommits ){
+		reset( {} );
+		bool acted{};
+		auto transaction = BlockAwait( ds()->Begin() );
+		run( *transaction, "a" );
+		run( *transaction, "b" );
+		transaction->AfterCommit( [&]{ acted = connected.empty(); } );
+		BlockAwait( transaction->Commit() );
+		EXPECT_TRUE( acted ) << "before the session was given back, or not at all";
+		EXPECT_EQ( transactionCalls, (Calls{"autocommit off", "a", "b", "commit", "autocommit on", "disconnect"}) );
+	}
+	TEST( FakeOdbc, TransactionRollsBackOrIsLetGo ){
+		for( const auto explicitly : {true, false} ){
+			reset( {} );
+			auto transaction = BlockAwait( ds()->Begin() );
+			run( *transaction, "a" );
+			if( explicitly )
+				BlockAwait( transaction->Rollback() );
+			transaction = nullptr;
+			EXPECT_EQ( transactionCalls, (Calls{"autocommit off", "a", "rollback", "autocommit on", "disconnect"}) ) << explicitly;
+		}
+	}
+	//Some errors roll the whole transaction back on the server, and the next statement would start another.
+	TEST( FakeOdbc, AFailedStatementEndsTheTransaction ){
+		reset( {.ExecRc=SQL_ERROR, .Results={ Step{.State="40001", .Native=1205} }} );
+		auto transaction = BlockAwait( ds()->Begin() );
+		EXPECT_THROW( run(*transaction, "a"), DBException );
+		script.ExecRc = SQL_SUCCESS;
+		EXPECT_THROW( run(*transaction, "b"), Exception );
+		EXPECT_THROW( BlockAwait(transaction->Commit()), Exception );
+		EXPECT_EQ( transactionCalls, (Calls{"autocommit off", "a", "rollback", "autocommit on", "disconnect"}) );
+	}
+	TEST( FakeOdbc, AFailedCommitRollsBackAndThrows ){
+		reset( {} );
+		failTransaction = "commit";
+		bool acted{};
+		auto transaction = BlockAwait( ds()->Begin() );
+		transaction->AfterCommit( [&]{ acted = true; } );
+		try{
+			BlockAwait( transaction->Commit() );
+			ADD_FAILURE() << "no throw";
+		}
+		catch( const DBException& e ){
+			EXPECT_EQ( e.Error, EDbError::Connection ) << e.what();
+		}
+		EXPECT_FALSE( acted );
+		EXPECT_EQ( transactionCalls, (Calls{"autocommit off", "commit", "rollback", "autocommit on", "disconnect"}) );
+	}
+	TEST( FakeOdbc, ABeginThatFailsGivesItsSessionBack ){
+		reset( {} );
+		failTransaction = "autocommit off";
+		EXPECT_THROW( BlockAwait(ds()->Begin()), DBException );
+		EXPECT_TRUE( connected.empty() );
 	}
 	//Last:  it stops the executor.  A statement in SQLExecDirect at shutdown is waited for.
 	TEST( FakeOdbc, ShutdownJoinsAStatementInFlight ){

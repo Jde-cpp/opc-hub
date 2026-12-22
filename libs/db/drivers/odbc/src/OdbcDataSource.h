@@ -23,7 +23,10 @@ namespace Jde::DB::Odbc{
 		α AtCatalog( sv catalog, SRCE )ε->sp<IDataSource> override;
 		α SetConfig( const jobject& config )ε->void override;
 		α SetConnectionString( string x )ι->void;
+		α TakeSession( SL sl )ε->up<Session>; //OdbcTransaction's.
+		α Read( Session& session, Sql&& sql, bool outParams, SL sl )ε->Result; //a transaction's statement, on its session.
 	private:
+		α NewTransaction( SL sl )ε->sp<ITransaction> override;
 		α Execute( Sql&& sql, SL sl, Params params )ε->uint override; //C1: the one primitive; IDataSource implements the sync wrappers over it.
 		α Execute( Session& session, Sql&& sql, SL sl, Params params )ε->uint;
 		up<MsSql::MsSqlSchemaProc> _schemaProc;
