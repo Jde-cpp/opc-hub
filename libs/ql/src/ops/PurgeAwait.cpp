@@ -1,5 +1,4 @@
 #include "PurgeAwait.h"
-#include <jde/fwk/co/AnyAwait.h>
 #include <jde/db/IDataSource.h>
 #include <jde/db/generators/Functions.h>
 #include <jde/db/meta/Column.h>
@@ -48,12 +47,15 @@ namespace Jde::QL{
 	}
 
 	//One coroutine - see InsertAwait::Execute for the shape:  a db failure goes out through ResumeExp with its dynamic type (#28).
+	//A proc deletes from several tables, and none manages a transaction:  this one covers it (#577).
 	α PurgeAwait::Execute()ι->TAwait<jvalue>::Task{
 		uint rowCount{};
 		try{
-			auto& ds = *_table->Schema->DS();
-			for( auto& statement : Statements(*_table) )//TODO for mysql allow CLIENT_MULTI_STATEMENTS return ds->Execute( Str::AddSeparators(statements, ";"), parameters, sl );
-				rowCount += co_await Any( ds.Execute(move(statement), _sl) );
+			auto statements = Statements( *_table );
+			co_await Write( *_table->Schema->DS(), statements.size()>1 || statements[0].IsProc, [&]( DB::ISqlRunner& runner )->AnyVoidTask{
+				for( auto& statement : statements )//TODO for mysql allow CLIENT_MULTI_STATEMENTS return ds->Execute( Str::AddSeparators(statements, ";"), parameters, sl );
+					rowCount += co_await Any( runner.Execute(move(statement), _sl) );
+			} );
 		}
 		catch( runtime_error& e ){
 			ResumeExp( move(e) );

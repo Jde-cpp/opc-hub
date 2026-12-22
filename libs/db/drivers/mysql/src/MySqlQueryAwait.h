@@ -5,8 +5,9 @@
 #include "MySqlDataSource.h"
 
 namespace Jde::DB::MySql{
+	struct MySqlTransaction;
 	struct MySqlQueryAwait final : TAwait<Result>{
-		MySqlQueryAwait( sp<MySqlDataSource> ds, Sql&& s, bool outParams, SL sl )ι;
+		MySqlQueryAwait( sp<MySqlDataSource> ds, Sql&& s, bool outParams, SL sl, sp<MySqlTransaction> transaction={}, bool control=false )ι; //control:  the transaction's own start, commit or rollback.
 	private:
 		α Suspend()ι->void override;
 		α Main()ε->asio::awaitable<Result>;
@@ -15,5 +16,7 @@ namespace Jde::DB::MySql{
 		sp<MySqlDataSource> _ds;
 		bool _outParams;
 		Sql _sql;
+		sp<MySqlTransaction> _transaction;
+		bool _control;
 	};
 }

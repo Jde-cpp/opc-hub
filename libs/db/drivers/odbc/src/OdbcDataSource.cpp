@@ -4,6 +4,7 @@
 #include "MsSql/MsSqlSchemaProc.h"
 #include "OdbcQueryAwait.h"
 #include "OdbcRow.h"
+#include "OdbcTransaction.h"
 #include "Session.h"
 #include "Utilities.h"
 
@@ -229,7 +230,23 @@ namespace Jde::DB::Odbc{
 	}
 
 	α OdbcDataSource::Query( Sql&& sql, bool outParams, SL sl )ε->QueryAwait {
-		return QueryAwait{ mu<OdbcQueryAwait>( dynamic_pointer_cast<OdbcDataSource>(shared_from_this()), move(sql), outParams, sl), sl };
+		return QueryAwait{ mu<OdbcQueryAwait>([ds=dynamic_pointer_cast<OdbcDataSource>(shared_from_this()), sql=move(sql), outParams, sl]()mutable{
+			Result y;
+			y.RowsAffected = ds->Select( move(sql), [&y]( Row&& r ){ y.Rows.push_back( move(r) ); }, outParams, sl );
+			return y;
+		}, sl), sl };
+	}
+	α OdbcDataSource::NewTransaction( SL )ε->sp<ITransaction>{
+		return ms<OdbcTransaction>( dynamic_pointer_cast<OdbcDataSource>(shared_from_this()) );
+	}
+	α OdbcDataSource::TakeSession( SL sl )ε->up<Session>{
+		return mu<Session>( _sessions, _connectionString, sl );
+	}
+	α OdbcDataSource::Read( Session& session, Sql&& sql, bool outParams, SL sl )ε->Result{
+		Result y;
+		RowΛ f = [&y]( Row&& r ){ y.Rows.push_back( move(r) ); };
+		y.RowsAffected = Execute( session, move(sql), sl, {.Function=&f, .OutValue=outParams ? EValue::UInt64 : EValue::Null} );
+		return y;
 	}
 
 	α OdbcDataSource::InsertSeqSyncUInt( InsertClause&& insert, SL sl )ε->uint{

@@ -76,12 +76,7 @@ namespace Jde::DB::Odbc{
 			_statements.Start( [this]{
 				try{
 					Thread::SetName( "Odbc" );
-					Result result;
-					function<void( Row&& )> f = [&result]( Row&& r )ι{
-						result.Rows.push_back( move(r) );
-					};
-					result.RowsAffected = _ds->Select( move(_sql), f, _outParams, _sl );
-					Resume( move(result) );
+					Resume( _run() );
 				}
 				catch( runtime_error& e ){
 					ResumeExp( move(e) );

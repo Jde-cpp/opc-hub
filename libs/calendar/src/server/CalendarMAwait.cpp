@@ -1,5 +1,6 @@
 #include <jde/calendar/server/CalendarMAwait.h>
 #include <jde/fwk/exceptions/refuse.h>
+#include <jde/db/IDataSource.h>
 #include <jde/db/meta/AppSchema.h>
 #include <jde/db/meta/Table.h>
 #include <jde/ql/ops/MutationAwait.h>
@@ -119,6 +120,45 @@ namespace Jde{
 			THROW_IFSL( p==c.Patterns().end(), "Pattern {} is not among calendar {}'s.", id, c.Id() );
 			return *p;
 		}
+		//The row a create of a pattern or a shift would leave:  the columns' defaults under `columns`.  Its id is 0, the sequence's to
+		//give:  a caller's would pass for the row it names.
+		Ω newPattern( uint32 calendarId, const jobject& columns )ε->jobject{
+			jobject row{ {"cycleDays", 7}, {"effective", nullptr}, {"cycleStart", nullptr} };
+			merge( row, columns );
+			row["id"] = 0; row["calendarId"] = calendarId;
+			return row;
+		}
+		Ω newShift( uint32 patternId, const jobject& columns )ε->jobject{
+			jobject row{ {"name", ""}, {"days", nullptr}, {"start", nullptr}, {"minutes", nullptr}, {"breaks", nullptr} };
+			merge( row, columns );
+			row["id"] = 0; row["calendarPatternId"] = patternId;
+			return row;
+		}
+		Ω checkCycleDays( const jobject& row, SL sl )ε->void{ wholeNumber( row, "cycleDays", "the cycle's length in days", 255, sl ); }
+		Ω checkShiftColumns( const jobject& row, SL sl )ε->void{
+			requireName( row, sl );
+			wholeNumber( row, "days", "a bitmask of the cycle days the shift runs", UINT32_MAX, sl );
+			wholeNumber( row, "start", "minutes after the production day's start", UINT16_MAX, sl );
+			wholeNumber( row, "minutes", "the shift's length in minutes", UINT16_MAX, sl );
+		}
+		//A pattern's own rules, from a schedule of the row alone:  an update of a deleted pattern is checked too, in effect or not.
+		Ω checkPattern( const jobject& calendar, const jobject& row, const jarray& shifts, SL sl )ε->void{
+			ValidatePattern( Schedule{calendar, jarray{row}, shifts, jarray{}, sl}.Patterns().front(), sl );
+		}
+		//`patterns`:  those in effect once the row is written.
+		Ω checkSeams( const jobject& calendar, const jarray& patterns, const jarray& shifts, SL sl )ε->void{
+			ValidateSeams( Schedule{calendar, patterns, shifts, jarray{}, sl}, sl );
+		}
+		//The stock op of `command`, in the caller's transaction or, with none, on its own:  no QL, so nothing routes it back here.
+		Ω stock( sp<DB::ITransaction> transaction, sv command, jobject args, const vector<sp<DB::AppSchema>>& schemas, const QL::Creds& creds, SL sl )ε->QL::MutationAwait{
+			return QL::MutationAwait{ move(transaction), QL::MutationQL{string{command}, move(args), ms<jobject>(), nullopt, true, schemas, false}, creds, sl };
+		}
+		//The first row a create answers, which has its id.
+		Ω createdRow( jvalue& result, sv command, SL sl )ε->jobject&{
+			auto row = result.is_array() && result.get_array().size() ? result.get_array()[0].if_object() : nullptr;
+			THROW_IFSL( !row || !Json::FindNumber<uint32>(*row, "id").value_or(0), "'{}' answered no id:  {}", command, serialize(result) );
+			return *row;
+		}
 		//The order to re-anchor patterns in.  The unique (calendar_id, effective) applies row by row, and a move of a whole number of days
 		//lands a date on the one the next pattern still holds.  Days keep their order, so a row moving later can only meet another moving
 		//later:  those go from the last back, then the rest from the first on.
@@ -186,7 +226,7 @@ namespace Jde{
 		return (table==Calendars || table==Patterns || table==Exceptions) && (m.Type==Create || m.Type==Update || m.Type==Delete || m.Type==Restore || m.Type==Purge);
 	}
 
-	//One coroutine:  the reads are QLAwaits and the writes stock MutationAwaits, both this frame's own task type.
+	//One coroutine for the reads, the checks and the rights, and one within it for the writes, stock MutationAwaits all.
 	α Calendar::Server::CalendarMAwait::Query()ι->TAwait<jvalue>::Task{
 		try{
 			using enum EMutationQL;
@@ -195,7 +235,6 @@ namespace Jde{
 			let table = _query.TableName();
 			_query.DBTable->Authorize( QL::StockRights(type), UserPK(), sl );//asked first:  a validation message never precedes a refusal, and a purge's children go before its statement.
 			_query.CheckVariables( _sl );//the stock op's check, which comes after those children.
-			auto stock =[&]( sv command, jobject args ){ return QL::MutationAwait{ QL::MutationQL{string{command}, move(args), ms<jobject>(), nullopt, true, _ql->Schemas(), false}, _creds, nullptr, _sl }; };
 			let args = _query.ExtrapolateVariables();
 
 			//The parent chain up to the calendar, then its rows.
@@ -267,9 +306,9 @@ namespace Jde{
 				auto patterns = live( rows.Patterns );//in effect once the row is written.
 				jobject row;//the pattern as it would be.
 				if( type==Create ){
-					row = jobject{ {"id", 0}, {"calendarId", *calendarId}, {"effective", nullptr}, {"cycleDays", 7}, {"cycleStart", nullptr} };
-					merge( row, args ); merge( row, spelled );
-					row["id"] = 0;//the sequence's:  a caller's would pass for the row it names.
+					auto columns = args;
+					merge( columns, spelled );
+					row = newPattern( *calendarId, columns );
 					patterns.push_back( row );
 				}
 				else{
@@ -290,17 +329,17 @@ namespace Jde{
 					else if( !wasLive )//a restore.
 						patterns.push_back( row );
 				}
-				wholeNumber( row, "cycleDays", "the cycle's length in days", 255, _sl );
+				checkCycleDays( row, _sl );
 				if( type==Create || type==Restore || (type==Update && args.contains("effective")) )
 					checkEffective( rows.Patterns, row, *before, _sl );
-				if( type!=Delete )//its own rules, from a schedule of the row alone:  an update of a deleted pattern is checked too, in effect or not.
-					ValidatePattern( Schedule{rows.Calendar, jarray{row}, rows.Shifts, jarray{}, _sl}.Patterns().front(), _sl );
-				ValidateSeams( Schedule{rows.Calendar, patterns, rows.Shifts, jarray{}, _sl}, _sl );
+				if( type!=Delete )
+					checkPattern( rows.Calendar, row, rows.Shifts, _sl );
+				checkSeams( rows.Calendar, patterns, rows.Shifts, _sl );
 			}
 			else if( table==Patterns ){//a purge:  a live pattern's joins its neighbours, as a delete's does.
 				auto patterns = live( rows.Patterns );
 				if( removeRow(patterns, *patternId) )
-					ValidateSeams( Schedule{rows.Calendar, patterns, rows.Shifts, jarray{}, _sl}, _sl );
+					checkSeams( rows.Calendar, patterns, rows.Shifts, _sl );
 			}
 			else if( table==Shifts && type!=Purge ){
 				if( let b = _query.FindPtr<jvalue>("breaks"); b && b->is_array() )
@@ -308,8 +347,9 @@ namespace Jde{
 				auto shifts = rows.Shifts;
 				jobject row;
 				if( type==Create ){
-					row = jobject{ {"id", 0}, {"calendarPatternId", *patternId}, {"name", ""}, {"days", nullptr}, {"start", nullptr}, {"minutes", nullptr}, {"breaks", nullptr} };
-					merge( row, args ); merge( row, spelled );
+					auto columns = args;
+					merge( columns, spelled );
+					row = newShift( *patternId, columns );
 					shifts.push_back( row );
 				}
 				else{
@@ -318,10 +358,7 @@ namespace Jde{
 					merge( *s, args ); merge( *s, spelled );
 					row = *s;
 				}
-				requireName( row, _sl );
-				wholeNumber( row, "days", "a bitmask of the cycle days the shift runs", UINT32_MAX, _sl );
-				wholeNumber( row, "start", "minutes after the production day's start", UINT16_MAX, _sl );
-				wholeNumber( row, "minutes", "the shift's length in minutes", UINT16_MAX, _sl );
+				checkShiftColumns( row, _sl );
 				auto patterns = live( rows.Patterns );
 				let inEffect = find( patterns, *patternId )!=nullptr;
 				if( !inEffect ){//a deleted pattern's shift is checked against its own pattern alone:  it meets no seam until its restore.
@@ -366,52 +403,53 @@ namespace Jde{
 					exceptionMoves = reanchorExceptions( rows.Exceptions, *before, after, _sl );
 				}
 			}
-			//The side effects run as the caller:  their tables' rights asked before the first write, so a refusal leaves nothing half done.
+			//The side effects run as the caller:  their tables' rights asked before the first write, so a refusal costs no transaction.
 			let authorize = [&]( sv child, EMutationQL op, bool writes ){
 				if( writes )
 					_query.DBTable->Schema->GetTable( string{child}, sl ).Authorize( QL::StockRights(op), UserPK(), sl );
 			};
+			let createsCalendar = type==Create && table==Calendars;
 			let purgesCalendar = type==Purge && table==Calendars;
 			let purgesShifts = purgesCalendar ? rows.Shifts.size()>0 : type==Purge && table==Patterns && std::ranges::any_of( rows.Shifts, [&]( const jvalue& s ){ return Json::FindNumber<uint32>(Json::AsObject(s, sl), "calendarPatternId")==*patternId; } );
-			authorize( Patterns, Create, table==Calendars && type==Create );
+			authorize( Patterns, Create, createsCalendar );
 			authorize( Patterns, Update, patternMoves.size()>0 );
 			authorize( Exceptions, Update, exceptionMoves.size()>0 );
 			authorize( Exceptions, Purge, purgesCalendar && rows.Exceptions.size()>0 );
 			authorize( Patterns, Purge, purgesCalendar && rows.Patterns.size()>0 );
 			authorize( Shifts, Purge, purgesShifts );
 
-			//A purge's children first:  the generic purge is one delete, and the foreign keys are enforced.
-			if( type==Purge && table==Calendars ){
-				for( let& e : rows.Exceptions )
-					co_await stock( "purgeCalendarException", {{"id", Json::AsNumber<uint32>(Json::AsObject(e, _sl), "id", _sl)}} );
-				for( let& p : rows.Patterns ){
-					let id = Json::AsNumber<uint32>( Json::AsObject(p, _sl), "id", _sl );
+			//The writes, in one transaction when there are several.
+			jvalue y;
+			auto write = [&]( sp<DB::ITransaction> transaction )->AnyVoidTask{
+				auto run = [&]( sv command, jobject args ){ return stock( transaction, command, move(args), _ql->Schemas(), _creds, _sl ); };
+				let purge = [&]( sv command, const jvalue& row ){ return run( command, {{"id", Json::AsNumber<uint32>(Json::AsObject(row, _sl), "id", _sl)}} ); };
+				if( type==Purge ){//the children first:  the generic purge is one delete, and the foreign keys are enforced.
 					for( let& s : rows.Shifts ){
-						if( Json::FindNumber<uint32>(Json::AsObject(s, _sl), "calendarPatternId")==id )
-							co_await stock( "purgeCalendarShift", {{"id", Json::AsNumber<uint32>(Json::AsObject(s, _sl), "id", _sl)}} );
+						if( purgesCalendar || (purgesShifts && Json::FindNumber<uint32>(Json::AsObject(s, _sl), "calendarPatternId")==*patternId) )
+							co_await Any( purge("purgeCalendarShift", s) );
 					}
-					co_await stock( "purgeCalendarPattern", {{"id", id}} );
 				}
-			}
-			else if( type==Purge && table==Patterns ){
-				for( let& s : rows.Shifts ){
-					if( Json::FindNumber<uint32>(Json::AsObject(s, _sl), "calendarPatternId")==*patternId )
-						co_await stock( "purgeCalendarShift", {{"id", Json::AsNumber<uint32>(Json::AsObject(s, _sl), "id", _sl)}} );
+				if( purgesCalendar ){
+					for( let& e : rows.Exceptions )
+						co_await Any( purge("purgeCalendarException", e) );
+					for( let& p : rows.Patterns )
+						co_await Any( purge("purgeCalendarPattern", p) );
 				}
-			}
 
-			jvalue y = co_await QL::MutationAwait{ QL::MutationQL{_query}, _creds, nullptr, _sl };//the stock op:  no QL, so nothing routes it back here.
+				y = co_await Any( QL::MutationAwait{transaction, QL::MutationQL{_query}, _creds, _sl} );
+
+				if( createsCalendar )//ready for its shifts:  the first pattern, in effect from the beginning of time, seven days from Monday.
+					co_await Any( run("createCalendarPattern", {{"calendarId", createdRow(y, _query.CommandName, _sl).at("id")}}) );
+				for( auto& set : patternMoves )
+					co_await Any( run("updateCalendarPattern", move(set)) );
+				for( auto& set : exceptionMoves )
+					co_await Any( run("updateCalendarException", move(set)) );
+			};
+			if( createsCalendar || purgesCalendar || purgesShifts || patternMoves.size() || exceptionMoves.size() )
+				co_await _query.DBTable->Schema->DS()->Transact( write, _sl );
+			else
+				co_await write( nullptr );
 			auto row0 = y.is_array() && y.get_array().size() ? y.get_array()[0].if_object() : nullptr;
-
-			if( table==Calendars && type==Create ){//ready for its shifts:  the first pattern, in effect from the beginning of time, seven days from Monday.
-				let id = row0 ? Json::FindNumber<uint32>( *row0, "id" ).value_or( 0 ) : 0;
-				THROW_IFSL( !id, "'{}' answered no id:  {}", _query.CommandName, serialize(y) );
-				co_await stock( "createCalendarPattern", {{"calendarId", id}} );
-			}
-			for( auto& set : patternMoves )
-				co_await stock( "updateCalendarPattern", move(set) );
-			for( auto& set : exceptionMoves )
-				co_await stock( "updateCalendarException", move(set) );
 			if( row0 ){
 				for( let& [key,value] : spelled )
 					(*row0)[key] = value;
@@ -433,56 +471,63 @@ namespace Jde{
 	}
 
 	//copyCalendarPattern( id, effective ):  the pattern `id` and its shifts, copied to a pattern in effect from `effective` (spec
-	//*Validation*, *Web*).  The pattern and then each shift are created through the host's QL, which routes them back here, so each
-	//row meets the checks a caller's would - the date moved to its day's start, the natural key's refusals, the seams.  A shift's
-	//refusal purges the copy through this await's purge, the shifts it got first, as System:  the server undoing its own half-done
-	//work, which a caller without Purge could not.  A deleted source copies too:  its hours come back as a live pattern.
+	//*Validation*, *Web*).  The copy is checked whole, in memory, by the checks a caller's rows meet in Query - the date moved to its
+	//day's start, the natural key's refusals, the seams - and then created by stock ops in one transaction.  A deleted source copies
+	//too:  its hours come back as a live pattern.
 	α Calendar::Server::CalendarMAwait::Copy()ι->TAwait<jvalue>::Task{
 		try{
 			let sl = _sl;//REFUSE's.
 			let& schemas = _ql->Schemas();
-			for( sv table : {Patterns, Shifts} )//first:  a validation message never precedes a refusal.
-				DB::AppSchema::GetTablePtr( schemas, string{table}, _sl )->Authorize( Access::ERights::Create, UserPK(), _sl );
+			let patternTable = DB::AppSchema::GetTablePtr( schemas, string{Patterns}, _sl );
+			for( let& table : {patternTable, DB::AppSchema::GetTablePtr(schemas, string{Shifts}, _sl)} )//first:  a validation message never precedes a refusal.
+				table->Authorize( Access::ERights::Create, UserPK(), _sl );
 			_query.CheckVariables( _sl );
 			let sourceId = rowId( _query, _sl );
-			let effective = _query.FindPtr<jvalue>( "effective" );
-			REFUSE_IF( !effective || effective->is_null(), "effective is required:  the day the copy takes effect, a local time in the calendar's zone or with Z or an offset." );
-			auto routed =[&]( sv command, jobject args, QL::Creds creds ){ return QL::MutationAwait{ QL::MutationQL{string{command}, move(args), ms<jobject>(), nullopt, true, schemas, false}, move(creds), _ql, _sl }; };
+			let requested = _query.FindPtr<jvalue>( "effective" );
+			REFUSE_IF( !requested || requested->is_null(), "effective is required:  the day the copy takes effect, a local time in the calendar's zone or with Z or an offset." );
 			let source = one( co_await SystemRead(Ƒ("calendarPatterns( id:{} ){{ id calendarId cycleDays cycleStart }}", sourceId), _ql, _sl), "Pattern", std::to_string(sourceId), _sl );
-			auto shiftRows = co_await SystemRead( Ƒ("calendarShifts( calendarPatternId:{} ){{ id name days start minutes breaks }}", sourceId), _ql, _sl );
-			let shifts = shiftRows.is_array() ? move( shiftRows.get_array() ) : jarray{};
+			let calendarId = Json::AsNumber<uint32>( source, "calendarId", _sl );
+			Rows rows;
+			rows.Calendar = one( co_await SystemRead(Ƒ("calendars( id:{} ){{ id name slug timeZone dayStart }}", calendarId), _ql, _sl), "Calendar", std::to_string(calendarId), _sl );
+			co_await ReadChildren( calendarId, false, _ql, rows, _sl );
 
-			auto created = co_await routed( "createCalendarPattern", jobject{ {"calendarId", source.at("calendarId")}, {"effective", *effective}, {"cycleDays", source.at("cycleDays")}, {"cycleStart", source.at("cycleStart")} }, _creds );
-			auto pattern = created.is_array() && created.get_array().size() ? Json::AsObject( created.get_array().front(), _sl ) : jobject{};
-			let newId = Json::FindNumber<uint32>( pattern, "id" ).value_or( 0 );
-			THROW_IFSL( !newId, "createCalendarPattern answered no id:  {}", serialize(created) );
-			std::exception_ptr refused;//a shift's, rethrown once the copy is undone:  no co_await in a handler.
-			for( let& v : shifts ){
-				try{
-					let& s = Json::AsObject( v, _sl );
-					jobject args{ {"calendarPatternId", newId} };
-					for( sv key : {"name", "days", "start", "minutes", "breaks"} )
-						args[key] = s.at( key );
-					co_await routed( "createCalendarShift", move(args), _creds );
-				}
-				catch( const runtime_error& ){
-					refused = std::current_exception();
-					break;
-				}
+			auto patterns = live( rows.Patterns );
+			let calendar = Schedule{ rows.Calendar, patterns, rows.Shifts, jarray{}, _sl };
+			let start = [&]( optional<TimePoint> t ){ return t ? iso( calendar.Normalize(*t) ) : jvalue{}; };
+			let columns = jobject{ {"effective", start(FindTimeArg(_query, "effective", calendar, _sl))}, {"cycleDays", source.at("cycleDays")}, {"cycleStart", start(findTime(source, "cycleStart", _sl))} };
+			let row = newPattern( calendarId, columns );
+			checkCycleDays( row, _sl );
+			checkEffective( rows.Patterns, row, calendar, _sl );
+			vector<jobject> copies;//each shift's columns.
+			auto shifts = rows.Shifts;
+			for( let& v : rows.Shifts ){
+				let& shift = Json::AsObject( v, _sl );
+				if( Json::FindNumber<uint32>(shift, "calendarPatternId")!=sourceId )
+					continue;
+				auto& copy = copies.emplace_back();
+				for( sv key : {"name", "days", "start", "minutes", "breaks"} )
+					copy[key] = shift.at( key );
+				let copied = newShift( 0, copy );//the new pattern's id, until it has one.
+				checkShiftColumns( copied, _sl );
+				shifts.push_back( copied );
 			}
-			if( refused ){
-				try{
-					co_await routed( "purgeCalendarPattern", jobject{{"id", newId}}, QL::Creds{Jde::UserPK{Jde::UserPK::System}} );
+			checkPattern( rows.Calendar, row, shifts, _sl );
+			patterns.push_back( row );
+			checkSeams( rows.Calendar, patterns, shifts, _sl );
+
+			jobject pattern;
+			co_await patternTable->Schema->DS()->Transact( [&]( sp<DB::ITransaction> transaction )->AnyVoidTask{
+				auto run = [&]( sv command, jobject args ){ return stock( transaction, command, move(args), schemas, _creds, _sl ); };
+				auto args = columns;
+				args["calendarId"] = calendarId;
+				auto created = co_await Any( run("createCalendarPattern", args) );
+				pattern = createdRow( created, "createCalendarPattern", _sl );
+				for( auto& copy : copies ){
+					copy["calendarPatternId"] = pattern.at( "id" );
+					co_await Any( run("createCalendarShift", move(copy)) );
 				}
-				catch( const std::exception& e ){
-					ERR( "Pattern {}, the copy of {}, could not be undone after its shift was refused:  {}", newId, sourceId, e.what() );
-				}
-				std::rethrow_exception( refused );
-			}
-			for( sv key : {"calendarId", "cycleDays", "cycleStart"} ){//the create answers its id and the columns it spelled;  the rest are the source's.
-				if( !pattern.contains(key) )
-					pattern[key] = source.at( key );
-			}
+				merge( pattern, args );//the create answers its id;  the rest are what was written.
+			}, _sl );
 			Resume( _query.ResultRequest ? jvalue{_query.ResultRequest->TrimColumns(pattern)} : jvalue{move(pattern)} );
 		}
 		catch( runtime_error& e ){

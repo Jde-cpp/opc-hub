@@ -2,11 +2,10 @@
 #include <jde/fwk/co/Await.h>
 #include <jde/fwk/co/BlockAwait.h>
 #include "awaits/DBAwait.h"
-#include "awaits/ExecuteAwait.h"
-#include "awaits/QueryAwait.h"
 #include "awaits/ScalerAwait.h"
 #include "awaits/SelectAwait.h"
 #include "EnumCache.h"
+#include "ITransaction.h"
 #include "meta/Column.h"
 #include "meta/Table.h"
 #include "Row.h"
@@ -15,17 +14,12 @@
 namespace Jde::DB{
 	struct IServerMeta; struct Sql; struct Syntax;
 
-	struct ΓDB IDataSource : std::enable_shared_from_this<IDataSource>{
-		virtual ~IDataSource()=default;
+	struct ΓDB IDataSource : ISqlRunner, std::enable_shared_from_this<IDataSource>{
 		β Disconnect()ε->void = 0;
 		α CatalogName( SRCE )ε->string;
 		α SchemaName( SRCE )ε->string;
 		β SchemaNameConfig( SL=SRCE_CUR )ι->string{ return {}; } //schema name in connection string.
 		β RequiresSync()ι->bool{ return false; } //sqlite :memory:=true
-		//True when a query completes on the calling thread - sqlite is in-process, there is no socket to await.  The
-		//awaitables use it to finish in await_ready instead of suspending and resuming inline, which would leave the
-		//caller's frame under the resumed continuation and nest one level per await.
-		β CompletesInline()Ι->bool{ return false; }
 		β SetConfig( const jobject& config )ε->void=0;
 		β AtCatalog( sv catalog, SRCE )ε->sp<IDataSource>;
 		β AtSchema( sv schema, SRCE )ε->sp<IDataSource>;
@@ -54,7 +48,11 @@ namespace Jde::DB{
 		//reload: the select runs even when `key` is cached, and replaces the entry.
 		ẗ SelectMap( Sql&& sql, Cache<string,flat_map<K,V>>& cache, string key, optional<steady_clock::duration> ttl={}, bool reload=false, SRCE )ι->CacheAwait<flat_map<K,V>>;
 
-		[[nodiscard]] α Execute( Sql&& sql, SRCE )ε->ExecuteAwait{ return ExecuteAwait{shared_from_this(), move(sql), sl}; }
+		using ISqlRunner::Execute;
+		//A transaction, open:  `auto transaction = co_await ds.Begin();`.  See ITransaction.
+		[[nodiscard]] α Begin( SRCE )ε->BeginAwait{ return BeginAwait{ NewTransaction(sl), sl }; }
+		//`work` in a transaction of its own:  committed once it ends, or rolled back, before this answers, when it throws.
+		[[nodiscard]] α Transact( function<AnyVoidTask(sp<ITransaction>)> work, SRCE )ι->AnyVoidTask;
 		α ExecuteSync( Sql&& sql, SRCE )ε->uint;
 		//outValue: a non-Null one asks for the first column of the first row back.  On a *proc* (`Sql::IsProc`) it also
 		//declares the trailing placeholder an OUT param - `call p(?,?,?)` where the last `?` is the sequence the proc
@@ -63,10 +61,10 @@ namespace Jde::DB{
 		α ExecuteScalerSync( Sql&& sql, EValue outValue, SRCE )ε->DB::Value;
 		Ŧ InsertSeq( DB::InsertClause&& sql, SRCE )ι{ return ScalerAwait<T>{ shared_from_this(), move(sql), sl }; }
 		Ŧ InsertSeqSync( DB::InsertClause&& insert, SRCE )ε->T{ return static_cast<T>( InsertSeqSyncUInt(move(insert), sl) ); }
-		β Query( Sql&& sql, bool outParams=false, SRCE )ε->QueryAwait=0;
-		β Syntax()ι->const Syntax& = 0;
 
 	protected:
+		α Self()ι->sp<ISqlRunner> override{ return shared_from_this(); }
+		β NewTransaction( SL sl )ε->sp<ITransaction>; //not begun:  Begin starts it.
 		//C1: one statement-execution primitive per driver, and the five sync wrappers over it implemented once here.
 		//They were line-for-line identical in all three drivers and had already drifted twice - odbc dropped `outValue`
 		//in ExecuteScalerSync (binding the last param INPUT instead of OUTPUT), and MySQL ignored `Log` (#48).

@@ -11,8 +11,8 @@ namespace Jde::DB::MySql{
 		const uint Generation;
 		steady_clock::time_point Idled; //when it last went idle.
 	};
-	//A session an awaited statement holds while it runs, at its schema and in UTC, and a transaction would hold across its
-	//statements (#577).  It goes back to its server's pool when this is destroyed, and is reset on the way:  its prepared
+	//A session an awaited statement holds while it runs, at its schema and in UTC, and a transaction holds across its
+	//statements (MySqlTransaction).  It goes back to its server's pool when this is destroyed, and is reset on the way:  its prepared
 	//statements, its variables and an open transaction go with that.
 	struct AsyncSession final{
 		AsyncSession( sp<SessionPool> pool, up<PoolConnection> connection )ι:_pool{ move(pool) }, _connection{ move(connection) }{}

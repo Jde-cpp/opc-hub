@@ -49,6 +49,8 @@ local cluster(path) = { //one backend; instantiated per-path as the 'memory' and
 		},
 		busyHolder: bare( std.extVar("cwd")+"/sqlite-busy.db" ),
 		busyWaiter: bare( std.extVar("cwd")+"/sqlite-busy.db", {busyTimeoutMs: 500} ),
+		transactionWaiter: bare( std.extVar("cwd")+"/sqlite-transaction.db", {transactionWaitMs: 500} ),
+		noBusyTimeout: bare( std.extVar("cwd")+"/sqlite-transaction.db", {busyTimeoutMs: 0} ),
 		//ConnectionTests only: the open must fail. No app schemas - it never runs a query, and the meta jsonnets cluster() pulls in cost seconds to evaluate.
 		wedge: {
 			driver: lib( "Jde.DB.Sqlite", "/libs/db/drivers/sqlite/lib" ),

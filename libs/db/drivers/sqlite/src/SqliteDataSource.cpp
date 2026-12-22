@@ -8,6 +8,7 @@
 #include "SqliteQueryAwait.h"
 #include "SqliteRow.h"
 #include "SqliteServerMeta.h"
+#include "SqliteTransaction.h"
 #include "../../../src/DBLog.h"
 
 #define let const auto
@@ -52,6 +53,8 @@ namespace Jde::DB::Sqlite{
 				_path = *path; //defaults to ':memory:' when no catalog supplies a path.
 			if( let busyMs = Json::FindNumber<uint32>(catalog, "busyTimeoutMs") )
 				_busyTimeoutMs = *busyMs;
+			if( let waitMs = Json::FindNumber<uint32>(catalog, "transactionWaitMs") )
+				_transactionWaitMs = *waitMs;
 			for( auto&& [dbSchemaName, dbSchema] : Json::AsObject(catalog, "schemas") ){
 				if( dbSchemaName.starts_with('_') ) //internal schema, not a real db schema.
 					continue;
@@ -102,6 +105,40 @@ namespace Jde::DB::Sqlite{
 		_db.reset();
 	}
 
+	//sqlite auto-rolls-back on SQLITE_FULL/IOERR/NOMEM/INTERRUPT (and some BUSY), and `rollback` is then itself an
+	//error - "cannot rollback - no transaction is active" - so get_autocommit is asked first whether the transaction is still
+	//there.  Never throws:  the caller has the failure that led here to report.
+	Ω rollback( sqlite3& db, sv sql, sv what, SL sl )ι->void{
+		if( sqlite3_get_autocommit(&db) )
+			return;
+		try{
+			ExecuteStatement( db, sql, {}, nullptr, sl );
+		}
+		catch( const std::exception& e ){
+			ERR( "rollback after a failed '{}' failed: {}", what, e.what() );
+		}
+	}
+	//A transaction's statement would commit on its own once sqlite had rolled the transaction back, or Disconnect had closed it.
+	Ω checkOpen( sqlite3& db, sv sql, SL sl )ε->void{
+		if( sqlite3_get_autocommit(&db) )
+			throw SqliteException{ sl, SQLITE_ABORT, Sql{string{sql}}, "The transaction is no longer open:  sqlite rolled it back." };
+	}
+	//Whether any statement of the text writes.  One that doesn't compile answers for those before it:  its run reports it.
+	Ω writes( sqlite3& db, sv sql )ι->bool{
+		let end{ sql.data()+sql.size() };
+		for( const char* p{ sql.data() }; p<end; ){
+			sqlite3_stmt* stmt{}; const char* tail{ p };
+			if( sqlite3_prepare_v2(&db, p, (int)(end-p), &stmt, &tail)!=SQLITE_OK || tail<=p )
+				break;
+			let write = stmt && !sqlite3_stmt_readonly( stmt );
+			sqlite3_finalize( stmt );
+			if( write )
+				return true;
+			p = tail;
+		}
+		return false;
+	}
+
 	//"call app_instance_insert( ?, ?, ?, ? )" never reaches the server - there is none. Dispatch to the
 	//native twin registered in SqliteProcs, wrapped in a transaction so multi-statement procs stay atomic.
 	α SqliteDataSource::ExecuteProc( DB::Sql& sql, SL sl, Params& exeParams )ε->uint{
@@ -116,44 +153,87 @@ namespace Jde::DB::Sqlite{
 		if( exeParams.HasOut() && sql.Params.empty() )
 			throw SqliteException{ sl, SQLITE_MISUSE, DB::Sql{sql}, "'{}' was called with an out value but no params - the out param is the last placeholder.", name };
 		auto& db = Connection( sl );
-		ExecuteStatement( db, "begin immediate", {}, nullptr, sl );
+		let nested = !sqlite3_get_autocommit( &db );//in a transaction, which `begin` refuses.
+		ExecuteStatement( db, nested ? "savepoint native_proc" : "begin immediate", {}, nullptr, sl );
 		try{
 			//MySql passes out params as trailing placeholders; the native proc returns them as a row instead - drop them here.
 			vector<Value> params{ sql.Params.begin(), sql.Params.end()-(exeParams.HasOut() ? 1 : 0) };
 			let y = (*proc)( db, params, exeParams.Function, sl );
-			ExecuteStatement( db, "commit", {}, nullptr, sl );
+			ExecuteStatement( db, nested ? "release native_proc" : "commit", {}, nullptr, sl );
 			return y;
 		}
 		catch( ... ){
-			//sqlite auto-rolls-back on SQLITE_FULL/IOERR/NOMEM/INTERRUPT (and some BUSY), and `rollback` is then itself an
-			//error - "cannot rollback - no transaction is active".  ExecuteStatement throws on that, which skipped the
-			//`throw;` and handed the caller a Syntax error about a statement they never wrote, in place of the real one.
-			//get_autocommit is the only way to ask whether the transaction is still there; the try/catch covers a rollback
-			//that fails for any other reason.  Either way the original exception is what leaves this function.
-			if( !sqlite3_get_autocommit(&db) ){
-				try{
-					ExecuteStatement( db, "rollback", {}, nullptr, sl );
-				}
-				catch( const std::exception& e ){
-					ERR( "rollback after a failed '{}' failed: {}", name, e.what() );
-				}
-			}
+			rollback( db, nested ? "rollback to native_proc; release native_proc" : "rollback", name, sl );
 			throw;
 		}
 	}
 
+	α SqliteDataSource::WaitForTransaction( std::unique_lock<std::mutex>& l, str sql, SL sl )ε->void{
+		if( !_transactionEnded.wait_for(l, milliseconds{_transactionWaitMs}, [this]{ return !_transaction; }) )
+			throw SqliteException{ sl, SQLITE_BUSY, Sql{sql}, "database is locked:  the open transaction did not end within {} ms.", _transactionWaitMs };
+	}
+
+	α SqliteDataSource::NewTransaction( SL )ε->sp<ITransaction>{
+		return ms<SqliteTransaction>( static_pointer_cast<SqliteDataSource>(shared_from_this()) );
+	}
+
+	α SqliteDataSource::BeginTransaction( const SqliteTransaction& transaction, SL sl )ε->void{
+		constexpr sv sql{ "begin immediate" };
+		std::unique_lock l{ _connMutex };
+		WaitForTransaction( l, string{sql}, sl );
+		ExecuteStatement( Connection(sl), sql, {}, nullptr, sl );
+		_transaction = &transaction;
+	}
+
+	α SqliteDataSource::EndTransaction( const SqliteTransaction& transaction, bool commit, SL sl )ε->void{
+		std::exception_ptr failed;
+		{
+			lg _{ _connMutex };
+			if( _transaction!=&transaction )
+				return;
+			try{
+				if( commit ){
+					auto& db = Connection( sl );
+					checkOpen( db, "commit", sl );
+					ExecuteStatement( db, "commit", {}, nullptr, sl );
+				}
+			}
+			catch( ... ){
+				failed = std::current_exception();
+			}
+			if( _db && (!commit || failed) )
+				rollback( *_db, "rollback", "transaction", sl );
+			_transaction = nullptr;
+		}
+		_transactionEnded.notify_all();
+		if( failed )
+			std::rethrow_exception( failed );
+	}
+
 	α SqliteDataSource::WithConnection( function<void(sqlite3&)> f, SL sl )ε->void{
-		lg _{ _connMutex };
+		std::unique_lock l{ _connMutex };
+		WaitForTransaction( l, {}, sl );
 		f( Connection(sl) );
 	}
 
 	α SqliteDataSource::Execute( Sql&& sql, SL sl, Params exeParams )ε->uint{
+		return Execute( move(sql), sl, exeParams, nullptr );
+	}
+	α SqliteDataSource::Execute( const SqliteTransaction& transaction, Sql&& sql, RowΛ& f, SL sl )ε->uint{
+		return Execute( move(sql), sl, {.Function=&f}, &transaction );
+	}
+	//A write outside the open transaction waits for its end;  a read doesn't, and sees what it has written (#577).
+	α SqliteDataSource::Execute( Sql&& sql, SL sl, Params exeParams, const SqliteTransaction* transaction )ε->uint{
 		if( exeParams.Log )
 			DB::Log( sql, sl );
 		if( sql.IsProc ){
 			//The proc path keeps the callback inside the lock on purpose: its RowΛ carries the out-param row and has to
 			//run within the transaction, so that a callback which throws still reaches ExecuteProc's rollback.
-			lg _{ _connMutex };
+			std::unique_lock l{ _connMutex };
+			if( transaction )
+				checkOpen( Connection(sl), sql.Text, sl );
+			else
+				WaitForTransaction( l, sql.Text, sl );
 			return ExecuteProc( sql, sl, exeParams );
 		}
 		//Rows are collected under the lock and handed to the caller's RowΛ after it is released.  _connMutex is a plain
@@ -164,8 +244,12 @@ namespace Jde::DB::Sqlite{
 		RowΛ collect = [&rows]( Row&& r ){ rows.push_back( move(r) ); };
 		uint y;
 		{
-			lg _{ _connMutex };
-			auto& db = Connection( sl );
+			std::unique_lock l{ _connMutex };
+			if( transaction )
+				checkOpen( Connection(sl), sql.Text, sl );
+			else if( _transaction && writes(Connection(sl), sql.Text) )
+				WaitForTransaction( l, sql.Text, sl );
+			auto& db = Connection( sl );//after the wait, in which a Disconnect may have closed it.
 			y = ExecuteStatement( db, sql.Text, sql.Params, exeParams.Function ? &collect : nullptr, sl );
 			if( exeParams.Sequence )
 				y = (uint)sqlite3_last_insert_rowid( &db );
@@ -198,8 +282,8 @@ namespace Jde::DB::Sqlite{
 	}
 
 
-	α SqliteDataSource::Query( Sql&& sql, bool outParams, SL sl )ε->QueryAwait{
-		return QueryAwait{ mu<SqliteQueryAwait>(shared_from_this(), move(sql), outParams, sl), sl };
+	α SqliteDataSource::Query( Sql&& sql, bool /*outParams*/, SL sl )ε->QueryAwait{
+		return QueryAwait{ mu<SqliteQueryAwait>([ds=shared_from_this()]( Sql&& sql, RowΛ& f, SL sl ){ return ds->Select( move(sql), f, sl ); }, move(sql), sl), sl };
 	}
 
 	α SqliteDataSource::AtSchema( sv schema, SL sl )ε->sp<IDataSource>{

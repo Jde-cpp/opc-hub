@@ -27,6 +27,31 @@ namespace Jde::DB{
 		return Execute( move(sql), sl, {.Function=&f} );
 	}
 
+	α IDataSource::NewTransaction( SL sl )ε->sp<ITransaction>{
+		THROW_IFSL( true, "Transactions are not implemented by this driver." );
+	}
+
+	α IDataSource::Transact( function<AnyVoidTask(sp<ITransaction>)> work, SL sl )ι->AnyVoidTask{
+		auto transaction = co_await Begin( sl );
+		std::exception_ptr failed;//no co_await in a handler.
+		try{
+			co_await work( transaction );
+		}
+		catch( const runtime_error& ){
+			failed = std::current_exception();
+		}
+		if( failed ){
+			try{
+				co_await transaction->Rollback( sl );
+			}
+			catch( const runtime_error& e ){//the caller's is the work's failure.
+				ERRT( ELogTags::Sql, "A transaction whose work failed could not be rolled back:  {}", e.what() );
+			}
+			std::rethrow_exception( failed );
+		}
+		co_await transaction->Commit( sl );
+	}
+
 	α IDataSource::AtCatalog( sv catalog, SL sl )ε->sp<IDataSource>{
 		THROW_IFSL( Syntax().HasCatalogs(), "AtCatalog('{}') is not implemented by this driver.", catalog );
 		LOGSL( ELogLevel::Critical, sl, ELogTags::Sql, "This dialect has no catalogs - AtCatalog('{}') answers the same data source.", catalog );

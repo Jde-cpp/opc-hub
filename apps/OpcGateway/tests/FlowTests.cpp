@@ -11,6 +11,7 @@
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
 #include <jde/db/meta/AppSchema.h>
+#include <jde/ql/LocalSubscriptions.h>
 #include <jde/calendar/client/Calendars.h>
 #include "utils/FlowFixture.h"
 #include "utils/Subscribing.h"
@@ -565,10 +566,19 @@ namespace Jde::Opc::Gateway::Tests{
 		EXPECT_TRUE( WaitUntil([&]{ return Running( flow ); }, 15s) ) << Fault( flow ).Message;
 	}
 
-	//#2:  flow_purge takes the rows in one transaction, so a purge that fails leaves the flow whole, and it runs again.
+	//#2:  flow_purge runs in PurgeAwait's transaction, so a purge that fails leaves the flow whole, and it runs again.  One that
+	//lands is published, on MySQL too, where the proc's own commit had it answer 0 rows (#577).
 	TEST_F( FlowTests, APurgeThatFailsLeavesTheFlowWhole ){
+		struct Heard final : QL::IListener{
+			Heard()ι:QL::IListener{ "flowPurged" }{}
+			α OnChange( const jvalue&, QL::SubscriptionId )ε->void override{ ++Count; }
+			atomic<uint> Count{};
+		};
 		let flow = CreateFlow( "purge-fails" );
 		absl::Cleanup purge = [=]{ PurgeFlow( flow ); };
+		auto heard = ms<Heard>();
+		BlockAwait( move(*QL().Subscribe("subscription FlowPurged{ flowPurged(subscriptionId:$id){ id } }", jobject{{"id", 577}}, heard, {UserPK::System})) );
+		absl::Cleanup stop = [=]{ QL::Subscriptions::StopListen( heard ); };
 		Deploy( flow, Graph({N("in", "inject", "{}", {{"set"}}), N("set", "change", R"({"rules":[{"t":"set","p":"seen","pt":"flow","to":"payload","tot":"msg"}]})")}) );
 		Inject( flow, "in", jobject{{"payload", 5}} );
 		ASSERT_TRUE( WaitUntil([&]{ return !Contexts( flow ).empty(); }) );
@@ -579,6 +589,11 @@ namespace Jde::Opc::Gateway::Tests{
 		EXPECT_EQ( Versions(flow).size(), 1u ) << "its versions stand";
 		EXPECT_EQ( Held(flow, {}, "seen"), "5" ) << "and its context";
 		EXPECT_TRUE( WaitUntil([&]{ return Running( flow ); }) ) << "and it runs again:  " << Fault( flow ).Message;
+		EXPECT_EQ( heard->Count, 0u );
+
+		Mutate( "purgeFlow( id:$id )", {{"id", flow}} );
+		std::move( purge ).Cancel();
+		EXPECT_EQ( heard->Count, 1u );
 	}
 
 	//#3:  a context value whose write fails holds back none sorted after it, and once it has failed ContextTries passes in which

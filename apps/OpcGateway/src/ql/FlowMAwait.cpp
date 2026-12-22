@@ -170,7 +170,7 @@ namespace Jde::Opc::Gateway{
 			if( type==Purge )
 				co_await host.Purging( (FlowPK)key->PK(), purged );
 			jvalue y;
-			std::exception_ptr failed;//a purge's, rethrown once the host has started the flow again from its rows, which flow_purge's transaction left whole:  no co_await in a handler.
+			std::exception_ptr failed;//a purge's, rethrown once the host has started the flow again from its rows, which the purge's transaction left whole:  no co_await in a handler.
 			try{
 				y = co_await QL::MutationAwait{ QL::MutationQL{_query}, _creds, nullptr, sl };//the stock op:  no QL, so nothing routes it back here.
 			}

@@ -506,6 +506,87 @@ namespace Jde::DB::MySql::Tests{
 		EXPECT_EQ( open(), 0u ) << "the idle session outlived its data source";
 	}
 
+	//#577:  a transaction holds one of the pool's sessions, here the only one, until its end.
+	struct TransactionTests : PoolTests{
+		α SetUp()->void override{
+			PoolTests::SetUp();
+			if( IsSkipped() )
+				return;
+			_monitor->ExecuteSync( Sql{"create database if not exists test_app_server"} );
+			_ds = DataSource( jobject{{"schema", "test_app_server"}, {"maxSessions", 1}, {"sessionWait", "PT5S"}} );
+			for( sv sql : {"drop procedure if exists zz_577_add", "drop table if exists zz_577", "create table zz_577( c int unique )", "create procedure zz_577_add( _c int, out _id int ) begin insert into zz_577 values(_c); set _id=_c; end"} )
+				_ds->ExecuteSync( Sql{string{sql}} );
+		}
+		α TearDown()->void override{
+			if( !_ds )
+				return;
+			for( sv sql : {"drop procedure if exists zz_577_add", "drop table if exists zz_577"} )
+				_ds->ExecuteSync( Sql{string{sql}} );
+		}
+		α Begin()->sp<ITransaction>{ return BlockAwait( _ds->Begin() ); }
+		Ω Insert( ISqlRunner& runner, int c )->uint{ return BlockAwait( runner.Execute(Sql{"insert into zz_577 values(?)", {Value{c}}}) ); }
+		α Count()->uint{ return _ds->ScalerSync<uint>( Sql{"select count(*) from zz_577"} ); }//on a connection of its own.
+		//A statement on the pool's one session, which had the transaction:  outside it, and in no other.
+		α ExpectClean()->void{
+			EXPECT_EQ( Insert(*_ds, 99), 1u );
+			EXPECT_EQ( _ds->ScalerSync<uint>(Sql{"select count(*) from zz_577 where c=99"}), 1u ) << "it didn't commit on its own";
+			_ds->ExecuteSync( Sql{"delete from zz_577 where c=99"} );
+		}
+		sp<IDataSource> _ds;
+	};
+	TEST_F( TransactionTests, CommitKeeps ){
+		uint seen{};
+		auto transaction = Begin();
+		for( int i=1; i<=3; ++i )
+			EXPECT_EQ( Insert(*transaction, i), 1u );
+		let added = BlockAwait( transaction->Query(Sql{"zz_577_add(?,?)", {Value{4}, Value{0}}, true}, true) );
+		ASSERT_EQ( added.Rows.size(), 1u );
+		EXPECT_EQ( added.Rows[0].Get<uint>(0), 4u );
+		EXPECT_EQ( Count(), 0u ) << "seen before the commit";
+		transaction->AfterCommit( [&]{ seen = query(*_ds, "select count(*) from zz_577").Rows.at(0).Get<uint>(0); } );//the one session is free by then.
+		BlockAwait( transaction->Commit() );
+		EXPECT_EQ( seen, 4u );
+		EXPECT_EQ( Count(), 4u );
+		ExpectClean();
+	}
+	TEST_F( TransactionTests, RolledBackOrLetGoLeavesNothing ){
+		for( let explicitly : {true, false} ){
+			auto transaction = Begin();
+			Insert( *transaction, 1 );
+			if( explicitly )
+				BlockAwait( transaction->Rollback() );
+			transaction = nullptr;
+			ExpectClean();
+			EXPECT_EQ( Count(), 0u ) << explicitly;
+		}
+	}
+	TEST_F( TransactionTests, AFailedStatementEndsIt ){
+		auto transaction = Begin();
+		Insert( *transaction, 1 );
+		try{
+			Insert( *transaction, 1 );
+			ADD_FAILURE() << "expected a duplicate";
+		}
+		catch( const DBException& e ){
+			EXPECT_EQ( e.Error, EDbError::Duplicate ) << e.what();
+		}
+		EXPECT_THROW( Insert(*transaction, 2), Exception );
+		EXPECT_THROW( BlockAwait(transaction->Commit()), Exception );
+		EXPECT_EQ( Count(), 0u );
+		ExpectClean();
+	}
+	//The server drops the connection:  the next statement fails, and nothing is kept.
+	TEST_F( TransactionTests, AKilledSessionKeepsNothing ){
+		auto transaction = Begin();
+		Insert( *transaction, 1 );
+		let id = BlockAwait( transaction->Query(Sql{"select connection_id()"}) ).Rows.at( 0 ).Get<uint>( 0 );
+		_monitor->ExecuteSync( Sql{Ƒ("kill {}", id)} );
+		EXPECT_THROW( Insert(*transaction, 2), DBException );
+		transaction = nullptr;
+		EXPECT_EQ( Count(), 0u );
+		ExpectClean();
+	}
+
 #ifndef _WIN32
 	//Last:  it stops the executor, which Windows doesn't export.  A statement in flight is waited for, and so is the one its
 	//awaiter sends next, which waits its turn at the one session.  The idle session's timer is cancelled, so it doesn't hold
@@ -521,7 +602,8 @@ namespace Jde::DB::MySql::Tests{
 			error = e.what();
 		}
 	}
-	TEST_F( PoolTests, StatementsInFlightAreDrained ){
+	struct ShutdownTests : PoolTests{};//of its own:  gtest runs a fixture's cases together, in the order of the fixtures' first.
+	TEST_F( ShutdownTests, StatementsInFlightAreDrained ){
 		auto ds = DataSource( jobject{{"maxSessions", 1}} );
 		Current( *ds );
 		std::atomic<uint> answered{};

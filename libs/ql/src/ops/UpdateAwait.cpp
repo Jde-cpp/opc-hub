@@ -158,9 +158,10 @@ namespace Jde::QL{
 			}
 			else
 				updates.push_back( CreateDeleteRestore(*_table, input) );
-			auto& ds = *_table->Schema->DS();
-			for( auto& update : updates )
-				rowCount += co_await Any( ds.Execute(update.Move()) );
+			co_await Write( *_table->Schema->DS(), false, [&]( DB::ISqlRunner& runner )->AnyVoidTask{//an extension's pair in no transaction but a caller's.
+				for( auto& update : updates )
+					rowCount += co_await Any( runner.Execute(update.Move()) );
+			} );
 		}
 		catch( runtime_error& e ){
 			ResumeExp( move(e) );
