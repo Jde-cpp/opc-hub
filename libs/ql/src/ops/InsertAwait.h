@@ -13,7 +13,7 @@ namespace Jde::QL{
 		α Suspend()ι->void override{ Execute(); }
 	private:
 		α CreateQuery( const DB::Table& table, jobject input, bool nested=false )ε->void;
-		α AddStatement( const DB::Table& table, const jobject& input, optional<DB::Criteria> criteria=nullopt )ε->void;
+		α AddStatement( const DB::Table& table, const jobject& input, const flat_set<string>& nestedKeys, optional<DB::Criteria> criteria=nullopt )ε->void;//nestedKeys: the pk names of the rows input nests and this creates.
 		α Insert( DB::ISqlRunner& runner, jarray& y )ε->AnyVoidTask;//the statements, a result for each.
 		α Execute()ι->TAwait<jvalue>::Task;//InsertBefore, the statements, then InsertAfter - or InsertFailure - in one coroutine.
 

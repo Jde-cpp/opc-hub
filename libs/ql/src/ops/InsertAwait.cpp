@@ -38,6 +38,7 @@ namespace Jde::QL{
 	}
 
 	α InsertAwait::CreateQuery( const DB::Table& table, jobject input, bool nested )ε->void{
+		flat_set<string> nestedKeys;
 		for( let& [key,value] : input ){ //look for nested tables.
 			if( auto nestedTable = value.is_object() ? table.Schema->FindTable(DB::Names::FromJson(DB::Names::ToPlural(key))) : nullptr; nestedTable ){
 				let& o = value.get_object();
@@ -54,16 +55,18 @@ namespace Jde::QL{
 				else{
 					nestedTable->Authorize( Access::ERights::Create, _userPK, _sl );
 					CreateQuery( *nestedTable, o, true );
+					if( nestedTable->SurrogateKeys.size() )
+						nestedKeys.emplace( nestedTable->SurrogateKeys[0]->Name );
 				}
 			}
 		}
 		if( table.Extends && !nested )
-			AddStatement( *table.Extends, input, table.GetSK0()->Criteria );
-		AddStatement( table, input );
+			AddStatement( *table.Extends, input, nestedKeys, table.GetSK0()->Criteria );
+		AddStatement( table, input, nestedKeys );
 	}
 
-	α InsertAwait::AddStatement( const DB::Table& table, const jobject& input, optional<DB::Criteria> criteria )ε->void{
-		uint cNonDefaultArgs{};
+	α InsertAwait::AddStatement( const DB::Table& table, const jobject& input, const flat_set<string>& nestedKeys, optional<DB::Criteria> criteria )ε->void{
+		bool hasArgs{};//a value of the caller's, or a row nested in the input.
 		string missingColumnsError{};
 		DB::InsertClause statement;
 		vector<sp<DB::Column>> missingColumns;
@@ -85,7 +88,7 @@ namespace Jde::QL{
 			if( isExtensionKey && (input.if_contains(memberName) || input.if_contains("id")) )
 				WARNT( ELogTags::QL, "[{}.{}]ignoring the supplied key - an extension row takes its pk from the row it extends.", table.Name, c->Name );
 			if( let jvalue = isExtensionKey ? nullptr : input.if_contains(memberName); jvalue ){// calling a stored proc, so need all columns.
-				++cNonDefaultArgs;
+				hasArgs = true;
 				value = c->IsEnum() && (jvalue->is_string() || jvalue->is_array())
 					? getEnumValue( *c, qlCol, *jvalue )
 					: qlCol.ToValue( *jvalue );
@@ -99,12 +102,15 @@ namespace Jde::QL{
 			//#238: a key-spelled fk (`histTemplate:{ id:N }`) was read by CreateQuery, so it is an arg now - the missing-column fill
 			//below never reaches a nullable fk, whose default is null.
 			else if( auto nested = !isExtensionKey && c->PKTable ? _nestedIds.find(c->Name) : _nestedIds.end(); nested!=_nestedIds.end() ){
-				++cNonDefaultArgs;
+				hasArgs = true;
 				value = nested->second;
+			}
+			else if( !isExtensionKey && c->PKTable && nestedKeys.contains(c->Name) ){//before the default, which would leave a nullable fk null.
+				hasArgs = true;
+				missingColumns.emplace_back( c );
 			}
 			else if( !c->Default && c->Insertable ){ //insertable=not populated by stored proc, may [not] be an extension record.
 				THROW_IF( !c->PKTable, "No default for '{}' in '{}'. mutation='{}'", c->Name, table.Name, _mutation.ToString() );
-				++cNonDefaultArgs;
 				missingColumns.emplace_back( c );//also needs to be inserted, insert null for now.
 			}
 			else if( criteria && c->Name==criteria->Column->Name )
@@ -113,10 +119,7 @@ namespace Jde::QL{
 				value = *c->Default;
 			statement.Add( c, value.Variant );
 		}
-		//`missingColumns` only ever grows next to a `++cNonDefaultArgs`, so its size can never exceed the count.  The guard is
-		//therefore true only when cNonDefaultArgs>missingColumns.size()>=0, i.e. cNonDefaultArgs>0 - which is why the old
-		//`(cNonDefaultArgs || missingColumns.size())` disjunct and the empty-InsertClause arm below could never do anything.
-		if( cNonDefaultArgs!=missingColumns.size() ){//don't want to insert just identity_id in users table.
+		if( hasArgs ){//don't want to insert just identity_id in users table.
 			if( /*table.SequenceColumn() &&*/ !_identityInsert ) //role does not have a seq column, but has a return param.
 				statement.Add( table.SequenceColumn(), (uint)0ul );
 			_statements.emplace_back( move(statement) );

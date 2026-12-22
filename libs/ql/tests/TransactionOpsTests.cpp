@@ -71,6 +71,18 @@ namespace Jde::QL::Tests{
 		Track( AsNumber<uint>(QueryObject("item( slug:\"tx-nested-free\" ){ id }"), "id") );
 		_labels.push_back( AsNumber<uint>(QueryArray("labels( name:\"tx-nested\" ){ id }").at(0).as_object(), "id") );
 		EXPECT_EQ( created->Changes.size(), 1u );
+		EXPECT_EQ( Count("item_labels", "where item_id=? and label_id=?", {DB::Value{_items.back()}, DB::Value{_labels.back()}}), 1u ) << "the row that links them";
+	}
+	//One side alone can't make the row, so it makes nothing:  it left the label behind and answered success.
+	TEST_F( TransactionOpsTests, ANestedCreateWithoutTheOtherSideLeavesNoRow ){
+		try{
+			Query( R"(mutation createItemLabel( label:{ name:"tx-one-side", color:"red" } ))" );
+			ADD_FAILURE() << "no item was given";
+		}
+		catch( const DB::DBException& e ){
+			EXPECT_EQ( e.Error, DB::EDbError::NotNull ) << e.what();
+		}
+		EXPECT_EQ( Rows("labels", "tx-one-side"), 0u );
 	}
 
 	TEST_F( TransactionOpsTests, AHandedTransactionPublishesWithItsCommit ){
