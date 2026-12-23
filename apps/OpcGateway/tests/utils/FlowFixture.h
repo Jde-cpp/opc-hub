@@ -51,6 +51,8 @@ namespace Jde::Opc::Gateway::Tests{
 			return y;
 		}
 		Ω Errors( uint32 flow, sv node, uint count )ι->bool{ return WaitUntil( [&]{ return Counts( flow, node ).Errors==count; } ); }
+		//A node's status text once it has `text`:  an error is counted before the status says it.
+		Ω Says( uint32 flow, sv node, sv text )ι->bool{ return WaitUntil( [&]{ return Flows().Status( flow, node ).Text.contains( text ); } ); }
 		//The flows on a clock the test moves, until the cleanup puts them back on the system's, for the tests after.
 		Ω OnClock( TimePoint start )ε{
 			auto clock = ms<Hist::Tests::ManualClock>( start );

@@ -52,6 +52,18 @@ namespace Jde::Opc::Gateway::Tests{
 			}
 			return {};
 		}
+		//A wire's count over the pushes from `from` on, once it is `count`:  a node's send is counted, which cues a push, before
+		//the wire it went down is, so on the system clock the wire may come a push later.
+		Ω Went( const FlowHeard& heard, uint from, sv node, sv to, uint count )ι->uint{
+			uint y{};
+			WaitUntil( [&]{
+				y = 0;
+				for( uint i=from, end=heard.Count(); i<end; ++i )
+					y += Wire( heard.Push(i), node, to ).count();
+				return y>=count;
+			}, 15s );
+			return y;
+		}
 		//Each record a push carries as `kind node`, in order.
 		Ω Hops( const FromServer::FlowActivity& push )ι->vector<string>{
 			vector<string> y;
@@ -270,8 +282,7 @@ namespace Jde::Opc::Gateway::Tests{
 		EXPECT_EQ( ack.version(), 1u );
 		EXPECT_EQ( ack.nodes_size(), 2 );
 		Inject( flow, "in", jobject{{"payload", 1}} );
-		ASSERT_TRUE( WaitHeard(*heard, 1) );
-		EXPECT_EQ( Wire(heard->Push(0), "in", "d").count(), 1u );
+		ASSERT_EQ( Went(*heard, 0, "in", "d", 1), 1u );
 
 		ASSERT_EQ( Deploy(flow, Marked()).at("running"), true );
 		ASSERT_TRUE( WaitUntil([&]{ return heard->Acks().size()==1; }) ) << "the new version's ack";
@@ -283,7 +294,7 @@ namespace Jde::Opc::Gateway::Tests{
 		EXPECT_EQ( feed->Subscribers(), 1u );
 		let before = heard->Count();
 		Inject( flow, "in", jobject{{"payload", 2}} );
-		ASSERT_TRUE( WaitUntil([&]{ return heard->Count()>before && Wire( heard->Push(heard->Count()-1), "mark", "d" ).count()==1; }, 15s) ) << "the pushes go on, the new run's";
+		ASSERT_EQ( Went(*heard, before, "mark", "d", 1), 1u ) << "the pushes go on, the new run's";
 
 		Mutate( "updateFlow( id:$id, enabled:false )", {{"id", flow}} );
 		ASSERT_TRUE( WaitUntil([&]{ return heard->Errors().size()==1; }, 15s) );

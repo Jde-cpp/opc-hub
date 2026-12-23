@@ -346,6 +346,7 @@ namespace Jde::Opc::Gateway::Tests{
 		EXPECT_EQ( Asked(station, before), (vector<uint32_t>{0}) ) << "asked once";
 		EXPECT_TRUE( OpText(Op(row, "LastError")).contains("MID 0064") ) << OpText( Op(row, "LastError") );
 		EXPECT_EQ( OpFlag(Op(row, "Connected")), true ) << "the link stands";
+		ASSERT_TRUE( WaitUntil([&]{ return !ShortWalks( warnings, row ).empty(); }) ) << "said after it is counted";
 		let warned = ShortWalks( warnings, row );
 		ASSERT_EQ( warned.size(), 1u );
 		EXPECT_TRUE( warned.front().contains("result 400") && warned.front().contains("reached no result") && warned.front().contains("MID 0064") ) << warned.front();
