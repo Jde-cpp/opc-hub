@@ -19,8 +19,8 @@ Three workflows run on it, picked by the `[self-hosted, clang23]` labels:
 sudo docker build -t jde-ci-runner:latest .github/docker
 ```
 
-The base is pinned in the Dockerfile to `myoung34/github-runner:2.338.2-ubuntu-noble`
-(Ubuntu 24.04, glibc 2.39, runner 2.338.2). Base-tag selection has two traps:
+The base is pinned in the Dockerfile to `myoung34/github-runner:2.339.1-ubuntu-noble`
+(Ubuntu 24.04, glibc 2.39, runner 2.339.1). Base-tag selection has two traps:
 
 - **Distro:** only the `*-ubuntu-noble` tags are noble. The bare version tags
   (`2.336.0`), `latest`, and `ubuntu-focal` are **focal**. Focal has glibc 2.31, below the 2.38
