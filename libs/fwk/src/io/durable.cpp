@@ -1,6 +1,7 @@
 #include <jde/fwk/io/durable.h>
-#include <jde/fwk/io/file.h>
+#include <thread>
 #include <absl/container/flat_hash_set.h>
+#include <jde/fwk/io/file.h>
 #ifdef _WIN32
 	#include <windows.h>
 #else
@@ -34,12 +35,17 @@ namespace Jde{
 			return IO::IOException{ sl, file, ELogLevel::Error, "was gone, or another file than the one locked, at each of {} tries", lockTries };
 		}
 		//Makes TryLock's dir, false where a holder deleted it as it let go, or another made it, as create_directories
-		//looked:  libc++'s answers EEXIST where its mkdir found dir and its stat after did not.
-		Ω makeLockDir( const fs::path& dir, SL sl )ε->bool{
+		//looked:  libc++'s answers EEXIST where its mkdir found dir and its stat after did not.  With deniedIsLost, false
+		//too where it was refused, after a pause for the delete to end:  Windows' answer for a dir pending a holder's delete.
+		Ω makeLockDir( const fs::path& dir, bool deniedIsLost, SL sl )ε->bool{
 			std::error_code ec;
 			fs::create_directories( dir, ec );
 			if( !ec )
 				return true;
+			if( deniedIsLost && ec==std::errc::permission_denied ){
+				std::this_thread::sleep_for( 1ms );
+				return false;
+			}
 			std::error_code statusEc;
 			let now = fs::status( dir, statusEc );
 			if( (ec==std::errc::file_exists || ec==std::errc::no_such_file_or_directory) && (now.type()==fs::file_type::not_found || fs::is_directory(now)) )
@@ -105,14 +111,24 @@ namespace IO{
 	α PathLock::TryLock( const fs::path& dir, sv lockFileName, SL sl )ε->optional<PathLock>{
 		let file = dir/lockFileName;
 		for( uint i=0; i<lockTries; ++i ){
-			if( !makeLockDir(dir, sl) )
+			//A holder's delete in flight is refused:  the file or dir pending deletion, or the file open for it.  A pause lets
+			//it end, where on a slow disk every try could fall inside one delete.  On the last try, a refusal is taken as the
+			//path's own, and thrown with its code.
+			let deniedIsLost = i+1<lockTries;
+			if( !makeLockDir(dir, deniedIsLost, sl) )
 				continue;
-			//Shared, so a second holder gets as far as the lock, whose refusal can only mean that it is held.
+			//Shared, so a second holder gets as far as the lock, whose refusal can only mean that it is held.  Not
+			//FILE_SHARE_DELETE, so no holder's file is deleted under it.
 			let handle = ::CreateFileW( file.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr );
 			if( handle==INVALID_HANDLE_VALUE ){
-				if( lastError()==ERROR_PATH_NOT_FOUND )//dir, deleted by a holder as it let go, since makeLockDir found it.
+				let code = lastError();
+				if( code==ERROR_PATH_NOT_FOUND )//dir, deleted by a holder as it let go, since makeLockDir found it.
 					continue;
-				throw failed( file, "CreateFile", sl );
+				if( deniedIsLost && (code==ERROR_ACCESS_DENIED || code==ERROR_SHARING_VIOLATION) ){
+					std::this_thread::sleep_for( 1ms );
+					continue;
+				}
+				throw Failed( file, code, "CreateFile", sl );
 			}
 			OVERLAPPED at{};
 			if( !::LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &at) ){
@@ -180,7 +196,7 @@ namespace IO{
 	α PathLock::TryLock( const fs::path& dir, sv lockFileName, SL sl )ε->optional<PathLock>{
 		let file = dir/lockFileName;
 		for( uint i=0; i<lockTries; ++i ){
-			if( !makeLockDir(dir, sl) )
+			if( !makeLockDir(dir, false, sl) )
 				continue;
 			let fd = ::open( file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0666 );
 			if( fd==-1 ){
