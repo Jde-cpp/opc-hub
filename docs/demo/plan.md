@@ -413,14 +413,16 @@ Run:
 - **No code changed.** The gateway's roll trims at its start and at each midnight of `hist.timeZone` (flows spec *Trace*).
 - **The history keeps its 90 days**, the ten groups' some 10 MB a day being 0.9 GB, by the demo's script and timer as before, one figure for every group.
 - **A retention of the historian's own, and a group's,** a column beside its thresholds, is [#727], and none of the demo's.
-- **Open:** the box's own figures, `du -sh` of the two directories a day apart, once the flow is on it.
+- **The box's own figures**, over 2026-12-21 and 22, its first two whole days with the flow. The trace grew by 83 MB each day, as on the dev box. The history grew by 13 MB, not 10, so its ninety days are some 1.2 GB, not 0.9.
+
+**The log's archive, [#724].** Its bound came with the log's own retention, for every install, and the demo keeps the defaults (ruled 2026-12-19). On the box a day is 0.24 MB, where one was 140 to 190 before the upgrade of 2026-12-20. The sweep of 2026-12-23 trimmed the first day past a month, 2026-11-21, from 58 MB to 0.12. The rest from before the upgrade, 4.3 GB, follow one a night into late January.
 
 **Retention, [#727].** The historian's own, 2026-12-18:
 
 - **Ninety days still**, now `retention` in the overlay's `gateway.hist`, `:::` over the block's hidden `null`. The gateway removes the days past it `delay` after its start and at each midnight of `hist.timeZone` (historian spec *Retention*).
 - **The script and its two units are gone**, with the install's lines for them. `install-demo.sh` disables and removes the timer an older tarball laid.
 - **A day holding a temp file goes too.** A group's files leave inside its own flush, so a temp file there is one a crash left.
-- **One figure for every group.** A group's own, and `hist.zip`, came with the issue's later pieces, and the demo sets neither: 0.9 GB needs none.
+- **One figure for every group.** A group's own, and `hist.zip`, came with the issue's later pieces, and the demo sets neither: the box's 1.2 GB needs none.
 
 ## Order and milestones
 
