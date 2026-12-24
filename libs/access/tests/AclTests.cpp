@@ -831,6 +831,30 @@ namespace Jde::Access::Tests{
 		PurgeAcl( group, groupGrant, root );
 		PurgeAcl( user, userGrant, root );
 	}
+	//#580:  the three rights reads answer the columns asked for, a list's rows and a path's steps too, where each emitted its
+	//shape whole.
+	TEST_F( AclTests, RightsQueriesAnswerTheSelection ){
+		let root = GetRoot();
+		const GroupPK group{ GetId(GetGroup("rightsSelectionGroup", root)) };
+		const UserPK user{ GetId(GetUser("rightsSelectionUser", root)) };
+		const PermissionPK grant{ GetId(GetAcl(group, "groups", ERights::Read, ERights::None)) };
+		AddToGroup( group, {user}, root );
+		let ask = [&]( string q ){ return QL().QuerySync<jvalue>( move(q), {}, root ); };
+		let read = underlying( ERights::Read );
+
+		let userRows = ask( Ƒ("userRights( id:{} ){{ effective resource{{ slug }} sources{{ path{{ id }} }} }}", user.Value) );
+		EXPECT_EQ( serialize(userRows), Ƒ(R"([{{"effective":{},"resource":{{"slug":"groups"}},"sources":[{{"path":[{{"id":{}}}]}}]}}])", read, group.Value) );
+		let groupRows = ask( Ƒ("groupRights( id:{} ){{ allowed sources{{ permissionId path{{ id }} }} }}", group.Value) );
+		EXPECT_EQ( serialize(groupRows), Ƒ(R"([{{"allowed":{},"sources":[{{"permissionId":{},"path":[]}}]}}])", read, grant.Value) ) << "granted to the group itself:  an empty path stays a list";
+
+		let holders = ask( Ƒ("resourceRights( id:{} ){{ resource{{ slug }} groups{{ id sources{{ permissionId }} }} }}", _resourcePK.Value) ).as_object();
+		EXPECT_EQ( holders.size(), 2u ) << "no roles or users, which weren't asked for:  " << serialize( holders );
+		EXPECT_EQ( serialize(holders.at("resource")), R"({"slug":"groups"})" );
+		EXPECT_EQ( serialize(findHolder(holders, "groups", group.Value)), Ƒ(R"({{"id":{},"sources":[{{"permissionId":{}}}]}})", group.Value, grant.Value) );
+
+		RemoveFromGroup( group, {user}, root );
+		PurgeAcl( group, grant, root );
+	}
 	//reviews-issue/252-effective-rights-group.md #11:  a group is cached from its groupCreated, as a user is from its userCreated,
 	//not from its first member - so a memberless group's grant is on the resource page as on its own tab, and its purge clears both.
 	TEST_F( AclTests, MemberlessGroupRights ){

@@ -34,31 +34,6 @@ namespace Jde::Calendar::Server{
 		REFUSE_IF( *t<FirstBound || *t>=PastBound, "{} is outside the years 1 to 9999.", key );
 		return *t;
 	}
-	//The columns asked for, from an occurrence's json, all of them when none was named.  Not TableQL::TrimColumns, which takes a
-	//sub-table as one object:  breaks is a list.
-	Ω trim( const QL::TableQL& q, jobject&& full )ι->jobject{
-		if( q.Columns.empty() && q.Tables.empty() )
-			return move( full );
-		jobject y;
-		for( let& c : q.Columns ){
-			if( auto p = full.if_contains(c.JsonName); p )
-				y[c.JsonName] = move( *p );
-		}
-		for( let& t : q.Tables ){
-			auto p = full.if_contains( t.JsonName );
-			if( !p )
-				continue;
-			if( auto items = p->if_array(); items ){
-				jarray trimmed;
-				for( auto& item : *items )
-					trimmed.push_back( item.is_object() ? jvalue{trim(t, move(item.get_object()))} : move(item) );
-				y[t.JsonName] = move( trimmed );
-			}
-			else
-				y[t.JsonName] = move( *p );
-		}
-		return y;
-	}
 
 	α OccurrencesQLAwait::Query()ι->TAwait<jvalue>::Task{
 		try{
@@ -80,8 +55,9 @@ namespace Jde::Calendar::Server{
 			co_await ReadChildren( Json::AsNumber<uint32>(row, "id", _sl), true, _ql, rows, _sl );
 			const Schedule schedule{ row, rows.Patterns, rows.Shifts, rows.Exceptions, _sl };
 			jarray y;
+			let whole = _query.Columns.empty() && _query.Tables.empty();//no column named at the top is every column, where TrimColumns answers an empty object;  an empty breaks{} is its empty objects.
 			for( let& occurrence : schedule.Occurrences(start, end) )
-				y.push_back( trim(_query, ToJson(occurrence)) );
+				y.push_back( whole ? ToJson(occurrence) : _query.TrimColumns(ToJson(occurrence)) );
 			Resume( move(y) );
 		}
 		catch( runtime_error& e ){

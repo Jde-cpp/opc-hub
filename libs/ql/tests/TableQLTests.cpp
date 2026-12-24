@@ -72,6 +72,24 @@ namespace Jde::QL::Tests{
 		EXPECT_EQ( serialize(trimmed.at("groups")), R"([{"id":2},{"id":3}])" );
 		EXPECT_TRUE( trimmed.at("owner").is_null() );
 	}
+	//#580:  an empty list has no item to say whether it lists objects or scalars, and trims to itself either way;  one scalar
+	//among a list's objects omits the list, as a list of scalars is.
+	TEST( TableQLTests, TrimColumnsKeepsAnEmptyListAndOmitsAMixedOne ){
+		const vector<sp<DB::AppSchema>> noSchemas;
+		let ql = QL::ParseQuery( "status{ id groups{ id } roles{ id } }", {}, noSchemas );
+		let trimmed = ql.TrimColumns( jobject{ {"id",1}, {"groups",jarray{}}, {"roles",jarray{jobject{{"id",2},{"name","a"}}, 3}} } );
+		EXPECT_EQ( serialize(trimmed), R"({"id":1,"groups":[]})" );
+	}
+	//A list inside a list's rows, userRights' sources{ path{ id } }, is trimmed at each depth, and a row's own list may be empty.
+	TEST( TableQLTests, TrimColumnsTrimsAListInsideAListsRows ){
+		const vector<sp<DB::AppSchema>> noSchemas;
+		let ql = QL::ParseQuery( "status{ sources{ permissionId path{ id } } }", {}, noSchemas );
+		let trimmed = ql.TrimColumns( jobject{ {"allowed",1}, {"sources",jarray{
+			jobject{ {"permissionId",7}, {"allowed",1}, {"path",jarray{jobject{{"id",2},{"type","group"}}, jobject{{"id",3},{"type","role"}}}} },
+			jobject{ {"permissionId",8}, {"allowed",1}, {"path",jarray{}} }
+		}} } );
+		EXPECT_EQ( serialize(trimmed), R"({"sources":[{"permissionId":7,"path":[{"id":2},{"id":3}]},{"permissionId":8,"path":[]}]})" );
+	}
 
 	//(c) `{ permissionRights{ id resource resource{ id name deleted } } }` - the bare fk stem resolves to resources.name and
 	//writes a string at "resource", then the sub-table of the same name wants an object there.
