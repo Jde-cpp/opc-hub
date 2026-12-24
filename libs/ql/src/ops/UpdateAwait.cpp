@@ -18,7 +18,7 @@ namespace Jde::QL{
 	using DB::Value;
 
 	//Authorization only - it is an in-memory acl check, so an unauthorized mutation is still refused without suspending.  The
-	//clauses are built in Execute() instead: resolving a flags column's names needs the enum table, and await_ready can not
+	//clauses are built in Execute() instead: resolving an enum's names needs the enum table, and await_ready can not
 	//co_await, which is what forced the old BlockAwait onto whatever thread happened to be running the mutation.
 	α UpdateAwait::await_ready()ι->bool{
 		try{
@@ -31,16 +31,19 @@ namespace Jde::QL{
 		return Refused();
 	}
 
-	//The flags columns this mutation actually sets, over the same extension chain and the same arg predicate CreateUpdate uses.
-	Ω flagTables( const DB::Table& table, const jobject& input, vector<sp<DB::Table>>& y )ι->void{
+	Ω isEnumName( const DB::Column& c, const jvalue& v )ι->bool{ return c.IsEnum() && !c.IsFlags() && v.is_string(); }
+	//The enum tables whose names this mutation sends, a flags column's or an enum key's, over the same extension chain and the same
+	//arg predicate createUpdate uses.
+	Ω enumTables( const DB::Table& table, const jobject& input, vector<sp<DB::Table>>& y )ι->void{
 		if( table.Extends )
-			flagTables( *table.Extends, input, y );
+			enumTables( *table.Extends, input, y );
 		for( let& c : table.Columns ){
-			if( !c->Updateable || c->IsPK() || c->SKIndex || !c->IsFlags() )//#46: the same predicate createUpdate uses, so the two walks stay in step.
+			if( !c->Updateable || c->IsPK() || c->SKIndex || !c->PKTable )//#46: the same predicate createUpdate uses, so the two walks stay in step.
 				continue;
 			let jvalue = input.if_contains( JsonColumn{c}.MemberName() );
-			if( let flags = jvalue ? jvalue->if_array() : nullptr; flags && flags->size() )
-				y.push_back( JsonColumn{c}.Column->PKTable );
+			let flags = jvalue && c->IsFlags() ? jvalue->if_array() : nullptr;
+			if( (flags && flags->size()) || (jvalue && isEnumName(*c, *jvalue)) )
+				y.push_back( c->PKTable );
 		}
 	}
 
@@ -94,7 +97,9 @@ namespace Jde::QL{
 			let jvalue = input.if_contains( qlColumn.MemberName() );
 			if( !jvalue )
 				continue;
-			if( !c->IsFlags() )
+			if( isEnumName(*c, *jvalue) )
+				update.Add( c, {ToEnumKey(enumValues(enums, qlColumn.Table()), string{jvalue->get_string()}, qlColumn.MemberName())} );
+			else if( !c->IsFlags() )
 				update.Add( c, qlColumn.ToValue(*jvalue) );
 			else{
 				uint value = 0;
@@ -144,9 +149,9 @@ namespace Jde::QL{
 			let input = _mutation.ExtrapolateVariables();
 			vector<DB::UpdateClause> updates;
 			if( _mutation.Type==EMutationQL::Update ){
-				vector<sp<DB::Table>> enumTables; EnumMaps enums;//a flags column resolves its names through the enum table - fetched here, where waiting on the db is free, so the clause build never waits on it.
-				flagTables( *_table, input, enumTables );
-				co_await ReadEnums( move(enumTables), _transaction, enums, _sl );
+				vector<sp<DB::Table>> tables; EnumMaps enums;//a name resolves through its enum table - fetched here, where waiting on the db is free, so the clause build never waits on it.
+				enumTables( *_table, input, tables );
+				co_await ReadEnums( move(tables), _transaction, enums, _sl );
 				createUpdate( *_table, input, enums, updates );
 				THROW_IF( updates.empty(), "There is nothing to update." );
 			}

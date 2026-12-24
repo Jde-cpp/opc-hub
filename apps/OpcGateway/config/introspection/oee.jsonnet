@@ -20,6 +20,61 @@
 //machine's time, and its removal, for a caller with Update, or Delete, on oee_codings and Read on the group.
 local types = import 'scalars.libsonnet';
 local String = types.String, UInt = types.UInt, Boolean = types.Boolean, DateTime = types.DateTime, Json = types.Json, Float = types.Float, Object = types.Object, NonNull = types.NonNull, List = types.List;
+//`floorVersion`, of no column (ql/OeeMAwait.cpp):  the floor's version as the caller read it, null for a floor not written since
+//it was made.  A mutation that names it is refused, a 409, where the floor has been written since.
+local floorVersion = [ { name: "floorVersion", type: UInt, description: "The floor's version as it was read:  a 409 where it has been written since" } ];
+local span = [
+	{ name: "start", type: NonNull(DateTime) },
+	{ name: "end", type: NonNull(DateTime) }
+];
+local mutations = [
+	{ name: "recomputeOee", description: "Makes the machine's rows over the span again from its group's history;  answers once queued.  Update on oeeMachines", type: Object("RecomputeOee"), args: [
+		{ name: "machine", type: NonNull(UInt), description: "The oee_machines id" }
+	] + span },
+	{ name: "codeOee", description: "An operator's reason over a range of the machine's time.  Update on oeeCodings", type: Object("OeeCodingRead"), args: [
+		{ name: "machine", type: NonNull(UInt), description: "The oee_machines id" }
+	] + span + [
+		{ name: "reason", type: NonNull(UInt), description: "The oee_reasons id" },
+		{ name: "comment", type: String }
+	] },
+	{ name: "uncodeOee", description: "Removes a coding.  Delete on oeeCodings", type: Object("uncodeOee"), args: [
+		{ name: "id", type: NonNull(UInt), description: "The oee_codings id" }
+	] },
+	//the tables' own, with what is no column of theirs.
+	{ name: "createOeeMachine", extend: true, type: Object("OeeMachine"), args: [
+		{ name: "from", type: DateTime, description: "Where the new machine's rows start, its group's history made into them from there" }
+	] },
+	{ name: "updateOeeFloor", extend: true, type: Object("OeeFloor"), args: floorVersion },
+	{ name: "purgeOeeFloor", extend: true, type: Object("OeeFloor"), args: floorVersion },
+	{ name: "createOeeFloorShape", extend: true, type: Object("OeeFloorShape"), args: floorVersion },
+	{ name: "updateOeeFloorShape", extend: true, type: Object("OeeFloorShape"), args: floorVersion },
+	{ name: "purgeOeeFloorShape", extend: true, type: Object("OeeFloorShape"), args: floorVersion }
+];
+//`machine` or `line`, exactly one, over `start` to `end`.  Read on the machine's group, or on every group a line reaches.
+local of = [
+	{ name: "machine", type: UInt, description: "The oee_machines id:  this or `line`, never both" },
+	{ name: "line", type: UInt, description: "The oee_lines id" }
+] + span;
+local queries = [
+	{ name: "oee", description: "Availability, performance and quality over the span, whole or by bucket", type: List(Object("Oee")), args: of + [
+		{ name: "by", type: String, description: "shift, day, week, month, or an ISO 8601 duration" },
+		{ name: "members", type: Boolean, description: "A line's machines and lines too, each with its own" }
+	] },
+	{ name: "oeeStops", description: "The stops over the span", type: Object("OeeStops"), args: of + [
+		{ name: "uncoded", type: Boolean, description: "Those with time no reason covers, alone" },
+		{ name: "limit", type: UInt },
+		{ name: "continuation", type: String, description: "The answer's, for its next page" }
+	] },
+	{ name: "oeeLosses", description: "The lost time over the span, by reason", type: List(Object("OeeLosses")), args: of },
+	{ name: "oeeTimeline", description: "The span as its runs and stops, in order", type: List(Object("OeeTimeline")), args: of },
+	{ name: "oeeMachineStatus", description: "A machine as it stands now", type: Object("OeeMachineStatus"), args: [
+		{ name: "machine", type: NonNull(UInt), description: "The oee_machines id" }
+	] },
+	{ name: "oeeLineStatus", description: "A line as it stands now, and its members", type: Object("OeeLineStatus"), args: [
+		{ name: "line", type: NonNull(UInt), description: "The oee_lines id" }
+	] },
+	{ name: "oeeFloorRights", description: "What the caller may do to floors", type: Object("OeeFloorRights") }
+];
 local recomputeOee = {
 	fields: [
 		{ name: "machine", type: NonNull(UInt) }, //the oee_machines row.
@@ -124,6 +179,8 @@ local oeeCoding = {
 	]
 };
 {
+	Mutation: { fields: mutations },
+	Query: { fields: queries },
 	RecomputeOee: recomputeOee,
 	recomputeOee: recomputeOee,
 	Oee: oee,

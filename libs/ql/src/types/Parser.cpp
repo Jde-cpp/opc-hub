@@ -18,6 +18,7 @@ namespace Jde{
 		for( auto&& command : commands )
 			_systemMutations.emplace( move(command) );
 	}
+	α QL::SystemMutations()ι->const flat_set<string>&{ return _systemMutations; }
 	α QL::IsSystemMutation( sv command )ι->bool{ return _systemMutations.contains( string{command} ); }
 	Ω isSystem( str name )ι->bool{
 		return name.starts_with("__") || name.starts_with("setting") || name=="status" || name=="logs" || _systemTables.contains(name) || _systemMutations.contains(name);
@@ -370,18 +371,12 @@ namespace Jde::QL{
 			let system = isSystem(jsonName) ? jsonName : string{};
 			auto table = LoadTable( move(jsonName), vars, schemas, system.size(), 0, sl );
 			table.Alias = move(alias);
-			if( system.size() ){
-				if( system=="__type" ){
-					if( auto typeName = table.FindPtr<jstring>( "name" ); typeName && *typeName!="logTags" ){
-						let viewName = DB::Names::ToPlural( DB::Names::FromJson(*typeName) );
-						let preDefined = FindIntrospection( *typeName );
-						let configOnly = preDefined && !preDefined->Extend; //a config-declared type may have no view (e.g. a live sub-object's type); an extend:true entry still needs its table.
-						table.SetDBTable( configOnly ? DB::AppSchema::FindView( schemas, viewName ) : DB::AppSchema::GetViewPtr( schemas, viewName, sl ) );
-					}
-				}
-				else if( system=="__schema" ){
-					THROW_IF( schemas.empty() || schemas[0]->Tables.empty(), "No schemas found." );
-					table.SetDBTable( schemas[0]->Tables.begin()->second );
+			if( system=="__type" ){
+				if( auto typeName = table.FindPtr<jstring>( "name" ); typeName && *typeName!="logTags" ){
+					let viewName = DB::Names::ToPlural( DB::Names::FromJson(*typeName) );
+					let preDefined = FindIntrospection( *typeName );
+					let configOnly = preDefined && !preDefined->Extend; //a config-declared type may have no view (e.g. a live sub-object's type); an extend:true entry still needs its table.
+					table.SetDBTable( configOnly ? DB::AppSchema::FindView( schemas, viewName ) : DB::AppSchema::GetViewPtr( schemas, viewName, sl ) );
 				}
 			}
 			table.ReturnRaw = returnRaw;

@@ -19,6 +19,64 @@
 //flowCounts( flow, start, end, by, run, limit, continuation ){ continuation counts{…} }:  the minute figures summed into buckets, a page of whole buckets.
 local types = import 'scalars.libsonnet';
 local String = types.String, UInt = types.UInt, Boolean = types.Boolean, DateTime = types.DateTime, Json = types.Json, Object = types.Object, NonNull = types.NonNull, List = types.List;
+local flow = { name: "flow", type: NonNull(UInt), description: "The flows id" };
+local mutations = [//each Update on the flow.
+	{ name: "deployFlow", description: "Stores the graph as the flow's next version and, for an enabled flow, starts it", type: Object("DeployFlow"), args: [
+		flow,
+		{ name: "graph", type: NonNull(Json), description: "The graph, or its text" },
+		{ name: "comment", type: String }
+	] },
+	{ name: "injectFlow", description: "Sends an inject node's message, or `message` in its place", type: Object("InjectFlow"), args: [
+		flow,
+		{ name: "node", type: NonNull(String), description: "The inject node's id in the graph" },
+		{ name: "message", type: Json }
+	] },
+	{ name: "setFlowContext", description: "Sets a context value, or takes it away with a null `value`", type: Object("SetFlowContext"), args: [
+		{ name: "flow", type: UInt, description: "The flows id;  none is the gateway's scope" },
+		{ name: "node", type: String, description: "The node's id;  none is the flow's scope" },
+		{ name: "name", type: NonNull(String), description: "The key" },
+		{ name: "value", type: Json, description: "Required:  the value, or null to take the key away" }
+	] },
+	{ name: "replayFlow", description: "Runs the flow's current version over its sources' history;  answers as the run starts", type: Object("ReplayFlow"), args: [
+		flow,
+		{ name: "from", type: NonNull(DateTime) },
+		{ name: "to", type: NonNull(DateTime) },
+		{ name: "mode", type: String, description: "dry, the default, or commit" }
+	] },
+	{ name: "cancelFlowRun", description: "Stops a replay under way", type: Object("CancelFlowRun"), args: [
+		{ name: "id", type: NonNull(UInt), description: "The flow_runs id" }
+	] }
+];
+local queries = [//each Read on the flow.  A message's id is a number, its decimal text, or { high, low }.
+	{ name: "flowTrace", description: "The flow's trace over a range, newest first", type: Object("FlowTrace"), args: [
+		flow,
+		{ name: "start", type: DateTime, description: "This or `end` is required" },
+		{ name: "end", type: DateTime },
+		{ name: "node", type: String, description: "One node's records, by its id in the graph" },
+		{ name: "msg", type: Json, description: "One message's, by its id" },
+		{ name: "kind", type: String, description: "hop, birth, clone, error, status, drop or captured" },
+		{ name: "run", type: UInt, description: "A replay's records, by its flow_runs id, where the default is the live flow's" },
+		{ name: "limit", type: UInt },
+		{ name: "continuation", type: String, description: "The answer's, for its next page" }
+	] },
+	{ name: "flowMessage", description: "A message's path through the flow", type: Object("FlowMessage"), args: [
+		flow,
+		{ name: "id", type: NonNull(Json), description: "The message's id" },
+		{ name: "start", type: DateTime },
+		{ name: "end", type: DateTime },
+		{ name: "run", type: UInt },
+		{ name: "limit", type: UInt }
+	] },
+	{ name: "flowCounts", description: "Each node's messages received, sent and dropped, by bucket", type: Object("FlowCounts"), args: [
+		flow,
+		{ name: "start", type: NonNull(DateTime) },
+		{ name: "end", type: NonNull(DateTime) },
+		{ name: "by", type: NonNull(String), description: "The bucket, an ISO 8601 duration of a minute or more" },
+		{ name: "run", type: UInt },
+		{ name: "limit", type: UInt },
+		{ name: "continuation", type: String }
+	] }
+];
 local flowTraceRecord = {
 	fields: [
 		{ name: "time", type: NonNull(DateTime) }, //the flow's clock:  a hop's, when the node received the message.
@@ -99,6 +157,8 @@ local setFlowContext = {
 	]
 };
 {
+	Mutation: { fields: mutations },
+	Query: { fields: queries },
 	DeployFlow: deployFlow,
 	deployFlow: deployFlow,
 	InjectFlow: injectFlow,

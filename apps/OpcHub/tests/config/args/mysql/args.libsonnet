@@ -14,7 +14,8 @@ common + {
 					schemas:{
 						test_hub:{
 							access:{
-								meta: args.repoSourceDir + "/libs/access/config/access-meta.jsonnet"
+								meta: args.repoSourceDir + "/libs/access/config/access-meta.jsonnet",
+								ql: args.repoSourceDir + "/libs/access/config/access-ql.jsonnet"
 							},
 							app:{
 								meta: args.repoSourceDir + "/apps/AppServer/config/app-meta.jsonnet",

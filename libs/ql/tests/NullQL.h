@@ -1,11 +1,12 @@
 #pragma once
-//The pathological IQL the awaits are driven against:  every custom hook returns null, Schemas() is empty, and nothing opens a data
-//source.  Shared by TablesAwaitTests (a handler that consumes the table and still returns null) and MutationAwaitTests (no
+//The pathological IQL the awaits are driven against:  every custom hook returns null, Schemas() is empty unless given (SchemaTests),
+//and nothing opens a data source.  Shared by TablesAwaitTests (a handler that consumes the table and still returns null) and MutationAwaitTests (no
 //CustomMutation claims a system-named mutation, so it falls through to the stock crud ops).
 #include <jde/ql/IQL.h>
 
 namespace Jde::QL::Tests{
 	struct NullQL : IQL{
+		NullQL( vector<sp<DB::AppSchema>> schemas={} )ι:_schemas{ move(schemas) }{}
 		virtual ~NullQL()=default;//derivable (MutationsAwaitTests answers mutations through it), and IQL itself declares no virtual dtor.
 		α Authorizer()ε->Access::Authorize& override{ throw Exception{"No authorizer."}; }
 		α AuthorizerPtr()ε->sp<Access::Authorize> override{ return {}; }
@@ -28,6 +29,6 @@ namespace Jde::QL::Tests{
 		uint CustomQueryCount{};
 		uint CustomMutationCount{};
 	private:
-		const vector<sp<DB::AppSchema>> _schemas; //empty:  nothing here opens a data source.
+		const vector<sp<DB::AppSchema>> _schemas;
 	};
 }

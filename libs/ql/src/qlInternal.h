@@ -1,7 +1,7 @@
 #pragma once
 #include <jde/fwk/co/AnyAwait.h>
 
-namespace Jde::DB{ struct ITransaction; struct Value; struct Table; }
+namespace Jde::DB{ struct AppSchema; struct ITransaction; struct Value; struct Table; }
 namespace Jde::QL{
 	struct ColumnQL; struct TableQL;
 	//The library's cross-file helpers, declared once.  Each used to be re-declared by hand at every caller (ql-refactor B3).
@@ -16,11 +16,14 @@ namespace Jde::QL{
 	α ReadEnums( vector<sp<DB::Table>> tables, sp<DB::ITransaction> transaction, EnumMaps& y, SL sl )ι->AnyVoidTask;
 	//ops/SelectAwait.cpp - #48: the one flags-array parser, shared by the insert and update paths so they cannot drift again.
 	α ToFlags( const flat_map<uint,string>& values, const jarray& flags, sv memberName, SRCE )ε->uint;
+	//ops/SelectAwait.cpp - the key of an enum's name, shared by the same two.
+	α ToEnumKey( const flat_map<uint,string>& values, str name, sv memberName, SRCE )ε->uint;
 	//ops/SelectAwait.cpp - a db value as json, rendered through the column's enum/flags/DateTime/Bit type when a column is given.
 	α ValueToJson( DB::Value&& dbValue, const ColumnQL* pMember=nullptr )ι->jvalue;
-	//types/Introspection.cpp - the __type and __schema documents SelectAwait answers from await_ready.
+	//types/Introspection.cpp - the __type document, which SelectAwait answers from await_ready, and the __schema one, TablesAwait's
+	//over the QL's schemas.
 	α QueryType( const TableQL& typeTable, UserPK executer, SL sl )ε->jobject;
-	α QuerySchema( const TableQL& schemaTable )ε->jobject;
+	α QuerySchema( const TableQL& schemaTable, const vector<sp<DB::AppSchema>>& schemas )ε->jobject;
 	//types/Parser.cpp - a command SetSystemMutations registered.
 	α IsSystemMutation( sv command )ι->bool;
 	//TableQL.cpp - a guest's generic select (#725):  what its answer holds of a person's, a column whose meta says `personal`, which

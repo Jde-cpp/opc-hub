@@ -142,6 +142,7 @@ installed.
     `flowMessage` and `flowCounts` reads.
 
   `config/introspection/*.jsonnet` extends the schema the site sees.
+  Each file's `Query` and `Mutation` declare these fields and their arguments to `__schema`, beside the tables' own.
 - **The OPC websocket** (`src/GatewaySocketSession.*`, protobuf, `src/types/proto`) carries:
   - subscribe and unsubscribe by node, with the data changes pushed back;
   - `SubscribeEvents`, an event item on a node;
