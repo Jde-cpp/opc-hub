@@ -264,7 +264,7 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
     - The figure is `retention` of `gateway.hist` in `Opc.Hub.Demo.jsonnet`: whole years, months, weeks and days, as
       `P90D` or `P6M`, two days or more. One that doesn't read stops the hub at its start, with an error in the
       journal, as any `hist` key does. After an edit, restart the hub.
-    - Ninety days is every group's. The ten write some 10 MB a day, so some 0.9 GB. No group has a figure of its
+    - Ninety days is every group's. The ten write some 13 MB a day, so some 1.2 GB. No group has a figure of its
       own, and `zip` beside `retention` is off: at that size the demo needs neither
       ([#727](https://github.com/Jde-cpp/opc-hub/issues/727)).
     - It runs a minute after the hub's start and at each midnight of the gateway's `hist.timeZone`, UTC unless the
@@ -275,8 +275,7 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
       the hub says so at Warning and waits for the next midnight.
 - **The flow's trace** has its own figures. The gateway trims it, at its start and at each day's roll, midnight in
   `hist.timeZone`: the seven days before today's, and 1 GiB over every flow, oldest first. The demo's flow writes some
-  82 MB a day, every hop of every message, so some 0.66 GB over the eight day files kept. The box's own figures are
-  [#723](https://github.com/Jde-cpp/opc-hub/issues/723).
+  82 MB a day, every hop of every message, so some 0.66 GB over the eight day files kept.
     - The two figures are `retention` and `maxSize` of `gateway.flows` in `Opc.Hub.Demo.jsonnet`. A size is bytes, or a
       whole number of `KiB`, `MiB` or `GiB` with no space, as `1GiB`. A figure that doesn't read keeps the block's
       default, 30 days or 10 GiB, with a Warning in the journal. After an edit, restart the hub: the roll runs at its
@@ -287,8 +286,11 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
       next roll, a midnight or a start, and stays listed on the flow's pages with none.
 - **The log's archive**, the Logs page's, under `/var/lib/Jde-Cpp/OpcHub/opc-hub`, a directory a day, keeps a
   year of days, the default of `retention` under `logging.proto`, and past a month only a day's Information and above and
-  its exceptions' Debug, the default of `trim` beside it. The demo's overlay sets neither
-  ([#724](https://github.com/Jde-cpp/opc-hub/issues/724)). `Opc.Hub.log` rolls at a start and at 10 MB, and keeps three.
+  its exceptions' Debug, the default of `trim` beside it. The demo's overlay sets neither.
+  `Opc.Hub.log` rolls at a start and at 10 MB, and keeps three.
+    - A day is some 0.24 MB before the opening, so a year is some 90 MB. Visitors will add to it.
+    - A sweep that trims writes a line at Information, in `Opc.Hub.log` and on the Logs page: the days, the entries and
+      the bytes it removed.
 - **nginx's access log** holds each visitor's address. The nginx package's logrotate file keeps it daily for 14 days:
   `install-demo.sh` checks that file and `logrotate.timer`, and replaces neither.
 - **The hub's files.** The drop-in gives the hub 65,536 open files. A visitor is two sockets, and one on a PLC's node
