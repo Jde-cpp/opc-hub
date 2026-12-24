@@ -304,8 +304,10 @@ one, so neither the package nor the tarball carries it, and the site's owner hol
 - **A tool after its PLC's restart.** The station is PLC 1 to 4's process, so a restart of `jde-plc@<N>` starts its
   tightening ids again at 1. The hub's driver writes the new run by its time and counts one in the connection's
   `_Op.LostResults`.
-- **The policy.** `nginx-demo.conf` sends it as `Content-Security-Policy-Report-Only`. The comment above that line
-  says how to enforce it, at the opening.
+- **The policy.** `nginx-demo.conf` sends it as `Content-Security-Policy`, enforced. The comment above that line says
+  how to have its reports and block nothing.
+    - One thing it refuses is known, and the pages work without it: `long`'s WebAssembly, on every page, with no line
+      in the console.
 - **Back to the package's hub:** `sudo systemctl revert jde-opchub && sudo systemctl restart jde-opchub`, and
   `sudo systemctl disable --now jde-plc@{1,2,3,4,5} jde-demo-chat`. Remove the two links
   under `/etc/nginx/sites-enabled` first: the package's unit listens on every interface.
@@ -503,9 +505,9 @@ laid first, so the week's policy reports are the site's as it will open.
     - Watch the collector meanwhile, as the owner: the Connections tab, or
       `serverConnections{ slug connectionStatus{ name error } }`. The machine's count keeps arriving every second.
     - 150 are all taken. Of 300, 199 are, and the rest are refused `BadTooManySessions`.
-- **The policy's reports.** The policy is report-only through the soak, so a violation is a line in the browser's
-  console, prefixed `[Report Only]`. As a guest, with the console open, walk the floor, a machine's panel and its
-  links, the OEE dashboard, a line's and a machine's OEE pages, a node's History tab, and the help.
+- **The policy.** It is enforced, so a violation is blocked, and is a line in the browser's console. As a guest, with
+  the console open, walk the floor, a machine's panel and its links, the OEE dashboard, a line's and a machine's OEE
+  pages, a node's History tab, the flow's tabs, a tool's group, the assistant, and the help.
     - One refusal is a visitor's own and not the policy's: a group's page is refused the gateway's endpoint, one 403
       in the console. The Connections list shows its Sessions and Clients columns blank.
 
@@ -519,12 +521,11 @@ In this order, once the soak's week is clean.
    site at this release's version.
 3. **`home`.** `/etc/jde-cpp/demo/config.json` names it, the plant's floor, as the release's file does. An edited file
    on the box takes it from `config.json.new`. The smoke checks it.
-4. **The policy enforced.** In `/etc/jde-cpp/demo/nginx-demo.conf`, rename the header
-   `Content-Security-Policy-Report-Only` to `Content-Security-Policy`, then
-   `sudo nginx -t && sudo systemctl reload nginx`. Walk the soak's pages again as a guest: no console error.
-    - The edit is the box's, so an upgrade keeps it and lays the release's file beside it as `.new`. Make the same
-      rename in the repository's [`nginx-demo.conf`](../linux/nginx-demo.conf), so the next release ships it
-      enforced.
+4. **The policy enforced.** The release's [`nginx-demo.conf`](../linux/nginx-demo.conf) enforces it, and the upgrade
+   lays that file. `curl -sI https://demo.opcuahub.com/` shows `content-security-policy`, with no `-report-only`. Walk
+   the soak's pages again as a guest: none is broken, and the console has no refusal of the policy's.
+    - Where the box's `nginx-demo.conf` was edited, the upgrade keeps it and lays the release's beside it as `.new`.
+      Take the policy's line from it by hand, then `sudo nginx -t && sudo systemctl reload nginx`.
     - The admin's page through the tunnel comes straight from the hub and never meets the policy.
 5. **The smoke**, from outside the box, green.
 6. **The watch on:** the hosted monitor made, and `DEMO_WATCH` set to `on`.
