@@ -244,4 +244,37 @@ describe( 'FlowEditor', ()=>{
 		await stable( fixture );
 		expect( [editor.selectedNode()?.name, editor.dirty()] ).toEqual( ['Scale', false] );
 	} );
+	//#777:  a node built from blocks shows a reader its workspace, to be read as the history shows one, with no message behind
+	//it;  a node with a typed body shows none
+	it( "shows a reader a built node's blocks, and changes nothing in the graph", async ()=>{
+		const refusals:FlowRefusals = { deploy: 'Needs Update on the flow.', update: 'Needs Update on the flows table.', administers: false };
+		const built = {blocks: {languageVersion: 0, blocks: [{type: 'flow_return', id: 'r'}]}}, code = "__block('r');\nreturn null;";
+		const graph = normalizeFlowGraph( {nodes: [node( 'fn', 'function', {name: 'Scale', props: {code, blocks: built}, wires: [['typed']]} ), node( 'typed', 'function', {x: 220, props: {code: 'return msg;'}, wires: [[]]} )]} );
+		const { editor, element, fixture } = await create( {refusals, source: {deployed: graph}} );
+		const blocks = ()=>fixture.debugElement.query( By.directive( FlowBlocksStub ) ), layer = <HTMLElement>element.querySelector( '.work > .blocks' );
+		const button = ()=><HTMLButtonElement>element.querySelector( '.form .edit-blocks' );
+		editor.show( 'fn' );
+		await stable( fixture );
+		expect( [button().textContent!.trim(), button().disabled] ).toEqual( ['extensionView blocks', false] );
+		button().click();
+		await stable( fixture );
+		const view = <FlowBlocksStub>blocks().componentInstance;
+		expect( [editor.blocksOf(), layer.hidden, (<HTMLElement>element.querySelector( '.canvas' )).inert] ).toEqual( ['fn', false, true] );
+		expect( [view.title(), view.readonly(), view.lit(), view.code(), view.blocks()] ).toEqual( ['Scale', true, undefined, code, built] );
+		view.done.emit( {blocks: {}, code: 'return 1;'} );//a workspace to be read has no Done, and one would write nothing
+		await stable( fixture );
+		expect( [blocks(), editor.blocksOf(), editor.dirty(), editor.selectedNode()!.props] ).toEqual( [null, undefined, false, {code, blocks: built}] );
+		button().click();
+		await stable( fixture );
+		(<FlowBlocksStub>blocks().componentInstance).closed.emit();//Close
+		await stable( fixture );
+		expect( [blocks(), editor.blocksOf(), layer.hidden] ).toEqual( [null, undefined, true] );
+		expect( document.activeElement ).toBe( button() );
+		editor.show( 'typed' );
+		await stable( fixture );
+		expect( [button().textContent!.trim(), button().disabled] ).toEqual( ['extensionBuild from blocks', true] );
+		await editor.openBlocks( editor.selectedNode()! );
+		await stable( fixture );
+		expect( [blocks(), editor.blocksOf()] ).toEqual( [null, undefined] );
+	} );
 } );

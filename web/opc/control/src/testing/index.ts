@@ -134,7 +134,7 @@ export class FlowBlocksStub{
 	blocks = input<unknown>( undefined );
 	code = input( '' );
 	readonly = input( false );
-	lit = input<string[]>( [] );
+	lit = input<string[]|undefined>( undefined );
 	done = output<FlowBlocksResult>();
 	closed = output<void>();
 }

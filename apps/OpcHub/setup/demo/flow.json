@@ -1,7 +1,7 @@
 {
 	"name": "Torque tool quality",
 	"slug": "tool-quality",
-	"description": "The demo's flow:  each torque tool's NOK rate over its last 50 rundowns and its mean torque over its last 20, as variables of the flow server, with a line in the log where a rate passes 12 %.",
+	"description": "The demo's flow:  each torque tool's NOK rate over its last 50 rundowns and its mean torque over its last 20, as variables of the flow server, with a line in the log where a rate passes 12 %.  Its percent node is built from blocks.",
 	"graph": {
 		"nodes": [
 			{
@@ -139,7 +139,230 @@
 				"x": 780,
 				"y": 220,
 				"props": {
-					"code": "const { count, mean } = msg.payload;\nif( count<50 )//a full window first\n\treturn null;\nmsg.payload = Math.round( mean*1000 )/10;\nmsg.over = msg.payload>12;\nreturn msg;"
+					"code": "__block('(At/;ccYRFU|?x;u-w_r');\nif (msg.payload?.count < 50) {\n  __block('Kp;M,1q4voH3/N*|]8Q8');\n  return null;\n}\n__block('VgSp.R,|lb*e$O,FKhc!');\nmsg.payload = Math.round(msg.payload?.mean * 1000) / 10;\n__block('di#4Z$Y}y([UjTKld%V?');\nif (msg.payload > 12) {\n  __block('|qzm{v:H{M!ey=pQ|N!a');\n  msg.over = true;\n} else {\n  __block('U.v#tb-Y#^w/!fM^O(QQ');\n  msg.over = false;\n}\n__block('ej*}3fSo[}%@ozT]XW!e');\nreturn msg;",
+					"blocks": {
+						"blocks": {
+							"languageVersion": 0,
+							"blocks": [
+								{
+									"type": "controls_if",
+									"id": "(At/;ccYRFU|?x;u-w_r",
+									"x": 24,
+									"y": 24,
+									"inputs": {
+										"IF0": {
+											"block": {
+												"type": "logic_compare",
+												"id": "-32,B4l,xV.t|Xdd.5y/",
+												"fields": {
+													"OP": "LT"
+												},
+												"inputs": {
+													"A": {
+														"block": {
+															"type": "flow_msg_get",
+															"id": "tGc4FRf`j=BsC3CV4x1{",
+															"fields": {
+																"PATH": "payload.count"
+															}
+														}
+													},
+													"B": {
+														"block": {
+															"type": "math_number",
+															"id": "0^/FQVWzL#.ON5~}3r-Q",
+															"fields": {
+																"NUM": 50
+															}
+														}
+													}
+												}
+											}
+										},
+										"DO0": {
+											"block": {
+												"type": "flow_return",
+												"id": "Kp;M,1q4voH3/N*|]8Q8",
+												"inputs": {
+													"VALUE": {
+														"block": {
+															"type": "logic_null",
+															"id": "O$4o8d%4j;+2oyem@;dY"
+														}
+													}
+												}
+											}
+										}
+									},
+									"next": {
+										"block": {
+											"type": "flow_msg_set",
+											"id": "VgSp.R,|lb*e$O,FKhc!",
+											"fields": {
+												"PATH": "payload"
+											},
+											"inputs": {
+												"VALUE": {
+													"block": {
+														"type": "math_arithmetic",
+														"id": ":A`OIRG0SVycZBkXA{=@",
+														"fields": {
+															"OP": "DIVIDE"
+														},
+														"inputs": {
+															"A": {
+																"block": {
+																	"type": "math_round",
+																	"id": "iY8TVBeD#vQ+)ImipeM+",
+																	"fields": {
+																		"OP": "ROUND"
+																	},
+																	"inputs": {
+																		"NUM": {
+																			"block": {
+																				"type": "math_arithmetic",
+																				"id": "viAOK/]BOTHo8zr*1{%9",
+																				"fields": {
+																					"OP": "MULTIPLY"
+																				},
+																				"inputs": {
+																					"A": {
+																						"block": {
+																							"type": "flow_msg_get",
+																							"id": "1R)R%WUpsacYzrixbTUG",
+																							"fields": {
+																								"PATH": "payload.mean"
+																							}
+																						}
+																					},
+																					"B": {
+																						"block": {
+																							"type": "math_number",
+																							"id": "LkqO`D.H.DA|7SE/.6`F",
+																							"fields": {
+																								"NUM": 1000
+																							}
+																						}
+																					}
+																				}
+																			}
+																		}
+																	}
+																}
+															},
+															"B": {
+																"block": {
+																	"type": "math_number",
+																	"id": "+007)_OH?=KkAw@K!L,R",
+																	"fields": {
+																		"NUM": 10
+																	}
+																}
+															}
+														}
+													}
+												}
+											},
+											"next": {
+												"block": {
+													"type": "controls_if",
+													"id": "di#4Z$Y}y([UjTKld%V?",
+													"extraState": {
+														"hasElse": true
+													},
+													"inputs": {
+														"IF0": {
+															"block": {
+																"type": "logic_compare",
+																"id": "Omi^mTgib+Weykwxxd1w",
+																"fields": {
+																	"OP": "GT"
+																},
+																"inputs": {
+																	"A": {
+																		"block": {
+																			"type": "flow_msg_get",
+																			"id": "7!n|2gv6~SvsD?!h([?M",
+																			"fields": {
+																				"PATH": "payload"
+																			}
+																		}
+																	},
+																	"B": {
+																		"block": {
+																			"type": "math_number",
+																			"id": ",Y}Y0m0@xOcZuz(5X^)l",
+																			"fields": {
+																				"NUM": 12
+																			}
+																		}
+																	}
+																}
+															}
+														},
+														"DO0": {
+															"block": {
+																"type": "flow_msg_set",
+																"id": "|qzm{v:H{M!ey=pQ|N!a",
+																"fields": {
+																	"PATH": "over"
+																},
+																"inputs": {
+																	"VALUE": {
+																		"block": {
+																			"type": "logic_boolean",
+																			"id": "W!*FVj9ccV5*~eJ/:A*l",
+																			"fields": {
+																				"BOOL": "TRUE"
+																			}
+																		}
+																	}
+																}
+															}
+														},
+														"ELSE": {
+															"block": {
+																"type": "flow_msg_set",
+																"id": "U.v#tb-Y#^w/!fM^O(QQ",
+																"fields": {
+																	"PATH": "over"
+																},
+																"inputs": {
+																	"VALUE": {
+																		"block": {
+																			"type": "logic_boolean",
+																			"id": "rb@:xv5D6q`fQ7B(}@ca",
+																			"fields": {
+																				"BOOL": "FALSE"
+																			}
+																		}
+																	}
+																}
+															}
+														}
+													},
+													"next": {
+														"block": {
+															"type": "flow_return",
+															"id": "ej*}3fSo[}%@ozT]XW!e",
+															"inputs": {
+																"VALUE": {
+																	"block": {
+																		"type": "flow_msg",
+																		"id": "u_h[#GqX?0h|`%LGqfxz"
+																	}
+																}
+															}
+														}
+													}
+												}
+											}
+										}
+									}
+								}
+							]
+						}
+					}
 				},
 				"wires": [
 					[

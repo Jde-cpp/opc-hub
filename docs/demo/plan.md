@@ -425,6 +425,30 @@ Run:
 - **A day holding a temp file goes too.** A group's files leave inside its own flush, so a temp file there is one a crash left.
 - **One figure for every group.** A group's own, and `hist.zip`, came with the issue's later pieces, and the demo sets neither: the box's 1.2 GB needs none.
 
+**The block editor, [#777].** A visitor could see the flows' block editor nowhere, for two reasons: the flow's four Function nodes were typed, and the Editor tab opened no blocks for a reader.
+
+- **`percent` is built from blocks,** with its typed body's result: nothing until the window holds 50, then the rate to a tenth, and `msg.over`. The other three stay typed.
+- **Its 12 percent test is an `if` with an `else`,** each arm setting `msg.over`. An early return alone would leave History one path to light once every window is full.
+- **It was built on a dev hub and deployed to the box's own flow** (the owner, 2026-12-24), not edited on the box's page. The seed keeps a flow with a version, so the file alone changes nothing on the box, and the Flows tab's Import always makes a new flow.
+    - One `deployFlow` as the seed's user, with the file's graph, as `seed.py` sends it, and the description by `updateFlow`.
+    - The flow kept its trace and its versions. `flow.json` is the box's version 2, its block ids included.
+- **A reader's View blocks.** On the Editor tab, a node built from blocks offers a caller without Update **View blocks**, where it had **Edit blocks** greyed. It opens the workspace read-only, as History does, with no block lit and a hint that says so. A typed body offers none, and its **Build from blocks** stays greyed.
+- **A visitor finds it** by the flow's description, which names `percent`, and by the assistant, whose prompt says where the blocks open.
+
+Run, 2026-12-24:
+
+- **The blocks against the typed body.** The code the block editor writes of `percent`'s workspace and the typed body, over 204 windows, a count of 0, 1, 49 and 50 with each mean a fiftieth apart: the same message from each, by three paths, two blocks, and five by either arm.
+- **Specs.** A reader's **View blocks** opens the workspace read-only and changes nothing in the graph. A typed body offers a reader none, its **Build from blocks** greyed. The hint with no message behind the view. Ten mutations each failed one.
+- **A visitor in headless Chrome,** on a scratch sqlite hub with the release's seeds, PLC 1 to 5 from `config/demo` and the flow seeded with `percent` built from blocks. The site was its production build under the policy of [`nginx-demo.conf`](../../apps/OpcHub/setup/linux/nginx-demo.conf), put on each document as it arrived, its `connect-src` naming the hub's own socket. An image from another origin came back refused, so the policy was in force.
+    - On the Editor tab, `percent`'s **View blocks**: its 23 blocks drawn with none lit, a drag moving none, and the keyboard back at the button at Close. A typed node offered none.
+    - In History, a message before its window was full had two blocks lit. One after had five, by the `else` arm, and one past 12 percent five by the `if` arm.
+    - The policy refused nothing but `long`'s WebAssembly, ruled out 2026-12-01. Blockly's chunk and its sprites loaded under it, and no mutation was sent.
+- **A rate passes 12 percent seldom.** By the tools' NOK shares of 2 to 5 percent, seven NOK in 50 is some 1.2 percent of tool 4's messages and under 0.4 of each other tool's. The walk's own came from a scratch tool at 40 percent.
+- The assistant's unit tests, 94.
+- **The box,** 2026-12-24 at 14:37Z. Its flow was the seed's version 1, its graph the file's but for `percent`. It took version 2 and ran, with the description set, and the graph read back is the file's. Its hops at `percent` carried the early return's two blocks while the windows refilled and five once they had, and the journal had nothing at Warning or above after it. `smoke.sh` passed.
+    - A guest's walk of its History in headless Chrome, under the file's policy enforced in place of the box's report-only header: a message before its window was full with two blocks lit, and one after with five by the `else` arm. Nothing was refused but `long`'s WebAssembly, and no mutation was sent.
+- Not run: **View blocks** on the box, which waits for a release that has it and the box's upgrade. Windows, no C++ having changed.
+
 ## Order and milestones
 
 6 and 7 any time; 8 after 6, 7, 0.3 and 0.4; 1 after #407; 2 after 0.1 and 1; 3 after #408; 9 after 2, 3, 8, #393 and #395; 4 after 3, #406 and #409; 5 after 4; 10 after 4 and 9. Three milestones, each merged end to end before the next starts:
@@ -475,3 +499,4 @@ Run:
 [#724]: https://github.com/Jde-cpp/opc-hub/issues/724
 [#725]: https://github.com/Jde-cpp/opc-hub/issues/725
 [#727]: https://github.com/Jde-cpp/opc-hub/issues/727
+[#777]: https://github.com/Jde-cpp/opc-hub/issues/777

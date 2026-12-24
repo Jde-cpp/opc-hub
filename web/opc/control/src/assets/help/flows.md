@@ -164,6 +164,8 @@ The gateway runs the code, as it runs a typed body.
 
 A node built from blocks shows its code read-only, with **Edit blocks** under it.
 
+Without Update on the flow, the button is **View blocks**. It opens the node's blocks to read, with no toolbox and none lit. A typed body has no blocks to view.
+
 **Edit as code** keeps the code and lets the blocks go. Code is not turned back into blocks, so the form asks first.
 
 The trace records the blocks each message passed. See [History](#history).
@@ -413,7 +415,7 @@ Who may see and change the flow itself is the `flows` table's resource, switched
 - **Delete** and **Purge**
 - **Administer** - changing these grants, once the flow's own resource governs it
 
-A button whose right you lack is greyed, and its tooltip names the right. A reader can still open any version on the canvas and read it.
+A button whose right you lack is greyed, and its tooltip names the right. A reader can still open any version on the canvas and read it, and a node's [blocks](#blocks) with **View blocks**.
 
 A flow's **Access** tab grants roles those rights on the flow alone. It works as a [group's Access tab](/help/gateways/groups#access) does.
 

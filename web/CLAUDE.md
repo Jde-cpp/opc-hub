@@ -97,7 +97,9 @@ against) is imported only under `opc/control/src/lib/pages/gateway-detail/flows/
 blocks, their generators and the toolbox, and through it by `flow-block-editor.ts`, the component.  Everything else reaches
 them through `flow-blocks-loader.ts`'s `FlowBlocksLoader`, a service whose `load` is a dynamic import, once a Function node's
 blocks are asked for - by the Editor tab's form or the History tab's lineage - so its 830 kB sit in a chunk of their own, in
-neither `main` nor the page's.
+neither `main` nor the page's.  The component opens three ways:  to edit, with Done and Cancel;  `readonly` with `lit`, the
+History tab's, the blocks a message passed lit and the rest dimmed;  and `readonly` with no `lit`, the Editor tab's **View
+blocks** for a caller without Update on the flow (#777), none lit or dimmed, which a typed body does not offer.
 Never import either file statically from a file a page's chunk reaches (`import type` is fine).  Blockly's media, the cursors
 and the sprites of its trash can and zoom controls, ship from the package as `assets/jde-opc/blockly/`, an `angular.json` entry
 `jde-opc.sh` writes, since Blockly otherwise fetches them from a site of Google's;  its sounds are off.  The component's sheet is

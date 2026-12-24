@@ -10,11 +10,12 @@ import { FlowFields } from './flow-fields';
 import { FlowNodeForm } from './flow-node-form';
 
 const node = ( type:string, props:Record<string,unknown>={}, id='n' ):FlowNode=>({ id, type, name: '', x: 0, y: 0, props, wires: [] });
-const create = async ( of:FlowNode, others:FlowNode[]=[] )=>{
+const create = async ( of:FlowNode, others:FlowNode[]=[], readonly=false )=>{
 	const fixture = TestBed.createComponent( FlowNodeForm );
 	const graph:FlowGraph = { nodes: [of, ...others] };
 	fixture.componentRef.setInput( 'node', of );
 	fixture.componentRef.setInput( 'graph', graph );
+	fixture.componentRef.setInput( 'readonly', readonly );
 	const patches:FlowNodePatch[] = [], blocks:void[] = [];
 	fixture.componentInstance.patch.subscribe( p=>patches.push( p ) );
 	fixture.componentInstance.blocks.subscribe( b=>blocks.push( b ) );
@@ -146,6 +147,22 @@ describe( 'FlowNodeForm', ()=>{
 		await typed.press( 'Build from blocks' );
 		expect( [typed.blocks.length, dialog.open.mock.calls.length] ).toEqual( [2, 0] );
 		expect( typed.patches ).toEqual( [] );//the editor's Done is what writes the node
+	} );
+	//#777:  a caller without Update on the flow reads a body's blocks where it has any, and is offered none to build
+	it( "offers a reader a built body's blocks to view, and a typed body none", async ()=>{
+		const dialog = asking( true ), built = {blocks: {languageVersion: 0, blocks: []}};
+		const button = ( of:HTMLElement, label:string )=>[...of.querySelectorAll( 'button' )].find( b=>b.textContent!.trim().endsWith( label ) );
+		const read = await create( node( 'function', {code: "__block('a');\nreturn msg;", blocks: built} ), [], true );
+		expect( button( read.element, 'Edit blocks' ) ).toBeUndefined();
+		expect( [button( read.element, 'View blocks' )!.disabled, button( read.element, 'Edit as code' )!.disabled] ).toEqual( [false, true] );
+		await read.press( 'View blocks' );
+		expect( [read.blocks.length, read.patches, dialog.open.mock.calls.length] ).toEqual( [1, [], 0] );
+		const typed = await create( node( 'function', {code: 'msg.payload *= 2;\nreturn msg;'} ), [], true );
+		expect( button( typed.element, 'View blocks' ) ).toBeUndefined();
+		expect( button( typed.element, 'Build from blocks' )!.disabled ).toBe( true );
+		const form = typed.fields()[0];
+		await form.editBlocks( form.fields().find( f=>f.key=='code' )! );
+		expect( [typed.blocks.length, typed.patches, dialog.open.mock.calls.length] ).toEqual( [0, [], 0] );
 	} );
 	//a change rule's fields follow its `t`, and what another `t` left behind goes
 	it( "edits a change node's rules", async ()=>{
