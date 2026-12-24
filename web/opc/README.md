@@ -6,11 +6,15 @@ This directory holds:
 
 - `control` - the `jde-opc` Angular library: gateways, OPC servers, nodes, history, OEE and flows.
 - `site` - the application that hosts the four libraries.
+- `opc-web.code-workspace` - a VS Code workspace on `my-workspace`, with a Chrome debug launch for `ng serve`.
 - `scripts` - the build helpers:
   - `setup.sh` - creates and builds `my-workspace`.
-  - `jde-opc.sh` - installs the library's npm packages at pinned versions.
+  - `jde-opc.sh` - installs the library's npm packages at pinned versions and adds Blockly's media to `angular.json`.
   - `jde-opc-proto.sh` - generates the protos listed in `opc.protos`.
   - `env.sh` - shared paths for the other scripts.
+
+  `create-workspace.sh` runs `jde-opc.sh` and `jde-opc-proto.sh` inside the workspace on every `setup.sh` run, so you do
+  not run them yourself.
 
 ## Building
 
