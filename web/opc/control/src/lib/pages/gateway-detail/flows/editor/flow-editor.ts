@@ -6,7 +6,7 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { confirm, errorMessage, saveFile, SnackbarService } from 'jde-framework';
 import { exportFlow, Flow, FlowDeployed, FlowFault, flowFaultText, FlowGraph, FlowNode, sameFlowGraph, toFlowFault } from '../../../../model/flow';
-import { flowGraphFault, flowNodeFaults, FlowNodePatch, normalizeFlowGraph } from '../../../../model/flow-nodes';
+import { flowGraphFault, flowNodeFaults, FlowNodePatch, isFlowBlocks, normalizeFlowGraph } from '../../../../model/flow-nodes';
 import { flowOffers, FlowRefusals } from '../../../../model/flow-rights';
 import { FlowService } from '../../../../services/flow-service';
 import { HistPoster } from '../../../../services/history-service';
@@ -28,7 +28,8 @@ export type FlowEditorSource = { deployed:FlowGraph; draft?:FlowGraph };
 //takes the canvas's room and the form's until its Done or Cancel:  the node's props are one step of the canvas's history at
 //Done, and a deploy waits for it, since what the blocks hold is not yet the graph's.  A caller without Update on the flow reads
 //it (#760):  the canvas and the form locked, the palette, Deploy and Inject greyed with that reason, Enable and Disable with
-//theirs;  Revert and Export stay, the one only putting back the version deployed and the other a read.
+//theirs;  Revert and Export stay, the one only putting back the version deployed and the other a read.  A node built from
+//blocks shows that caller its workspace (#777), to be read as the history shows it, with no block lit.
 @Component({
 	selector: 'flow-editor',
 	templateUrl: './flow-editor.html',
@@ -117,9 +118,10 @@ export class FlowEditor{
 			this.#canvas?.instance.patch( id, patch );
 	}
 	//The block editor of a Function node's body, over the canvas and the form:  its Done is the node's `blocks` and the `code`
-	//they wrote, together.
+	//they wrote, together.  A reader has the workspace of a body built from blocks to read, and nothing of one typed.
 	async openBlocks( node:FlowNode ):Promise<void>{
-		if( this.blocksOf() || this.refusals().deploy )
+		const reading = !!this.refusals().deploy;
+		if( this.blocksOf() || reading && !isFlowBlocks( node.props['blocks'] ) )
 			return;
 		this.blocksOf.set( node.id );
 		try{
@@ -128,6 +130,10 @@ export class FlowEditor{
 				return view.destroy();
 			view.setInput( 'title', node.name || node.type );
 			view.setInput( 'blocks', node.props['blocks'] );
+			if( reading ){
+				view.setInput( 'code', typeof node.props['code']=='string' ? node.props['code'] : '' );
+				view.setInput( 'readonly', true );
+			}
 			view.instance.done.subscribe( y=>{
 				const now = this.graph().nodes.find( n=>n.id==node.id );
 				if( now )

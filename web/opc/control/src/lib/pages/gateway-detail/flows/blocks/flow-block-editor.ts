@@ -7,7 +7,8 @@ import type { FlowBlocksResult } from './flow-blocks-loader';
 
 //A Function node's body as blocks (#458, docs/flows/spec.md *The Function node*, *Web*):  the workspace with its toolbox and,
 //beside it, the code the blocks write, read-only, which Done hands back with the workspace;  or, for the history, the
-//workspace as it was deployed, to be read alone, with the blocks a message passed lit and the rest dimmed.  It takes the
+//workspace as it was deployed, to be read alone, with the blocks a message passed lit and the rest dimmed;  or, for a reader
+//of the Editor tab (#777), the workspace to be read with no message behind it, and so none lit.  It takes the
 //room its tab's canvas has, over it, and is made by loadFlowBlocks alone.  Its sheet is not encapsulated, since the blocks
 //are Blockly's own elements;  every rule is under the component's name.
 @Component({
@@ -22,7 +23,7 @@ export class FlowBlockEditor implements OnDestroy{
 	blocks = input<unknown>( undefined );//the workspace saved:  none is a new body's
 	code = input( '' );//the node's, which a read-only view shows
 	readonly = input( false );
-	lit = input<string[]>( [] );//the ids of the blocks a message passed
+	lit = input<string[]|undefined>( undefined );//the ids of the blocks a message passed;  none where no message is behind the view
 	done = output<FlowBlocksResult>();
 	closed = output<void>();
 	host = viewChild.required<ElementRef<HTMLElement>>( 'host' );
@@ -32,10 +33,14 @@ export class FlowBlockEditor implements OnDestroy{
 	fault = signal<string|undefined>( undefined );//the workspace did not read
 	passed = signal( 0 );//the lit ids that are blocks of the workspace
 	shown = computed( ()=>this.readonly() ? this.code() : this.generated() );
+	label = computed( ()=>!this.readonly() ? 'Block editor' : this.lit() ? 'The blocks a message passed' : "The node's blocks" );
 	hint = computed( ()=>{
 		if( !this.readonly() )
 			return 'Done writes the code beside the blocks;  the node keeps what it has until then.';
-		const lit = this.lit().length, passed = this.passed();
+		const ids = this.lit();
+		if( !ids )
+			return 'Read-only.  History lights the blocks a message passed.';
+		const lit = ids.length, passed = this.passed();
 		return `The message passed ${lit} ${lit==1 ? 'block' : 'blocks'}${passed<lit ? `, ${lit-passed} of them not in this workspace` : ''}.`;
 	} );
 	#view?:FlowBlocksView;
@@ -55,7 +60,9 @@ export class FlowBlockEditor implements OnDestroy{
 				this.#resized.observe( host );
 			}
 			if( this.readonly() ){
-				this.passed.set( view.light( this.lit() ) );
+				const lit = this.lit();
+				if( lit )
+					this.passed.set( view.light( lit ) );
 				this.first().nativeElement.focus();
 			}
 			else{

@@ -20,7 +20,7 @@ type Props = Record<string,unknown>;
 //Function body is typed, or built from blocks (#458), its workspace kept beside its code:  built, the code is the blocks' and
 //read-only, and the block editor is asked of whatever holds the form, which has the room for it;  typed again, the code stays
 //and the blocks go, once the form has said so.  Read-only for a caller without Update on the flow (#760):  every field shown, none
-//changed, and no block editor asked for.
+//changed;  a body built from blocks offers View blocks (#777), its workspace to be read, and one typed no block editor.
 @Component({
 	selector: 'flow-fields',
 	templateUrl: './flow-fields.html',
@@ -76,8 +76,9 @@ export class FlowFields{
 	//whether the field's code was built from blocks
 	built( f:FlowField ):boolean{ return !!f.blocks && isFlowBlocks( this.value()[f.blocks] ); }
 	//The block editor, which writes the code at its Done:  asked first where that would replace a body typed, a new node's aside.
+	//A reader is shown the blocks a body has, and builds none.
 	async editBlocks( f:FlowField ):Promise<void>{
-		if( this.readonly() )
+		if( this.readonly() && !this.built( f ) )
 			return;
 		const typed = this.text( f ).trim();
 		if( this.built( f ) || !typed || typed=='return msg;'

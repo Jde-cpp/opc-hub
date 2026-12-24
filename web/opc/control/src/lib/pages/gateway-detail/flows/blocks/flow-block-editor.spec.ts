@@ -53,9 +53,25 @@ describe( 'FlowBlockEditor', ()=>{
 		expect( element.querySelector( '.blocks' )!.classList.contains( 'lit' ) ).toBe( true );
 		expect( editor.passed() ).toBe( 3 );
 		expect( element.querySelector( '.hint' )!.textContent ).toBe( 'The message passed 4 blocks, 1 of them not in this workspace.' );
+		expect( element.querySelector( '.bar' )!.getAttribute( 'aria-label' ) ).toBe( 'The blocks a message passed' );
 		expect( element.querySelector( 'pre' )!.textContent ).toBe( 'the code deployed' );
 		//the statements passed and the values plugged into them, and no block of the arm not taken
 		expect( [...element.querySelectorAll( '.blocklyHighlighted' )].map( b=>b.getAttribute( 'data-id' ) ).sort() ).toEqual( ['high', 'if', 'm', 'ret', 't', 'yes'] );
+		expect( [...element.querySelectorAll( 'button' )].map( b=>b.textContent!.trim() ) ).toEqual( ['closeClose'] );
+		press( 'Close' );
+		expect( closed.length ).toBe( 1 );
+	} );
+	//#777:  a reader of the Editor tab opens a node's blocks with no message behind them
+	it( 'shows a workspace to be read with no message behind it, and none lit', async ()=>{
+		const { editor, element, press, closed } = await create( {blocks: saved, code: 'the code deployed', readonly: true} );
+		expect( [editor.fault(), editor.passed()] ).toEqual( [undefined, 0] );
+		expect( element.querySelector( '.blocks .injectionDiv' ) ).toBeTruthy();
+		expect( element.querySelector( '.blocklyToolbox' ) ).toBeNull();
+		expect( element.querySelector( '.blocks' )!.classList.contains( 'lit' ) ).toBe( false );//none dimmed
+		expect( element.querySelectorAll( '.blocklyHighlighted' ).length ).toBe( 0 );
+		expect( element.querySelector( '.hint' )!.textContent ).toBe( 'Read-only.  History lights the blocks a message passed.' );
+		expect( element.querySelector( '.bar' )!.getAttribute( 'aria-label' ) ).toBe( "The node's blocks" );
+		expect( element.querySelector( 'pre' )!.textContent ).toBe( 'the code deployed' );
 		expect( [...element.querySelectorAll( 'button' )].map( b=>b.textContent!.trim() ) ).toEqual( ['closeClose'] );
 		press( 'Close' );
 		expect( closed.length ).toBe( 1 );

@@ -23,7 +23,7 @@
 					<mat-hint>Written by the node's blocks, and read-only while it has them.</mat-hint>
 				</mat-form-field>
 				<div class="blocks-bar">
-					<button matButton="outlined" type="button" class="edit-blocks" (click)="editBlocks(f)" [disabled]="readonly()"><mat-icon>extension</mat-icon>Edit blocks</button>
+					<button matButton="outlined" type="button" class="edit-blocks" (click)="editBlocks(f)"><mat-icon>extension</mat-icon>{{ readonly() ? 'View blocks' : 'Edit blocks' }}</button>
 					<button matButton type="button" (click)="editAsCode(f)" [disabled]="readonly()" matTooltip="Keep the code, and let the blocks go">Edit as code</button>
 				</div>
 			}
