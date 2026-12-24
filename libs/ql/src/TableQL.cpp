@@ -222,7 +222,7 @@ namespace Jde::QL{
 			let a = p->if_array();
 			if( let o = p->if_object(); o )
 				y[t.JsonName] = t.TrimColumns( *o );
-			else if( a && std::ranges::all_of(*a, []( const jvalue& row ){ return row.is_object(); }) ){
+			else if( a && std::ranges::all_of(*a, []( const jvalue& row ){ return row.is_object(); }) ){//an empty list too:  it trims to itself whatever it would have listed.
 				jarray rows; rows.reserve( a->size() );
 				for( let& row : *a )
 					rows.emplace_back( t.TrimColumns(row.get_object()) );

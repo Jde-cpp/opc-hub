@@ -55,7 +55,8 @@ namespace Jde::Access::Server{
 			THROW_IFX( !id, Exception(_sl, ELogLevel::Debug, "{} needs a {} id.", _query.JsonName, isGroup ? "group" : "user") );
 			if( isGroup || _executer.Value!=id )//one's own rights are always readable - "why am I denied" should not itself need a grant.
 				GetTable( "acl" ).Authorize( ERights::Read, _executer, _sl );
-			y = RightsJson( isGroup ? Authorizer().GroupRights(GroupPK{id}) : Authorizer().UserRights(UserPK{id}) );
+			for( let& row : RightsJson(isGroup ? Authorizer().GroupRights(GroupPK{id}) : Authorizer().UserRights(UserPK{id})) )
+				y.push_back( _query.TrimColumns(row.get_object()) );
 		}
 		catch( runtime_error& e ){
 			ResumeExp( move(e) );

@@ -45,6 +45,6 @@ namespace Jde::Access::Server{
 			ResumeExp( move(e) );
 			return;
 		}
-		Resume( jvalue{move(y)} );
+		Resume( jvalue{_query.TrimColumns(y)} );
 	}
 }
