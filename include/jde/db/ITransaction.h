@@ -33,6 +33,9 @@ namespace Jde::DB{
 		[[nodiscard]] α Rollback( SRCE )ι->TransactionAwait;
 		//Run in order by Commit, once the connection is given back.  A rollback drops them.
 		α AfterCommit( function<void()> f )ι->void;
+		//Run in order by Commit and Rollback alike, whether or not a commit lands, once the connection is given back and ahead of
+		//AfterCommit's:  for what a read outside may have kept of the writes while they stood uncommitted.
+		α AfterEnd( function<void()> f )ι->void;
 	protected:
 		α Self()ι->sp<ISqlRunner> override{ return shared_from_this(); }
 		α CheckOpen( SL sl )ε->void; //each statement's first act.
@@ -43,6 +46,7 @@ namespace Jde::DB{
 		friend struct BeginAwait;
 		Ω Finish( sp<ITransaction> self, bool commit, SL sl )ι->AnyVoidTask;
 		vector<function<void()>> _afterCommit;
+		vector<function<void()>> _afterEnd;
 		atomic<bool> _failed;
 		bool _ended{};
 	};

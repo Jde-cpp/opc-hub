@@ -52,6 +52,8 @@ namespace Jde::QL{
 				_mutation.CheckVariables( _sl );
 				auto table = _mutation.DBTable;
 				if( _batch && table ){
+					if( let rights = StockRights(_mutation.Type); rights!=Access::ERights::None )
+						table->Authorize( rights, _creds.UserPK(), _sl );//as the op does, here ahead of a connection taken, or waited for.
 					co_await _batch->Open( table->Schema->DS(), _sl );
 					_transaction = _batch->Transaction();
 				}
@@ -83,8 +85,8 @@ namespace Jde::QL{
 				case Execute://no table, and nothing stock:  a verb only an IQL's CustomMutation answers (stopApplicationInstance, App::Server).
 					throw Exception{ Ƒ("'{}' has no handler:  a start, stop or execute is a custom mutation's.", _mutation.CommandName), {ELogTags::QL}, _sl };
 				}
-				if( enumTable && _transaction )
-					_transaction->AfterCommit( [enumTable]{ DB::EnumCache::Clear( *enumTable ); } );
+				if( enumTable && _transaction )//after a rollback too:  a read outside may have cached the names uncommitted, sqlite having the one connection.
+					_transaction->AfterEnd( [enumTable]{ DB::EnumCache::Clear( *enumTable ); } );
 				else if( enumTable )
 					DB::EnumCache::Clear( *enumTable );
 			}

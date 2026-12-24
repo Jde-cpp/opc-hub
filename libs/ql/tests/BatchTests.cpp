@@ -1,7 +1,9 @@
 //#666:  a request's several mutations land together or not at all.  The stock ops share one transaction and publish with its
 //commit;  a custom mutation is refused, but for one its IQL's BatchMutation answers, which holds its lock for the request.
 #include <gtest/gtest.h>
+#include <absl/cleanup/cleanup.h>
 #include <jde/fwk/co/BlockAwait.h>
+#include <jde/access/IAcl.h>
 #include <jde/db/DBException.h>
 #include <jde/db/IDataSource.h>
 #include <jde/db/meta/AppSchema.h>
@@ -69,10 +71,16 @@ namespace Jde::QL::Tests{
 			OpsFixture::TearDown();
 			for( let& name : _labels )
 				DS().ExecuteSync( {Ƒ("delete from {}labels where name=?", Schemas().front()->Prefix), {DB::Value{name}}} );
+			if( _itemType ){
+				Purge( "item_types", "item_type_id", _itemType );
+				DB::EnumCache::Clear( *QL().GetTablePtr("item_types") );
+			}
 		}
 		Ω Rows( sv table, sv name )ε->uint{ return Count( table, "where name=?", {DB::Value{string{name}}} ); }
 		α TrackItem( sv slug )ε->uint{ return Track( AsNumber<uint>(QueryObject(Ƒ("item( slug:\"{}\" ){{ id }}", slug)), "id") ); }
 		α Label( string name )ι->string{ return _labels.emplace_back( move(name) ); }//purged by its name:  a refused request answers no id.
+	protected:
+		uint _itemType{};//purged once its items are.
 	private:
 		vector<string> _labels;
 	};
@@ -127,6 +135,59 @@ namespace Jde::QL::Tests{
 		Item( "batch-c" );//the connection is out of its transaction.
 	}
 
+	//The row a slug names is the one it named as its mutation ran:  by the commit the slug is another row's, or none's.
+	TEST_F( BatchTests, AnEventCarriesTheRowItsSlugNamed ){
+		let item = Item( "batch-g" );
+		auto deleted = Listen( "subscription ItemDeleted{ itemDeleted(subscriptionId:$id){ id } }" );
+		auto updated = Listen( "subscription ItemUpdated{ itemUpdated(subscriptionId:$id){ id description } }" );
+		Query( Ƒ(R"(mutation updateItem( slug:"batch-g", description:"first" ) deleteItem( slug:"batch-g" ) updateItem( id:{}, slug:"batch-g-old" ) createItem( name:"batch-g2", slug:"batch-g", itemType:"Gadget" ))", item) );
+		let other = TrackItem( "batch-g" );
+		ASSERT_NE( other, item );
+		ASSERT_EQ( deleted->Changes.size(), 1u );
+		EXPECT_EQ( AsNumber<uint>(deleted->Body(0), "id"), item ) << "not " << other << ", which has the slug now";
+		ASSERT_EQ( updated->Changes.size(), 2u );
+		EXPECT_EQ( AsNumber<uint>(updated->Body(0), "id"), item );
+		EXPECT_EQ( AsSV(updated->Body(0), "description"), "first" );
+	}
+
+	//An enum's row made by one mutation is a name to the ones after it, and to nobody once the request is refused.
+	TEST_F( BatchTests, AnEnumsNewNameIsReadInTheRequestThatMakesIt ){
+		constexpr sv create{ R"(mutation createItem( name:"batch-h", slug:"batch-h", itemType:"Sprocket" ){ id })" };
+		EXPECT_NE( WhatOf(string{create}).find("Sprocket"), string::npos );//and the cache is loaded without it.
+		Item( "batch-h-taken" );
+		constexpr sv batch{ R"(mutation createItemType( id:7, name:"Sprocket" ) createItem( name:"batch-h", slug:"batch-h", itemType:"Sprocket" ) createItem( name:"batch-h2", slug:"{}", itemType:"Sprocket" ))" };
+		EXPECT_THROW( Query(Ƒ(batch, "batch-h-taken")), DB::DBException );
+		EXPECT_NE( WhatOf(string{create}).find("Sprocket"), string::npos ) << "the refused request's name";
+		EXPECT_EQ( Rows("items", "batch-h"), 0u );
+
+		_itemType = 7;
+		Query( Ƒ(batch, "batch-h2") );
+		TrackItem( "batch-h" );
+		TrackItem( "batch-h2" );
+		EXPECT_EQ( Count("items", "where item_type_id=7"), 2u );
+		EXPECT_EQ( AsSV(QueryObject("item( slug:\"batch-h\" ){ itemType }"), "itemType"), "Sprocket" );
+	}
+
+	//The right is asked before the batch takes a connection, or waits for one.
+	TEST_F( BatchTests, ACallerWithNoRightOpensNoTransaction ){
+		struct Acl final : Access::IAcl{
+			α Test( str, str, Access::ERights, UserPK, SL sl )ε->void override{ throw Exception{ sl, {ELogTags::Access, 0, EHttpStatus::Forbidden}, "refused" }; }
+			α TestSystem( str, str, Access::ERights, UserPK, SL )ε->void override{}
+			α TestUser( UserPK, SL )Ε->void override{}
+			α Rights( str, str, UserPK )ι->Access::ERights override{ return Access::ERights::None; }
+			α UserName( UserPK )ι->string override{ return {}; }
+		};
+		auto& schema = *Schemas().front();
+		absl::Cleanup restore = [&, was=schema.Authorizer]{ schema.Authorizer = was; };
+		schema.Authorizer = ms<Acl>();
+		auto batch = ms<Batch>();
+		let what = WhatOf( [&]{
+			BlockAwait<TAwait<jvalue>,jvalue>( MutationAwait{ParseM(R"(mutation createItem( name:"batch-i", slug:"batch-i", itemType:"Gadget" ))", {}, Schemas()), Creds{UserPK{1}}, QLPtr(), batch, SRCE_CUR} );
+		} );
+		EXPECT_EQ( what, "refused" );
+		EXPECT_EQ( batch->Transaction(), nullptr );
+	}
+
 	TEST_F( BatchTests, ACustomMutationIsRefused ){
 		auto ql = ms<LabelQL>();
 		constexpr sv batch{ R"(mutation createItem( name:"batch-d", slug:"batch-d", itemType:"Gadget" ) createLabel( name:"batch-d-label", color:"red" ))" };
@@ -179,9 +240,12 @@ namespace Jde::QL::Tests{
 		α Query( DB::Sql&&, bool, SL )ε->DB::QueryAwait override{ throw std::logic_error{"no server"}; }
 		α Syntax()ι->const DB::Syntax& override{ return DB::Syntax::Instance(); }
 		uint Rollbacks{};
+		bool Lost{};//its connection, with the commit's answer.
 	private:
 		α Start( SL )ι->AnyVoidTask override{ co_return; }
 		α End( bool commit, SL )ι->AnyVoidTask override{
+			if( commit && Lost )
+				throw DB::DBException{ DB::EDbError::Connection, DB::Sql{"commit"}, "Lost connection to the server.", {ELogLevel::NoLog} };
 			Rollbacks += commit ? 0 : 1;
 			co_return;
 		}
@@ -198,6 +262,24 @@ namespace Jde::QL::Tests{
 		α Execute( DB::Sql&&, SL, Params )ε->uint override{ throw std::logic_error{"no server"}; }
 		α InsertSeqSyncUInt( DB::InsertClause&&, SL )ε->uint override{ throw std::logic_error{"no server"}; }
 	};
+	//The writes may stand, so it is no refusal's type, and says neither the statement nor that nothing was written.
+	TEST( BatchUnitTests, ACommitThatFailsIsACommitException ){
+		auto ds = ms<StubDS>();
+		ds->Transaction->Lost = true;
+		let run = [&]{
+			BlockAwait( DB::TransactionAwait{Batch::Run([&]( sp<Batch> batch )->AnyVoidTask{ co_await batch->Open( ds ); }), SRCE_CUR} );
+		};
+		try{
+			run();
+			ADD_FAILURE() << "the commit failed";
+		}
+		catch( const CommitException& e ){
+			EXPECT_EQ( e.HttpStatus(), EHttpStatus::ServiceUnavailable );
+			EXPECT_NE( string{e.what()}.find("isn't known whether they are written"), string::npos ) << e.what();
+			EXPECT_EQ( string{e.what()}.find("Lost connection"), string::npos ) << e.what();
+		}
+		EXPECT_EQ( ds->Transaction->Rollbacks, 0u );
+	}
 	TEST( BatchUnitTests, ASecondDataSourceIsRefused ){
 		auto first = ms<StubDS>(); auto second = ms<StubDS>();
 		Batch batch;

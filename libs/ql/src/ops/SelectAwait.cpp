@@ -29,6 +29,22 @@ namespace Jde{
 			return p;
 		return ms<const DB::EnumMap>( table.Schema->DS()->SelectEnumSync(table, {}, sl) );
 	}
+	α QL::ReadEnums( vector<sp<DB::Table>> tables, sp<DB::ITransaction> transaction, EnumMaps& y, SL sl )ι->AnyVoidTask{
+		for( let& table : tables ){
+			if( y.contains(table->Name) )
+				continue;
+			DB::EnumMap values;
+			if( transaction ){
+				for( let& row : (co_await Any(transaction->Query(DB::IDataSource::EnumSql(*table), false, sl))).Rows )
+					values.emplace( row.Get<uint>(0), row.GetString(1) );
+			}
+			else{
+				auto cached = table->Schema->DS()->SelectEnum( *table, {}, sl );//an lvalue: CacheAwait is not movable, so Any() references it.
+				values = co_await Any( cached );
+			}
+			y.emplace( table->Name, move(values) );
+		}
+	}
 	α numberToJson( const DB::Value& dbValue, const DB::Column& c )ι->jvalue{
 		jvalue y;
 		if( c.Type==DB::EType::DateTime ){

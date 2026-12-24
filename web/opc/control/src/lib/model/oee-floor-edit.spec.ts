@@ -13,7 +13,7 @@ const plant:OeePlant = {
 	]
 };
 const reach = floorReach( plant, 10 );
-const floor:OeeFloor = { id: 1, lineId: 10, width: 40, height: 20, grid: 0.5 };
+const floor:OeeFloor = { id: 1, lineId: 10, width: 40, height: 20, grid: 0.5, version: 4 };
 const row = ( id:number, kind:string, points:number[][], extra:object={} )=>toOeeFloorShape( { id, oeeFloorId: 1, kind, points, sort: 0, ...extra } )!;
 const rect = ( x:number, y:number, w:number, h:number ):[number, number][]=>[[x, y], [x+w, y], [x+w, y+h], [x, y+h]];
 const base = ():FloorBase=>({ floor, shapes: [
@@ -150,10 +150,12 @@ describe( 'oee-floor-edit', ()=>{
 		expect( floorBatch( base(), {...start, floor: {width: 50, height: 20, grid: 1}} ) ).toEqual( [{ op: 'updateFloor', args: {width: 50, grid: 1} }] );//grown alone:  once, ahead
 		expect( floorBatch( base(), {...start, floor: {width: 30, height: 20, grid: 0.5}} ) ).toEqual( [{ op: 'updateFloor', args: {width: 30} }] );
 		expect( floorBatch( base(), withShape( start, 's8', {sort: 3, label: 'Dock'} ) ) ).toEqual( [{ op: 'updateShape', id: 8, args: {sort: 3} }] );//what differs alone
-		expect( floorBatchQL( 1, batch.slice( 0, 5 ) ) ).toEqual( {
-			ql: 'mutation purgeOeeFloorShape( id:$id0 ) updateOeeFloor( id:$id1, width:$width1 ) updateOeeFloorShape( id:$id2, points:$points2 ) updateOeeFloorShape( id:$id3, label:$label3 ) createOeeFloorShape( oeeFloorId:$oeeFloorId4, kind:$kind4, points:$points4, label:$label4, sort:$sort4 )',
-			vars: { id0: 2, id1: 1, width1: 50, id2: 1, points2: rect( 42, 3, 6, 4 ), id3: 7, label3: null, oeeFloorId4: 1, kind4: 'Zone', points4: rect( 28, 11, 4, 2 ), label4: 'Pallets', sort4: 1 }
+		expect( floorBatchQL( floor, batch.slice( 0, 5 ) ) ).toEqual( {//the first names the version read, and the rest find what it left
+			ql: 'mutation purgeOeeFloorShape( id:$id0, floorVersion:$floorVersion0 ) updateOeeFloor( id:$id1, width:$width1 ) updateOeeFloorShape( id:$id2, points:$points2 ) updateOeeFloorShape( id:$id3, label:$label3 ) createOeeFloorShape( oeeFloorId:$oeeFloorId4, kind:$kind4, points:$points4, label:$label4, sort:$sort4 )',
+			vars: { id0: 2, floorVersion0: 4, id1: 1, width1: 50, id2: 1, points2: rect( 42, 3, 6, 4 ), id3: 7, label3: null, oeeFloorId4: 1, kind4: 'Zone', points4: rect( 28, 11, 4, 2 ), label4: 'Pallets', sort4: 1 }
 		} );
+		for( const i of [1, 2, 4] )//whichever mutation is the first
+			expect( floorBatchQL( floor, [batch[i]] ) ).toMatchObject( { ql: expect.stringMatching( /floorVersion:\$floorVersion0 \)$/ ), vars: {floorVersion0: 4} } );
 	} );
 	it( 'says what Save needs that the caller lacks', ()=>{
 		const none:OeeFloorRights = { createFloor: false, updateFloor: false, createShape: false, updateShape: false, purgeShape: false }, update = {...none, updateShape: true};

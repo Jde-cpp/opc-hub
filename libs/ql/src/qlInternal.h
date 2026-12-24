@@ -1,6 +1,7 @@
 #pragma once
+#include <jde/fwk/co/AnyAwait.h>
 
-namespace Jde::DB{ struct Value; struct Table; }
+namespace Jde::DB{ struct ITransaction; struct Value; struct Table; }
 namespace Jde::QL{
 	struct ColumnQL; struct TableQL;
 	//The library's cross-file helpers, declared once.  Each used to be re-declared by hand at every caller (ql-refactor B3).
@@ -8,6 +9,11 @@ namespace Jde::QL{
 	//ops/SelectAwait.cpp - the id->name map an enum/flags column renders through, EnumCache's own instance.  A miss falls back
 	//to SelectEnumSync, which blocks - LoadEnum (ql.h) fills the cache at startup so no request path takes that miss.
 	α GetEnumValues( const DB::Table& table, SRCE )ε->sp<const flat_map<uint,string>>;
+	//ops/SelectAwait.cpp - the maps of enum and flags tables, by table name, read ahead of a mutation's statements for the names it
+	//sends.  In a transaction they are read through it, whatever EnumCache holds, and are not cached:  an earlier mutation of it
+	//may have written the table, which a read outside misses, or waits for, and a rollback would take the name back.
+	using EnumMaps = flat_map<string,flat_map<uint,string>>;
+	α ReadEnums( vector<sp<DB::Table>> tables, sp<DB::ITransaction> transaction, EnumMaps& y, SL sl )ι->AnyVoidTask;
 	//ops/SelectAwait.cpp - #48: the one flags-array parser, shared by the insert and update paths so they cannot drift again.
 	α ToFlags( const flat_map<uint,string>& values, const jarray& flags, sv memberName, SRCE )ε->uint;
 	//ops/SelectAwait.cpp - a db value as json, rendered through the column's enum/flags/DateTime/Bit type when a column is given.

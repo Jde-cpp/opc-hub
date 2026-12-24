@@ -1,4 +1,4 @@
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { OeeFloor, OeeFloorRights, toOeeFloorShape } from '../../../model/oee-floor';
 import { FloorBase } from '../../../model/oee-floor-edit';
@@ -15,13 +15,13 @@ const plant:OeePlant = {
 		{id: 3, lineId: 11, machineId: 1, sort: 0}, {id: 4, lineId: 11, machineId: 2, sort: 1}, {id: 5, lineId: 11, machineId: 3, sort: 2}, {id: 6, lineId: 12, machineId: 4, sort: 0}
 	]
 };
-const floor:OeeFloor = { id: 1, lineId: 10, width: 40, height: 20, grid: 0.5 };
+const floor:OeeFloor = { id: 1, lineId: 10, width: 40, height: 20, grid: 0.5, version: 4 };
 const row = ( id:number, kind:string, points:number[][], extra:object={} )=>toOeeFloorShape( { id, oeeFloorId: 1, kind, points, sort: 0, ...extra } )!;
 const rect = ( x:number, y:number, w:number, h:number ):[number, number][]=>[[x, y], [x+w, y], [x+w, y+h], [x, y+h]];
 const rows = ()=>[row( 1, 'Machine', rect( 3, 3, 6, 4 ), {oeeMachineId: 1} ), row( 7, 'Zone', rect( 9, 4.5, 4, 1 ), {label: 'Conveyor'} ), row( 8, 'Label', [[38, 15]], {label: 'Dock'} )];
 const all:OeeFloorRights = { createFloor: true, updateFloor: true, createShape: true, updateShape: true, purgeShape: true };
-//the gateway's refusal of a save, as the http client throws it, and a save that got no answer
-const refusal = ( message:string, status=400 )=>new HttpErrorResponse( {status, error: {message}} );
+//the gateway's refusal of a save, as the http client throws it, its body plain text and marked as the gateway's, and a save that got no answer
+const refusal = ( message:string, status=400, mark='answered' )=>new HttpErrorResponse( {status, error: message, headers: new HttpHeaders( {'Jde-Error': mark} )} );
 const unanswered = ()=>new TypeError( 'Failed to fetch' );
 const none:OeeFloorRights = { createFloor: false, updateFloor: false, createShape: false, updateShape: false, purgeShape: false };
 //a client point for a point of the floor in metres:  the svg is given 820 by 420 pixels at the window's corner, so the whole floor, a grid's margin about it, is 20 pixels a metre
@@ -191,8 +191,8 @@ describe( 'OeeFloorEditor', ()=>{
 		p.button( 'Save' ).click();
 		await stable( p.fixture );
 		expect( p.service.save.mock.calls ).toEqual( [[p.gateway, {
-			ql: 'mutation purgeOeeFloorShape( id:$id0 ) updateOeeFloor( id:$id1, width:$width1 ) updateOeeFloorShape( id:$id2, points:$points2 ) createOeeFloorShape( oeeFloorId:$oeeFloorId3, kind:$kind3, points:$points3, label:$label3, sort:$sort3 )',
-			vars: { id0: 8, id1: 1, width1: 50, id2: 1, points2: rect( 3.5, 3, 6, 4 ), oeeFloorId3: 1, kind3: 'Wall', points3: [[17, 10], [23, 10]], label3: 'North wall', sort3: 0 }
+			ql: 'mutation purgeOeeFloorShape( id:$id0, floorVersion:$floorVersion0 ) updateOeeFloor( id:$id1, width:$width1 ) updateOeeFloorShape( id:$id2, points:$points2 ) createOeeFloorShape( oeeFloorId:$oeeFloorId3, kind:$kind3, points:$points3, label:$label3, sort:$sort3 )',
+			vars: { id0: 8, floorVersion0: 4, id1: 1, width1: 50, id2: 1, points2: rect( 3.5, 3, 6, 4 ), oeeFloorId3: 1, kind3: 'Wall', points3: [[17, 10], [23, 10]], label3: 'North wall', sort3: 0 }
 		}]] );
 		expect( p.closed ).toEqual( [true] );
 		p.button( 'Cancel' ).click();
@@ -241,20 +241,38 @@ describe( 'OeeFloorEditor', ()=>{
 		await stable( p.fixture );
 		expect( p.closed ).toEqual( [] );
 		expect( p.service.floor ).toHaveBeenCalledWith( p.gateway, 10 );
-		expect( p.said() ).toEqual( ['The gateway refused the save, and nothing of it is written:  The floor is in use.'] );
+		expect( p.said() ).toEqual( ['The gateway refused the save, and nothing of it is written:  (400)The floor is in use.'] );
 		expect( p.el().querySelector( '.said' )!.getAttribute( 'role' ) ).toBe( 'alert' );
 		expect( p.points( 's8' ) ).toEqual( [[30, 15]] );
 		expect( p.editor.batch().map( m=>m.op ) ).toEqual( ['updateShape', 'createShape', 'updateFloor'] );//the whole of it is still to write
 		await p.key( p.shape( 'Filler' ), 'ArrowRight' );
 		expect( p.said() ).toEqual( [] );//an edit answers it
 		//a failure in the gateway's words is its refusal too, and rows that can't be read after one hold no save back:  nothing went in
-		p.service.save.mockRejectedValueOnce( refusal( 'The database is locked.', 500 ) );
+		p.service.save.mockRejectedValueOnce( refusal( 'The database is locked.', 504 ) );
 		p.service.floor.mockRejectedValueOnce( unanswered() );
 		p.button( 'Save' ).click();
 		await stable( p.fixture );
-		expect( p.said() ).toEqual( ['The gateway refused the save, and nothing of it is written:  The database is locked.'] );
+		expect( p.said() ).toEqual( ['The gateway refused the save, and nothing of it is written:  (504)The database is locked.'] );
 		expect( p.button( 'Read again' ) ).toBeUndefined();
 		expect( p.greyed( p.button( 'Save' ) ) ).toBe( false );
+	} );
+	it( "is refused a floor written since it was read, and saves over the rows read again:  another hand's kept, or its own of a save landed late", async ()=>{
+		const p = await create();
+		await p.key( p.shape( 'Filler' ), 'ArrowRight' );
+		( <HTMLElement>p.offer( 'Zone' ) ).click();
+		await stable( p.fixture );
+		p.service.save.mockRejectedValueOnce( refusal( 'The floor was changed since it was read.', 409 ) );
+		p.service.floor.mockResolvedValueOnce( { floor: {...floor, version: 5}, shapes: [...rows().slice( 0, 2 ), row( 8, 'Label', [[30, 15]], {label: 'Dock'} )] } );
+		p.button( 'Save' ).click();
+		await stable( p.fixture );
+		expect( p.said() ).toEqual( ['The gateway refused the save, and nothing of it is written:  (409)The floor was changed since it was read.  The floor is read again, and Save writes what is left.'] );
+		expect( p.points( 's8' ) ).toEqual( [[30, 15]] );
+		p.service.save.mockRejectedValueOnce( refusal( 'The floor was changed since it was read.', 409 ) );
+		p.service.floor.mockResolvedValueOnce( { floor: {...floor, version: 7}, shapes: [row( 1, 'Machine', rect( 3.5, 3, 6, 4 ), {oeeMachineId: 1} ), rows()[1], row( 8, 'Label', [[30, 15]], {label: 'Dock'} ), row( 9, 'Zone', rect( 18, 9, 4, 2 ), {sort: 1} )] } );
+		p.button( 'Save' ).click();
+		await stable( p.fixture );
+		expect( p.service.save.mock.calls.map( ( [, request] )=>( <any>request ).vars.floorVersion0 ) ).toEqual( [4, 5] );
+		expect( p.closed ).toEqual( [true] );//what was sent is there
 	} );
 	it( 'reads back a save that got no answer:  saved where nothing is left to write, else what is left stands', async ()=>{
 		const zone = row( 9, 'Zone', rect( 18, 9, 4, 2 ), {sort: 1} );
@@ -285,11 +303,25 @@ describe( 'OeeFloorEditor', ()=>{
 		const proxied = await create();
 		( <HTMLElement>proxied.offer( 'Zone' ) ).click();
 		await stable( proxied.fixture );
-		proxied.service.save.mockRejectedValueOnce( new HttpErrorResponse( {status: 502, error: {error: new SyntaxError( 'Unexpected token' ), text: '<html>Bad Gateway</html>'}} ) );
+		proxied.service.save.mockRejectedValueOnce( new HttpErrorResponse( {status: 502, error: '<html>Bad Gateway</html>'} ) );
 		proxied.service.floor.mockResolvedValueOnce( { floor, shapes: [...rows(), zone] } );
 		proxied.button( 'Save' ).click();
 		await stable( proxied.fixture );
 		expect( proxied.closed ).toEqual( [true] );
+
+		TestBed.resetTestingModule();//nor does the gateway's of a commit that failed, which it can't tell the writes of
+		const commit = await create();
+		( <HTMLElement>commit.offer( 'Zone' ) ).click();
+		await stable( commit.fixture );
+		commit.service.save.mockRejectedValueOnce( refusal( "The commit failed, so it isn't known whether they are written.", 503, 'commit' ) );
+		commit.service.floor.mockRejectedValueOnce( unanswered() );
+		commit.button( 'Save' ).click();
+		await stable( commit.fixture );
+		expect( commit.said()[0] ).toMatch( /^The save got no answer:  \(503\)The commit failed/ );
+		commit.service.floor.mockResolvedValueOnce( { floor, shapes: [...rows(), zone] } );
+		commit.button( 'Read again' ).click();//the floor as it was sent, read back
+		await stable( commit.fixture );
+		expect( commit.closed ).toEqual( [true] );
 	} );
 	it( 'holds the floor still while a save is on its way, and waits for Read again where the rows could not be read after one with no answer', async ()=>{
 		const p = await create();

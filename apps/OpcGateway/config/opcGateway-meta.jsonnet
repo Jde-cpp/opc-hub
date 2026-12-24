@@ -230,7 +230,8 @@ local attributes( i ) = {
 				oeeLineId: tables.oeeLines.columns.oeeLineId+{ pkTable: "oee_lines", sk:null, updateable:false, i:1, comment:"The line the floor maps, a foreign key and unique:  a line has at most one floor, which is OeeMAwait's refusal with the index as the backstop.  Not updateable:  purge the floor and make it again." },
 				width: common.types.float+{ i:2, comment:"Metres, above zero:  x runs from the floor's left to it." },
 				height: common.types.float+{ i:3, comment:"Metres, above zero:  y runs from the floor's top to it." },
-				grid: common.types.float+{ default:0.5, i:4, comment:"The editor's snap in metres, above zero:  half a metre by default." }
+				grid: common.types.float+{ default:0.5, i:4, comment:"The editor's snap in metres, above zero:  half a metre by default." },
+				version: common.types.uint+{ nullable:true, insertable:false, updateable:false, i:5, comment:"Up by one with each write of the floor's size or of a shape, OeeMAwait's alone:  a save names the one it read, and is refused where the floor has been written since.  Null until the first." }
 			},
 			naturalKeys: [["oee_line_id"]]
 		},

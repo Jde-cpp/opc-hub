@@ -16,7 +16,7 @@ const plant:OeePlant = {
 		{id: 6, lineId: 12, machineId: 4, sort: 0}
 	]
 };
-const floor:OeeFloor = { id: 1, lineId: 10, width: 40, height: 20, grid: 0.5 };
+const floor:OeeFloor = { id: 1, lineId: 10, width: 40, height: 20, grid: 0.5, version: 4 };
 const shape = ( id:number, kind:string, points:number[][], extra:object={} )=>toOeeFloorShape( { id, oeeFloorId: 1, kind, points: JSON.stringify( points ), sort: 0, ...extra } )!;
 const rect = ( x:number, y:number, w:number, h:number )=>[[x, y], [x+w, y], [x+w, y+h], [x, y+h]];
 const shapes = [

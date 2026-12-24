@@ -4,7 +4,7 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { errorMessage, httpStatus, saveFile } from 'jde-framework';
+import { errorMessage, httpStatus, isAnswered, saveFile } from 'jde-framework';
 import { OeeBox, OeeFloorKind, OeeFloorRights, OeePoint, pointsBox } from '../../../model/oee-floor';
 import { addShape, addVertex, EditShape, FloorBase, floorBatch, floorBatchQL, floorBatchRefusal, floorEdit, FloorEdit, floorEditProblem, floorExport, FloorGeometry, floorLabelMost, floorGeometry, FloorHandle, floorHandles, floorImport, floorReach, floorRebase, floorShapeTitle, floorSides, FloorSize, floorStranded, floorUnplaced, handlePoint, isRectangle, movePoints, moveVertex, NewShape, newShapePoints, removeVertex, resizePoints, rotatePoints, withoutShape, withShape } from '../../../model/oee-floor-edit';
 import { OeeLineRef, OeePlant } from '../../../model/oee-lines';
@@ -23,13 +23,6 @@ type Gesture = { kind:'view'|'move'|'box'|'vertex'; moved:number; background?:bo
 const layers:Record<OeeFloorKind,number> = { Zone: 0, Aisle: 1, Wall: 2, Line: 3, Machine: 4, Label: 5 };//bottom to top, as the map draws
 const handleNames:Record<FloorHandle,string> = { nw: 'top left corner', n: 'top side', ne: 'top right corner', e: 'right side', se: 'bottom right corner', s: 'bottom side', sw: 'bottom left corner', w: 'left side' };
 const arrows:Record<string,{dx:number; dy:number}> = { ArrowLeft: {dx: -1, dy: 0}, ArrowRight: {dx: 1, dy: 0}, ArrowUp: {dx: 0, dy: -1}, ArrowDown: {dx: 0, dy: 1} };
-//Whether a save's throw is the gateway's own refusal, which leaves none of the batch written (#666):  a status that says the
-//request was at fault, or a failure in the gateway's words.  Any other throw - no answer, a timeout, a proxy's page in the
-//gateway's place - leaves whether the batch landed unknown.
-const refused = ( e:unknown ):boolean=>{
-	const status = httpStatus( e ) ?? 0;
-	return status>=400 && ( status<500 || typeof ( <{error?:{message?:unknown}}>e ).error?.message=='string' );
-};
 
 //The floor's editor (#482, docs/demo/spec.md *Editing*), in the page's place while Edit is on, in a chunk of its own the page
 //imports then:  the floor's size and grid;  the machines and lines the floor's line reaches that have no shape yet and the four
@@ -41,8 +34,9 @@ const refused = ( e:unknown ):boolean=>{
 //a shape just placed has the focus, so the keys are its, and the editor opened has it on its first field.
 //Save writes what differs from the rows as read as one batch (floorBatch), greyed with the reason while the gateway's rules
 //or the caller's rights would refuse it, and Cancel drops it.  The gateway writes a batch whole or not at all (#666):  one it
-//refuses has written nothing, and the rows are read again for what another hand changed;  one with no answer may have landed,
-//so it is read back, closing the editor where nothing is left to write, and one that can't be read back waits for Read again.
+//refuses, as it does one over a floor written since it was read, has written nothing;  one with no answer may have landed.  The
+//rows are read again after either, closing the editor where nothing is left to write, and a save with no answer that can't be
+//read back waits for Read again.
 //While a save is on its way the floor can't be changed, so what is saved is what closes the editor.  Export saves the floor as
 //the spec's json and Import reads one onto an empty floor.
 @Component({
@@ -352,28 +346,34 @@ export class OeeFloorEditor implements AfterViewInit, OnDestroy{
 		const gateway = this.gateway(), was = this.base();
 		this.busy.set( true );
 		try{
-			await this.#service.save( gateway, floorBatchQL( was.floor.id, this.batch() ) );
+			await this.#service.save( gateway, floorBatchQL( was.floor, this.batch() ) );
 			this.closed.emit( true );
 		}
 		catch( e ){
-			//refused, none of the batch is written, and the rows read again are what another hand changed, which may be why;  with
-			//no answer it may have landed whole, which the rows say:  nothing left to write is a floor saved
-			const answered = refused( e ), read = await this.#reread( gateway, was, !answered );
-			if( !answered && read && !this.batch().length )
+			//refused, none of the batch is written, and the rows read again are what another hand changed, which may be why, or this
+			//save sent before, landed late;  with no answer it may have landed whole.  Nothing left to write is a floor saved.
+			const answered = isAnswered( e );
+			this.#unanswered = answered ? undefined : this.edit();
+			const read = await this.#reread( gateway, was, !answered );
+			if( read && !this.batch().length )
 				return this.closed.emit( true );
-			this.#said.set( {of: this.edit(), text: answered ? `The gateway refused the save, and nothing of it is written:  ${errorMessage( e )}`
+			this.#said.set( {of: this.edit(), text: answered ? `The gateway refused the save, and nothing of it is written:  ${errorMessage( e )}${read && httpStatus( e )==409 ? '  The floor is read again, and Save writes what is left.' : ''}`
 				: `The save got no answer:  ${errorMessage( e )}  ${read ? 'The floor is read again, and Save writes what is left.' : "The floor couldn't be read again."}`} );
 		}
 		finally{
 			this.busy.set( false );
 		}
 	}
+	#unanswered:FloorEdit|undefined;//the floor as the last save sent it, where that save got no answer
 	async readAgain():Promise<void>{
+		const sent = this.edit()===this.#unanswered;//an edit since is the user's to look over
 		this.busy.set( true );
 		const read = await this.#reread( this.gateway(), this.base(), true );
 		this.busy.set( false );
 		if( !read )
 			this.#said.set( {of: this.edit(), text: "The floor still couldn't be read."} );
+		else if( sent && !this.batch().length )//the save landed
+			this.closed.emit( true );
 	}
 	//the rows read again and the edit rebased onto them, false where they couldn't be read.  `owed`:  Save waits until they are.
 	async #reread( gateway:HistReader, was:FloorBase, owed:boolean ):Promise<boolean>{

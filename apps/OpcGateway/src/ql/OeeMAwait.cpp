@@ -18,6 +18,7 @@ namespace Jde::Opc::Gateway{
 	using namespace OeeTable;
 	using std::chrono::milliseconds;
 
+	Ω isFloors( sv table )ι->bool{ return table==Floors || table==FloorShapes; }
 	α OeeMAwait::IsApplicable( const QL::MutationQL& m )ι->bool{
 		using enum EMutationQL;
 		if( m.CommandName==RecomputeCommand || m.CommandName==CodeCommand || m.CommandName==UncodeCommand )
@@ -44,21 +45,33 @@ namespace Jde::Opc::Gateway{
 		return IsApplicable( m ) ? mu<OeeMAwait>( move(m), move(executer), sl ) : nullptr;
 	}
 	α OeeMAwait::TestBatch( QL::MutationQL& m, QL::Creds executer, sp<QL::Batch> batch, SL sl )->up<TAwait<jvalue>>{
-		let table = m.TableName();
-		return (table==Floors || table==FloorShapes) && IsApplicable( m ) ? mu<OeeMAwait>( move(m), move(executer), move(batch), sl ) : nullptr;
+		return isFloors( m.TableName() ) && IsApplicable( m ) ? mu<OeeMAwait>( move(m), move(executer), move(batch), sl ) : nullptr;
 	}
-	//The lines' lock over a floor's or a shape's checks and its write:  this mutation's own, or the request's, with the
-	//transaction its mutations read and write through opened behind it.
-	α OeeMAwait::LockFloor( CoGuard& own )ι->AnyVoidTask{
-		auto& edits = OeeHost::Instance().LineEdits();
-		if( _batch ){
-			co_await _batch->Lock( edits, _query.CommandName, _sl );
-			co_await _batch->Open( DS(), _sl );
-		}
+	α OeeMAwait::Suspend()ι->void{
+		if( !_batch && isFloors(_query.TableName()) )
+			QueryAlone();
 		else
-			own = co_await edits.Lock();
+			Query();
 	}
-	α OeeMAwait::Runner()Ι->sp<DB::ISqlRunner>{ return _batch ? _batch->Transaction() : nullptr; }
+	α OeeMAwait::QueryAlone()ι->TAwait<jvalue>::Task{
+		jvalue y;
+		try{
+			co_await QL::Batch::Run( [&]( sp<QL::Batch> batch )->AnyVoidTask{
+				OeeMAwait one{ QL::MutationQL{_query}, _creds, move(batch), _sl };
+				y = co_await Any( one );
+			}, _sl );
+		}
+		catch( runtime_error& e ){
+			ResumeExp( move(e) );
+			co_return;
+		}
+		Resume( move(y) );
+	}
+	//The lines' lock over a floor's or a shape's checks and its write, and the transaction both go through opened behind it.
+	α OeeMAwait::LockFloor()ι->AnyVoidTask{
+		co_await _batch->Lock( OeeHost::Instance().LineEdits(), _query.CommandName, _sl );
+		co_await _batch->Open( DS(), _sl );
+	}
 
 	[[noreturn]] Ω notFound( string what, SL sl )ε->void{ throw Exception{ sl, ExceptionArgs{EHttpStatus::NotFound}, "{}", move(what) }; }
 	Ω rowKey( const QL::MutationQL& m, SL sl )ε->DB::Key{
@@ -179,6 +192,20 @@ namespace Jde::Opc::Gateway{
 		metres( "height", y.Height, true );
 		metres( "grid", y.Grid, false );
 		return y;
+	}
+	//`floorVersion`, an argument of no column that any mutation of a floor or its shapes takes:  the floor's version as the caller
+	//read it.  Refused where the floor has been written since, by another caller or by this one's request sent before, so a save
+	//that got no answer is safe to send again.
+	constexpr sv FloorVersion{ "floorVersion" };
+	Ω checkVersion( const jobject& args, const Oee::Floors::Floor& floor, SL sl )ε->void{
+		let p = args.if_contains( FloorVersion );
+		if( !p )
+			return;
+		let sent = p->try_to_number<uint32>();
+		let read = p->is_null() ? optional<uint32>{ 0 } : sent ? optional<uint32>{ *sent } : nullopt;//null is a floor's not written since it was made.
+		REFUSE_IF( !read, "{} is the floor's version as it was read, not {}.", FloorVersion, serialize(*p) );
+		if( *read!=floor.Version )
+			throw Exception{ sl, {_tags, 0, EHttpStatus::Conflict}, "The floor was changed since it was read:  it is at version {}, not {}.", floor.Version, *read };
 	}
 	//A shape as its mutation would leave it:  a create's, or `row`'s under the arguments.  An update's kind and keys stay the
 	//row's, which the stock update refuses to change.
@@ -328,7 +355,7 @@ namespace Jde::Opc::Gateway{
 				optional<OeeMachinePK> purging;
 				optional<string> recompute;//an engine input changed:  the rows before now were made with the old one.
 				CoGuard lineEdit;//a line's or a member's:  its checks, its write and the host's read of both tables together.
-				CoGuard floorEdit;//a floor's or a shape's, the same lock:  the graph and the floor's rows stand through its checks and its write.
+				optional<OeeFloorPK> floorEdited;//its version goes up with the write.
 				if( table==Machines ){
 					if( type==Create ){
 						requireName( args, true, sl );
@@ -463,7 +490,7 @@ namespace Jde::Opc::Gateway{
 				}
 				else if( table==Floors ){
 					REFUSE_IF( type==Delete || type==Restore, "A floor has no deleted:  purge it." );
-					co_await LockFloor( floorEdit );
+					co_await LockFloor();
 					if( type==Create ){
 						let lineId = requireId( args, "oeeLineId", sl );
 						let lines = host.Lines();
@@ -471,35 +498,39 @@ namespace Jde::Opc::Gateway{
 						if( !line )
 							notFound( Ƒ("Line {} not found.", lineId), sl );
 						REFUSE_IF( line->Deleted, "Line '{}' is deleted:  restore it before its floor is made.", line->Name );
-						auto floors = co_await Any( SelectOeeFloors({.Line=lineId}, Runner()) );
+						auto floors = co_await Any( SelectOeeFloors({.Line=lineId}, _batch->Transaction()) );
 						REFUSE_IF( floors.size(), "Line '{}' has a floor, {}:  a line has one.", line->Name, floors.front().Id );
 						Oee::Floors::ValidateFloor( wouldFloor(args, nullptr, sl), sl );
 					}
-					else if( let id = MutationRowId(_query, sl); type==Update ){
-						auto floors = co_await Any( SelectOeeFloors({.Id=id}, Runner()) );//one after the other:  a transaction takes a statement at a time.
-						auto shapes = co_await Any( SelectOeeFloorShapes({.Floor=id}, Runner()) );
+					else{
+						let id = MutationRowId( _query, sl );
+						auto floors = co_await Any( SelectOeeFloors({.Id=id}, _batch->Transaction()) );
 						if( floors.empty() )
 							notFound( Ƒ("Floor {} not found.", id), sl );
-						let would = wouldFloor( args, &floors.front(), sl );
-						Oee::Floors::ValidateFloor( would, sl );
-						Oee::Floors::ValidateInside( would, shapes, sl );
+						checkVersion( args, floors.front(), sl );
+						if( type==Update ){
+							auto shapes = co_await Any( SelectOeeFloorShapes({.Floor=id}, _batch->Transaction()) );
+							let would = wouldFloor( args, &floors.front(), sl );
+							Oee::Floors::ValidateFloor( would, sl );
+							Oee::Floors::ValidateInside( would, shapes, sl );
+							floorEdited = id;
+						}
 					}
-					else if( auto floors = co_await Any(SelectOeeFloors({.Id=id}, Runner())); floors.empty() )
-						notFound( Ƒ("Floor {} not found.", id), sl );
 				}
 				else if( table==FloorShapes ){
 					REFUSE_IF( type==Delete || type==Restore, "A shape has no deleted:  purge it." );
-					co_await LockFloor( floorEdit );
+					co_await LockFloor();
 					let spell = [&]( const Oee::Floors::Shape& shape ){
 						if( let p = args.if_contains("points"); p && !p->is_string() )
 							spelled["points"] = Oee::Floors::ToJson( shape.Points );//the column holds text.
 					};
 					if( type==Create ){
 						let floorId = requireId( args, "oeeFloorId", sl );
-						auto floors = co_await Any( SelectOeeFloors({.Id=floorId}, Runner()) );
-						auto others = co_await Any( SelectOeeFloorShapes({.Floor=floorId}, Runner()) );
+						auto floors = co_await Any( SelectOeeFloors({.Id=floorId}, _batch->Transaction()) );
 						if( floors.empty() )
 							notFound( Ƒ("Floor {} not found.", floorId), sl );
+						checkVersion( args, floors.front(), sl );
+						auto others = co_await Any( SelectOeeFloorShapes({.Floor=floorId}, _batch->Transaction()) );
 						let shape = wouldShape( args, nullptr, sl );
 						if( shape.MachineId ){
 							let machine = host.Find( *shape.MachineId );
@@ -517,16 +548,19 @@ namespace Jde::Opc::Gateway{
 						spell( shape );
 						//standing:  a machine reached only through a deleted line is one the map doesn't draw.
 						Oee::Floors::ValidateShape( lines.Graph(host.MachineNames(), true), floors.front(), shape, others, sl );
+						floorEdited = floorId;
 					}
 					else{
 						let id = MutationRowId( _query, sl );
-						auto rows = co_await Any( SelectOeeFloorShapes({.Id=id}, Runner()) );
+						auto rows = co_await Any( SelectOeeFloorShapes({.Id=id}, _batch->Transaction()) );
 						if( rows.empty() )
 							notFound( Ƒ("Shape {} not found.", id), sl );
+						floorEdited = rows.front().FloorId;
+						auto floors = co_await Any( SelectOeeFloors({.Id=*floorEdited}, _batch->Transaction()) );
+						if( floors.empty() )
+							notFound( Ƒ("Floor {} not found.", *floorEdited), sl );
+						checkVersion( args, floors.front(), sl );
 						if( type==Update ){//its points alone:  a shape its floor's line no longer reaches is kept, and stays editable.
-							auto floors = co_await Any( SelectOeeFloors({.Id=rows.front().FloorId}, Runner()) );
-							if( floors.empty() )
-								notFound( Ƒ("Floor {} not found.", rows.front().FloorId), sl );
 							let shape = wouldShape( args, &rows.front(), sl );
 							spell( shape );
 							Oee::Floors::ValidatePoints( floors.front(), shape, sl );
@@ -561,15 +595,19 @@ namespace Jde::Opc::Gateway{
 				}
 				for( let& [key,value] : spelled )
 					_query.Args[key] = value;
+				if( table==FloorShapes || (table==Floors && type!=Create) )
+					_query.Args.erase( FloorVersion );//of no column.
 
 				if( purging )
 					co_await host.MachinePurging( *purging );
 				std::exception_ptr failed;//the stock op's, rethrown once the host has its rows again:  no co_await in a handler.
 				try{
-					if( _batch )//through the request's transaction, its event published with the commit.
+					if( _batch )//through its transaction, the event published with the commit.
 						y = co_await QL::MutationAwait{ _batch->Transaction(), QL::MutationQL{_query}, _creds, sl };
 					else
 						y = co_await QL::MutationAwait{ QL::MutationQL{_query}, _creds, nullptr, sl };//the stock op:  no QL, so nothing routes it back here.
+					if( floorEdited )
+						co_await Any( _batch->Transaction()->Execute(OeeSql::BumpFloor(*floorEdited), sl) );
 				}
 				catch( const runtime_error& ){
 					if( !purging )

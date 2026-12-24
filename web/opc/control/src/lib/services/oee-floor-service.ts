@@ -21,7 +21,7 @@ export class OeeFloorService{
 	async floors( reader:HistReader ):Promise<OeeFloor[]>{
 		return ( <any[]>(( await reader.query<any>( OeeFloorService.floorsQuery ) )?.oeeFloors ?? []) ).map( toOeeFloor );
 	}
-	static readonly floorsQuery = 'oeeFloors{ id oeeLineId width height grid }';
+	static readonly floorsQuery = 'oeeFloors{ id oeeLineId width height grid version }';
 	//a floor's shapes in their rows' order;  one of an unknown kind or with points that aren't a list of pairs is passed over
 	async floorShapes( reader:HistReader, floorId:number ):Promise<OeeFloorShape[]>{
 		return ( <any[]>(( await reader.query<any>( OeeFloorService.floorShapesQuery, {floor: floorId} ) )?.oeeFloorShapes ?? []) ).flatMap( s=>{ const shape = toOeeFloorShape( s ); return shape ? [shape] : []; } );
@@ -45,8 +45,9 @@ export class OeeFloorService{
 	async lineFloor( reader:HistReader, lineId:number ):Promise<OeeFloor|undefined>{
 		return ( <any[]>(( await reader.query<any>( OeeFloorService.lineFloorQuery, {line: lineId} ) )?.oeeFloors ?? []) ).map( toOeeFloor )[0];
 	}
-	static readonly lineFloorQuery = 'oeeFloors( oeeLineId: $line ){ id oeeLineId width height grid }';
-	//a line's floor and its shapes as they are now;  none for a line with no floor
+	static readonly lineFloorQuery = 'oeeFloors( oeeLineId: $line ){ id oeeLineId width height grid version }';
+	//a line's floor and its shapes as they are now;  none for a line with no floor.  The floor first:  a write between the two
+	//reads then leaves its version behind the shapes', and the save that names it is refused.
 	async floor( reader:HistReader, lineId:number ):Promise<{floor:OeeFloor; shapes:OeeFloorShape[]}|undefined>{
 		const floor = await this.lineFloor( reader, lineId );
 		return floor ? { floor, shapes: await this.floorShapes( reader, floor.id ) } : undefined;
@@ -57,7 +58,8 @@ export class OeeFloorService{
 	}
 	static readonly createFloorMutation = 'mutation createOeeFloor( oeeLineId: $line, width: $width, height: $height, grid: $grid ){ id }';
 	//The editor's Save, its batch as one request (floorBatchQL), which the gateway writes whole or not at all (#666).  A throw
-	//with the gateway's status is its refusal of one of the mutations, and nothing is written;  any other is no answer.
+	//that isAnswered is the gateway's refusal, a 409 of a floor written since it was read, and nothing is written;  any other is
+	//no answer.
 	async save( poster:HistPoster, request:{ql:string; vars:Record<string,unknown>} ):Promise<void>{
 		await poster.postQL<any>( request.ql, request.vars );
 	}

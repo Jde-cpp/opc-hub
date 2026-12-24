@@ -77,6 +77,7 @@ namespace Jde::Opc::Gateway{
 		constexpr uint IntervalsPerInsert{ 200 };//nine parameters a row, under SQL Server's 2100 a statement.
 		α InsertIntervals( OeeMachinePK machine, std::span<const Oee::Interval> rows )ε->DB::Sql;//IntervalsPerInsert at most.
 		α SetProcessed( OeeMachinePK machine, TimePoint processed )ε->DB::Sql;
+		α BumpFloor( OeeFloorPK floor )ε->DB::Sql;//its version up by one.
 		α InsertStop( OeeMachinePK machine, const Oee::Stop& stop )ε->DB::Sql;
 		α UpdateStop( OeeMachinePK machine, const Oee::Stop& stop )ε->DB::Sql;//its finish, code and unknown, the row at its start.
 		α DeleteStop( OeeMachinePK machine, TimePoint start )ε->DB::Sql;

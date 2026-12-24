@@ -1,6 +1,8 @@
 #pragma once
+#include <jde/fwk/co/AnyAwait.h>
 #include <jde/ql/types/Subscription.h>
 
+namespace Jde::DB{ struct ISqlRunner; }
 namespace Jde::QL{ struct MutationQL;}
 namespace Jde::QL::Subscriptions{
 	α StopListen( sp<IListener> listener, vector<SubscriptionId> ids={}, SRCE )ι->jarray;//returns the ids removed; sl is the unsubscriber's, for the trace.
@@ -8,4 +10,9 @@ namespace Jde::QL::Subscriptions{
 	α Listen( sp<IListener> listener, vector<Subscription>&& subs, UserPK executer, SRCE )ε->void;//everything a client asked for.
 	α OnMutation( const MutationQL& m, jvalue result )ι->void;
 	α OnMutation( const MutationQL& m, jvalue result, function<bool(QL::TableQL&)> isApplicable )ι->void;
+	//OnMutation in two steps, for a mutation whose transaction is still open.  ReadRow sets `row` to what its subscribers hear,
+	//the row's id read through `runner` as the mutation left it, and OnCommit tells them once the write stands.  A lookup after
+	//the commit goes by what the whole transaction left:  a slug a later mutation moved would name no row, or another.
+	α ReadRow( const MutationQL& m, jvalue result, sp<DB::ISqlRunner> runner, jobject& row )ι->AnyVoidTask;
+	α OnCommit( const MutationQL& m, jobject row )ι->void;
 }

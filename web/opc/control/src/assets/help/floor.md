@@ -84,7 +84,7 @@ Everything is pushed over the gateway's socket as it changes; the "since" times 
 
 A shape drawn dotted names a machine or a line the floor's line no longer reaches: the map leaves it out, and it can still be moved and deleted.
 
-**Save** writes what changed, and only that, as one request. A row another user changed meanwhile is overwritten only where you changed it too.
+**Save** writes what changed, and only that, as one request. Where another user saved the floor meanwhile, the gateway refuses yours and the editor reads the floor again. **Save** then writes what is left, and a row the other user changed is overwritten only where you changed it too.
 
 Save is greyed, with the reason beside it, while the gateway would refuse the floor:
 

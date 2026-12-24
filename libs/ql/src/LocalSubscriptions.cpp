@@ -30,63 +30,88 @@ namespace Jde::QL{
 	absl::Mutex _serverMutex;
 	flat_map<TableOp,vector<ListenerSubs>> _serverSubs ABSL_GUARDED_BY(_serverMutex);
 
-	//A mutation result only carries the row's id when the insert went through a proc; otherwise recover it so subscribers see the
-	//same shape.  every failure here used to escape to OnMutation's catch _before_ the first
-	//OnChange, so one awkward column cost *every* subscriber the notification.  Now a failed lookup costs the id field alone.
-	Ω findId( const MutationQL& m, const jobject& args )ι->optional<uint>{
+	//The select that finds a mutated row's id by the mutation's own arguments.
+	struct IdLookup final{
+		α Sql()Ε->DB::Sql{ return {Ƒ("select {} {} {}", PK->FQName(), From, Where.ToString()), Where.Params()}; }
+		//The one row's, unset for no row or several:  0 rows was ScalerSync's throw, and 2+ used to broadcast whichever came last.
+		α Id( const vector<DB::Row>& rows, const MutationQL& m )Ι->optional<uint>{
+			if( rows.size()==1 )
+				return rows.front().Get<uint>( 0 );
+			WARN( "[{}]The id lookup matched {} rows for '{}' - notifying subscribers without an id.", PK->Table->Name, rows.size(), m.CommandName );
+			return {};
+		}
+		//Whether several rows may be told apart by the columns held back, which Where then holds:  eg restoreResource(slug:x,
+		//criteria:null), the mutation's own `is null` predicates picking between rows differing only in the null column.
+		α Narrow( uint rows )ε->bool{
+			if( rows<2 || NullColumns.empty() )
+				return false;
+			for( let& column : NullColumns )
+				Where.Add( column, DB::Value{} );
+			NullColumns.clear();
+			return true;
+		}
+		sp<DB::Column> PK;
+		string From;
+		DB::WhereClause Where; //the generator, not hand-rolled sql:  placeholders & qualified names then follow the driver's Syntax.
+		vector<sp<DB::Column>> NullColumns; //held back: `col is null` matches nothing when the column was server-defaulted (created/updated), so only narrow with them when the plain lookup is ambiguous.
+	};
+	Ω idLookup( const MutationQL& m, const jobject& args )ε->optional<IdLookup>{
 		auto table = m.DBTable;
 		while( table && !table->FindPK() ) //a map has no key of its own - groups keys ( identity_id, member_id ) - and the row a delete or restore changes is the extended table's (UpdateAwait::CreateDeleteRestore), so that is whose id it is.
 			table = table->Extends;
 		let pk = table ? table->FindPK() : sp<DB::Column>{};
 		if( !pk )
 			return {};
-		DB::WhereClause where; //the generator, not hand-rolled sql:  placeholders & qualified names then follow the driver's Syntax.
-		vector<sp<DB::Column>> nullColumns; //held back: `col is null` matches nothing when the column was server-defaulted (created/updated), so only narrow with them when the plain lookup is ambiguous.
+		IdLookup y{ .PK=pk, .From={}, .Where={}, .NullColumns={} };
 		for( let& [key, value] : args ){
 			if( value.is_object() || value.is_array() )
 				continue;
 			let column = table->FindColumn( DB::Names::FromJson(key) );
-			if( !column || column==pk )
+			if( !column || column==pk || column->Type==DB::EType::Text || column->Type==DB::EType::NText )//SQL Server compares no text, and in a transaction the refusal would end it.
 				continue;
 			if( value.is_null() ){
-				nullColumns.push_back( column );
+				y.NullColumns.push_back( column );
 				continue;
 			}
 			try{
-				where.Add( column, DB::Value{column->Type, value} ); //Value{EType,jvalue} throws for Guid/VarBinary/TimeSpan/… and on json-kind mismatches - such a column just doesn't narrow the search.
+				y.Where.Add( column, DB::Value{column->Type, value} ); //Value{EType,jvalue} throws for Guid/VarBinary/TimeSpan/… and on json-kind mismatches - such a column just doesn't narrow the search.
 			}
 			catch( const std::exception& ){
 				TRACE( "[{}.{}]'{}' does not convert to the column type - not narrowing the id lookup with it.", table->Name, column->Name, serialize(value) );
 			}
 		}
-		if( where.Empty() )
+		if( y.Where.Empty() )
 			return {};
-		optional<uint> y;
+		vector<sp<DB::Table>> tables{ table };
+		while( tables.back()->Extends ) //an extension's args are mostly its parent's columns (users: name, slug), which the where clause qualifies by the parent - so it has to be in the select.
+			tables.push_back( tables.back()->Extends );
+		y.From = DB::FromClause{ tables }.ToString();
+		return y;
+	}
+	//A mutation result only carries the row's id when the insert went through a proc; otherwise recover it so subscribers see the
+	//same shape.  every failure here used to escape to OnMutation's catch _before_ the first
+	//OnChange, so one awkward column cost *every* subscriber the notification.  Now a failed lookup costs the id field alone.
+	Ω findId( const MutationQL& m, const jobject& args )ι->optional<uint>{
 		try{
-			vector<sp<DB::Table>> tables{ table };
-			while( tables.back()->Extends ) //an extension's args are mostly its parent's columns (users: name, slug), which the where clause qualifies by the parent - so it has to be in the select.
-				tables.push_back( tables.back()->Extends );
-			let from = DB::FromClause{ tables }.ToString();
-			auto select = [&]()ε{
-				vector<uint> ids;
-				table->Schema->DS()->Select( DB::Sql{Ƒ("select {} {} {}", pk->FQName(), from, where.ToString()), where.Params()}, [&ids](DB::Row&& r){ ids.push_back( r.Get<uint>(0) ); } );
-				return ids;
-			};
-			auto ids = select();
-			if( ids.size()>1 && nullColumns.size() ){ //eg restoreResource(slug:x, criteria:null): the mutation's own `is null` predicates pick between rows differing only in the null column.
-				for( let& column : nullColumns )
-					where.Add( column, DB::Value{} );
-				ids = select();
-			}
-			if( ids.size()==1 )
-				y = ids.front();
-			else //0 rows was ScalerSync's throw; 2+ used to broadcast whichever row came last.
-				WARN( "[{}]The id lookup matched {} rows for '{}' - notifying subscribers without an id.", table->Name, ids.size(), m.CommandName );
+			auto lookup = idLookup( m, args );
+			if( !lookup )
+				return {};
+			auto& ds = *lookup->PK->Table->Schema->DS();
+			auto rows = ds.Select( lookup->Sql() );
+			if( lookup->Narrow(rows.size()) )
+				rows = ds.Select( lookup->Sql() );
+			return lookup->Id( rows, m );
 		}
 		catch( const std::exception& e ){
-			WARN( "[{}]The id lookup failed for '{}' ({}) - notifying subscribers without an id.", table->Name, m.CommandName, e.what() );
+			WARN( "The id lookup failed for '{}' ({}) - notifying subscribers without an id.", m.CommandName, e.what() );
+			return {};
 		}
-		return y;
+	}
+	//What a mutation's subscribers hear of its row:  the result's fields and the arguments'.
+	Ω eventRow( const jobject& args, jvalue result )ι->jobject{
+		if( let array = result.try_as_array(); array && array->size() )
+			result = ( *array )[0];
+		return result.is_object() ? Combine( result.get_object(), args ) : args;
 	}
 
 	//#53: the subscription's own arguments are a predicate, and the generic fan-out never evaluated one - only the log path did
@@ -122,7 +147,7 @@ namespace Jde::QL{
 	α Subscriptions::OnMutation( const MutationQL& m, jvalue result )ι->void{
 		OnMutation( m, move(result), nullptr );
 	}
-	α Subscriptions::OnMutation( const MutationQL& m, jvalue result, function<bool(QL::TableQL&)> isApplicable )ι->void{
+	Ω notify( const MutationQL& m, function<bool(QL::TableQL&)> isApplicable, function<jobject()> row )ι->void{
 		try{
 			vector<ListenerSubs> matches;
 			{
@@ -136,18 +161,8 @@ namespace Jde::QL{
 			for( auto& sub : matches ){
 				if( isApplicable && !isApplicable(sub.Fields) )
 					continue;
-				if( available.empty() ){
-					if( let array = result.try_as_array(); array && array->size() )
-						result = ( *array )[0];
-					let args = m.ExtrapolateVariables();
-					available = result.is_object() ? Combine( result.get_object(), args ) : args;
-					//match every scalar arg that maps to a column - slug alone is ambiguous (e.g. resources rows differing only by criteria).
-					//Args only: the result's fields are server-formatted (a `$now` default needn't byte-match what was written) and today carry nothing but id/rowCount anyway.
-					if( !available.contains("id") ){
-						if( let id = findId(m, args); id )
-							available["id"] = *id;
-					}
-				}
+				if( available.empty() )
+					available = row();
 				if( !passesFilter(sub.Fields, available) )
 					continue;//#53: the subscriber asked for a subset of these events.
 				jobject j;
@@ -164,6 +179,43 @@ namespace Jde::QL{
 		catch( const runtime_error& e ){
 			ERR( "[{}]{} fan-out failed before its subscribers were notified: {}", m.TableName(), ToString(m.Type), e.what() );
 		}
+	}
+	α Subscriptions::OnMutation( const MutationQL& m, jvalue result, function<bool(QL::TableQL&)> isApplicable )ι->void{
+		notify( m, move(isApplicable), [&]{
+			let args = m.ExtrapolateVariables();
+			auto y = eventRow( args, move(result) );
+			//match every scalar arg that maps to a column - slug alone is ambiguous (e.g. resources rows differing only by criteria).
+			//Args only: the result's fields are server-formatted (a `$now` default needn't byte-match what was written) and today carry nothing but id/rowCount anyway.
+			if( !y.contains("id") ){
+				if( let id = findId(m, args); id )
+					y["id"] = *id;
+			}
+			return y;
+		} );
+	}
+	//The lookup runs only for a subscriber, and one that arrives before the commit hears the event without an id.  A statement
+	//that fails ends the transaction, so its throw is the mutation's.
+	α Subscriptions::ReadRow( const MutationQL& m, jvalue result, sp<DB::ISqlRunner> runner, jobject& row )ι->AnyVoidTask{
+		let args = m.ExtrapolateVariables();
+		row = eventRow( args, move(result) );
+		if( row.contains("id") )
+			co_return;
+		{
+			rl _{ _serverMutex };
+			if( !_serverSubs.contains(TableOp{m.TableName(), m.Type}) )
+				co_return;
+		}
+		auto lookup = idLookup( m, args );
+		if( !lookup )
+			co_return;
+		auto rows = ( co_await Any(runner->Query(lookup->Sql())) ).Rows;
+		if( lookup->Narrow(rows.size()) )
+			rows = ( co_await Any(runner->Query(lookup->Sql())) ).Rows;
+		if( let id = lookup->Id(rows, m); id )
+			row["id"] = *id;
+	}
+	α Subscriptions::OnCommit( const MutationQL& m, jobject row )ι->void{
+		notify( m, nullptr, [&]{ return move(row); } );
 	}
 
 	α Subscriptions::StopListen( sp<IListener> listener, vector<SubscriptionId> ids, SL sl )ι->jarray{
