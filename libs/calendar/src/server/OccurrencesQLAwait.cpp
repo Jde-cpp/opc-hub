@@ -55,7 +55,7 @@ namespace Jde::Calendar::Server{
 			co_await ReadChildren( Json::AsNumber<uint32>(row, "id", _sl), true, _ql, rows, _sl );
 			const Schedule schedule{ row, rows.Patterns, rows.Shifts, rows.Exceptions, _sl };
 			jarray y;
-			let whole = _query.Columns.empty() && _query.Tables.empty();//no column named is every column, where TrimColumns answers an empty object.
+			let whole = _query.Columns.empty() && _query.Tables.empty();//no column named at the top is every column, where TrimColumns answers an empty object;  an empty breaks{} is its empty objects.
 			for( let& occurrence : schedule.Occurrences(start, end) )
 				y.push_back( whole ? ToJson(occurrence) : _query.TrimColumns(ToJson(occurrence)) );
 			Resume( move(y) );
