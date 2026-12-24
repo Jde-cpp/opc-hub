@@ -3,7 +3,9 @@
 //ColumnQL::QLType throws for users.password (VarBinary) and killed the document; and QuerySchema returned the *inner*
 //mutationType, so a client reading data.__schema.mutationType.fields got a TypeError.
 #include "gtest/gtest.h"
-#include <jde/ql/types/MutationQL.h>
+#include <jde/db/meta/AppSchema.h>
+#include <jde/db/meta/Table.h>
+#include <jde/ql/ql.h>
 #include "globals.h"
 
 #define let const auto
@@ -51,8 +53,97 @@ namespace Jde::Access::Tests{
 		EXPECT_FALSE( names.contains("insertUser") ) << Str::Join( names, "," );
 
 		//Not this finding, and pinned as it behaves so a fix shows up here:  `acl` singularises to `Ac` - JsonName strips the
-		//trailing 'l' as though it were a plural - so createAc/deleteAc/... are advertised.  They are legal verbs, which is why
-		//the loop above passes, but ToPlural(FromJson("ac")) is "acs" and resolves no table.  A naming defect, not a verb one.
-		EXPECT_TRUE( names.contains("deleteAc") ) << Str::Join( names, "," );
+		//trailing 'l' as though it were a plural - so createAc/purgeAc/... are advertised.  They are legal verbs, which is why
+		//the loop above passes, and DB::Names reads `ac` back as `acl`.  A naming defect, not a verb one.  No deleteAc since
+		//#429:  acl has no `deleted`.
+		EXPECT_TRUE( names.contains("purgeAc") ) << Str::Join( names, "," );
+		EXPECT_FALSE( names.contains("deleteAc") ) << Str::Join( names, "," );
+	}
+
+	Ω fieldArgs( sv root )ε->flat_map<string,flat_set<string>>{
+		let y = QL().QuerySync( Ƒ("__schema{{ {}{{ fields{{ name args{{ name }} }} }} }}", root), {}, GetRoot() );
+		flat_map<string,flat_set<string>> fields;
+		for( let& f : Json::AsArray(Json::AsObject(y, root), "fields") ){
+			auto& args = fields[Json::AsString(Json::AsObject(f), "name")];
+			for( let& arg : Json::AsArray(Json::AsObject(f), "args") )
+				args.emplace( Json::AsString(Json::AsObject(arg), "name") );
+		}
+		return fields;
+	}
+	Ω join( const flat_map<string,flat_set<string>>& fields )ι->string{
+		vector<string> names;
+		for( let& kv : fields )
+			names.push_back( kv.first );
+		return Str::Join( names, "," );
+	}
+
+	//#429, the converse of the test above:  every verb the engine takes for a table is advertised.  A map table had its add and
+	//remove alone, so `groups` left out createGroup, updateGroup, deleteGroup, restoreGroup and purgeGroup, each of which GroupTests
+	//sends (TestCrud, TestPurge) - a group is an identities row, which `groups` extends.  The shape rules are spelled here apart
+	//from the document's:  a delete or a restore sets `deleted` (UpdateAwait), an add or a remove is a map's (AddRemoveAwait).
+	TEST( SchemaIntrospectionTests, EveryVerbTheEngineTakesForATableIsAdvertised ){
+		let mutations = fieldArgs( "mutationType" );
+		for( let name : {"createGroup", "updateGroup", "deleteGroup", "restoreGroup", "purgeGroup", "addGroup", "removeGroup"} )
+			EXPECT_TRUE( mutations.contains(name) ) << name << " of " << join( mutations );
+		using enum QL::EMutationQL;
+		uint tables{};
+		for( let& schema : Schemas() ){
+			for( let& [_,table] : schema->Tables ){
+				++tables;
+				for( let verb : {Create, Update, Delete, Restore, Purge, Add, Remove} ){
+					let shape = verb==Delete || verb==Restore ? table->FindColumn( "deleted" )!=nullptr : (verb!=Add && verb!=Remove) || table->Map.has_value();
+					let name = Ƒ( "{}{}", QL::MutationQLNames[underlying(verb)].Verb, table->JsonName() );
+					if( name=="addRole" || name=="removeRole" )//RoleMAwait's, declared (ACustomMutationIsDeclared).
+						continue;
+					sp<DB::Table> parsed;//none for `seeds`:  DB::Names reads `seed` as a plural, so no command names the table.
+					try{
+						parsed = QL::ParseM( Ƒ("{}( id:1 )", name), {}, Schemas() ).DBTable;
+					}
+					catch( const Exception& )
+					{}
+					EXPECT_EQ( mutations.contains(name), shape && parsed==table ) << name;
+				}
+				for( let verb : {Start, Stop, Execute} )//the parser reads them, and nothing answers them for a table.
+					EXPECT_FALSE( mutations.contains(Ƒ("{}{}", QL::MutationQLNames[underlying(verb)].Verb, table->JsonName())) ) << table->Name;
+			}
+		}
+		EXPECT_GT( tables, 10u );
+		EXPECT_FALSE( mutations.contains("createSeed") ) << "advertised until #429, and refused:  Could not find table 'seed'";
+		EXPECT_FALSE( mutations.contains("addUser") ) << "users is no map";
+		EXPECT_FALSE( mutations.contains("deleteProviderType") ) << "provider_types has no `deleted`";
+
+		//a group's create and update set the identity's columns, its add and remove the map's.
+		let& create = mutations.at( "createGroup" );
+		EXPECT_TRUE( create.contains("name") && create.contains("slug") ) << Str::Join( create, "," );
+		EXPECT_FALSE( create.contains("memberId") || create.contains("identityId") || create.contains("id") ) << Str::Join( create, "," );
+		EXPECT_TRUE( mutations.at("updateGroup").contains("id") );
+		EXPECT_EQ( Str::Join(mutations.at("addGroup"), ","), "id,identityId,memberId" );
+		EXPECT_EQ( Str::Join(mutations.at("purgeGroup"), ","), "id" );
+		EXPECT_EQ( Str::Join(mutations.at("deleteGroup"), ","), "id,slug" );
+	}
+
+	//#429:  what a table's shape can't say, access-ql.jsonnet's `Mutation` declares - roles has procs and no map, and RoleMAwait
+	//answers its add and remove.
+	TEST( SchemaIntrospectionTests, ACustomMutationIsDeclared ){
+		let mutations = fieldArgs( "mutationType" );
+		for( let name : {"addRole", "removeRole"} ){
+			ASSERT_TRUE( mutations.contains(name) ) << name << " of " << join( mutations );
+			EXPECT_TRUE( mutations.at(name).contains("id") ) << name;
+		}
+	}
+
+	//#429:  queryType and subscriptionType threw "Only mutationType implemented for __schema".
+	TEST( SchemaIntrospectionTests, QueryAndSubscriptionTypesAnswer ){
+		let queries = fieldArgs( "queryType" );
+		for( let name : {"users", "user", "groups", "group", "roles", "acl", "groupMembers"} )
+			EXPECT_TRUE( queries.contains(name) ) << name << " of " << join( queries );
+		EXPECT_FALSE( queries.contains("usersQl") ) << "the view `users` reads through is no query of its own";
+		EXPECT_TRUE( queries.at("users").contains("loginName") ) << "a filter is the view's column:  " << Str::Join( queries.at("users"), "," );
+		EXPECT_FALSE( queries.at("users").contains("password") );
+		let subscriptions = fieldArgs( "subscriptionType" );
+		for( let name : {"userCreated", "userDeleted", "groupAdded", "groupRemoved", "roleUpdated"} )
+			EXPECT_TRUE( subscriptions.contains(name) ) << name << " of " << join( subscriptions );
+		EXPECT_FALSE( subscriptions.contains("userAdded") );
+		EXPECT_ANY_THROW( QL().QuerySync("__schema{ types{ name } }", {}, GetRoot()) );
 	}
 }

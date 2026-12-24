@@ -23,6 +23,61 @@
 //band is in force, and whether the caller may override them (updateHistGroupNode).
 local types = import 'scalars.libsonnet';
 local String = types.String, UInt = types.UInt, Boolean = types.Boolean, DateTime = types.DateTime, Json = types.Json, NonNull = types.NonNull, List = types.List;
+//An edit's target and what it writes.  A time is ISO 8601, milliseconds, or { seconds, nanos }.
+local editTarget = [
+	{ name: "opc", type: String, description: "A connection's slug, for the server's own history:  this or `group`, never both" },
+	{ name: "group", type: UInt, description: "A hist_groups id, for the group's history" }
+];
+local editValues = editTarget + [ { name: "values", type: List(Json), description: "Required, and not empty:  each { node, value, source, server, status }, the node alone required" } ];
+local mutations = [
+	{ name: "createHistory", description: "Part 11's Insert:  a value where none stands at its time", type: { kind: "OBJECT", name: "HistoryEdit" }, args: editValues },
+	{ name: "updateHistory", description: "Part 11's Replace:  a value where one stands at its time", type: { kind: "OBJECT", name: "HistoryEdit" }, args: editValues },
+	{ name: "upsertHistory", description: "Part 11's Update:  a value inserted, or replaced where one stands", type: { kind: "OBJECT", name: "HistoryEdit" }, args: editValues },
+	{ name: "purgeHistory", description: "Deletes the nodes' values at `times`, or from `start` to `end`", type: { kind: "OBJECT", name: "HistoryEdit" }, args: editTarget + [
+		{ name: "nodes", type: List(Json), description: "Required:  the nodes, or one" },
+		{ name: "times", type: List(DateTime), description: "The values' times;  without it, `start` and `end`" },
+		{ name: "start", type: DateTime },
+		{ name: "end", type: DateTime }
+	] },
+	{ name: "resolveHistory", description: "Retries a group's unresolved template members.  Update on histGroups", type: { kind: "OBJECT", name: "ResolveHistory" }, args: [
+		{ name: "group", type: NonNull(UInt), description: "The hist_groups id" }
+	] }
+];
+//A read's mode is its arguments':  `times` reads at those times, `interval` and `aggregate` together an aggregate, else raw.
+local readMode = [
+	{ name: "start", type: DateTime, description: "Raw takes this or `end`, an aggregate both" },
+	{ name: "end", type: DateTime },
+	{ name: "modified", type: Boolean, description: "Raw:  the values an edit replaced" },
+	{ name: "returnBounds", type: Boolean, description: "Raw:  the values bounding the range too" },
+	{ name: "times", type: List(DateTime), description: "The values at these times, or at one" },
+	{ name: "interval", type: types.Float, description: "An aggregate's, in milliseconds" },
+	{ name: "aggregate", type: String, description: "Its name:  Average, Minimum, …" },
+	{ name: "limit", type: UInt },
+	{ name: "continuation", type: String, description: "The answer's, for its next page" }
+];
+local group = { name: "group", type: NonNull(UInt), description: "The hist_groups id" };
+local queries = [
+	{ name: "history", description: "A server's own history, as the caller's session, or a group's.  Read on the group", type: { kind: "OBJECT", name: "History" }, args: [
+		{ name: "opc", type: String, description: "A connection's slug, for the server's own history:  this or `group`, never both" },
+		{ name: "group", type: UInt, description: "A hist_groups id, for the group's history" },
+		{ name: "nodes", type: List(Json), description: "Required:  the nodes, or one" }
+	] + readMode },
+	{ name: "historyEvents", description: "A node's event history, as the caller's session", type: { kind: "OBJECT", name: "HistoryEvents" }, args: [
+		{ name: "opc", type: NonNull(String), description: "The connection's slug" },
+		{ name: "node", type: NonNull(Json), description: "The node the events are of" },
+		{ name: "start", type: NonNull(DateTime) },
+		{ name: "end", type: DateTime, description: "The server's now, where none is sent" },
+		{ name: "select", type: List(String), description: "The fields' browse paths, or one;  the answer's own where none is sent" },
+		{ name: "limit", type: UInt },
+		{ name: "continuation", type: String }
+	] },
+	{ name: "historyGroups", description: "The groups that historize each node, those the caller may read", type: { kind: "OBJECT", name: "HistoryGroups" }, args: [
+		{ name: "opc", type: NonNull(String), description: "The connection's slug" },
+		{ name: "nodes", type: List(Json), description: "Required:  the nodes, or one" }
+	] },
+	{ name: "historyCapabilities", description: "What a group's history answers and takes.  Read on the group", type: { kind: "OBJECT", name: "HistoryCapabilities" }, args: [ group ] },
+	{ name: "historyThresholds", description: "A group's thresholds, by node.  Read on the group", type: { kind: "OBJECT", name: "HistoryThresholds" }, args: [ group ] }
+];
 local historyEdit = {
 	fields: [
 		{ name: "values", type: List({ kind: "OBJECT", name: "HistoryEditValue" }) }, //each value, or time, as the edit names it.
@@ -95,6 +150,8 @@ local historyEvents = {
 			{ name: "user", type: NonNull(String) }
 		]
 	},
+	Mutation: { fields: mutations },
+	Query: { fields: queries },
 	HistoryEdit: historyEdit,
 	createHistory: historyEdit,
 	updateHistory: historyEdit,

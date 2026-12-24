@@ -506,6 +506,63 @@ namespace Jde::Opc::Gateway::Tests{
 		}
 	}
 
+	//#429:  a command by its whole name is in no schema, and a custom mutation's args are not always its table's columns, so
+	//config/introspection declares them to __schema{ mutationType }.
+	TEST_F( QLTests, mutationIntrospection ){
+		let schema = Socket().QuerySync( "__schema{ mutationType{ fields{ name type{ name kind } args{ name type{ name kind ofType{ name kind } } } } } queryType{ fields{ name type{ name kind ofType{ name kind } } args{ name type{ name kind ofType{ name kind } } } } } }" );
+		using Fields = flat_map<string,flat_map<string,jobject>>;//a field's args' types, by their names.
+		let root = [&]( sv name ){
+			Fields y;
+			for( let& field : Json::AsArray(Json::AsObject(schema.as_object(), name), "fields") ){
+				auto& args = y[Json::AsString(Json::AsObject(field), "name")];
+				for( let& arg : Json::AsArray(Json::AsObject(field), "args") )
+					args.emplace( Json::AsString(Json::AsObject(arg), "name"), Json::AsObject(Json::AsObject(arg), "type") );
+			}
+			return y;
+		};
+		auto mutations = root( "mutationType" );
+		ASSERT_FALSE( QL::SystemMutations().empty() );
+		for( let& command : QL::SystemMutations() )
+			EXPECT_TRUE( mutations.contains(command) ) << command << " is declared in no file of config/introspection";
+		const Fields* fields{ &mutations };
+		let has = [&]( sv field, std::initializer_list<sv> names ){
+			let p = fields->find( string{field} );
+			return p!=fields->end() && std::ranges::all_of( names, [&](sv name){ return p->second.contains(string{name}); } );
+		};
+		EXPECT_TRUE( has("testConnection", {"opc", "url", "securityMode", "ttl"}) );
+		EXPECT_EQ( Json::AsSV(mutations["testConnection"]["url"], "kind"), "NON_NULL" );
+		EXPECT_TRUE( has("purgeHistory", {"opc", "group", "nodes", "times", "start", "end"}) );
+		EXPECT_TRUE( has("deployFlow", {"flow", "graph", "comment"}) );
+		EXPECT_TRUE( has("updateVariable", {"opc", "id", "value", "indexRange"}) ) << "variable is no table, so no schema has its verb";
+		EXPECT_TRUE( has("updateNode", {"opc", "id", "attributes"}) );
+		//extend:  the table's own args, and the one of no column.
+		EXPECT_TRUE( has("createOeeMachine", {"name", "from"}) );
+		EXPECT_TRUE( has("updateOeeFloor", {"id", "width", "floorVersion"}) );
+		EXPECT_FALSE( has("updateOeeFloor", {"version"}) ) << "not updateable:  OeeMAwait's alone";
+		EXPECT_TRUE( has("purgeOeeFloorShape", {"id", "floorVersion"}) );
+		EXPECT_FALSE( has("createOeeFloor", {"floorVersion"}) ) << "a create has no floor to have read";
+		//the tables' own.
+		EXPECT_TRUE( has("createServerConnection", {"slug", "url"}) );
+		EXPECT_TRUE( has("purgeFlow", {"id"}) );
+
+		//queryType:  the queries over no table, declared the same way, beside each table's.
+		let queries = root( "queryType" );
+		fields = &queries;
+		EXPECT_TRUE( has("search", {"text", "opc", "limit", "refresh"}) );
+		EXPECT_TRUE( has("history", {"opc", "group", "nodes", "start", "end", "times", "interval", "aggregate", "continuation"}) );
+		EXPECT_TRUE( has("historyThresholds", {"group"}) );
+		EXPECT_TRUE( has("oee", {"machine", "line", "start", "end", "by", "members"}) );
+		EXPECT_TRUE( has("oeeStops", {"machine", "uncoded", "continuation"}) ) << "the read OeeQLAwait answers, not the table's";
+		EXPECT_FALSE( has("oeeStops", {"oeeMachineId"}) );
+		EXPECT_FALSE( queries.contains("oeeStop") ) << "noSelect:  the table takes no generic query";
+		EXPECT_TRUE( has("flowCounts", {"flow", "start", "end", "by"}) );
+		EXPECT_TRUE( has("nodes", {"opc", "id", "path"}) );
+		EXPECT_TRUE( has("status", {}) ) << "every app's (AppQL)";
+		EXPECT_TRUE( has("logs", {"time", "level", "limit"}) );
+		EXPECT_TRUE( has("serverConnections", {"id", "slug", "limit", "orderBy"}) ) << "a table's own";
+		EXPECT_TRUE( has("serverConnection", {"id", "slug"}) );
+	}
+
 	TEST_F( QLTests, serverConnectionIntrospection ){
 		for( sv typeName : {"ServerConnection"sv, "serverConnections"sv} ){ //both spellings are declared in config/introspection/serverConnection.jsonnet.
 			let fields = Fields( typeName );

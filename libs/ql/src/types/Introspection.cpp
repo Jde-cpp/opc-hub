@@ -8,6 +8,7 @@
 #include <jde/db/meta/Column.h>
 #include <jde/db/meta/Table.h>
 #include <jde/ql/ql.h>
+#include "JsonColumn.h"
 #include "../qlInternal.h"
 
 #define let const auto
@@ -17,6 +18,14 @@ namespace Jde{
 	QL::Introspection _introspection;
 	α QL::AddIntrospection( Introspection&& x )ι->void{ _introspection += move(x); }
 	α QL::FindIntrospection( sv typeName )ι->const QL::Object*{ return _introspection.Find( typeName ); }
+	α QL::Declare( ERootType root, sv name, sv type, sv description, std::initializer_list<ArgSpec> args )ε->void{
+		vector<InputValue> inputs;
+		for( let& arg : args )
+			inputs.emplace_back( string{arg.Name}, Type::Parse(arg.Type), string{arg.Description} );
+		Introspection x;
+		x.Roots[underlying(root)].emplace_back( string{name}, Type::Parse(type), move(inputs), string{description} );
+		_introspection += move( x );
+	}
 
 namespace QL{
 	constexpr array<sv,8> FieldKindStrings = { "SCALAR", "OBJECT", "INTERFACE", "UNION", "ENUM", "INPUT_OBJECT", "LIST", "NON_NULL" };
@@ -54,11 +63,50 @@ namespace QL{
 		return jType;
 	}
 
+	α Type::List( Type&& of )ι->Type{
+		Type y{ {}, EFieldKind::List };
+		y.OfTypePtr = mu<Type>( move(of) );
+		return y;
+	}
+	α Type::Parse( sv text )ε->Type{
+		constexpr array<sv,9> scalars{ "Boolean", "Char", "DateTime", "Float", "ID", "Int", "Json", "String", "UInt" };
+		let nullable = !text.ends_with( '!' );
+		if( !nullable )
+			text.remove_suffix( 1 );
+		THROW_IF( text.empty(), "A type has no name." );
+		if( text.front()!='[' )
+			return Type{ string{text}, std::ranges::find(scalars, text)==scalars.end() ? EFieldKind::Object : EFieldKind::Scalar, nullable };
+		THROW_IF( text.back()!=']' || !nullable, "'{}':  a list ends at its ']', and is never non-null - Type has no way to say so.", text );
+		return List( Parse(text.substr(1, text.size()-2)) );
+	}
+
+	InputValue::InputValue( const jobject& j )ε:
+		Name{ AsSV(j, "name") },
+		ArgType{ AsObject(j, "type") },
+		Description{ FindDefaultSV(j, "description") }
+	{}
+
+	α InputValue::ToJson( const TableQL& query )Ε->jobject{
+		jobject y;
+		if( query.FindColumn("name") )
+			y["name"] = Name;
+		if( query.FindColumn("description") )
+			y["description"] = Description.size() ? jvalue{Description} : jvalue{};
+		if( query.FindColumn("defaultValue") )
+			y["defaultValue"] = nullptr;
+		if( let type = query.FindTable("type"); type )
+			y["type"] = ArgType.ToJson( *type, false );
+		return y;
+	}
+
 	Field::Field( const jobject& j )ε:
 		Name{ AsSV(j, "name") },
 		FieldType{ AsObject(j, "type") },
-		Description{ FindDefaultSV(j, "description") }
-	{}
+		Description{ FindDefaultSV(j, "description") },
+		Extend{ FindBool(j, "extend").value_or(false) }{
+		for( let& arg : FindDefaultArray(j, "args") )
+			Args.emplace_back( AsObject(arg) );
+	}
 
 	α Field::ToJson( const TableQL& query )Ε->jobject{
 		jobject jField;
@@ -68,6 +116,12 @@ namespace QL{
 			jField["type"] = FieldType.ToJson( *pTable, false );
 		if( query.FindColumn("description") )
 			jField["description"] = Description.size() ? jvalue{Description} : jvalue{};
+		if( let argTable = query.FindTable("args"); argTable ){
+			jarray args;
+			for( let& arg : Args )
+				args.push_back( arg.ToJson(*argTable) );
+			jField["args"] = move( args );
+		}
 		return jField;
 	}
 
@@ -121,9 +175,19 @@ namespace QL{
 		return jTable;
 	}
 
+	Ω addRootField( vector<Field>& root, Field&& field )ι->void{
+		if( std::ranges::none_of(root, [&](let& x){ return x.Name==field.Name; }) )
+			root.push_back( move(field) );
+	}
 	Introspection::Introspection( const jobject&& j )ε{
-		for( let& [name, value]  : j )
-			Objects.emplace_back( name, AsObject(value) );
+		for( let& [name, value]  : j ){
+			if( let root = std::ranges::find(RootTypeNames, sv{name}); root!=RootTypeNames.end() ){
+				for( let& field : FindDefaultArray(AsObject(value), "fields") )
+					addRootField( Roots[root-RootTypeNames.begin()], Field{AsObject(field)} );
+			}
+			else
+				Objects.emplace_back( name, AsObject(value) );
+		}
 	}
 
 	α Introspection::Find( sv name )Ι->const Object*{
@@ -133,6 +197,10 @@ namespace QL{
 	α Introspection::operator+=( Introspection&& x )ι->void{
 		for( auto&& o : x.Objects )
 			Objects.emplace_back( move(o) );
+		for( uint i=0; i<Roots.size(); ++i ){
+			for( auto&& field : x.Roots[i] )
+				addRootField( Roots[i], move(field) );
+		}
 	}
 
 
@@ -339,59 +407,213 @@ namespace QL{
 		}
 		return y;
 	}
-	α QuerySchema( const TableQL& schemaTable )ε->jobject{
-		THROW_IF( schemaTable.Tables.size()!=1, "Only Expected 1 table type for __schema {}", schemaTable.Tables.size() );
-		let& mutationTable = schemaTable.Tables[0]; THROW_IF( mutationTable.JsonName!="mutationType", "Only mutationType implemented for __schema - {}", mutationTable.JsonName );
-		jarray fields;
-		for( let& schema : schemaTable.DBTable()->Schema->DBSchema->AppSchemas ){
-			for( let& nameTablePtr : schema.second->Tables ){
-				let pDBTable = nameTablePtr.second;
-				let childColumn = pDBTable->Map ? pDBTable->Map->Child : nullptr;
-				let jsonType = pDBTable->JsonName();
+	//The verbs the engine has a stock op for and does not refuse for the table as it is shaped (ops/MutationAwait.cpp):  delete
+	//and restore set `deleted` (UpdateAwait), add and remove are a map's (AddRemoveAwait).  A start, a stop and an execute have
+	//none:  those, and a verb a custom mutation answers where the engine would refuse, are the config's to declare.
+	Ω stockVerbs( const DB::Table& table )ι->vector<EMutationQL>{
+		using enum EMutationQL;
+		vector<EMutationQL> y{ Create, Update };
+		if( table.FindColumn("deleted") ){
+			y.push_back( Delete );
+			y.push_back( Restore );
+		}
+		y.push_back( Purge );
+		if( table.Map ){
+			y.push_back( Add );
+			y.push_back( Remove );
+		}
+		return y;
+	}
+	Ω rowType( const DB::Table& table )ι->Type{ return Type{ table.JsonName(), EFieldKind::Object }; }
+	//A column as an argument.  None for a type graphql has no spelling for (users.password is VarBinary):  QLType throws, which
+	//killed the whole document (#31), so the column is left out of it.
+	//member:  as a mutation sets it (JsonColumn) - a flags column by its names, an enum's key by its name.
+	Ω toArg( const sp<DB::Column>& c, string name, bool member=false, bool list=false )ι->optional<InputValue>{
+		try{
+			auto type = member && c->IsFlags() ? Type::List( Type{c->PKTable->JsonName(), EFieldKind::Enum} )
+				: member && c->IsEnum() && name!=ToJson( c->Name ) ? Type{ c->PKTable->JsonName(), EFieldKind::Enum }
+				: Type{ ColumnQL::QLType(*c), EFieldKind::Scalar };
+			return InputValue{ move(name), list ? Type::List(move(type)) : move(type), c->Comment };
+		}
+		catch( const Exception& ){
+			return nullopt;
+		}
+	}
+	Ω addArg( vector<InputValue>& args, optional<InputValue>&& arg )ι->void{
+		if( arg && std::ranges::none_of(args, [&](let& x){ return x.Name==arg->Name; }) )
+			args.push_back( move(*arg) );
+	}
+	Ω rootTable( const DB::Table& table )ι->const DB::Table&{ return table.Extends ? rootTable( *table.Extends ) : table; }
+	//`id`, the row's key as every op reads it:  the pk of the table, of what it extends where it extends one.
+	Ω addKey( const DB::Table& table, vector<InputValue>& args )ι->void{
+		if( let pk = rootTable(table).FindPK(); pk )
+			addArg( args, toArg(pk, "id") );
+	}
+	//What a create or an update sets, by the member its op reads (JsonColumn):  the table's columns and those of what it
+	//extends, less the keys, a map's two columns, which are its add's and remove's, and what the meta says the op can't set.
+	Ω addSettable( const DB::Table& table, bool create, vector<InputValue>& args )ι->void{
+		if( table.Extends )
+			addSettable( *table.Extends, create, args );
+		for( let& c : table.Columns ){
+			let isMap = table.Map && ( c==table.Map->Parent || c==table.Map->Child );
+			let isKey = c->IsPK() || ( c->SKIndex && (!create || table.Extends) );
+			if( !isMap && !isKey && (create ? c->Insertable : c->Updateable) )
+				addArg( args, toArg(c, JsonColumn{c}.MemberName(), true) );
+		}
+	}
+	//What a select, or a subscription, filters by:  the columns of the view it reads, the key as `id`.
+	Ω addFilters( const DB::Table& view, vector<InputValue>& args )ι->void{
+		for( let& c : view.Columns )
+			addArg( args, toArg(c, c->IsPK() ? "id" : ToJson(c->Name)) );
+		if( view.Extends )
+			addFilters( *view.Extends, args );
+	}
+	Ω lowerFirst( string name )ι->string{
+		if( name.size() )
+			name[0] = (char)std::tolower( (unsigned char)name[0] );
+		return name;
+	}
+	Ω scalar( sv name )ι->Type{ return Type{ string{name}, EFieldKind::Scalar }; }
+	//The table's type as a request names it, userCreated's and createUser's `user`:  empty where the parser would not read it
+	//back as the table (DB::Names), and the table then has no field by it.
+	Ω typeName( const DB::Table& table )ι->string{
+		auto y = lowerFirst( table.JsonName() );
+		return y.size() && ToPlural( FromJson(y) )==table.Name ? y : string{};
+	}
 
-				let addField = [&jsonType, pDBTable, &fields]( sv name, bool allColumns=false, bool idColumn=true ){
-					jobject field;
-					jarray args;
-					for( let& column : pDBTable->Columns ){
-						if( (column->IsPK() && !idColumn) || (!column->IsPK() && !allColumns) )
-							continue;
-						//#31: QLType throws for the types graphql has no spelling for (users.password is VarBinary), which killed the
-						//whole document.  A column that cannot be named in the schema is left out of it instead.
-						jobject type;
-						try{
-							type["name"] = ColumnQL::QLType( *column );
-						}
-						catch( const Exception& ){
-							continue;
-						}
-						jobject arg;
-						arg["name"] = ToJson( column->Name );
-						arg["defaultValue"] = nullptr;
-						arg["type"]=type;
-						args.push_back( arg );
-					}
-					field["args"] = args;
-					field["name"] = Ƒ( "{}{}", name, jsonType );
-					fields.push_back( field );
-				};
-				if( !childColumn ){
-					addField( "create", true, false );//#41: `create` is the verb MutationQLNames has;  `insert` was rejected by the parser it advertised itself to.
-					addField( "update", true );
+	Ω mutationFields( const DB::Table& table, vector<Field>& y )ι->void{
+		using enum EMutationQL;
+		if( typeName(table).empty() )
+			return;
+		for( let verb : stockVerbs(table) ){
+			vector<InputValue> args;
+			switch( verb ){
+			case Create:
+				if( let pk = table.Extends ? nullptr : table.FindPK(); pk && pk->Insertable )//a key the caller names, an enum's:  a sequence's isn't insertable.
+					addArg( args, toArg(pk, "id") );
+				addSettable( table, true, args );
+				break;
+			case Update:
+				addKey( table, args );
+				addSettable( table, false, args );
+				break;
+			case Delete:
+			case Restore:
+				addKey( table, args );
+				if( let slug = table.FindColumn("slug"); slug )
+					addArg( args, toArg(slug, "slug") );
+				break;
+			case Add:
+			case Remove:
+				addArg( args, toArg(table.Map->Parent, "id") );
+				addArg( args, toArg(table.Map->Parent, ToJson(table.Map->Parent->Name)) );
+				addArg( args, toArg(table.Map->Child, ToJson(table.Map->Child->Name), false, true) );//one, or a list of them.
+				break;
+			default:
+				addKey( table, args );
+			}
+			y.emplace_back( Ƒ("{}{}", MutationQLNames[underlying(verb)].Verb, table.JsonName()), rowType(table), move(args) );
+		}
+	}
+	//A table by its plural, a list of its rows, and by its singular, one row.  A view a table reads through (qlView) is that
+	//table's, and has no field of its own.
+	Ω queryFields( const DB::Table& table, vector<Field>& y )ι->void{
+		if( table.Owner.lock() || table.NoSelect.size() )//noSelect:  TableQL refuses its generic query, and its own reads are declared.
+			return;
+		let& view = table.QLView ? *table.QLView : table;
+		auto args = [&]{
+			vector<InputValue> args;
+			addFilters( view, args );
+			for( let name : {"limit"sv, "offset"sv, "skip"sv} )
+				addArg( args, InputValue{string{name}, scalar("UInt")} );
+			for( let name : {"orderBy"sv, "groupBy"sv} )
+				addArg( args, InputValue{string{name}, scalar("String")} );
+			return args;
+		};
+		let plural = ToJson( table.Name );
+		if( IsPlural(plural) && ToPlural(FromJson(plural))==table.Name )
+			y.emplace_back( plural, Type::List(rowType(table)), args(), table.Comment );
+		if( let singular = typeName(table); singular.size() && singular!=plural )
+			y.emplace_back( singular, rowType(table), args(), table.Comment );
+	}
+	//<type><Participle>, the participle of each verb the table's mutations have (usings.h):  userCreated.
+	Ω subscriptionFields( const DB::Table& table, vector<Field>& y )ι->void{
+		let type = typeName( table );
+		if( type.empty() )
+			return;
+		let& view = table.QLView ? *table.QLView : table;
+		for( let verb : stockVerbs(table) ){
+			vector<InputValue> args;
+			addArg( args, InputValue{"subscriptionId", scalar("UInt"), "The id its notifications carry;  the server's own where none is sent."} );
+			addFilters( view, args );
+			y.emplace_back( Ƒ("{}{}", type, MutationQLNames[underlying(verb)].Participle), rowType(table), move(args) );
+		}
+	}
 
-					addField( "delete" );
-					addField( "restore" );
-					addField( "purge" );
-				}
-				else{
-					addField( "add", true, false );
-					addField( "remove", true, false );
+	//A root type, cut to what `query` asks of it:  the tables' fields, then the declared ones (Introspection::Roots).  One of
+	//those takes the place of a table's field of its name, a custom mutation's args where they are not the columns, or with
+	//`extend` adds its args to that field's, where they are the columns and more.
+	Ω rootType( ERootType root, const flat_map<string,sp<DB::AppSchema>>& schemas, const TableQL& query )ε->jobject{
+		jobject y;
+		if( query.FindColumn("name") )
+			y["name"] = RootTypeNames[underlying(root)];
+		if( query.FindColumn("kind") )
+			y["kind"] = ToString( EFieldKind::Object );
+		if( query.FindColumn("description") )
+			y["description"] = nullptr;
+		let fieldTable = query.FindTable( "fields" );
+		if( !fieldTable )
+			return y;
+		vector<Field> stock;
+		for( let& schema : schemas ){
+			for( let& table : schema.second->Tables ){
+				switch( root ){
+				case ERootType::Query: queryFields( *table.second, stock ); break;
+				case ERootType::Mutation: mutationFields( *table.second, stock ); break;
+				case ERootType::Subscription: subscriptionFields( *table.second, stock ); break;
 				}
 			}
+			if( root==ERootType::Query ){
+				for( let& view : schema.second->Views )
+					queryFields( *view.second, stock );
+			}
 		}
-		jobject jmutationType;
-		jmutationType["fields"] = fields;
-		jmutationType["name"] = "Mutation";
-		jobject jSchema; jSchema["mutationType"] = jmutationType;
-		return jSchema;
+		let& declared = _introspection.Roots[underlying(root)];
+		jarray fields;
+		flat_set<sv> extended;
+		for( auto& field : stock ){
+			let own = std::ranges::find_if( declared, [&](let& x){ return x.Name==field.Name; } );
+			if( own!=declared.end() && !own->Extend )
+				continue;
+			auto json = field.ToJson( *fieldTable );
+			if( own!=declared.end() ){
+				extended.emplace( own->Name );
+				if( let args = json.if_contains("args"); args ){
+					for( let& arg : Json::AsArray(own->ToJson(*fieldTable), "args") )
+						args->as_array().push_back( arg );
+				}
+				if( own->Description.size() && json.contains("description") )
+					json["description"] = own->Description;
+			}
+			fields.push_back( move(json) );
+		}
+		for( let& field : declared ){
+			if( !extended.contains(field.Name) )
+				fields.push_back( field.ToJson(*fieldTable) );
+		}
+		y["fields"] = move( fields );
+		return y;
+	}
+	α QuerySchema( const TableQL& schemaTable )ε->jobject{
+		constexpr array<sv,3> names{ "queryType", "mutationType", "subscriptionType" };//indexed by ERootType.
+		THROW_IF( schemaTable.Tables.empty(), "__schema answers queryType, mutationType and subscriptionType:  name one." );
+		let& schemas = schemaTable.DBTable()->Schema->DBSchema->AppSchemas;
+		jobject y;
+		for( let& table : schemaTable.Tables ){
+			let root = std::ranges::find( names, sv{table.JsonName} );
+			THROW_IF( root==names.end(), "__schema answers queryType, mutationType and subscriptionType, not '{}'.", table.JsonName );
+			y[table.JsonName] = rootType( (ERootType)(root-names.begin()), schemas, table );
+		}
+		return y;
 	}
 }}

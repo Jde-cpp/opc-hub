@@ -18,6 +18,7 @@ namespace Jde{
 		for( auto&& command : commands )
 			_systemMutations.emplace( move(command) );
 	}
+	α QL::SystemMutations()ι->const flat_set<string>&{ return _systemMutations; }
 	α QL::IsSystemMutation( sv command )ι->bool{ return _systemMutations.contains( string{command} ); }
 	Ω isSystem( str name )ι->bool{
 		return name.starts_with("__") || name.starts_with("setting") || name=="status" || name=="logs" || _systemTables.contains(name) || _systemMutations.contains(name);

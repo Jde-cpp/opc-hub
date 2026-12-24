@@ -2,6 +2,7 @@
 #include <jde/fwk/crypto/issue.h>
 #include <jde/db/db.h>
 #include <jde/db/meta/AppSchema.h>
+#include <jde/ql/types/Introspection.h>
 #include <jde/access/server/accessServer.h>
 #include <jde/access/Authorize.h>
 #include <jde/access/AccessListener.h>
@@ -205,6 +206,44 @@ namespace Jde::App::Server{
 
 		QL::SetSystemTables( {"adminCheck", "apps", "connections", "logSetting", "session", "sessions", string{Calendar::Server::OccurrencesQLAwait::Command}} );//session(s):  SessionGraphQL (Server::CustomQuery) and InstanceSessionsAwait, over no view;  calendarOccurrences:  OccurrencesQLAwait, over none either.
 		QL::SetSystemMutations( {string{Calendar::Server::CalendarMAwait::CopyCommand}} );//copyCalendarPattern, taken whole:  copy is no verb, and its result keeps the await's shape.
+		//To __schema, what Server::CustomQuery and CustomMutation answer and no table's columns say (#429).
+		constexpr auto query = QL::ERootType::Query;
+		constexpr auto mutation = QL::ERootType::Mutation;
+		QL::Declare( query, Calendar::Server::OccurrencesQLAwait::Command, "[Json]", "A calendar's shifts over a range, each { shift name day start end breaks{ start end } }.  Read on calendars", {
+			{"calendar", "Json", "The calendar's slug or its id:  this or `id`"},
+			{"id", "UInt", "The calendar's id"},
+			{"start", "DateTime!", "A local time in the calendar's zone, or with Z or an offset"},
+			{"end", "DateTime!", "After `start`, by at most 366 days"}
+		} );
+		for( sv name : {"session"sv, "sessions"sv} ){
+			QL::Declare( query, name, name=="session" ? "Json" : "[Json]", "The web sessions, each { domain loginName endpoint lastUpdate expiration }.  The caller's own, or with Read on sessions anyone's", {
+				{"id", "String", "A session's id, in hex"},
+				{"instanceId", "UInt", "sessions alone:  those of a connected instance, asked of it"}
+			} );
+		}
+		for( sv name : {"instanceTagLevel"sv, "instanceTagLevels"sv} ){
+			QL::Declare( query, name, "Json", "An instance's stored log levels by sink, { text binary appServer }, and those it is `running`.  Read on logs", {
+				{"id", "UInt!", "The instance"}
+			} );
+		}
+		for( sv name : {"setting"sv, "settings"sv} ){
+			QL::Declare( query, name, name=="setting" ? "Json" : "[Json]", "A client setting, { target value }", {
+				{"target", "Json", "Required:  restSessionTimeout, serverConnection or a key of /http/clientSettings, or for settings a list"}
+			} );
+		}
+		QL::Declare( mutation, Calendar::Server::CalendarMAwait::CopyCommand, "CalendarPattern", "Copies a pattern and its shifts to a new effective date.  Create on calendarPatterns and calendarShifts", {
+			{"id", "UInt!", "The pattern copied"},
+			{"effective", "DateTime!", "The day the copy takes effect, a local time in the calendar's zone or with Z or an offset"}
+		} );
+		QL::Declare( mutation, "updateInstanceTagLevel", "UInt", "Stores an instance's log levels and pushes them to it;  answers the rows written.  Update on logs", {
+			{"id", "UInt!", "The instance"},
+			{"text", "[Json]", "The text sinks' levels, each { tags, level }, a null level taking the tags' away"},
+			{"binary", "[Json]", "The binary sink's, as text's"},
+			{"appServer", "[Json]", "What the instance forwards to the app server, as text's"}
+		} );
+		QL::Declare( mutation, "purgeSession", "Json", "Ends a web session, answering { complete, rowCount }:  the caller's own, or with Administer on sessions anyone's", {
+			{"id", "String", "The session's id, in hex"}
+		} );
 		auto appClient = AppClient();
 		Crypto::CryptoSettings sslSettings{ Json::FindDefaultObject(webServerSettings, "ssl") };
 		Crypto::EnsureKeyCertificate( sslSettings );//the listener used to create the key as a side effect, which is why SetPublicKey had to wait for it.

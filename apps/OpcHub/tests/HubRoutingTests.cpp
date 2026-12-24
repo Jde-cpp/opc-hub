@@ -84,6 +84,20 @@ namespace Jde::Opc::Hub::Tests{
 		EXPECT_TRUE( type.contains("__type") ) << serialize( type );
 	}
 
+	//#429:  the one /graphql's schema has both halves' mutations:  the gateway's declared in its introspection files, the app
+	//server's in code, and each table's own.
+	TEST_F( HubRoutingTests, MergedMutationType ){
+		let schema = QL( AppPort(), "__schema{ mutationType{ fields{ name } } }" ).as_object();
+		flat_set<string> names;
+		for( let& field : Json::AsArray(Json::AsObject(Json::AsObject(schema, "__schema"), "mutationType"), "fields") )
+			names.emplace( Json::AsString(Json::AsObject(field), "name") );
+		ASSERT_FALSE( QL::SystemMutations().empty() );
+		for( let& command : QL::SystemMutations() )
+			EXPECT_TRUE( names.contains(command) ) << command << " is declared nowhere";
+		for( sv name : {"testConnection"sv, "copyCalendarPattern"sv, "updateLogSetting"sv, "addRole"sv, "createServerConnection"sv, "createCalendar"sv, "createUser"sv} )
+			EXPECT_TRUE( names.contains(string{name}) ) << name;
+	}
+
 	//#255:  the instance pages' Web Sessions tab - the hub's own instance lists this process's map, over the one /graphql.
 	TEST_F( HubRoutingTests, WebSessionsOfTheHub ){
 		WebSession session;

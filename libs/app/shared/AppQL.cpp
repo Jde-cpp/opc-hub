@@ -1,4 +1,5 @@
 #include <jde/app/AppQL.h>
+#include <jde/ql/types/Introspection.h>
 #include <jde/app/log/LogQLAwait.h>
 #include <jde/app/IApp.h>
 #include <jde/app/log/LogSettingsAwait.h>
@@ -6,6 +7,24 @@
 #include <jde/access/Authorize.h>
 
 namespace Jde::App{
+	AppQL::AppQL( vector<sp<DB::AppSchema>> schemas, sp<Access::Authorize> authorizer, string logSchema, HiddenLogInstancesΛ hiddenLogInstances )ι:
+		QL::LocalQL{ move(schemas), authorizer }, _logSchema{ move(logSchema) }, _hiddenLogInstances{ move(hiddenLogInstances) }{
+		//What the log and status routes answer, which no schema can say:  they are over no table (#429).
+		constexpr auto query = QL::ERootType::Query;
+		QL::Declare( query, "status", "Json", "This process:  { memory startTime uptimeSeconds timeZone }, and an app's own.  A signed-in caller" );
+		QL::Declare( query, "logSetting", "Json", "The running log levels by sink, { text binary appServer tags }.  Read on logs" );
+		QL::Declare( query, "logs", "Json", "The log's lines, { entries strings }.  A filter is a value, a list of them, or its operators:  { gt, lt }.  Read on logs", {
+			{"time", "Json", "{ gt, lt } bounds the files read"}, {"level", "Json"}, {"tags", "Json"}, {"text", "Json", "The line's template"}, {"message", "Json", "The line as written"},
+			{"args", "Json", "Any one of the line's arguments"}, {"line", "Json"}, {"appId", "Json"}, {"appInstanceId", "Json"}, {"templateId", "Json"},
+			{"limit", "UInt"}, {"offset", "UInt"}, {"skip", "UInt"}, {"orderBy", "Json"}
+		} );
+		QL::Declare( QL::ERootType::Mutation, "updateLogSetting", "Json", "Sets this process's log levels, and has the app server keep them unless `persist` is false.  Update on logs", {
+			{"text", "Json", "The text sinks' levels by tag, { default:\"Information\", sql:\"Debug\" };  a null level clears a tag's"},
+			{"binary", "Json", "The binary sink's, as text's"},
+			{"appServer", "Json", "What is forwarded to the app server, as text's"},
+			{"persist", "Boolean", "False changes the running levels alone"}
+		} );
+	}
 	α AppQL::RequireAuthenticated( QL::Creds& executer, sv what, SL sl )ε->void{
 		if( !executer.UserPK().Value )
 			throw Exception{ sl, {ELogTags::App | ELogTags::Exception, 0, EHttpStatus::Unauthorized}, "[{}]An authenticated user is required.", what };

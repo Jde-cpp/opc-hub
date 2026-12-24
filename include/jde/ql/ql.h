@@ -20,6 +20,9 @@ namespace Jde::QL{
 	//upsertHistory):  parsed as Execute, with the command as their json name, and resolving no table, so only a
 	//CustomMutation answers them, and MutationsAwait hands back their results as their awaits shaped them.
 	α SetSystemMutations( flat_set<string>&& commands )ι->void;
+	//Each is a command the parser reads and no table's verb, so the schema can't say it:  a config's `Mutation` declares it,
+	//its args with it (types/Introspection.h), and the suites hold every one here to that (#429).
+	α SystemMutations()ι->const flat_set<string>&;
 
 	α Configure( const vector<sp<DB::AppSchema>>& schemas )ε->void;
 	//Caches a lookup table's id->name map - what SelectAwait renders an enum/flags column from - with no expiry, so no

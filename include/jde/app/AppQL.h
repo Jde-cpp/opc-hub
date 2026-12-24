@@ -9,8 +9,7 @@ namespace Jde::App{
 	//hiddenLogInstances:  the instances whose forwarded lines a user may not read - only an AppServer's log holds any.
 	struct AppQL : QL::LocalQL{
 		using HiddenLogInstancesΛ = function<flat_set<ProgInstPK>(UserPK)>;
-		AppQL( vector<sp<DB::AppSchema>> schemas, sp<Access::Authorize> authorizer, string logSchema, HiddenLogInstancesΛ hiddenLogInstances={} )ι:
-			QL::LocalQL{ move(schemas), authorizer }, _logSchema{ move(logSchema) }, _hiddenLogInstances{ move(hiddenLogInstances) }{};
+		AppQL( vector<sp<DB::AppSchema>> schemas, sp<Access::Authorize> authorizer, string logSchema, HiddenLogInstancesΛ hiddenLogInstances={} )ι;//declares status, logs, logSetting and updateLogSetting to __schema, every app's.
 		α LogQuery( QL::TableQL&& ql, QL::Creds executer, SL sl )ε->up<TAwait<jvalue>> override;
 		α LogSettingsQuery( QL::TableQL&& ql, QL::Creds executer, SL sl )ε->up<TAwait<jvalue>> override;
 		α StatusQuery( QL::TableQL&& ql, QL::Creds executer, SL sl )ε->jobject override;
