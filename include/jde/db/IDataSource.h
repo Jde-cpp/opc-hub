@@ -33,6 +33,7 @@ namespace Jde::DB{
 		α Select( Sql&& s, SRCE )ε->vector<Row>;
 		α Select( Sql&& s, RowΛ f, SRCE )ε->uint;
 		α SelectAsync( Sql&& sql, SRCE )ι->SelectAwait{ return SelectAwait{ shared_from_this(), move(sql), sl }; }
+		Ω EnumSql( const Table& table )ε->Sql{ return {Ƒ("select {}, name from {}", table.GetPK()->Name, table.SqlName())}; }//an enum table's pk and name.
 		//An enum table's pk->name map, from EnumCache when it is there.  ttl unset is EnumCache's default, Forever.
 		α SelectEnum( const Table& table, optional<steady_clock::duration> ttl={}, SRCE )ε->CacheAwait<EnumMap>{ return SelectMap<uint,string>( EnumSql(table), EnumCache::Instance(), table.Name, ttl, false, sl ); }
 		α SelectEnumSync( const Table& table, optional<steady_clock::duration> ttl={}, SRCE )ε->EnumMap{
@@ -77,7 +78,6 @@ namespace Jde::DB{
 		};
 		β Execute( Sql&& sql, SL sl, Params exeParams )ε->uint =0;
 		β InsertSeqSyncUInt( DB::InsertClause&& insert, SL sl )ε->uint=0;
-		Ω EnumSql( const Table& table )ε->Sql{ return {Ƒ("select {}, name from {}", table.GetPK()->Name, table.SqlName())}; }
 		optional<string> _catalog; //db catalog name ie jde
 		string _schema;  //db schema name ie dbo
 	};

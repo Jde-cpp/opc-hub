@@ -853,6 +853,24 @@ namespace Jde::Web{
 		EXPECT_EQ( 401u, App::FromServer::Exception( unknown, RequestId{2} ).messages(0).exception().status_code() );
 	}
 
+	//the mark that tells an answer of this server's from a proxy's page, and that a page of another origin may read.
+	TEST( RestExceptionTests, ErrorsAreMarked ){
+		let response = []( EHttpStatus status, flat_map<string,string> headers={} ){
+			Server::HttpRequest req{ Server::TRequestType{}, tcp::endpoint{}, false, 0 };
+			req.ResponseHeaders = move( headers );
+			return Server::RestException{ status, SRCE_CUR, move(req), "boom" }.Response();
+		};
+		for( let status : {EHttpStatus::BadRequest, EHttpStatus::Conflict, EHttpStatus::InternalServerError, EHttpStatus::ServiceUnavailable} ){
+			let res = response( status );
+			EXPECT_EQ( res[Server::ErrorHeader], "answered" ) << (uint)status;
+			EXPECT_TRUE( res[http::field::access_control_expose_headers].contains(Server::ErrorHeader) ) << (uint)status;
+		}
+		let commit = response( EHttpStatus::ServiceUnavailable, {{string{Server::ErrorHeader}, "commit"}} );
+		EXPECT_EQ( commit[Server::ErrorHeader], "commit" ) << "the request's own, kept";
+		EXPECT_EQ( commit.count(Server::ErrorHeader), 1u );
+		EXPECT_EQ( response(EHttpStatus::Found).count(Server::ErrorHeader), 0u ) << "a redirect is no error";
+	}
+
 	//status decided at run time, e.g. off the wire - RestException<TStatus> bakes it into the type.
 	TEST( RestExceptionTests, RuntimeStatus ){
 		Exception inner{ "boom", {ELogLevel::NoLog} };

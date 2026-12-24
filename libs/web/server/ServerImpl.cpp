@@ -5,6 +5,7 @@
 #include <jde/fwk/process/execution.h>
 #include "jde/db/DBException.h"
 #include <jde/ql/ql.h>
+#include <jde/ql/Batch.h>
 #include <jde/ql/QLAwait.h>
 #include <jde/access/AccessException.h>
 #include <jde/web/client/ClientSsl.h>
@@ -222,6 +223,10 @@ namespace Server{
 		}
 		catch( Access::AccessException& e ){
 			send( RestException{e.HttpStatus(), move(e), move(req), "[{}]{}", reqHandler->UserName(e.Executer), e.what()}, move(stream), contentType ); //the exception owns its status - 403 for a denial, 401 only for an unknown executer (access-review3 #17).
+		}
+		catch( QL::CommitException& e ){
+			req.ResponseHeaders.emplace( ErrorHeader, "commit" );
+			send( RestException{move(e), move(req)}, move(stream), contentType );
 		}
 		catch( Exception& e ){
 			if( !empty(e.Tags & ELogTags::Parsing) )

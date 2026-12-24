@@ -2,6 +2,7 @@
 #include "IMutationAwait.h"
 #include <jde/db/meta/Column.h>
 #include <jde/db/generators/InsertClause.h>
+#include "../qlInternal.h"
 
 namespace Jde::DB{ struct Criteria; struct Table; }
 namespace Jde::QL{
@@ -14,10 +15,13 @@ namespace Jde::QL{
 	private:
 		α CreateQuery( const DB::Table& table, jobject input, bool nested=false )ε->void;
 		α AddStatement( const DB::Table& table, const jobject& input, const flat_set<string>& nestedKeys, optional<DB::Criteria> criteria=nullopt )ε->void;//nestedKeys: the pk names of the rows input nests and this creates.
+		α Authorize()ε->void;
+		α HasNothing()Ι->bool;//no statement to run.
 		α Insert( DB::ISqlRunner& runner, jarray& y )ε->AnyVoidTask;//the statements, a result for each.
-		α Execute()ι->TAwait<jvalue>::Task;//InsertBefore, the statements, then InsertAfter - or InsertFailure - in one coroutine.
+		α Execute()ι->TAwait<jvalue>::Task;//in a caller's transaction the enum names and the statements' build, then the statements - one coroutine.
 
 		bool _identityInsert;
+		EnumMaps _enums;//read through the caller's transaction, empty without one.
 		//built by await_ready (CreateQuery), which decides from them whether there is anything to suspend for - so they are members, not Execute's locals.
 		vector<vector<sp<DB::Column>>> _missingColumns;
 		flat_map<string,DB::Value> _nestedIds;

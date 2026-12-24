@@ -7,14 +7,16 @@
 #include <jde/db/meta/Table.h>
 #include <jde/ql/ops/MutationAwait.h>
 #include "../types/JsonColumn.h"
-#include "../qlInternal.h"
 
 #define let const auto
 
 namespace Jde::QL{
 	using DB::Value;
 	constexpr ELogTags _tags{ ELogTags::QL };
-	Ω getEnumValue( const DB::Column& c, const JsonColumn& qlCol, const jvalue& v )->Value;
+	Ω getEnumValue( const DB::Column& c, const JsonColumn& qlCol, const jvalue& v, const EnumMaps& enums )->Value;
+	Ω findNested( const DB::Table& table, sv key, const jvalue& value )ε->sp<DB::Table>{//of a row nested in the input, by its key.
+		return value.is_object() ? table.Schema->FindTable( DB::Names::FromJson(DB::Names::ToPlural(key)) ) : nullptr;
+	}
 
 	InsertAwait::InsertAwait( sp<DB::Table> table, MutationQL m, UserPK executer, bool identityInsert, sp<DB::ITransaction> transaction, SL sl )ι:
 		base{ move(table), move(m), executer, move(transaction), sl },
@@ -23,24 +25,45 @@ namespace Jde::QL{
 
 	α InsertAwait::await_ready()ι->bool{
 		try{
-			Check();
-			if( _statements.empty() && !_table->HasCustomInsertProc )
-				_result = jvalue{};//nothing to insert - finished here, and nothing is published.
+			if( _transaction )//the names are its to read, which takes a co_await:  Execute builds the statements.
+				Authorize();
+			else{
+				Check();
+				if( HasNothing() )
+					_result = jvalue{};//finished here, and nothing is published.
+			}
 		}
 		catch( Exception& e ){
 			Refuse( move(e) );
 		}
 		return Refused() || _result.has_value();
 	}
+	α InsertAwait::Authorize()ε->void{ _table->Authorize( StockRights(_mutation.Type), _userPK, _sl ); }
+	α InsertAwait::HasNothing()Ι->bool{ return _statements.empty() && !_table->HasCustomInsertProc; }
 	α InsertAwait::Check()ε->void{
-		_table->Authorize( StockRights(_mutation.Type), _userPK, _sl );
+		Authorize();
 		CreateQuery( *_table, _mutation.ExtrapolateVariables() );
+	}
+
+	//The enum tables whose names CreateQuery resolves, over the same nested rows and extensions.
+	Ω enumTables( const DB::Table& table, const jobject& input, vector<sp<DB::Table>>& y )ε->void{
+		for( let& [key,value] : input ){
+			if( let nested = findNested(table, key, value); nested )
+				enumTables( *nested, value.get_object(), y );
+		}
+		if( table.Extends )
+			enumTables( *table.Extends, input, y );
+		for( let& c : table.Columns ){
+			let v = c->IsEnum() ? input.if_contains( JsonColumn{c}.MemberName() ) : nullptr;
+			if( v && (v->is_string() || v->is_array()) )
+				y.push_back( c->PKTable );
+		}
 	}
 
 	α InsertAwait::CreateQuery( const DB::Table& table, jobject input, bool nested )ε->void{
 		flat_set<string> nestedKeys;
 		for( let& [key,value] : input ){ //look for nested tables.
-			if( auto nestedTable = value.is_object() ? table.Schema->FindTable(DB::Names::FromJson(DB::Names::ToPlural(key))) : nullptr; nestedTable ){
+			if( let nestedTable = findNested(table, key, value); nestedTable ){
 				let& o = value.get_object();
 				if( o.size()==1 && o.contains("id") && nestedTable->SurrogateKeys.size() ){
 					nestedTable->Authorize( Access::ERights::Read, _userPK, _sl );
@@ -90,7 +113,7 @@ namespace Jde::QL{
 			if( let jvalue = isExtensionKey ? nullptr : input.if_contains(memberName); jvalue ){// calling a stored proc, so need all columns.
 				hasArgs = true;
 				value = c->IsEnum() && (jvalue->is_string() || jvalue->is_array())
-					? getEnumValue( *c, qlCol, *jvalue )
+					? getEnumValue( *c, qlCol, *jvalue, _enums )
 					: qlCol.ToValue( *jvalue );
 			}
 			//#24: still ungated beyond the extension check above - the schema seed inserts its enum rows through this branch
@@ -165,6 +188,17 @@ namespace Jde::QL{
 	α InsertAwait::Execute()ι->TAwait<jvalue>::Task{
 		jarray y;
 		try{
+			if( _transaction ){
+				auto input = _mutation.ExtrapolateVariables();
+				vector<sp<DB::Table>> tables;
+				enumTables( *_table, input, tables );
+				co_await ReadEnums( move(tables), _transaction, _enums, _sl );
+				CreateQuery( *_table, move(input) );
+				if( HasNothing() ){
+					ResumeSilent( {} );
+					co_return;
+				}
+			}
 			co_await Write( *_table->Schema->DS(), _statements.size()>1, [&]( DB::ISqlRunner& runner ){ return Insert( runner, y ); } );
 			TRACE( "InsertAwait::Execute: {}", serialize(y) );
 		}
@@ -174,15 +208,17 @@ namespace Jde::QL{
 		}
 		Resume( move(y) );
 	}
-	α getEnumValue( const DB::Column& c, const JsonColumn& qlCol, const jvalue& v )->Value{
+	α getEnumValue( const DB::Column& c, const JsonColumn& qlCol, const jvalue& v, const EnumMaps& enums )->Value{
 		Value y;
-		let values = GetEnumValues( qlCol.Table() );
+		let read = enums.find( qlCol.Table().Name );
+		let cached = read==enums.end() ? GetEnumValues( qlCol.Table() ) : nullptr;
+		let& values = cached ? *cached : read->second;
 		if( v.is_string() ){
-			let enum_ = FindKey( *values, string{v.get_string()} ); THROW_IF( !enum_, "Could not find '{}' for {}", string{v.get_string()}, qlCol.MemberName() );
+			let enum_ = FindKey( values, string{v.get_string()} ); THROW_IF( !enum_, "Could not find '{}' for {}", string{v.get_string()}, qlCol.MemberName() );
 			y = *enum_;
 		}
 		else
-			y = Value{ c.Type, ToFlags(*values, v.get_array(), qlCol.MemberName()) };
+			y = Value{ c.Type, ToFlags(values, v.get_array(), qlCol.MemberName()) };
 		return y;
 	}
 }

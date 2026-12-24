@@ -5,7 +5,8 @@
 export const oeeFloorKinds = ['Machine', 'Line', 'Zone', 'Wall', 'Aisle', 'Label'] as const;
 export type OeeFloorKind = typeof oeeFloorKinds[number];
 export type OeePoint = [number, number];//metres from the floor's top-left
-export type OeeFloor = { id:number; lineId:number; width:number; height:number; grid:number };
+//`version` goes up with each write of the floor's size or of a shape (#666), for a save to name the one it read
+export type OeeFloor = { id:number; lineId:number; width:number; height:number; grid:number; version:number };
 export type OeeFloorShape = { id:number; floorId:number; kind:OeeFloorKind; machineId?:number; lineId?:number; points:OeePoint[]; label?:string; sort:number };
 //a new floor's size, the editor's to change (#482):  the demo's hall
 export const oeeFloorDefault = { width: 40, height: 20, grid: 0.5 };
@@ -16,7 +17,7 @@ export function toOeeFloorRights( json:any ):OeeFloorRights{
 	return { createFloor: json?.createFloor===true, updateFloor: json?.updateFloor===true, createShape: json?.createShape===true, updateShape: json?.updateShape===true, purgeShape: json?.purgeShape===true };
 }
 export function toOeeFloor( json:any ):OeeFloor{
-	return { id: Number( json.id ), lineId: Number( json.oeeLineId ), width: Number( json.width ), height: Number( json.height ), grid: Number( json.grid ) || 0.5 };
+	return { id: Number( json.id ), lineId: Number( json.oeeLineId ), width: Number( json.width ), height: Number( json.height ), grid: Number( json.grid ) || 0.5, version: Number( json.version ?? 0 ) };
 }
 //a row's points, `[[x,y],…]` as text or as a list;  one that isn't is no shape's
 export function parseFloorPoints( points:unknown ):OeePoint[]|undefined{

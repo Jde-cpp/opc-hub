@@ -26,7 +26,7 @@ const Plant = { id: 10, name: 'Plant', slug: 'plant', level: 'Site', calendarId:
 const rect = ( x:number, y:number, w:number, h:number ):[number, number][]=>[[x, y], [x+w, y], [x+w, y+h], [x, y+h]];
 const pageData = ( gateway:unknown, {calendar=true, zone='America/New_York'}={} ):OeeFloorPageData=>(<OeeFloorPageData><unknown>{//`calendar` false:  a line with none
 	gateway, routing: {}, line: {...Plant, calendarId: calendar ? 2 : undefined}, zone, calendar: calendar ? {id: 2, name: 'plant', slug: 'plant', timeZone: zone, dayStart: 360} : undefined,
-	floor: { id: 1, lineId: 10, width: 40, height: 20, grid: 0.5 },
+	floor: { id: 1, lineId: 10, width: 40, height: 20, grid: 0.5, version: 0 },
 	shapes: [
 		{ id: 1, floorId: 1, kind: 'Machine', machineId: 1, points: rect( 3, 3, 6, 4 ), sort: 0 }, { id: 2, floorId: 1, kind: 'Machine', machineId: 2, points: rect( 13, 3, 4, 4 ), sort: 1 },
 		{ id: 4, floorId: 1, kind: 'Machine', machineId: 4, points: rect( 3, 13, 6, 4 ), sort: 2 }, { id: 5, floorId: 1, kind: 'Label', points: [[38, 15]], label: 'Dock', sort: 0 }

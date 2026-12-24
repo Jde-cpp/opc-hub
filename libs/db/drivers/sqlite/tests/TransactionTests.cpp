@@ -33,26 +33,29 @@ namespace Jde::DB::Sqlite::Tests{
 			transaction->AfterCommit( [&]{ run(*_ds, "insert into zz_577 values(4)"); actions.push_back(1); } );//the connection is free by then.
 			transaction->AfterCommit( []{ throw Exception{"an action's own"}; } );//no failure of the commit's, and the rest run.
 			transaction->AfterCommit( [&]{ actions.push_back(2); } );
+			transaction->AfterEnd( [&]{ actions.push_back(0); } );
 			EXPECT_TRUE( actions.empty() );
 			BlockAwait( transaction->Commit() );
 			EXPECT_THROW( run(*transaction, "insert into zz_577 values(5)"), Exception ) << "it has ended";
 			EXPECT_THROW( BlockAwait(transaction->Commit()), Exception );
 		}
-		EXPECT_EQ( actions, (vector<uint>{1, 2}) );
+		EXPECT_EQ( actions, (vector<uint>{0, 1, 2}) );
 		EXPECT_EQ( Count(), 4u );
 	}
 
 	TEST_P( TransactionTests, RolledBackOrLetGoLeavesNothing ){
 		for( let explicitly : {true, false} ){
-			bool acted{};
+			bool acted{}, ended{};
 			auto transaction = begin( *_ds );
 			run( *transaction, "insert into zz_577 values(1)" );
 			transaction->AfterCommit( [&]{ acted = true; } );
+			transaction->AfterEnd( [&]{ ended = true; } );
 			if( explicitly )
 				BlockAwait( transaction->Rollback() );
 			transaction = nullptr;
 			EXPECT_EQ( Count(), 0u ) << explicitly;
 			EXPECT_FALSE( acted ) << explicitly;
+			EXPECT_EQ( ended, explicitly );
 			run( *_ds, "insert into zz_577 values(9)" );//a statement of its own again.
 			run( *_ds, "delete from zz_577" );
 		}

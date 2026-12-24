@@ -129,12 +129,12 @@ namespace Jde::QL::Tests{
 			EXPECT_TRUE( purged->Changes.empty() );
 		}
 	}
-	//the enum's cached names stand until the commit, and a rollback leaves them.
-	TEST_F( TransactionOpsTests, AHandedTransactionClearsTheEnumWithItsCommit ){
+	//the enum's cached names stand until the transaction ends, a rollback's too:  a read outside may have cached the new one.
+	TEST_F( TransactionOpsTests, AHandedTransactionClearsTheEnumWithItsEnd ){
 		constexpr sv create{ R"(mutation createItem( name:"tx-enum", slug:"tx-enum", itemType:"Sprocket" ){ id })" };
 		constexpr sv createType{ R"(mutation createItemType( id:7, name:"Sprocket" ))" };
-		EXPECT_NE( WhatOf(string{create}).find("Sprocket"), string::npos );//loads the cache, too.
 		for( let commit : {false, true} ){
+			EXPECT_NE( WhatOf(string{create}).find("Sprocket"), string::npos );//loads the cache, too.
 			auto transaction = BlockAwait( DS().Begin() );
 			Run( transaction, string{createType} );
 			let cached = [&]{ return DB::EnumCache::Instance().Get( QL().GetTablePtr("item_types")->Name )!=nullptr; };
@@ -145,7 +145,7 @@ namespace Jde::QL::Tests{
 			}
 			else
 				BlockAwait( transaction->Rollback() );
-			EXPECT_EQ( cached(), !commit );
+			EXPECT_FALSE( cached() ) << commit;
 		}
 		Track( Create(string{create}) );
 	}

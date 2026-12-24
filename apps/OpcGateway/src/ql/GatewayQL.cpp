@@ -63,6 +63,9 @@ namespace Jde::Opc{
 			return await;
 		return GatewayQLMAwait::Test( m, move(creds), sl );
 	}
+	α Gateway::BatchMutation( QL::MutationQL& m, QL::Creds creds, sp<QL::Batch> batch, SL sl )ι->up<TAwait<jvalue>>{
+		return OeeMAwait::TestBatch( m, move(creds), move(batch), sl );
+	}
 }
 namespace Jde::Opc::Gateway{
 	GatewayQL::GatewayQL( sp<DB::AppSchema>&& schema, sp<Access::Authorize> authorizer )ι:
@@ -75,6 +78,9 @@ namespace Jde::Opc::Gateway{
 		if( auto await = LogSettingsMutation(m, executer, AppClient(), sl); await )
 			return await;
 		return Gateway::CustomMutation( m, move(executer), sl );
+	}
+	α GatewayQL::BatchMutation( QL::MutationQL& m, QL::Creds executer, sp<QL::Batch> batch, SL sl )ι->up<TAwait<jvalue>>{
+		return Gateway::BatchMutation( m, move(executer), move(batch), sl );
 	}
 	α GatewayQL::StatusQuery( QL::TableQL&& ql, QL::Creds executer, SL sl )ε->jobject{
 		auto y = App::AppQL::StatusQuery( move(ql), executer, sl ); //the base gates it.

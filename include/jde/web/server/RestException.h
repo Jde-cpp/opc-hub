@@ -5,6 +5,9 @@
 #include "jde/web/server/Server.h"
 
 namespace Jde::Web::Server{
+	//On each error this server answers, so a client can tell it from the page a proxy puts in its place:  "answered", or "commit"
+	//where the commit of a request's mutations failed (QL::CommitException) and what they wrote may stand.
+	constexpr sv ErrorHeader{ "Jde-Error" };
 	struct RestException : Exception{
 		RestException( Exception&& copyFrom, HttpRequest&& req )ι:Exception{ move(copyFrom) },_request{move(req)}{}
 		RestException( const RestException& rhs );
@@ -44,6 +47,12 @@ namespace Jde::Web::Server{
 		if( auto p = dynamic_cast<const Exception*>(_inner.get()) )
 			if( auto detail = p->ClientDetail(); detail.size() )
 				res.body() += "  " + detail;
+		if( HttpStatus()>=400 ){
+			if( !res.count(ErrorHeader) )//else the request's ResponseHeaders say.
+				res.set( ErrorHeader, "answered" );
+			const string exposed{ res[http::field::access_control_expose_headers] };//a page of another origin reads only what is named here.
+			res.set( http::field::access_control_expose_headers, exposed.empty() ? string{ErrorHeader} : Ƒ("{}, {}", exposed, ErrorHeader) );
+		}
 		res.prepare_payload();
 		LOGSL( ELogLevel::Debug, _sl, ELogTags::HttpServerWrite, "[{}.{}.{}]HttpResponse:  {}({}){}",
 			hex(_request.SessionInfo ? _request.SessionInfo->SessionId : 0),

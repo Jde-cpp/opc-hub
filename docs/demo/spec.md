@@ -184,6 +184,7 @@ Each tool has a second set, which no result names while nobody selects it.
 - `oee_line_id`, a foreign key with a unique index, so a line has at most one floor.
 - `width` and `height`, in metres.
 - `grid`, in metres: the editor's snap, half a metre by default.
+- `version`, up by one with each write of the floor's size or of a shape, null until the first; the gateway's alone to write.
 
 `oee_floor_shapes`:
 
@@ -196,6 +197,7 @@ Each tool has a second set, which no result names while nobody selects it.
 
 `OeeMAwait` claims the two tables' mutations, as it claims the lines' (OEE spec *Reads*), and enforces these rules:
 
+- A mutation that names `floorVersion`, the floor's `version` as its caller read it, is refused, a 409, where the floor has been written since. A floor's create takes none.
 - A Machine shape names a machine the floor's line reaches. A Line shape names a line the floor's line reaches, other than itself. Each appears at most once on a floor.
 - Machine, Line and Zone shapes are closed polygons of three or more points. Wall and Aisle are open polylines of two or more points. A Label is one point. Every point is on or inside the floor.
 - Purging a machine or a line takes its shapes. Purging the floor's own line takes the floor.
@@ -279,7 +281,7 @@ A subscription refused because Read on a machine's group is withheld draws that 
 - delete;
 - snap to the grid.
 
-Save writes the changed rows as one batch of generic mutations, and Cancel drops them. With two editors at once, the last save wins for each row.
+Save writes the changed rows as one batch of generic mutations, whole or not at all, and Cancel drops them. A save names the floor's `version` as it was read, and one of a floor written since is refused, a 409. The editor then reads the rows again, keeping the other user's changes to what this edit left alone, and the next Save writes what is left (#666).
 
 Export writes the floor and its shapes as the json above, naming machines and lines by slug. Import reads the same json into an empty floor; the seed builds the demo's floor this way.
 

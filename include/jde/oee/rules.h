@@ -50,7 +50,7 @@ namespace Jde::Opc::Oee{
 		//`points`:  the column's json text, or its list, of [x, y] pairs in metres.
 		α ParsePoints( const jvalue& points, SRCE )ε->vector<Point>;
 		α ToJson( std::span<const Point> points )ι->string;//as the column holds them.
-		struct Floor final{ uint32 Id{}; uint32 LineId{}; double Width{}, Height{}, Grid{ 0.5 }; };//an oee_floors row.
+		struct Floor final{ uint32 Id{}; uint32 LineId{}; double Width{}, Height{}, Grid{ 0.5 }; uint32 Version{}; };//an oee_floors row.
 		//An oee_floor_shapes row as a mutation would leave it.  Kind is none for text ToKind doesn't know, and Points empty for
 		//json ParsePoints refuses:  a row the QL never wrote.
 		struct Shape final{

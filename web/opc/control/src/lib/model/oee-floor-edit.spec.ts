@@ -13,7 +13,7 @@ const plant:OeePlant = {
 	]
 };
 const reach = floorReach( plant, 10 );
-const floor:OeeFloor = { id: 1, lineId: 10, width: 40, height: 20, grid: 0.5 };
+const floor:OeeFloor = { id: 1, lineId: 10, width: 40, height: 20, grid: 0.5, version: 4 };
 const row = ( id:number, kind:string, points:number[][], extra:object={} )=>toOeeFloorShape( { id, oeeFloorId: 1, kind, points, sort: 0, ...extra } )!;
 const rect = ( x:number, y:number, w:number, h:number ):[number, number][]=>[[x, y], [x+w, y], [x+w, y+h], [x, y+h]];
 const base = ():FloorBase=>({ floor, shapes: [
@@ -150,10 +150,12 @@ describe( 'oee-floor-edit', ()=>{
 		expect( floorBatch( base(), {...start, floor: {width: 50, height: 20, grid: 1}} ) ).toEqual( [{ op: 'updateFloor', args: {width: 50, grid: 1} }] );//grown alone:  once, ahead
 		expect( floorBatch( base(), {...start, floor: {width: 30, height: 20, grid: 0.5}} ) ).toEqual( [{ op: 'updateFloor', args: {width: 30} }] );
 		expect( floorBatch( base(), withShape( start, 's8', {sort: 3, label: 'Dock'} ) ) ).toEqual( [{ op: 'updateShape', id: 8, args: {sort: 3} }] );//what differs alone
-		expect( floorBatchQL( 1, batch.slice( 0, 5 ) ) ).toEqual( {
-			ql: 'mutation purgeOeeFloorShape( id:$id0 ) updateOeeFloor( id:$id1, width:$width1 ) updateOeeFloorShape( id:$id2, points:$points2 ) updateOeeFloorShape( id:$id3, label:$label3 ) createOeeFloorShape( oeeFloorId:$oeeFloorId4, kind:$kind4, points:$points4, label:$label4, sort:$sort4 )',
-			vars: { id0: 2, id1: 1, width1: 50, id2: 1, points2: rect( 42, 3, 6, 4 ), id3: 7, label3: null, oeeFloorId4: 1, kind4: 'Zone', points4: rect( 28, 11, 4, 2 ), label4: 'Pallets', sort4: 1 }
+		expect( floorBatchQL( floor, batch.slice( 0, 5 ) ) ).toEqual( {//the first names the version read, and the rest find what it left
+			ql: 'mutation purgeOeeFloorShape( id:$id0, floorVersion:$floorVersion0 ) updateOeeFloor( id:$id1, width:$width1 ) updateOeeFloorShape( id:$id2, points:$points2 ) updateOeeFloorShape( id:$id3, label:$label3 ) createOeeFloorShape( oeeFloorId:$oeeFloorId4, kind:$kind4, points:$points4, label:$label4, sort:$sort4 )',
+			vars: { id0: 2, floorVersion0: 4, id1: 1, width1: 50, id2: 1, points2: rect( 42, 3, 6, 4 ), id3: 7, label3: null, oeeFloorId4: 1, kind4: 'Zone', points4: rect( 28, 11, 4, 2 ), label4: 'Pallets', sort4: 1 }
 		} );
+		for( const i of [1, 2, 4] )//whichever mutation is the first
+			expect( floorBatchQL( floor, [batch[i]] ) ).toMatchObject( { ql: expect.stringMatching( /floorVersion:\$floorVersion0 \)$/ ), vars: {floorVersion0: 4} } );
 	} );
 	it( 'says what Save needs that the caller lacks', ()=>{
 		const none:OeeFloorRights = { createFloor: false, updateFloor: false, createShape: false, updateShape: false, purgeShape: false }, update = {...none, updateShape: true};
@@ -165,17 +167,17 @@ describe( 'oee-floor-edit', ()=>{
 		expect( floorBatchRefusal( floorBatch( base(), {...withoutShape( added, 's2' ), floor: {...start.floor, grid: 1}} ), {...none, createShape: true, updateShape: true, purgeShape: true, updateFloor: true} ) ).toBeUndefined();
 		expect( floorBatchRefusal( [], none ) ).toBeUndefined();
 	} );
-	it( 'takes up the rows read again after a save refused part-way', ()=>{
+	it( 'takes up the rows read again after a save with no answer, landed whole or not at all', ()=>{
 		const was = base();
 		let edit = withShape( floorEdit( was ), 's1', {points: rect( 4, 3, 6, 4 )} );
 		edit = withoutShape( edit, 's2' );
 		edit = addShape( edit, {kind: 'Zone', label: 'Pallets'}, [30, 12] ).edit;
 		edit = { ...edit, floor: {...edit.floor, height: 15} };
-		//the purge, the update and the create went in, the floor's did not, and another hand made a label meanwhile
-		const now:FloorBase = { floor, shapes: [row( 1, 'Machine', rect( 4, 3, 6, 4 ), {oeeMachineId: 1} ), ...was.shapes.slice( 2 ), row( 9, 'Zone', rect( 28, 11, 4, 2 ), {label: 'Pallets', sort: 1} ), row( 10, 'Label', [[5, 18]], {label: 'Exit', sort: 1} )] };
+		//the purge, the update, the create and the floor's went in, and another hand made a label meanwhile
+		const now:FloorBase = { floor: {...floor, height: 15}, shapes: [row( 1, 'Machine', rect( 4, 3, 6, 4 ), {oeeMachineId: 1} ), ...was.shapes.slice( 2 ), row( 9, 'Zone', rect( 28, 11, 4, 2 ), {label: 'Pallets', sort: 1} ), row( 10, 'Label', [[5, 18]], {label: 'Exit', sort: 1} )] };
 		const rebased = floorRebase( edit, was, now );
 		expect( rebased.shapes.map( s=>[s.key, s.id] ) ).toEqual( [['s1', 1], ['s6', 6], ['s7', 7], ['s8', 8], ['n1', 9], ['s10', 10]] );//the zone has its row, and the label joins
-		expect( floorBatch( now, rebased ) ).toEqual( [{ op: 'updateFloor', args: {height: 15} }] );//what is still to write
+		expect( floorBatch( now, rebased ) ).toEqual( [] );//nothing is still to write
 		//nothing went in, and the filler's row was purged by another hand:  it is to make again
 		const gone:FloorBase = { floor, shapes: was.shapes.slice( 1 ) };
 		expect( floorBatch( gone, floorRebase( edit, was, gone ) ).map( m=>m.op=='createShape' ? [m.op, m.args.kind, m.args.oeeMachineId] : [m.op] ) ).toEqual( [['purgeShape'], ['createShape', 'Machine', 1], ['createShape', 'Zone', undefined], ['updateFloor']] );

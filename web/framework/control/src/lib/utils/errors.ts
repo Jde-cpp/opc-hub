@@ -42,6 +42,13 @@ export function httpStatus( e:unknown ):number|undefined{
 	const status = typeof e=='object' && e ? (<{status?:unknown}>e).status : undefined;
 	return typeof status=="number" ? status : undefined;
 }
+//Whether a throw is the server's own refusal of a request it writes whole or not at all (QL::Batch), which leaves nothing of it
+//written:  a status that says the request was at fault, or a failure the server marked as its answer (RestException.h
+//ErrorHeader).  No answer, a timeout, a proxy's page in the server's place or a commit that failed is none:  the writes may stand.
+export function isAnswered( e:unknown ):boolean{
+	const status = httpStatus( e ) ?? 0;
+	return ( status>=400 && status<500 ) || ( e instanceof HttpErrorResponse && e.headers.get( 'Jde-Error' )=='answered' );
+}
 //Not signed in, or no right:  a state the page says in place, not a fault to toast.
 export function isRefusal( e:unknown ):boolean{
 	const status = httpStatus( e );

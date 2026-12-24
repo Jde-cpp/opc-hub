@@ -186,7 +186,7 @@ export function floorEditProblem( edit:FloorEdit, name:( s:EditShape )=>string )
 //for each whose points, text or order differ, of those alone, a create for each shape with no row, and the floor's size and
 //grid where they changed.  In the order the gateway's rules need:  the purges, which free a machine to be placed again;  the
 //floor grown, since a point must be inside it;  the updates and the creates;  then the floor taken in, since it shrinks no
-//further than its shapes.  A row another hand changed is written only where this one changed it too:  the last save wins.
+//further than its shapes.
 export type FloorMutation =
 	{ op:'purgeShape'; id:number } | { op:'updateFloor'; args:Partial<FloorSize> } |
 	{ op:'updateShape'; id:number; args:{points?:OeePoint[]; label?:string|null; sort?:number} } |
@@ -218,14 +218,17 @@ export function floorBatch( base:FloorBase, edit:FloorEdit ):FloorMutation[]{
 		y.push( { op: 'updateFloor', args: {...taken, ...grid} } );
 	return y;
 }
-//The batch as one request of generic mutations, each with variables of its own, which the gateway runs in order and ends at
-//the first it refuses, with what came before it written.
-export function floorBatchQL( floorId:number, batch:FloorMutation[] ):{ql:string; vars:Record<string,unknown>}{
+//The batch as one request of generic mutations, each with variables of its own, which the gateway runs in order in one
+//transaction (#666):  the first it refuses ends the request with none of it written.  The first names the floor's version as it
+//was read, and is refused where the floor has been written since:  by another hand, or by this save sent before.
+export function floorBatchQL( floor:{id:number; version:number}, batch:FloorMutation[] ):{ql:string; vars:Record<string,unknown>}{
 	const vars:Record<string,unknown> = {};
 	const call = ( name:string, args:Record<string,unknown>, i:number )=>`${name}( ${Object.entries( args ).map( ( [key, value] )=>{ vars[`${key}${i}`] = value; return `${key}:$${key}${i}`; } ).join( ', ' )} )`;
-	const calls = batch.map( ( m, i )=>
-		m.op=='purgeShape' ? call( 'purgeOeeFloorShape', {id: m.id}, i ) : m.op=='updateFloor' ? call( 'updateOeeFloor', {id: floorId, ...m.args}, i )
-		: m.op=='updateShape' ? call( 'updateOeeFloorShape', {id: m.id, ...m.args}, i ) : call( 'createOeeFloorShape', {oeeFloorId: floorId, ...m.args}, i ) );
+	const calls = batch.map( ( m, i )=>{
+		const read = i ? {} : {floorVersion: floor.version};
+		return m.op=='purgeShape' ? call( 'purgeOeeFloorShape', {id: m.id, ...read}, i ) : m.op=='updateFloor' ? call( 'updateOeeFloor', {id: floor.id, ...m.args, ...read}, i )
+			: m.op=='updateShape' ? call( 'updateOeeFloorShape', {id: m.id, ...m.args, ...read}, i ) : call( 'createOeeFloorShape', {oeeFloorId: floor.id, ...m.args, ...read}, i );
+	} );
 	return { ql: `mutation ${calls.join( ' ' )}`, vars };
 }
 //What the batch needs that the caller lacks, as Save says it greyed;  none where the gateway's gates would pass it.
@@ -238,11 +241,12 @@ export function floorBatchRefusal( batch:FloorMutation[], rights:OeeFloorRights 
 	];
 	return lacks.length ? `Save needs ${lacks.join( ', and ' )}, which your roles don't grant.` : undefined;
 }
-//The floor as edited over the rows read again, after a save the gateway refused part-way, a three-way merge:  of what this
-//edit left as it was read - a shape's points, text or order, the floor's size or grid - the rows' as they are now, so another
-//hand's change stands, and a row another hand purged stays gone;  of what it changed, its own.  A shape whose create went in
-//takes its row, as does one placing a machine or a line another hand placed meanwhile, the last save winning;  a row gone under
-//a change is a shape to make again;  and a row another hand made joins the floor.  The next batch is then what is still to write.
+//The floor as edited over the rows read again, a three-way merge, after a save the gateway refused, which wrote nothing, as for
+//a floor another hand has written since, or one with no answer, which may have landed whole (#666):  of what this edit left as
+//it was read - a shape's points, text or order, the floor's size or grid - the rows' as they are now, so another hand's change
+//stands, and a row another hand purged stays gone;  of what it changed, its own.  A shape whose create went in takes its row,
+//as does one placing a machine or a line another hand placed meanwhile, which the next save then moves;  a row gone under a
+//change is a shape to make again;  and a row another hand made joins the floor.  The next batch is then what is still to write.
 export function floorRebase( edit:FloorEdit, was:FloorBase, now:FloorBase ):FloorEdit{
 	const before = new Map( was.shapes.map( s=>[s.id, s] ) ), rows = new Map( now.shapes.map( s=>[s.id, s] ) ), made = now.shapes.filter( s=>!before.has( s.id ) );
 	const label = ( s:EditShape )=>s.label || undefined;

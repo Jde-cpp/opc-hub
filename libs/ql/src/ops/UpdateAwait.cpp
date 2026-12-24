@@ -16,7 +16,6 @@
 
 namespace Jde::QL{
 	using DB::Value;
-	using Enums=flat_map<string,flat_map<uint,string>>;//enum table name -> its values, prefetched by Execute so the clause build never waits on the db.
 
 	//Authorization only - it is an in-memory acl check, so an unauthorized mutation is still refused without suspending.  The
 	//clauses are built in Execute() instead: resolving a flags column's names needs the enum table, and await_ready can not
@@ -47,7 +46,7 @@ namespace Jde::QL{
 
 	//Prefetched by Execute().  The fallback is the old path (cached, but it blocks); it only runs if the two walks ever
 	//disagree, so a future divergence costs a stall instead of a failed mutation.
-	Ω enumValues( Enums& enums, const DB::Table& enumTable )ε->const flat_map<uint,string>&{
+	Ω enumValues( EnumMaps& enums, const DB::Table& enumTable )ε->const flat_map<uint,string>&{
 		auto p = enums.find( enumTable.Name );
 		if( p==enums.end() ){
 			WARNT( ELogTags::QL, "[{}]enum values were not prefetched - falling back to a blocking lookup.", enumTable.Name );
@@ -57,7 +56,7 @@ namespace Jde::QL{
 	}
 
 	//kind:  the extension's criteria on the row it extends - users and groups share identities, and is_group says whose a row is.
-	Ω createUpdate( const DB::Table& table, const jobject& input, Enums& enums, vector<DB::UpdateClause>& updates, const optional<DB::Criteria>& kind={} )ε->DB::Value{
+	Ω createUpdate( const DB::Table& table, const jobject& input, EnumMaps& enums, vector<DB::UpdateClause>& updates, const optional<DB::Criteria>& kind={} )ε->DB::Value{
 		let pExtendedFromTable = table.Extends;
 		DB::Value rowKey = pExtendedFromTable  ? createUpdate(*pExtendedFromTable, input, enums, updates, table.GetSK0()->Criteria) : DB::Value{};
 
@@ -136,8 +135,8 @@ namespace Jde::QL{
 		return update;
 	}
 
-	//One coroutine.  The enum prefetch is a CacheAwait and the statements ExecuteAwaits - two task types, which is what used to
-	//split this into Build → Execute with the clauses parked on members.  Any() wraps both, so one frame awaits them, and the
+	//One coroutine.  The enum prefetch is an AnyVoidTask and the statements ExecuteAwaits - two task types, which is what used to
+	//split this into Build → Execute with the clauses parked on members.  Any() wraps the statements, so one frame awaits both, and the
 	//clauses are locals.
 	α UpdateAwait::Execute()ι->TAwait<jvalue>::Task{
 		uint rowCount{};
@@ -145,14 +144,9 @@ namespace Jde::QL{
 			let input = _mutation.ExtrapolateVariables();
 			vector<DB::UpdateClause> updates;
 			if( _mutation.Type==EMutationQL::Update ){
-				vector<sp<DB::Table>> enumTables; Enums enums;//a flags column resolves its names through the enum table - fetched here, where waiting on the db is free.
+				vector<sp<DB::Table>> enumTables; EnumMaps enums;//a flags column resolves its names through the enum table - fetched here, where waiting on the db is free, so the clause build never waits on it.
 				flagTables( *_table, input, enumTables );
-				for( let& enumTable : enumTables ){
-					if( enums.contains(enumTable->Name) )
-						continue;
-					auto values = enumTable->Schema->DS()->SelectEnum( *enumTable, {}, _sl );//an lvalue: CacheAwait is not movable, so Any() references it.
-					enums.emplace( enumTable->Name, co_await Any(values) );
-				}
+				co_await ReadEnums( move(enumTables), _transaction, enums, _sl );
 				createUpdate( *_table, input, enums, updates );
 				THROW_IF( updates.empty(), "There is nothing to update." );
 			}

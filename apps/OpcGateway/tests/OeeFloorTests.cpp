@@ -186,9 +186,53 @@ namespace Jde::Opc::Gateway::Tests{
 		EXPECT_TRUE( Mutate("oeeFloorShapes( oeeFloorId:$floor ){ id }", {{"floor", floorId}}).as_array().empty() );
 	}
 
+	//The floor's version (#666):  up by one with each write of its size or of a shape, and a mutation that names the one it read
+	//is refused, a 409 writing nothing, where the floor has been written since - by another caller, or by the same request sent
+	//before, whose answer was lost.
+	TEST_F( OeeFloorTests, AFloorsVersion ){
+		Lines lines;
+		let plant = lines.Create( "oeeVersionPlant", "Area" );
+		let floorId = Json::AsNumber<uint32>( CreateFloor(plant, {{"width", 40}, {"height", 20}}), "id" );
+		let floor = [&]{ return Mutate( "oeeFloors( id:$id ){ version }", {{"id", floorId}} ).as_array().at( 0 ).as_object(); };
+		EXPECT_TRUE( floor().at("version").is_null() ) << "none until the first write";
+		let dock = CreateShape( floorId, "Label", jarray{jarray{38, 15}}, {{"label", "Dock"}, {"floorVersion", jvalue{}}} );//null is none.
+		EXPECT_EQ( Number(floor(), "version"), 1 );
+		Mutate( "updateOeeFloorShape( id:$id, label:$label )", {{"id", dock}, {"label", "Loading"}} );//named by nobody, it is not held to it.
+		Mutate( "updateOeeFloor( id:$id, grid:1, floorVersion:2 )", {{"id", floorId}} );
+		EXPECT_EQ( Number(floor(), "version"), 3 );
+
+		let stale = [&]( string ql, jobject vars ){ EXPECT_EQ( Status([&]{ Mutate(ql, vars); }), EHttpStatus::Conflict ) << ql; };
+		stale( "updateOeeFloor( id:$id, grid:2, floorVersion:2 )", {{"id", floorId}} );
+		stale( "createOeeFloorShape( oeeFloorId:$floor, kind:\"Label\", points:\"[[1,1]]\", floorVersion:2 )", {{"floor", floorId}} );
+		stale( "updateOeeFloorShape( id:$id, label:\"Dock\", floorVersion:null )", {{"id", dock}} );
+		stale( "purgeOeeFloorShape( id:$id, floorVersion:4 )", {{"id", dock}} );
+		stale( "purgeOeeFloor( id:$id, floorVersion:2 )", {{"id", floorId}} );
+		EXPECT_NE( Refused([&]{ Mutate( "updateOeeFloor( id:$id, grid:2, floorVersion:\"3\" )", {{"id", floorId}} ); }).find("floorVersion is the floor's version as it was read"), string::npos );
+		EXPECT_EQ( Number(floor(), "version"), 3 ) << "a refusal writes nothing";
+		EXPECT_EQ( Shapes(floorId), 1u );
+		EXPECT_ANY_THROW( Mutate("updateOeeFloor( id:$id, version:9 )", {{"id", floorId}}) ) << "the gateway's alone";
+
+		//The editor's Save names it on its first mutation, the ones after it finding what that one left;  sent again it is stale.
+		constexpr sv save{
+			"mutation createOeeFloorShape( oeeFloorId:$oeeFloorId0, kind:$kind0, points:$points0, floorVersion:$floorVersion0 )"
+			" updateOeeFloorShape( id:$id1, points:$points1 ) purgeOeeFloorShape( id:$id2 )" };
+		let spare = CreateShape( floorId, "Label", jarray{jarray{2, 2}} );
+		let vars = [&]( uint32 purged, double x ){ return jobject{
+			{"oeeFloorId0", floorId}, {"kind0", "Wall"}, {"points0", jarray{jarray{0, 0}, jarray{x, 0}}}, {"floorVersion0", 4}, {"id1", dock}, {"points1", jarray{jarray{30, 15}}}, {"id2", purged} }; };
+		EXPECT_EQ( Status([&]{ Mutate(string{save}, vars(999'999, 40)); }), EHttpStatus::NotFound );
+		EXPECT_EQ( Number(floor(), "version"), 4 ) << "the refused request's go with its writes";
+		Mutate( string{save}, vars(spare, 40) );
+		EXPECT_EQ( Number(floor(), "version"), 7 );
+		EXPECT_EQ( Shapes(floorId), 2u );
+		stale( string{save}, vars(spare, 40) );
+		EXPECT_EQ( Shapes(floorId), 2u ) << "the wall is made once";
+		Mutate( "purgeOeeFloor( id:$id, floorVersion:7 )", {{"id", floorId}} );
+		EXPECT_EQ( Floors(plant), 0u );
+	}
+
 	//The floor editor's Save (#482, docs/demo/spec.md *Editing*), one request in the page's spelling, each mutation with
 	//variables of its own:  a purge, the floor grown, a shape moved into the new room, a shape made and the floor's height taken
-	//in.  A mutation refused ends the request there, with what came before it written, which the page reads back.  And
+	//in.  A mutation refused ends the request with nothing of it written (#666), as does one that is no floor's or shape's.  And
 	//oeeFloorRights, what the editor offers and greys by:  every right while nothing enforces the two tables, the shapes' three
 	//gone with oee_floor_shapes enforced and the suite's user granted nothing on it.
 	TEST_F( OeeFloorTests, TheEditorsBatchAndItsRights ){
@@ -225,8 +269,14 @@ namespace Jde::Opc::Gateway::Tests{
 		EXPECT_NE( Refused([&]{ Mutate(
 			"mutation updateOeeFloorShape( id:$id0, points:$points0 ) updateOeeFloorShape( id:$id1, points:$points1 ) updateOeeFloor( id:$id2, grid:$grid2 )",
 			{{"id0", dock}, {"points0", jarray{jarray{44, 12}}}, {"id1", Id(*wall)}, {"points1", jarray{jarray{0, 0}, jarray{51, 0}}}, {"id2", floorId}, {"grid2", 2}} ); }).find("outside"), string::npos );
-		EXPECT_EQ( points(dock), "[[44,12]]" ) << "what came before the refusal is written";
-		EXPECT_EQ( Number(floor(), "grid"), 1 ) << "and nothing after it";
+		EXPECT_EQ( points(dock), "[[45,12]]" ) << "nothing of a request refused part-way is written (#666)";
+		EXPECT_EQ( Number(floor(), "grid"), 1 );
+		EXPECT_NE( Refused([&]{ Mutate(
+			"mutation updateOeeFloorShape( id:$id0, points:$points0 ) updateOeeLine( id:$id1, name:$name1 )",
+			{{"id0", dock}, {"points0", jarray{jarray{44, 12}}}, {"id1", plant}, {"name1", "oeeEditPlant2"}} ); }).find("'updateOeeLine' can't be one of a request's several mutations"), string::npos ) << "a line's has a live side";
+		EXPECT_EQ( points(dock), "[[45,12]]" );
+		Mutate( "updateOeeFloorShape( id:$id, points:$points )", {{"id", dock}, {"points", jarray{jarray{44, 12}}}} );//the lines' lock was let go of with each rollback.
+		EXPECT_EQ( points(dock), "[[44,12]]" );
 
 		let rights = []{ return Mutate( "oeeFloorRights{ createFloor updateFloor createShape updateShape purgeShape }" ).as_object(); };
 		for( sv right : {"createFloor", "updateFloor", "createShape", "updateShape", "purgeShape"} )

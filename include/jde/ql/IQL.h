@@ -6,13 +6,17 @@
 namespace Jde::Access{ struct Authorize; }
 namespace Jde::DB{ struct AppSchema; }
 namespace Jde::QL{
-	struct TableQL; struct MutationQL;
+	struct Batch; struct TableQL; struct MutationQL;
 
 	struct IQL : std::enable_shared_from_this<IQL>{
 		β Authorizer()ε->Access::Authorize& = 0;
 		β AuthorizerPtr()ε->sp<Access::Authorize> = 0;
 		β CustomQuery( QL::TableQL& ql, Creds executer, SL sl )ι->up<TAwait<jvalue>> = 0;
 		β CustomMutation( QL::MutationQL& ql, Creds executer, SL sl )ι->up<TAwait<jvalue>> = 0;
+		//A custom mutation as one of a request's several, which land together or not at all (Batch.h, #666):  an await that reads
+		//and writes through the batch's transaction alone.  Null for any other mutation, and the engine then refuses one that
+		//CustomMutation claims.
+		β BatchMutation( QL::MutationQL&, Creds, sp<Batch>, SL )ι->up<TAwait<jvalue>>{ return nullptr; }
 		β LogQuery( QL::TableQL&& ql, Creds executer, SRCE )ε->up<TAwait<jvalue>> = 0;
 		β LogSettingsQuery( QL::TableQL&& ql, Creds executer, SRCE )ε->up<TAwait<jvalue>> = 0;
 		β StatusQuery( QL::TableQL&& ql, Creds executer, SRCE )ε->jobject = 0;

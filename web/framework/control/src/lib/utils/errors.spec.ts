@@ -1,5 +1,5 @@
-import { HttpErrorResponse } from '@angular/common/http';
-import { errorMessage, errorText, failureState, httpStatus, isRefusal } from './errors';
+import { HttpErrorResponse, HttpHeaders } from '@angular/common/http';
+import { errorMessage, errorText, failureState, httpStatus, isAnswered, isRefusal } from './errors';
 
 //The server's AccessException reaches the browser as a 403 with a PLAIN-TEXT body ("[bob]User does not have 'Read' access
 //to 'users'.").  HttpClient asked for json, fails to parse it, and hands the caller {error: SyntaxError, text: body} - which
@@ -25,6 +25,17 @@ describe( 'isRefusal', ()=>{
 		expect( isRefusal({status: 403}) ).toBe( true );
 		expect( isRefusal(new HttpErrorResponse({status: 500})) ).toBe( false );
 		expect( isRefusal(new Error("down")) ).toBe( false );
+	} );
+} );
+
+describe( 'isAnswered', ()=>{
+	it( "tells the server's own refusal of a write from no answer, a proxy's page and a commit that failed", ()=>{
+		const answer = ( status:number, mark?:string )=>isAnswered( new HttpErrorResponse( {status, error: 'x', headers: new HttpHeaders( mark ? {'Jde-Error': mark} : {} )} ) );
+		expect( [400, 403, 409, 499].map( s=>answer( s ) ) ).toEqual( [true, true, true, true] );
+		expect( [500, 503, 504].map( s=>answer( s, 'answered' ) ) ).toEqual( [true, true, true] );
+		expect( [500, 502, 504, 0].map( s=>answer( s ) ) ).toEqual( [false, false, false, false] );
+		expect( answer( 503, 'commit' ) ).toBe( false );
+		expect( isAnswered( new TypeError( 'Failed to fetch' ) ) ).toBe( false );
 	} );
 } );
 
