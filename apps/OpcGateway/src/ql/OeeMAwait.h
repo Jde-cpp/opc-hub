@@ -1,6 +1,8 @@
 #pragma once
+#include <jde/ql/Batch.h>
 #include <jde/ql/IQLAwaitExe.h>
 
+namespace Jde::DB{ struct ISqlRunner; }
 namespace Jde::Opc::Gateway{
 	//Every edit of OEE's tables (opcGateway-meta.jsonnet, docs/oee/spec.md *Machines*, *Reasons and codings*, *Authorization*),
 	//routed here by Gateway::CustomMutation, and HubQL's, ahead of HistGroupMAwait:  it also claims a hist_groups delete or purge
@@ -33,6 +35,10 @@ namespace Jde::Opc::Gateway{
 	//floor's purge takes its shapes, its line's takes the floor, and a machine's or a line's takes the shapes that name it, each
 	//proc's;  a deleted machine keeps its shape, and so does one its floor's line no longer reaches, after a member's purge.  A
 	//shape's kind and keys aren't updateable, so an update holds its points alone, to its kind and the floor.  No live side.
+	//These two alone join a request of several mutations, which land together or not at all (QL::Batch, #666), the editor's
+	//Save:  the lock is then the request's, held to its commit or rollback, and the floor's rows are read and written through
+	//its transaction, so each mutation is checked against what the ones before it wrote.  Every other mutation here has a
+	//live side or reads the host's rows, which a rollback would not take back, and is refused in such a request.
 	//recomputeOee( machine, start, end ){ machine start end }, a system mutation registered by its whole name (spec *The
 	//engine*, *Authorization*):  the machine's rows over the span made again from the group's history (OeeHost::Recompute),
 	//for the caller with Update on oee_machines and Read on the machine's group through HistHost::Gate.  It answers once the
@@ -48,9 +54,14 @@ namespace Jde::Opc::Gateway{
 		using base = QL::IQLTableMutationExe;
 		static constexpr sv RecomputeCommand{ "recomputeOee" }, CodeCommand{ "codeOee" }, UncodeCommand{ "uncodeOee" };
 		OeeMAwait( QL::MutationQL&& m, QL::Creds creds, SRCE )ι:base{ move(m), move(creds), sl }{}
+		OeeMAwait( QL::MutationQL&& m, QL::Creds creds, sp<QL::Batch> batch, SL sl )ι:base{ move(m), move(creds), sl }, _batch{ move(batch) }{}
 		Ω IsApplicable( const QL::MutationQL& m )ι->bool;
 		Ω Test( QL::MutationQL& m, QL::Creds executer, SL sl )->up<TAwait<jvalue>>;
+		Ω TestBatch( QL::MutationQL& m, QL::Creds executer, sp<QL::Batch> batch, SL sl )->up<TAwait<jvalue>>;//a floor's or a shape's, one of a request's several.
 	private:
 		α Query()ι->TAwait<jvalue>::Task override;
+		α LockFloor( CoGuard& own )ι->AnyVoidTask;
+		α Runner()Ι->sp<DB::ISqlRunner>;//what a floor's rows are read through:  the request's transaction, or none for the data source.
+		sp<QL::Batch> _batch;
 	};
 }

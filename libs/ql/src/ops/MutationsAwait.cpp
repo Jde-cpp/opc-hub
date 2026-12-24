@@ -1,4 +1,5 @@
 #include <jde/ql/ops/MutationsAwait.h>
+#include <jde/ql/Batch.h>
 #include <jde/ql/ops/MutationAwait.h>
 #include "../qlInternal.h"
 
@@ -6,13 +7,15 @@
 namespace Jde::QL{
 	α MutationsAwait::Execute()ι->TAwait<jvalue>::Task{
 		jarray results;
+		let batch = _mutations.size()>1 ? ms<Batch>() : sp<Batch>{};
+		std::exception_ptr refused;//rethrown once the batch is rolled back:  no co_await in a handler.
 		try{
 			for( auto& m : _mutations ){
 				LOGSL( ELogLevel::Trace, _sl, ELogTags::QL, "QL: {}", m.ToString() );
 				auto resultRequest = m.ResultRequest; // can't move, some mutations may need it
 				let returnRaw = m.ReturnRaw;
 				let commandName = m.CommandName;
-				auto mutationResult = co_await MutationAwait( m, _creds, _ql, _sl );
+				auto mutationResult = co_await MutationAwait( m, _creds, _ql, batch, _sl );
 				if( !resultRequest )
 					continue;
 				if( IsSystemMutation(commandName) ){//its await shaped the result to the request itself:  merging the arguments in would add them to its lists.
@@ -35,9 +38,29 @@ namespace Jde::QL{
 				returnObject = resultRequest->TrimColumns( available );
 				results.push_back( move(result) );
 			}
+			if( batch )
+				co_await batch->End( true, _sl );
 		}
 		catch( runtime_error& e ){
-			ResumeExp( move(e) );
+			if( !batch ){
+				ResumeExp( move(e) );
+				co_return;
+			}
+			refused = std::current_exception();
+		}
+		if( refused ){
+			try{
+				co_await batch->End( false, _sl );//nothing, after a commit that failed.
+			}
+			catch( const runtime_error& e ){//the caller's is the refusal.
+				LOGSL( ELogLevel::Error, _sl, ELogTags::QL, "A request whose mutation was refused could not be rolled back:  {}", e.what() );
+			}
+			try{
+				std::rethrow_exception( refused );
+			}
+			catch( runtime_error& e ){
+				ResumeExp( move(e) );
+			}
 			co_return;
 		}
 		Resume( results.size()==1 ? move(results[0]) : move(results) );

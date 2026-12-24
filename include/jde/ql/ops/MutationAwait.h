@@ -6,9 +6,12 @@
 
 namespace Jde::DB{ struct ITransaction; }
 namespace Jde::QL{
-	struct IQL;
+	struct Batch; struct IQL;
 	struct MutationAwait final: TAwait<jvalue>{
 		MutationAwait( MutationQL mutation, Creds creds, sp<IQL> ql, SRCE )ι;
+		//One of a request's several mutations (Batch.h, #666), `batch` null for one alone:  the stock op writes through the batch's
+		//transaction, and of the custom mutations only one the IQL's BatchMutation answers runs.  Any other is refused.
+		MutationAwait( MutationQL mutation, Creds creds, sp<IQL> ql, sp<Batch> batch, SL sl )ι;
 		//The stock op in the caller's transaction, one step of its several:  its event and the enum cache's clear wait for the
 		//commit.  No IQL:  a custom mutation wouldn't write through it.  One that throws leaves the caller to roll back.
 		MutationAwait( sp<DB::ITransaction> transaction, MutationQL mutation, Creds creds, SRCE )ι;
@@ -19,6 +22,7 @@ namespace Jde::QL{
 		Creds _creds;
 		sp<IQL> _ql;
 		sp<DB::ITransaction> _transaction;
+		sp<Batch> _batch;
 	};
 	//The stock create's own refusals, raised without writing:  the variables, the table, the Create right and the statement's (a
 	//column with no default, one no create sets, a value that does not convert).  For a custom mutation with a side effect of its

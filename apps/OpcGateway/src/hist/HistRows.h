@@ -126,16 +126,18 @@ namespace Jde::Opc::Gateway{
 		HistThresholdColumns Thresholds;
 	};
 
-	//A select's rows, each made by `make`.
+	//A select's rows, each made by `make`.  `runner`:  a transaction to read through, for the rows it has written;  none reads
+	//through the data source.
 	template<class TRow>
 	struct HistRowsAwait final : TAwaitEx<vector<TRow>,DB::SelectAwait::Task>{
 		using base = TAwaitEx<vector<TRow>,DB::SelectAwait::Task>;
 		using Make = TRow(*)( DB::Row&& );
 		HistRowsAwait( DB::Statement&& statement, Make make, SRCE )ι:base{ sl }, _statement{ move(statement) }, _make{ make }{}
+		HistRowsAwait( DB::Statement&& statement, Make make, sp<DB::ISqlRunner> runner, SL sl )ι:base{ sl }, _statement{ move(statement) }, _make{ make }, _runner{ move(runner) }{}
 	private:
 		α Execute()ι->DB::SelectAwait::Task override{
 			try{
-				auto rows = co_await DS()->SelectAsync( _statement.Move() );
+				auto rows = _runner ? ( co_await Any(_runner->Query(_statement.Move(), false, base::_sl)) ).Rows : co_await DS()->SelectAsync( _statement.Move() );
 				auto y = Reserve<TRow>( rows.size() );
 				for( auto&& row : rows )
 					y.push_back( _make(move(row)) );
@@ -147,6 +149,7 @@ namespace Jde::Opc::Gateway{
 		}
 		DB::Statement _statement;
 		Make _make;
+		sp<DB::ISqlRunner> _runner;
 	};
 	//hist_groups:  by key, by template, or all; deleted rows only when asked.
 	struct HistGroupFilter final{ optional<DB::Key> Key; optional<HistTemplatePK> Template; bool IncludeDeleted{}; };

@@ -119,23 +119,23 @@ namespace Jde::Opc{
 	α Gateway::SelectOeeLineMembers( SL sl )ι->HistRowsAwait<OeeLineMemberRow>{
 		return { select(OeeTable::LineMembers, {"oee_line_member_id", "oee_line_id", "oee_machine_id", "member_line_id", "sort"}, {}, sl), lineMemberRow, sl };
 	}
-	α Gateway::SelectOeeFloors( OeeFloorFilter filter, SL sl )ι->HistRowsAwait<Oee::Floors::Floor>{
+	α Gateway::SelectOeeFloors( OeeFloorFilter filter, sp<DB::ISqlRunner> runner, SL sl )ι->HistRowsAwait<Oee::Floors::Floor>{
 		let view = GetViewPtr( OeeTable::Floors );
 		DB::WhereClause where;
 		if( filter.Id )
 			where.Add( view->GetColumnPtr("oee_floor_id"), (uint)*filter.Id );
 		if( filter.Line )
 			where.Add( view->GetColumnPtr("oee_line_id"), (uint)*filter.Line );
-		return { select(OeeTable::Floors, {"oee_floor_id", "oee_line_id", "width", "height", "grid"}, move(where), sl), floorRow, sl };
+		return { select(OeeTable::Floors, {"oee_floor_id", "oee_line_id", "width", "height", "grid"}, move(where), sl), floorRow, move(runner), sl };
 	}
-	α Gateway::SelectOeeFloorShapes( OeeFloorShapeFilter filter, SL sl )ι->HistRowsAwait<Oee::Floors::Shape>{
+	α Gateway::SelectOeeFloorShapes( OeeFloorShapeFilter filter, sp<DB::ISqlRunner> runner, SL sl )ι->HistRowsAwait<Oee::Floors::Shape>{
 		let view = GetViewPtr( OeeTable::FloorShapes );
 		DB::WhereClause where;
 		if( filter.Id )
 			where.Add( view->GetColumnPtr("oee_floor_shape_id"), (uint)*filter.Id );
 		if( filter.Floor )
 			where.Add( view->GetColumnPtr("oee_floor_id"), (uint)*filter.Floor );
-		return { select(OeeTable::FloorShapes, {"oee_floor_shape_id", "oee_floor_id", "kind", "oee_machine_id", "member_line_id", "points"}, move(where), sl), shapeRow, sl };
+		return { select(OeeTable::FloorShapes, {"oee_floor_shape_id", "oee_floor_id", "kind", "oee_machine_id", "member_line_id", "points"}, move(where), sl), shapeRow, move(runner), sl };
 	}
 	α Gateway::OeeLines::Find( OeeLinePK id )Ι->const OeeLineRow*{
 		let p = std::ranges::find( Lines, id, &OeeLineRow::Id );

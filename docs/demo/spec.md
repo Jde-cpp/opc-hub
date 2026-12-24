@@ -279,7 +279,7 @@ A subscription refused because Read on a machine's group is withheld draws that 
 - delete;
 - snap to the grid.
 
-Save writes the changed rows as one batch of generic mutations, and Cancel drops them. With two editors at once, the last save wins for each row.
+Save writes the changed rows as one batch of generic mutations, whole or not at all, and Cancel drops them. With two editors at once, the last save wins for each row.
 
 Export writes the floor and its shapes as the json above, naming machines and lines by slug. Import reads the same json into an empty floor; the seed builds the demo's floor this way.
 

@@ -188,7 +188,7 @@ namespace Jde::Opc::Gateway::Tests{
 
 	//The floor editor's Save (#482, docs/demo/spec.md *Editing*), one request in the page's spelling, each mutation with
 	//variables of its own:  a purge, the floor grown, a shape moved into the new room, a shape made and the floor's height taken
-	//in.  A mutation refused ends the request there, with what came before it written, which the page reads back.  And
+	//in.  A mutation refused ends the request with nothing of it written (#666), as does one that is no floor's or shape's.  And
 	//oeeFloorRights, what the editor offers and greys by:  every right while nothing enforces the two tables, the shapes' three
 	//gone with oee_floor_shapes enforced and the suite's user granted nothing on it.
 	TEST_F( OeeFloorTests, TheEditorsBatchAndItsRights ){
@@ -225,8 +225,14 @@ namespace Jde::Opc::Gateway::Tests{
 		EXPECT_NE( Refused([&]{ Mutate(
 			"mutation updateOeeFloorShape( id:$id0, points:$points0 ) updateOeeFloorShape( id:$id1, points:$points1 ) updateOeeFloor( id:$id2, grid:$grid2 )",
 			{{"id0", dock}, {"points0", jarray{jarray{44, 12}}}, {"id1", Id(*wall)}, {"points1", jarray{jarray{0, 0}, jarray{51, 0}}}, {"id2", floorId}, {"grid2", 2}} ); }).find("outside"), string::npos );
-		EXPECT_EQ( points(dock), "[[44,12]]" ) << "what came before the refusal is written";
-		EXPECT_EQ( Number(floor(), "grid"), 1 ) << "and nothing after it";
+		EXPECT_EQ( points(dock), "[[45,12]]" ) << "nothing of a request refused part-way is written (#666)";
+		EXPECT_EQ( Number(floor(), "grid"), 1 );
+		EXPECT_NE( Refused([&]{ Mutate(
+			"mutation updateOeeFloorShape( id:$id0, points:$points0 ) updateOeeLine( id:$id1, name:$name1 )",
+			{{"id0", dock}, {"points0", jarray{jarray{44, 12}}}, {"id1", plant}, {"name1", "oeeEditPlant2"}} ); }).find("'updateOeeLine' can't be one of a request's several mutations"), string::npos ) << "a line's has a live side";
+		EXPECT_EQ( points(dock), "[[45,12]]" );
+		Mutate( "updateOeeFloorShape( id:$id, points:$points )", {{"id", dock}, {"points", jarray{jarray{44, 12}}}} );//the lines' lock was let go of with each rollback.
+		EXPECT_EQ( points(dock), "[[44,12]]" );
 
 		let rights = []{ return Mutate( "oeeFloorRights{ createFloor updateFloor createShape updateShape purgeShape }" ).as_object(); };
 		for( sv right : {"createFloor", "updateFloor", "createShape", "updateShape", "purgeShape"} )

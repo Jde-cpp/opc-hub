@@ -98,7 +98,9 @@ It is greyed too while the change needs a right your roles lack. Placing a shape
 
 Nothing can be changed while a save is on its way.
 
-Should the gateway refuse part of a save, the editor says what it said and reads the floor again. It keeps what another user changed of what you left alone, so the next Save writes what is left. Should the floor not read, Save waits for **Read again**.
+A save is written whole or not at all. Should the gateway refuse it, the editor says what it said, and nothing of the save is written. It reads the floor again and keeps what another user changed of what you left alone.
+
+Should a save get no answer, the editor reads the floor again to see whether it landed. Where it did, the editor closes as saved; where it did not, Save writes it again. Should the floor not read, Save waits for **Read again**.
 
 **Export** saves the floor as a json file, machines and lines by their slugs, and **Import** reads such a file onto an empty floor:
 

@@ -165,17 +165,17 @@ describe( 'oee-floor-edit', ()=>{
 		expect( floorBatchRefusal( floorBatch( base(), {...withoutShape( added, 's2' ), floor: {...start.floor, grid: 1}} ), {...none, createShape: true, updateShape: true, purgeShape: true, updateFloor: true} ) ).toBeUndefined();
 		expect( floorBatchRefusal( [], none ) ).toBeUndefined();
 	} );
-	it( 'takes up the rows read again after a save refused part-way', ()=>{
+	it( 'takes up the rows read again after a save with no answer, landed whole or not at all', ()=>{
 		const was = base();
 		let edit = withShape( floorEdit( was ), 's1', {points: rect( 4, 3, 6, 4 )} );
 		edit = withoutShape( edit, 's2' );
 		edit = addShape( edit, {kind: 'Zone', label: 'Pallets'}, [30, 12] ).edit;
 		edit = { ...edit, floor: {...edit.floor, height: 15} };
-		//the purge, the update and the create went in, the floor's did not, and another hand made a label meanwhile
-		const now:FloorBase = { floor, shapes: [row( 1, 'Machine', rect( 4, 3, 6, 4 ), {oeeMachineId: 1} ), ...was.shapes.slice( 2 ), row( 9, 'Zone', rect( 28, 11, 4, 2 ), {label: 'Pallets', sort: 1} ), row( 10, 'Label', [[5, 18]], {label: 'Exit', sort: 1} )] };
+		//the purge, the update, the create and the floor's went in, and another hand made a label meanwhile
+		const now:FloorBase = { floor: {...floor, height: 15}, shapes: [row( 1, 'Machine', rect( 4, 3, 6, 4 ), {oeeMachineId: 1} ), ...was.shapes.slice( 2 ), row( 9, 'Zone', rect( 28, 11, 4, 2 ), {label: 'Pallets', sort: 1} ), row( 10, 'Label', [[5, 18]], {label: 'Exit', sort: 1} )] };
 		const rebased = floorRebase( edit, was, now );
 		expect( rebased.shapes.map( s=>[s.key, s.id] ) ).toEqual( [['s1', 1], ['s6', 6], ['s7', 7], ['s8', 8], ['n1', 9], ['s10', 10]] );//the zone has its row, and the label joins
-		expect( floorBatch( now, rebased ) ).toEqual( [{ op: 'updateFloor', args: {height: 15} }] );//what is still to write
+		expect( floorBatch( now, rebased ) ).toEqual( [] );//nothing is still to write
 		//nothing went in, and the filler's row was purged by another hand:  it is to make again
 		const gone:FloorBase = { floor, shapes: was.shapes.slice( 1 ) };
 		expect( floorBatch( gone, floorRebase( edit, was, gone ) ).map( m=>m.op=='createShape' ? [m.op, m.args.kind, m.args.oeeMachineId] : [m.op] ) ).toEqual( [['purgeShape'], ['createShape', 'Machine', 1], ['createShape', 'Zone', undefined], ['updateFloor']] );

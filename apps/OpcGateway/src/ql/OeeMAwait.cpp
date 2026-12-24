@@ -1,5 +1,4 @@
 #include "OeeMAwait.h"
-#include <jde/fwk/co/AllAwait.h>
 #include <jde/fwk/exceptions/refuse.h>
 #include <jde/access/Authorize.h>
 #include <jde/ql/ops/MutationAwait.h>
@@ -44,6 +43,22 @@ namespace Jde::Opc::Gateway{
 	α OeeMAwait::Test( QL::MutationQL& m, QL::Creds executer, SL sl )->up<TAwait<jvalue>>{
 		return IsApplicable( m ) ? mu<OeeMAwait>( move(m), move(executer), sl ) : nullptr;
 	}
+	α OeeMAwait::TestBatch( QL::MutationQL& m, QL::Creds executer, sp<QL::Batch> batch, SL sl )->up<TAwait<jvalue>>{
+		let table = m.TableName();
+		return (table==Floors || table==FloorShapes) && IsApplicable( m ) ? mu<OeeMAwait>( move(m), move(executer), move(batch), sl ) : nullptr;
+	}
+	//The lines' lock over a floor's or a shape's checks and its write:  this mutation's own, or the request's, with the
+	//transaction its mutations read and write through opened behind it.
+	α OeeMAwait::LockFloor( CoGuard& own )ι->AnyVoidTask{
+		auto& edits = OeeHost::Instance().LineEdits();
+		if( _batch ){
+			co_await _batch->Lock( edits, _query.CommandName, _sl );
+			co_await _batch->Open( DS(), _sl );
+		}
+		else
+			own = co_await edits.Lock();
+	}
+	α OeeMAwait::Runner()Ι->sp<DB::ISqlRunner>{ return _batch ? _batch->Transaction() : nullptr; }
 
 	[[noreturn]] Ω notFound( string what, SL sl )ε->void{ throw Exception{ sl, ExceptionArgs{EHttpStatus::NotFound}, "{}", move(what) }; }
 	Ω rowKey( const QL::MutationQL& m, SL sl )ε->DB::Key{
@@ -448,7 +463,7 @@ namespace Jde::Opc::Gateway{
 				}
 				else if( table==Floors ){
 					REFUSE_IF( type==Delete || type==Restore, "A floor has no deleted:  purge it." );
-					floorEdit = co_await host.LineEdits().Lock();
+					co_await LockFloor( floorEdit );
 					if( type==Create ){
 						let lineId = requireId( args, "oeeLineId", sl );
 						let lines = host.Lines();
@@ -456,31 +471,33 @@ namespace Jde::Opc::Gateway{
 						if( !line )
 							notFound( Ƒ("Line {} not found.", lineId), sl );
 						REFUSE_IF( line->Deleted, "Line '{}' is deleted:  restore it before its floor is made.", line->Name );
-						auto floors = co_await Any( SelectOeeFloors({.Line=lineId}) );
+						auto floors = co_await Any( SelectOeeFloors({.Line=lineId}, Runner()) );
 						REFUSE_IF( floors.size(), "Line '{}' has a floor, {}:  a line has one.", line->Name, floors.front().Id );
 						Oee::Floors::ValidateFloor( wouldFloor(args, nullptr, sl), sl );
 					}
 					else if( let id = MutationRowId(_query, sl); type==Update ){
-						auto [floors, shapes] = co_await All( SelectOeeFloors({.Id=id}), SelectOeeFloorShapes({.Floor=id}) );
+						auto floors = co_await Any( SelectOeeFloors({.Id=id}, Runner()) );//one after the other:  a transaction takes a statement at a time.
+						auto shapes = co_await Any( SelectOeeFloorShapes({.Floor=id}, Runner()) );
 						if( floors.empty() )
 							notFound( Ƒ("Floor {} not found.", id), sl );
 						let would = wouldFloor( args, &floors.front(), sl );
 						Oee::Floors::ValidateFloor( would, sl );
 						Oee::Floors::ValidateInside( would, shapes, sl );
 					}
-					else if( auto floors = co_await Any(SelectOeeFloors({.Id=id})); floors.empty() )
+					else if( auto floors = co_await Any(SelectOeeFloors({.Id=id}, Runner())); floors.empty() )
 						notFound( Ƒ("Floor {} not found.", id), sl );
 				}
 				else if( table==FloorShapes ){
 					REFUSE_IF( type==Delete || type==Restore, "A shape has no deleted:  purge it." );
-					floorEdit = co_await host.LineEdits().Lock();
+					co_await LockFloor( floorEdit );
 					let spell = [&]( const Oee::Floors::Shape& shape ){
 						if( let p = args.if_contains("points"); p && !p->is_string() )
 							spelled["points"] = Oee::Floors::ToJson( shape.Points );//the column holds text.
 					};
 					if( type==Create ){
 						let floorId = requireId( args, "oeeFloorId", sl );
-						auto [floors, others] = co_await All( SelectOeeFloors({.Id=floorId}), SelectOeeFloorShapes({.Floor=floorId}) );
+						auto floors = co_await Any( SelectOeeFloors({.Id=floorId}, Runner()) );
+						auto others = co_await Any( SelectOeeFloorShapes({.Floor=floorId}, Runner()) );
 						if( floors.empty() )
 							notFound( Ƒ("Floor {} not found.", floorId), sl );
 						let shape = wouldShape( args, nullptr, sl );
@@ -503,11 +520,11 @@ namespace Jde::Opc::Gateway{
 					}
 					else{
 						let id = MutationRowId( _query, sl );
-						auto rows = co_await Any( SelectOeeFloorShapes({.Id=id}) );
+						auto rows = co_await Any( SelectOeeFloorShapes({.Id=id}, Runner()) );
 						if( rows.empty() )
 							notFound( Ƒ("Shape {} not found.", id), sl );
 						if( type==Update ){//its points alone:  a shape its floor's line no longer reaches is kept, and stays editable.
-							auto floors = co_await Any( SelectOeeFloors({.Id=rows.front().FloorId}) );
+							auto floors = co_await Any( SelectOeeFloors({.Id=rows.front().FloorId}, Runner()) );
 							if( floors.empty() )
 								notFound( Ƒ("Floor {} not found.", rows.front().FloorId), sl );
 							let shape = wouldShape( args, &rows.front(), sl );
@@ -549,7 +566,10 @@ namespace Jde::Opc::Gateway{
 					co_await host.MachinePurging( *purging );
 				std::exception_ptr failed;//the stock op's, rethrown once the host has its rows again:  no co_await in a handler.
 				try{
-					y = co_await QL::MutationAwait{ QL::MutationQL{_query}, _creds, nullptr, sl };//the stock op:  no QL, so nothing routes it back here.
+					if( _batch )//through the request's transaction, its event published with the commit.
+						y = co_await QL::MutationAwait{ _batch->Transaction(), QL::MutationQL{_query}, _creds, sl };
+					else
+						y = co_await QL::MutationAwait{ QL::MutationQL{_query}, _creds, nullptr, sl };//the stock op:  no QL, so nothing routes it back here.
 				}
 				catch( const runtime_error& ){
 					if( !purging )

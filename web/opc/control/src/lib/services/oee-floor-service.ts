@@ -56,8 +56,8 @@ export class OeeFloorService{
 		await poster.postQL<any>( OeeFloorService.createFloorMutation, {line: lineId, ...size} );
 	}
 	static readonly createFloorMutation = 'mutation createOeeFloor( oeeLineId: $line, width: $width, height: $height, grid: $grid ){ id }';
-	//The editor's Save, its batch as one request (floorBatchQL).  A throw is the gateway's refusal of one of its mutations, with
-	//those before it written.
+	//The editor's Save, its batch as one request (floorBatchQL), which the gateway writes whole or not at all (#666).  A throw
+	//with the gateway's status is its refusal of one of the mutations, and nothing is written;  any other is no answer.
 	async save( poster:HistPoster, request:{ql:string; vars:Record<string,unknown>} ):Promise<void>{
 		await poster.postQL<any>( request.ql, request.vars );
 	}

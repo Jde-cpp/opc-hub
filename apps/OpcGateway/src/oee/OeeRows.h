@@ -58,11 +58,12 @@ namespace Jde::Opc::Gateway{
 	};
 
 	//The floor's two tables (docs/demo/spec.md *The floor*), as the library's rules take them:  by row, by line or by floor.
+	//`runner`:  the transaction of a request's several mutations (#666), whose earlier writes the rows then hold.
 	using OeeFloorPK = uint32;
 	struct OeeFloorFilter final{ optional<OeeFloorPK> Id; optional<OeeLinePK> Line; };
-	α SelectOeeFloors( OeeFloorFilter filter={}, SRCE )ι->HistRowsAwait<Oee::Floors::Floor>;
+	α SelectOeeFloors( OeeFloorFilter filter={}, sp<DB::ISqlRunner> runner={}, SRCE )ι->HistRowsAwait<Oee::Floors::Floor>;
 	struct OeeFloorShapeFilter final{ optional<uint32> Id; optional<OeeFloorPK> Floor; };
-	α SelectOeeFloorShapes( OeeFloorShapeFilter filter={}, SRCE )ι->HistRowsAwait<Oee::Floors::Shape>;
+	α SelectOeeFloorShapes( OeeFloorShapeFilter filter={}, sp<DB::ISqlRunner> runner={}, SRCE )ι->HistRowsAwait<Oee::Floors::Shape>;
 
 	//An oee_codings row:  the coding, whose machine it is, and when it was made.
 	struct OeeCodingRow final{ Oee::Coding Value; OeeMachinePK Machine; TimePoint Created; };

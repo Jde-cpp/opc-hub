@@ -4,6 +4,7 @@
 //parser resolves no table and MutationAwait never reaches the crud ops.
 #include <gtest/gtest.h>
 #include <jde/fwk/co/BlockAwait.h>
+#include <jde/ql/Batch.h>
 #include <jde/ql/ops/MutationsAwait.h>
 #include <jde/ql/ql.h>
 #include "NullQL.h"
@@ -22,6 +23,7 @@ namespace Jde::QL::Tests{
 	};
 	struct AnsweringQL final : NullQL{
 		α CustomMutation( MutationQL&, Creds, SL )ι->up<TAwait<jvalue>> override{ ++Answered; return mu<ReadyAwait>( jarray{ jobject{{"id",7},{"name","seven"},{"rowCount",1}} } ); }
+		α BatchMutation( MutationQL& m, Creds creds, sp<Batch>, SL sl )ι->up<TAwait<jvalue>> override{ return CustomMutation( m, move(creds), sl ); }//one of several, it joins (BatchTests has the one that can't).
 		uint Answered{};
 	};
 	//answers as a server's read-back does:  an object column and an array column, neither the shape that was written.
