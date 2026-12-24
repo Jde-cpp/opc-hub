@@ -105,6 +105,16 @@ namespace Jde::QL::Tests{
 		EXPECT_EQ( FindNumber<uint>(listener->Body(1), "id"), optional{id} ) << "keyed by slug - the id has to be looked up";
 		EXPECT_EQ( AsSV(listener->Body(1), "description"), "by slug" );
 	}
+	//an enum's key by its name, as a create takes it and __schema advertises it (#429):  the name reached the number the column holds.
+	TEST_F( CrudOpsTests, UpdateTakesAnEnumsName ){
+		let id = Item( "crud-enum-name", Gadget );
+		Query( Ƒ(R"(mutation updateItem( id:{}, itemType:"{}" ))", id, Gizmo) );
+		EXPECT_EQ( AsSV(Select(id, "id itemType"), "itemType"), Gizmo );
+		Query( Ƒ("mutation updateItem( id:{}, itemType:$type )", id), {{"type", Gadget}} );
+		EXPECT_EQ( AsSV(Select(id, "id itemType"), "itemType"), Gadget );
+		EXPECT_NE( WhatOf(Ƒ(R"(mutation updateItem( id:{}, itemType:"Doohickey", description:"set" ))", id)).find("Could not find 'Doohickey' for itemType"), string::npos );
+		EXPECT_TRUE( Select(id, "id description").at("description").is_null() ) << "refused whole";
+	}
 	//#46: a key column is not a settable one - with nothing left to set the update is refused rather than run empty.  An
 	//updateable:false column a caller names is refused for itself (servers-0.2 #11), where it was dropped without a word.
 	TEST_F( CrudOpsTests, UpdateOfNothingSettableIsRefused ){

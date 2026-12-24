@@ -16,7 +16,7 @@ namespace Jde::QL::Tests{
 	constexpr sv TypeRef{ "type{ name kind ofType{ name kind ofType{ name kind } } }" };
 	Ω run( string text, const vector<sp<DB::AppSchema>>& schemas )ε->jobject{
 		vector<TableQL> tables; tables.push_back( QL::ParseQuery(move(text), {}, schemas) );
-		return BlockAwait<TablesAwait,jvalue>( TablesAwait{move(tables), {}, Creds{UserPK{UserPK::System}}, sp<IQL>{ms<NullQL>()}, SRCE_CUR} ).as_object();
+		return BlockAwait<TablesAwait,jvalue>( TablesAwait{move(tables), {}, Creds{UserPK{UserPK::System}}, sp<IQL>{ms<NullQL>(schemas)}, SRCE_CUR} ).as_object();
 	}
 	//a root's fields by name.
 	Ω fields( sv root, const vector<sp<DB::AppSchema>>& schemas )ε->flat_map<string,jobject>{
@@ -42,6 +42,13 @@ namespace Jde::QL::Tests{
 	}
 	Ω typeRef( sv kind, sv name )ι->jobject{ return jobject{ {"name", name.size() ? jvalue{name} : jvalue{}}, {"kind", kind} }; }
 	Ω wrapped( sv kind, jobject of )ι->jobject{ return jobject{ {"name", nullptr}, {"kind", kind}, {"ofType", move(of)} }; }
+
+	//tables in a database schema of their own.
+	Ω ownSchema( sv name, flat_map<string,sp<DB::Table>> tables )ε->sp<DB::AppSchema>{
+		auto db = ms<DB::DBSchema>( name, move(tables), "" );
+		DB::DBSchema::Initialize( {}, db );
+		return keepAlive( {db->AppSchemas.begin()->second} ).front();
+	}
 
 	//The engine's own refusals, spelled here apart from the document's:  a delete or a restore sets `deleted` (UpdateAwait), an add
 	//or a remove is a map's (AddRemoveAwait), and a start, a stop or an execute has no stock op (MutationAwait).
@@ -116,6 +123,33 @@ namespace Jde::QL::Tests{
 				EXPECT_EQ( query.IsPlural(), Json::AsSV(Json::AsObject(queries.at(name), "type"), "kind")=="LIST" ) << name;
 			}
 		}
+	}
+
+	//Each of the QL's schemas answers, wherever a config mounts it:  the SQL Server ones give access, app and gateway a database
+	//schema apiece, and the document held only those in the first's.
+	TEST( SchemaTests, ASchemaInADatabaseSchemaOfItsOwnAnswers ){
+		auto schema = schemas();
+		schema.push_back( ownSchema("_qlTestsOwn", {table("sprockets", R"({"columns":{"sprocket_id":{"sk":0,"i":0},"name":{"i":1}}})")}) );
+		constexpr array<array<sv,3>,3> expected{{ {"queryType", "providers", "sprockets"}, {"mutationType", "createProvider", "createSprocket"}, {"subscriptionType", "providerCreated", "sprocketCreated"} }};
+		for( let& [root, first, second] : expected ){
+			let y = fields( root, schema );
+			EXPECT_TRUE( y.contains(string{first}) && y.contains(string{second}) ) << root << ":  " << names( y );
+		}
+		EXPECT_FALSE( fields("queryType", schemas()).contains("sprockets") ) << "a QL without the schema has none of its tables";
+	}
+
+	//An update and a purge find the row by its one key, so the engine refuses them for a table keyed by two columns, which
+	//profiles and acl are:  neither is listed but where it is declared, and an event is where its mutation is.
+	TEST( SchemaTests, ATableKeyedByTwoColumnsHasNoStockUpdateOrPurge ){
+		const vector<sp<DB::AppSchema>> schema{ ownSchema("_qlTestsKeys", {table("cogs", R"({"columns":{"cog_id":{"sk":0,"i":0},"slot":{"sk":1,"i":1},"teeth":{"i":2}}})")}) };
+		QL::Declare( ERootType::Mutation, "purgeCog", "UInt", "Takes a cog out", {{"slot", "UInt!"}} );//declared from the start:  the registry only grows, and the suite may repeat.
+		let mutations = fields( "mutationType", schema );
+		EXPECT_TRUE( mutations.contains("createCog") ) << names( mutations );
+		EXPECT_FALSE( mutations.contains("updateCog") );
+		ASSERT_TRUE( mutations.contains("purgeCog") );
+		EXPECT_EQ( names(args(mutations.at("purgeCog"))), "slot" );
+		let subscriptions = fields( "subscriptionType", schema );
+		EXPECT_EQ( names(subscriptions), "cogCreated,cogPurged" );
 	}
 
 	TEST( SchemaTests, SubscriptionTypeHasEachVerbsParticiple ){

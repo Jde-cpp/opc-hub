@@ -80,20 +80,29 @@ namespace Jde::Access::Tests{
 	//#429, the converse of the test above:  every verb the engine takes for a table is advertised.  A map table had its add and
 	//remove alone, so `groups` left out createGroup, updateGroup, deleteGroup, restoreGroup and purgeGroup, each of which GroupTests
 	//sends (TestCrud, TestPurge) - a group is an identities row, which `groups` extends.  The shape rules are spelled here apart
-	//from the document's:  a delete or a restore sets `deleted` (UpdateAwait), an add or a remove is a map's (AddRemoveAwait).
+	//from the document's:  an update or a purge takes the row's one key (UpdateAwait, PurgeAwait), a delete or a restore sets
+	//`deleted` (UpdateAwait), an add or a remove is a map's (AddRemoveAwait).
 	TEST( SchemaIntrospectionTests, EveryVerbTheEngineTakesForATableIsAdvertised ){
 		let mutations = fieldArgs( "mutationType" );
 		for( let name : {"createGroup", "updateGroup", "deleteGroup", "restoreGroup", "purgeGroup", "addGroup", "removeGroup"} )
 			EXPECT_TRUE( mutations.contains(name) ) << name << " of " << join( mutations );
 		using enum QL::EMutationQL;
+		const flat_set<string> declared{ "addRole", "removeRole", "createAc", "purgeAc", "updateProfile" };//custom mutations' (ACustomMutationIsDeclared).
 		uint tables{};
 		for( let& schema : Schemas() ){
 			for( let& [_,table] : schema->Tables ){
 				++tables;
+				auto root = table;
+				while( root->Extends )
+					root = root->Extends;
+				let hasKey = root->SurrogateKeys.size()==1;
 				for( let verb : {Create, Update, Delete, Restore, Purge, Add, Remove} ){
-					let shape = verb==Delete || verb==Restore ? table->FindColumn( "deleted" )!=nullptr : (verb!=Add && verb!=Remove) || table->Map.has_value();
+					let shape = verb==Create
+						|| ( (verb==Update || verb==Purge) && hasKey )
+						|| ( (verb==Delete || verb==Restore) && table->FindColumn("deleted") )
+						|| ( (verb==Add || verb==Remove) && table->Map );
 					let name = Ƒ( "{}{}", QL::MutationQLNames[underlying(verb)].Verb, table->JsonName() );
-					if( name=="addRole" || name=="removeRole" )//RoleMAwait's, declared (ACustomMutationIsDeclared).
+					if( declared.contains(name) )
 						continue;
 					sp<DB::Table> parsed;//none for `seeds`:  DB::Names reads `seed` as a plural, so no command names the table.
 					try{
@@ -111,6 +120,8 @@ namespace Jde::Access::Tests{
 		EXPECT_FALSE( mutations.contains("createSeed") ) << "advertised until #429, and refused:  Could not find table 'seed'";
 		EXPECT_FALSE( mutations.contains("addUser") ) << "users is no map";
 		EXPECT_FALSE( mutations.contains("deleteProviderType") ) << "provider_types has no `deleted`";
+		EXPECT_FALSE( mutations.contains("purgeProfile") ) << "ProfileAwait takes a create and an update";
+		EXPECT_FALSE( mutations.contains("updateAc") ) << "a grant is purged and made again";
 
 		//a group's create and update set the identity's columns, its add and remove the map's.
 		let& create = mutations.at( "createGroup" );
@@ -130,6 +141,9 @@ namespace Jde::Access::Tests{
 			ASSERT_TRUE( mutations.contains(name) ) << name << " of " << join( mutations );
 			EXPECT_TRUE( mutations.at(name).contains("id") ) << name;
 		}
+		EXPECT_EQ( Str::Join(mutations.at("updateProfile"), ","), "url,value" );
+		for( let name : {"createAc", "purgeAc"} )
+			EXPECT_EQ( Str::Join(mutations.at(name), ","), "identity,permissionRight,role" ) << name << ":  what AclQLAwait reads, not acl's columns";
 	}
 
 	//#429:  queryType and subscriptionType threw "Only mutationType implemented for __schema".
@@ -141,9 +155,10 @@ namespace Jde::Access::Tests{
 		EXPECT_TRUE( queries.at("users").contains("loginName") ) << "a filter is the view's column:  " << Str::Join( queries.at("users"), "," );
 		EXPECT_FALSE( queries.at("users").contains("password") );
 		let subscriptions = fieldArgs( "subscriptionType" );
-		for( let name : {"userCreated", "userDeleted", "groupAdded", "groupRemoved", "roleUpdated"} )
+		for( let name : {"userCreated", "userDeleted", "groupAdded", "groupRemoved", "roleUpdated", "roleAdded", "roleRemoved", "acCreated", "acPurged"} )//a declared mutation's too, which AccessListener hears.
 			EXPECT_TRUE( subscriptions.contains(name) ) << name << " of " << join( subscriptions );
 		EXPECT_FALSE( subscriptions.contains("userAdded") );
+		EXPECT_FALSE( subscriptions.contains("profilePurged") || subscriptions.contains("acUpdated") ) << "no such mutation";
 		EXPECT_ANY_THROW( QL().QuerySync("__schema{ types{ name } }", {}, GetRoot()) );
 	}
 }

@@ -407,17 +407,23 @@ namespace QL{
 		}
 		return y;
 	}
-	//The verbs the engine has a stock op for and does not refuse for the table as it is shaped (ops/MutationAwait.cpp):  delete
-	//and restore set `deleted` (UpdateAwait), add and remove are a map's (AddRemoveAwait).  A start, a stop and an execute have
-	//none:  those, and a verb a custom mutation answers where the engine would refuse, are the config's to declare.
+	Ω rootTable( const DB::Table& table )ι->const DB::Table&{ return table.Extends ? rootTable( *table.Extends ) : table; }
+	//The verbs the engine has a stock op for and does not refuse for the table as it is shaped (ops/MutationAwait.cpp):  update and
+	//purge find a row by its one key (UpdateAwait, PurgeAwait), which a table keyed by several columns has not, delete and restore
+	//set `deleted` (UpdateAwait), add and remove are a map's (AddRemoveAwait).  A start, a stop and an execute have none:  those,
+	//and a verb a custom mutation answers where the engine would refuse, are the config's to declare.
 	Ω stockVerbs( const DB::Table& table )ι->vector<EMutationQL>{
 		using enum EMutationQL;
-		vector<EMutationQL> y{ Create, Update };
+		let hasKey = rootTable( table ).FindPK()!=nullptr;
+		vector<EMutationQL> y{ Create };
+		if( hasKey )
+			y.push_back( Update );
 		if( table.FindColumn("deleted") ){
 			y.push_back( Delete );
 			y.push_back( Restore );
 		}
-		y.push_back( Purge );
+		if( hasKey )
+			y.push_back( Purge );
 		if( table.Map ){
 			y.push_back( Add );
 			y.push_back( Remove );
@@ -443,7 +449,6 @@ namespace QL{
 		if( arg && std::ranges::none_of(args, [&](let& x){ return x.Name==arg->Name; }) )
 			args.push_back( move(*arg) );
 	}
-	Ω rootTable( const DB::Table& table )ι->const DB::Table&{ return table.Extends ? rootTable( *table.Extends ) : table; }
 	//`id`, the row's key as every op reads it:  the pk of the table, of what it extends where it extends one.
 	Ω addKey( const DB::Table& table, vector<InputValue>& args )ι->void{
 		if( let pk = rootTable(table).FindPK(); pk )
@@ -481,6 +486,7 @@ namespace QL{
 		return y.size() && ToPlural( FromJson(y) )==table.Name ? y : string{};
 	}
 
+	Ω mutationName( EMutationQL verb, const DB::Table& table )ι->string{ return Ƒ( "{}{}", MutationQLNames[underlying(verb)].Verb, table.JsonName() ); }
 	Ω mutationFields( const DB::Table& table, vector<Field>& y )ι->void{
 		using enum EMutationQL;
 		if( typeName(table).empty() )
@@ -512,7 +518,7 @@ namespace QL{
 			default:
 				addKey( table, args );
 			}
-			y.emplace_back( Ƒ("{}{}", MutationQLNames[underlying(verb)].Verb, table.JsonName()), rowType(table), move(args) );
+			y.emplace_back( mutationName(verb, table), rowType(table), move(args) );
 		}
 	}
 	//A table by its plural, a list of its rows, and by its singular, one row.  A view a table reads through (qlView) is that
@@ -536,13 +542,18 @@ namespace QL{
 		if( let singular = typeName(table); singular.size() && singular!=plural )
 			y.emplace_back( singular, rowType(table), args(), table.Comment );
 	}
-	//<type><Participle>, the participle of each verb the table's mutations have (usings.h):  userCreated.
+	//<type><Participle>, the participle of each verb the table's mutations have (usings.h), stock or declared:  userCreated, acPurged.
 	Ω subscriptionFields( const DB::Table& table, vector<Field>& y )ι->void{
 		let type = typeName( table );
 		if( type.empty() )
 			return;
 		let& view = table.QLView ? *table.QLView : table;
-		for( let verb : stockVerbs(table) ){
+		let stock = stockVerbs( table );
+		let& declared = _introspection.Roots[underlying(ERootType::Mutation)];
+		for( uint i=0; i<MutationQLNames.size(); ++i ){
+			let verb = (EMutationQL)i;
+			if( std::ranges::find(stock, verb)==stock.end() && std::ranges::find(declared, mutationName(verb, table), &Field::Name)==declared.end() )
+				continue;
 			vector<InputValue> args;
 			addArg( args, InputValue{"subscriptionId", scalar("UInt"), "The id its notifications carry;  the server's own where none is sent."} );
 			addFilters( view, args );
@@ -553,7 +564,7 @@ namespace QL{
 	//A root type, cut to what `query` asks of it:  the tables' fields, then the declared ones (Introspection::Roots).  One of
 	//those takes the place of a table's field of its name, a custom mutation's args where they are not the columns, or with
 	//`extend` adds its args to that field's, where they are the columns and more.
-	Ω rootType( ERootType root, const flat_map<string,sp<DB::AppSchema>>& schemas, const TableQL& query )ε->jobject{
+	Ω rootType( ERootType root, const vector<sp<DB::AppSchema>>& schemas, const TableQL& query )ε->jobject{
 		jobject y;
 		if( query.FindColumn("name") )
 			y["name"] = RootTypeNames[underlying(root)];
@@ -566,7 +577,7 @@ namespace QL{
 			return y;
 		vector<Field> stock;
 		for( let& schema : schemas ){
-			for( let& table : schema.second->Tables ){
+			for( let& table : schema->Tables ){
 				switch( root ){
 				case ERootType::Query: queryFields( *table.second, stock ); break;
 				case ERootType::Mutation: mutationFields( *table.second, stock ); break;
@@ -574,7 +585,7 @@ namespace QL{
 				}
 			}
 			if( root==ERootType::Query ){
-				for( let& view : schema.second->Views )
+				for( let& view : schema->Views )
 					queryFields( *view.second, stock );
 			}
 		}
@@ -604,10 +615,9 @@ namespace QL{
 		y["fields"] = move( fields );
 		return y;
 	}
-	α QuerySchema( const TableQL& schemaTable )ε->jobject{
+	α QuerySchema( const TableQL& schemaTable, const vector<sp<DB::AppSchema>>& schemas )ε->jobject{
 		constexpr array<sv,3> names{ "queryType", "mutationType", "subscriptionType" };//indexed by ERootType.
 		THROW_IF( schemaTable.Tables.empty(), "__schema answers queryType, mutationType and subscriptionType:  name one." );
-		let& schemas = schemaTable.DBTable()->Schema->DBSchema->AppSchemas;
 		jobject y;
 		for( let& table : schemaTable.Tables ){
 			let root = std::ranges::find( names, sv{table.JsonName} );

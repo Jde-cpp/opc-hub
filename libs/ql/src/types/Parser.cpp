@@ -371,18 +371,12 @@ namespace Jde::QL{
 			let system = isSystem(jsonName) ? jsonName : string{};
 			auto table = LoadTable( move(jsonName), vars, schemas, system.size(), 0, sl );
 			table.Alias = move(alias);
-			if( system.size() ){
-				if( system=="__type" ){
-					if( auto typeName = table.FindPtr<jstring>( "name" ); typeName && *typeName!="logTags" ){
-						let viewName = DB::Names::ToPlural( DB::Names::FromJson(*typeName) );
-						let preDefined = FindIntrospection( *typeName );
-						let configOnly = preDefined && !preDefined->Extend; //a config-declared type may have no view (e.g. a live sub-object's type); an extend:true entry still needs its table.
-						table.SetDBTable( configOnly ? DB::AppSchema::FindView( schemas, viewName ) : DB::AppSchema::GetViewPtr( schemas, viewName, sl ) );
-					}
-				}
-				else if( system=="__schema" ){
-					THROW_IF( schemas.empty() || schemas[0]->Tables.empty(), "No schemas found." );
-					table.SetDBTable( schemas[0]->Tables.begin()->second );
+			if( system=="__type" ){
+				if( auto typeName = table.FindPtr<jstring>( "name" ); typeName && *typeName!="logTags" ){
+					let viewName = DB::Names::ToPlural( DB::Names::FromJson(*typeName) );
+					let preDefined = FindIntrospection( *typeName );
+					let configOnly = preDefined && !preDefined->Extend; //a config-declared type may have no view (e.g. a live sub-object's type); an extend:true entry still needs its table.
+					table.SetDBTable( configOnly ? DB::AppSchema::FindView( schemas, viewName ) : DB::AppSchema::GetViewPtr( schemas, viewName, sl ) );
 				}
 			}
 			table.ReturnRaw = returnRaw;

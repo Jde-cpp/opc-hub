@@ -10,6 +10,7 @@ local Attributes = { kind:"SCALAR", name: 'UInt' };
 local DateTime = { kind:"SCALAR",name:'DateTime' };
 local NonNullDateTime = { kind:'NON_NULL',name:null, ofType: DateTime };
 local Json = { kind:"SCALAR", name:'Json' };
+local NonNullJson = { kind:'NON_NULL', name:null, ofType: Json };
 // addRole and removeRole (RoleMAwait):  `roles` has procs and no map, so the engine has no add or remove for it.  The role by
 // its id or its slug, and one of `role`, the member roles, or `permissionRight`, a grant.  Answers the rows written, a
 // grant's add its { permissionRight:{ id } }.
@@ -70,6 +71,22 @@ local roleArgs = [
 	Mutation:{
 		fields: [
 				{ name: 'addRole', description: "Adds member roles to a role, or a grant", type: Json, args: roleArgs },
-				{ name: 'removeRole', description: "Removes member roles from a role, or a grant", type: Json, args: roleArgs }
+				{ name: 'removeRole', description: "Removes member roles from a role, or a grant", type: Json, args: roleArgs },
+				//acl and profiles are keyed by two columns, so the engine has no stock purge or update for them.  AclQLAwait's create and
+				//purge, neither of which reads acl's columns, and ProfileAwait's update, keyed on the caller and the url.
+				{ name: 'createAc', description: "Gives a user or a group a grant or a role.  Administer of the grant's resource, or of roles.  A grant answers its { permissionRight:{ id } }", type: Json, args: [
+					{ name: 'identity', type: NonNullJson, description: "The user or group:  { id }" },
+					{ name: 'permissionRight', type: Json, description: "A grant:  { allowed, denied, resource:{ id } } or resource:{ slug, schemaName, criteria }, the rights as numbers" },
+					{ name: 'role', type: Json, description: "A role, in place of permissionRight:  { id }" }
+				] },
+				{ name: 'purgeAc', description: "Takes a grant or a role from a user or a group.  Administer of the grant's resource, or of roles", type: Json, args: [
+					{ name: 'identity', type: NonNullJson, description: "The user or group:  { id }" },
+					{ name: 'permissionRight', type: Json, description: "The grant:  { id }" },
+					{ name: 'role', type: Json, description: "The role, in place of permissionRight:  { id }" }
+				] },
+				{ name: 'updateProfile', description: "Writes one of the caller's profiles, made where there is none", type: Json, args: [
+					{ name: 'url', type: NonNullString, description: "The profile's key" },
+					{ name: 'value', type: String, description: "What it holds;  null, or left out, deletes it" }
+				] }
 		]}
 }

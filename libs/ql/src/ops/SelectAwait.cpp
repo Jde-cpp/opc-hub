@@ -17,12 +17,13 @@ namespace Jde{
 	//array through the update path threw.  Both now come here, so they cannot drift again.
 	α QL::ToFlags( const flat_map<uint,string>& values, const jarray& flags, sv memberName, SL sl )ε->uint{
 		uint y{};
-		for( let& jflag : flags ){
-			let name = Json::AsString( jflag );//throws for anything that is not a flag name.
-			let flag = FindKey( values, name ); THROW_IFSL( !flag, "Could not find '{}' for {}", name, memberName );
-			y |= *flag;
-		}
+		for( let& jflag : flags )
+			y |= ToEnumKey( values, Json::AsString(jflag), memberName, sl );//AsString throws for anything that is not a flag name.
 		return y;
+	}
+	α QL::ToEnumKey( const flat_map<uint,string>& values, str name, sv memberName, SL sl )ε->uint{
+		let key = FindKey( values, name ); THROW_IFSL( !key, "Could not find '{}' for {}", name, memberName );
+		return *key;
 	}
 	α QL::GetEnumValues( const DB::Table& table, SL sl )ε->sp<const DB::EnumMap>{
 		if( auto p = DB::EnumCache::Instance().Get(table.Name) )
@@ -108,8 +109,6 @@ namespace QL{
 		try{
 			if( _qlTable.JsonName=="__type" )
 				_result = QueryType( _qlTable, _executer, _sl );
-			else if( _qlTable.JsonName=="__schema" )
-				_result = QuerySchema( _qlTable );
 		}
 		catch( Exception& e ){ _error = e.Move(); }//#28: the dynamic type, for the awaiter's rethrow.
 		catch( runtime_error& e ){ _error = mu<Exception>( move(e) ); }

@@ -26,14 +26,16 @@ namespace Jde::QL{
 					//from it.  These four are every spelling any caller sends; a real table named `log*` is now simply not one of them.
 					let isLogSettings = jsonName=="logSetting" || jsonName=="logSettings";
 					let isLog = jsonName=="log" || jsonName=="logs";
-					if( isStatus )
+					if( jsonName=="__schema" )
+						result = QuerySchema( table, _ql->Schemas() );//every schema the parser resolves a name through, whichever database schema each is in.
+					else if( isStatus )
 						result = _ql->StatusQuery( move(table), _creds, _sl );
 					else if( isLogSettings || isLog ){
 						auto await = isLogSettings ? _ql->LogSettingsQuery( move(table), _creds, _sl ) : _ql->LogQuery( move(table), _creds, _sl );
 						THROW_IF( !await, "[{}]{} returned null.", returnName, isLogSettings ? "LogSettingsQuery" : "LogQuery" ); //the table is gone - there is nothing left to fall back on.
 						result = co_await *await;
 					}
-					else if( auto await = jsonName=="__schema" ? nullptr : _ql->CustomQuery( table, _creds, _sl ); await )
+					else if( auto await = _ql->CustomQuery( table, _creds, _sl ); await )
 						result = co_await *await;
 				}
 				if( !result ){

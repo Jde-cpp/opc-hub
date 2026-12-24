@@ -17,7 +17,8 @@ common + {
 					schemas:{
 						access:{
 							access:{
-								meta: args.repoSourceDir+"/libs/access/config/access-meta.jsonnet"
+								meta: args.repoSourceDir+"/libs/access/config/access-meta.jsonnet",
+								ql: args.repoSourceDir+"/libs/access/config/access-ql.jsonnet"
 							}
 						},
 						app:{

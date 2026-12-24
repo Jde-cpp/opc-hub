@@ -11,7 +11,7 @@ namespace Jde::QL{
 		using SubTables=flat_map<string,flat_multimap<uint,jobject>>;//tableName,pk, row
 		SelectAwait( TableQL qlTable, UserPK executer, bool log, SL sl )ι: base{ sl }, _executer{executer}, _log{log}, _qlTable{move(qlTable)}{}
 		SelectAwait( TableQL qlTable, DB::Statement sql, UserPK executer, bool log, SL sl )ι: base{ sl }, _executer{executer}, _log{log}, _qlTable{move(qlTable)}, _statement{move(sql)}{}
-		α await_ready()ι->bool override;//__type and __schema are answered here, from the introspection documents - no db, no suspension.
+		α await_ready()ι->bool override;//__type is answered here, from the introspection documents - no db, no suspension.
 		α await_resume()ε->jvalue;//the base's, plus the result trace when asked for.
 	private:
 		α Suspend()ι->void override{ Query(); }
