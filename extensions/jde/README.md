@@ -15,7 +15,7 @@ A workspace can set a `buildDir` setting to override the root. Both commands rea
 one root. For example, `repos.code-workspace` sets `"buildDir": "${env:JDE_DEPENDS_BUILD_DIR}"`.
 
 The setting wins over the env vars. It is used verbatim: neither `$JDE_COMPILER` nor the repo name is appended. The
-dependency tree is a flat `<root>/<debug|release>`.
+dependency tree is a flat `<root>/<debug|relWithDebInfo>` on Linux and `<root>/<debug|release>` on Windows.
 
 `${env:VAR}` and `${workspaceFolder}` in the setting are expanded. VS Code expands them only in `tasks.json` and
 `launch.json`, not in settings read through the API.
