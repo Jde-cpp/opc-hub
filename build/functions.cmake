@@ -176,8 +176,11 @@ endfunction()
 #`path`, so it is inert for them.  Extra args in ARGN follow it.  jdeTestInclude, a list of folders, replaces
 #args/sqlite when the caller sets it:  a suite in a repo that builds on this one imports from its own args folder and
 #from this checkout.
+#`ctest -j` runs the suites at once, from that one working directory (linux-ci.yml does):  a suite binds ports no other
+#suite does, has a product name of its own (Process::ProductName, its certificate store) and names what it writes under
+#Testing/ for itself.
 #app-review3 T9: seconds before ctest kills a test.  Nothing in the suites has a deadline of its own - BlockAwait waits
-#forever - so a lost lock wakeup or a timer that never fires wedges the run, and CI invokes plain `ctest` (linux-ci.yml),
+#forever - so a lost lock wakeup or a timer that never fires wedges the run, and CI's ctest passes no timeout (linux-ci.yml),
 #where the only backstop is ctest's own 1500s default: 25 minutes of a hung job per suite.  450s is half again the
 #slowest suite (Jde.Opc.Tests, ~310s on 2026-10-24 with the endpoint's suites, in Testing/Temporary/CTestCostData.txt);
 #it was 300s until the gateway suite reached that.  Raise it for a slow machine with -DJDE_TEST_TIMEOUT=<seconds>.  Note

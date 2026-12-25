@@ -1,8 +1,9 @@
 local args = import 'args.libsonnet';
 local logsDir = args.logsDir;
 local embeddedAppServer = true; //false = run against a live AppServer on localhost:1967.
-//the live services' ports +100 (1967/1970/4840), so the suite runs beside a running AppServer and OpcServer.
-local appPort = 2067;
+//Ports no other suite or live service binds, so `ctest -j` runs the suite beside the others and beside a running AppServer and
+//OpcServer:  the embedded AppServer's 1976, and the OpcServer's 1977 and opc.tcp 4978.
+local appPort = 1976;
 {
 	testing:{
 		tests:: "*",
@@ -20,7 +21,7 @@ local appPort = 2067;
 	},
 	opc:{
 		urn: "urn:open62541.server.application",
-		url: "opc.tcp://127.0.0.1:4940"
+		url: "opc.tcp://127.0.0.1:4978"
 	},
 	access:{
 		trustedCertDirs: [
@@ -32,7 +33,7 @@ local appPort = 2067;
 		slug: "TestServer",
 		resource: "test",
 		description: "Test OPC",
-		port: 4940,
+		port: 4978,
 		configFiles: [ args.repoSourceDir + "/apps/OpcServer/config/nodesets/pumps.NodeSet2.xml" ],
 		hist:{ path: logsDir + "/hist/opc-server-tests", editTimeout: "PT1S" },//HistoryTests clears it, and starves an edit for editTimeout.
 		//unicast on a test port: multicast needs a route the CI container lacks, and 4840/udp would collide with a live server.
@@ -62,7 +63,7 @@ local appPort = 2067;
 	},
 	http:{
 		app:{ port: appPort, ssl:{productName: "AppServer", certificate:{ subjectAltName: "DNS:localhost,IP:127.0.0.1" }} },//TLS clients match the SAN - without it host_name_verification rejects the generated cert.
-		opcServer:{ port: 2070, ssl:{productName: "OpcServer", certificate:{ subjectAltName: "DNS:localhost,IP:127.0.0.1" }} }
+		opcServer:{ port: 1977, ssl:{productName: "OpcServer", certificate:{ subjectAltName: "DNS:localhost,IP:127.0.0.1" }} }
 	},
 	logging:{
 		breakLevel: "Critical",

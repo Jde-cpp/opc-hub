@@ -71,7 +71,7 @@ namespace Jde::Opc::Server::Tests{
 		//A session of this program's own user, as HistoryTests opens one:  an issued token with its session with the AppServer.
 		Ω Connect()ε->up<UATestClient>{
 			const Crypto::CryptoSettings ssl{ *Settings::FindObject("/opcServer/ssl") };
-			auto y = mu<UATestClient>( Ƒ("opc.tcp://127.0.0.1:{}", Settings::FindNumber<PortType>("/opcServer/port").value_or(4940)), ssl, UATestClient::Issued(Ƒ("{:x}", AppClient()->SessionId())) );
+			auto y = mu<UATestClient>( Ƒ("opc.tcp://127.0.0.1:{}", Settings::FindNumber<PortType>("/opcServer/port").value_or(4978)), ssl, UATestClient::Issued(Ƒ("{:x}", AppClient()->SessionId())) );
 			y->ConnectOrThrow();
 			return y;
 		}
