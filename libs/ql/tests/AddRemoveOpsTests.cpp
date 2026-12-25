@@ -53,6 +53,29 @@ namespace Jde::QL::Tests{
 		ASSERT_EQ( removed->Changes.size(), 1u );
 		EXPECT_EQ( AsNumber<uint>(removed->Body(0), "labelId"), red );
 	}
+	//A create's keys are its columns.  An object naming the other table made a row there too, or stood for its key.
+	TEST_F( AddRemoveOpsTests, ACreateNestsNoRow ){
+		let item = Item( "map-nest" );
+		let label = Label( "map-nest-label" );
+		auto created = Listen( "subscription ItemLabelCreated{ itemLabelCreated(subscriptionId:$id){ itemId labelId } }" );
+		for( let& nested : {string{R"({ name:"map-nested", color:"red" })"}, Ƒ("{{ id:{} }}", label)} ){
+			try{
+				Query( Ƒ("mutation createItemLabel( itemId:{}, label:{} )", item, nested) );
+				ADD_FAILURE() << "taken:  " << nested;
+			}
+			catch( const Exception& e ){
+				EXPECT_NE( string{e.what()}.find("'label' can't be nested in a create:  create it first, and send its id."), string::npos ) << e.what();
+				EXPECT_EQ( e.HttpStatus(), EHttpStatus::BadRequest );
+			}
+		}
+		EXPECT_EQ( Count("labels", "where name=?", {DB::Value{string{"map-nested"}}}), 0u );
+		EXPECT_TRUE( Labels(item).empty() );
+		EXPECT_TRUE( created->Changes.empty() );
+
+		Query( Ƒ("mutation createItemLabel( itemId:{}, labelId:{} )", item, label) );
+		EXPECT_EQ( Labels(item), (vector<string>{"map-nest-label"}) );
+		EXPECT_EQ( created->Changes.size(), 1u );
+	}
 	//the refusals - ql's for a mutation missing a side or on a table with no map, the database's for the map's key and fk - and
 	//none of them reaches a subscriber (#47).
 	TEST_F( AddRemoveOpsTests, AddRefusals ){

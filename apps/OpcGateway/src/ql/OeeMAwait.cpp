@@ -24,8 +24,6 @@ namespace Jde::Opc::Gateway{
 		if( m.CommandName==RecomputeCommand || m.CommandName==CodeCommand || m.CommandName==UncodeCommand )
 			return true;
 		let table = m.TableName();
-		if( table==Stops || table==Intervals || table==Codings )
-			return true;
 		if( table==Machines || table==Signals || table==Reasons || table==Lines || table==LineMembers || table==Floors || table==FloorShapes )
 			return m.Type==Create || m.Type==Update || m.Type==Delete || m.Type==Restore || m.Type==Purge;
 		let& host = OeeHost::Instance();
@@ -319,8 +317,6 @@ namespace Jde::Opc::Gateway{
 			}
 			let type = _query.Type;
 			let table = _query.TableName();
-			REFUSE_IF( table==Stops || table==Intervals, "{} is the OEE engine's:  it alone writes the table, and '{}' is refused.", table, _query.CommandName );
-			REFUSE_IF( table==Codings, "{} is written by codeOee and uncodeOee alone:  '{}' is refused.", table, _query.CommandName );
 			_query.DBTable->Authorize( QL::StockRights(type), UserPK(), sl );//asked first:  a refusal below says what holds what.
 			jvalue y;
 			if( table==HistTable::Groups ){

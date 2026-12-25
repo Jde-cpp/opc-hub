@@ -123,6 +123,8 @@ namespace Jde::Access::Tests{
 		EXPECT_FALSE( mutations.contains("purgeProfile") ) << "ProfileAwait takes a create and an update";
 		EXPECT_FALSE( mutations.contains("updateAc") ) << "a grant is purged and made again";
 
+		EXPECT_EQ( Str::Join(mutations.at("updatePermissionRight"), ","), "allowed,denied,id" ) << "PermissionRightMAwait refuses a resourceId";
+
 		//a group's create and update set the identity's columns, its add and remove the map's.
 		let& create = mutations.at( "createGroup" );
 		EXPECT_TRUE( create.contains("name") && create.contains("slug") ) << Str::Join( create, "," );
@@ -159,6 +161,7 @@ namespace Jde::Access::Tests{
 			EXPECT_TRUE( subscriptions.contains(name) ) << name << " of " << join( subscriptions );
 		EXPECT_FALSE( subscriptions.contains("userAdded") );
 		EXPECT_FALSE( subscriptions.contains("profilePurged") || subscriptions.contains("acUpdated") ) << "no such mutation";
+		EXPECT_FALSE( subscriptions.contains("profileCreated") || subscriptions.contains("profileUpdated") ) << "ProfileAwait publishes nothing";
 		EXPECT_ANY_THROW( QL().QuerySync("__schema{ types{ name } }", {}, GetRoot()) );
 	}
 }

@@ -21,6 +21,8 @@ local slugNKs = common.slugNKs;
 // ops: the rights grantable on a table - its resource row's `allowed`.  ["None"] = no resource row at all.  A generic
 // create/update/delete/purge outside a table's ops is the system's alone (Table::Authorize); a read outside them needs a
 // known user.
+// events: the rights, spelled as ops's, whose mutations publish an event;  every one where there is no key.  ["None"] is a
+// table whose custom mutations publish nothing, so __schema{ subscriptionType } lists no event of it.
 local defaultOps = ["Create", "Read", "Update", "Delete", "Purge", "Administer"];
 {
 	local tables = self.tables,
@@ -150,7 +152,7 @@ local defaultOps = ["Create", "Read", "Update", "Delete", "Purge", "Administer"]
 		permissionRights:{
 			columns: {
 				permissionId: tables.permissions.columns.permissionId+{ pkTable: "permissions", i:0, sk:0 },
-				resourceId: tables.resources.columns.resourceId+{ sk:null, pkTable: "resources", i:1 },
+				resourceId: tables.resources.columns.resourceId+{ sk:null, pkTable: "resources", updateable:false, i:1 }, //a grant moved to another resource would pass the check on the one it left (PermissionRightMAwait).
 				allowed: types.ulong+{ pkTable: "rights", i:2 },
 				denied: types.ulong+{ pkTable: "rights", i:3 },
 			},
@@ -207,7 +209,8 @@ local defaultOps = ["Create", "Read", "Update", "Delete", "Purge", "Administer"]
 				url: slugColumns.slug+{ sk: 1, i:1, comment: "profile key, e.g. 'favorites', 'logs/views'" },
 				value: types.text+{ i:2 }
 			},
-			ops: ["None"] //scoped to the executer in Server::CustomQuery/CustomMutation.
+			ops: ["None"], //scoped to the executer in Server::CustomQuery/CustomMutation.
+			events: ["None"] //per-user state:  ProfileAwait broadcasts nothing.
 		}
 	}
 }

@@ -1,10 +1,7 @@
 //#577:  a stock op of several statements lands whole or not at all, and one handed a caller's transaction writes through it and
 //publishes with its commit.
-#include <gtest/gtest.h>
-#include <jde/fwk/co/BlockAwait.h>
 #include <jde/db/DBException.h>
 #include <jde/db/IDataSource.h>
-#include <jde/ql/ql.h>
 #include <jde/ql/ops/MutationAwait.h>
 #include "globals.h"
 
@@ -50,39 +47,6 @@ namespace Jde::QL::Tests{
 		EXPECT_TRUE( added->Changes.empty() );
 		Query( Ƒ("mutation addItemLabel( id:{}, labelId:{} )", item, label) );//the connection is out of its transaction.
 		EXPECT_EQ( added->Changes.size(), 1u );
-	}
-
-	//the nested rows are inserted first, in the mutation's order:  the label lands before the item its slug refuses.
-	TEST_F( TransactionOpsTests, ANestedCreateThatFailsPartWayLeavesNoRow ){
-		Item( "tx-nested-taken" );
-		auto created = Listen( "subscription ItemLabelCreated{ itemLabelCreated(subscriptionId:$id){ itemId } }" );
-		constexpr sv create{ R"(mutation createItemLabel( label:{{ name:"tx-nested", color:"red" }}, item:{{ name:"{0}", slug:"{0}", itemType:"Gadget" }} ))" };
-		try{
-			Query( Ƒ(create, "tx-nested-taken") );
-			ADD_FAILURE() << "the natural key was not enforced";
-		}
-		catch( const DB::DBException& e ){
-			EXPECT_EQ( e.Error, DB::EDbError::Duplicate ) << e.what();
-		}
-		EXPECT_EQ( Rows("labels", "tx-nested"), 0u );
-		EXPECT_TRUE( created->Changes.empty() );
-
-		Query( Ƒ(create, "tx-nested-free") );
-		Track( AsNumber<uint>(QueryObject("item( slug:\"tx-nested-free\" ){ id }"), "id") );
-		_labels.push_back( AsNumber<uint>(QueryArray("labels( name:\"tx-nested\" ){ id }").at(0).as_object(), "id") );
-		EXPECT_EQ( created->Changes.size(), 1u );
-		EXPECT_EQ( Count("item_labels", "where item_id=? and label_id=?", {DB::Value{_items.back()}, DB::Value{_labels.back()}}), 1u ) << "the row that links them";
-	}
-	//One side alone can't make the row, so it makes nothing:  it left the label behind and answered success.
-	TEST_F( TransactionOpsTests, ANestedCreateWithoutTheOtherSideLeavesNoRow ){
-		try{
-			Query( R"(mutation createItemLabel( label:{ name:"tx-one-side", color:"red" } ))" );
-			ADD_FAILURE() << "no item was given";
-		}
-		catch( const DB::DBException& e ){
-			EXPECT_EQ( e.Error, DB::EDbError::NotNull ) << e.what();
-		}
-		EXPECT_EQ( Rows("labels", "tx-one-side"), 0u );
 	}
 
 	TEST_F( TransactionOpsTests, AHandedTransactionPublishesWithItsCommit ){

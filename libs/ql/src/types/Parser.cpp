@@ -325,8 +325,13 @@ namespace Jde::QL{
 			let system = isSystem(name);
 			auto returnCols = wantsResult ? LoadTable( move(name), vars, schemas, system ) : optional<TableQL>{};
 			y.push_back( {move(command), move(args), vars, move(returnCols), returnRaw, schemas, system} );//vars is loop-invariant: copy the sp, don't move (2nd+ mutation would get a null Variables).
-			command = Next();
-		}while( MutationQL::IsMutation(command) );
+			for( command = Next(); command==","; command = Next() );
+			let closed = command=="}";
+			for( ; command=="}"; command = Next() );
+			//Refused, not left out:  the caller would take what was dropped to have run, and to have landed with the rest.
+			if( command.size() && (closed || command=="mutation" || !MutationQL::IsMutation(command)) )
+				throw Exception{ SRCE_CUR, {ELogTags::QL, 0, EHttpStatus::BadRequest}, "Expected {}the request's end vs '{}' @ '{}'.", closed ? "" : "another mutation or ", command, Index() };
+		}while( command.size() );
 		return y;
 	}
 

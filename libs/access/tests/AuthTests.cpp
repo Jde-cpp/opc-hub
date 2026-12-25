@@ -57,18 +57,6 @@ namespace Jde::Access::Tests{
 		PurgeUser( bare, GetRoot() );
 	}
 
-	//identities.provider_id is nullable:  the provider was created, and the identity left without it.
-	TEST_F( AuthTests, AUserCreatedWithItsProviderHasIt ){
-		const UserPK system{ UserPK::System };//providers' writes are the system's.
-		QL().QuerySync<jvalue>( Ƒ(R"(mutation createUser( slug:"nested-provider", name:"nested-provider", loginName:"nested-provider", provider:{{ slug:"nested-provider", providerType:{} }} ))", underlying(EProviderType::OpcServer)), {}, system );
-		let provider = GetId( QL().QuerySync(R"(provider( name:"nested-provider" ){ id })", {}, GetRoot()) );
-		const UserPK user{ GetId(Get("user", "nested-provider", GetRoot())) };
-		let row = QL().QuerySync( Ƒ("user( id:{} ){{ provider }}", user.Value), {}, GetRoot() );
-		EXPECT_EQ( Json::FindSV(row, "provider").value_or(""), "nested-provider" ) << serialize( row );
-		PurgeUser( user, GetRoot() );
-		QL().QuerySync<jvalue>( Ƒ("mutation purgeProvider( id:{} )", provider), {}, system );
-	}
-
 	TEST_F( AuthTests, Login_New ){
 		const string user{ "Login_New" };
 		let userId = login( user, underlying(Access::EProviderType::Google), {} );

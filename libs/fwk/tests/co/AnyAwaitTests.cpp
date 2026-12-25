@@ -207,6 +207,70 @@ namespace Jde::Tests{
 		EXPECT_EQ( asked, 1u );
 	}
 
+	//ql-review4 #9:  an awaitable that completes inside its await_suspend resumes its awaiter from there, a stack level a turn of the
+	//loop awaiting it.  Unnested, the awaiter is carried on once Suspend has returned.
+	struct InsideAny final : AnyAwait<int>{
+		InsideAny( int v, bool& inside, SRCE )ι:AnyAwait<int>{sl}, _v{v}, _inside{inside}{}
+		α Suspend()ι->void override{
+			auto& inside = _inside;//nested, the resume destroys this.
+			inside = true;
+			Resume( int{_v} );
+			inside = false;
+		}
+		int _v; bool& _inside;
+	};
+	Ω unnested( std::atomic<uint>& completed, int& sum, uint& nested, bool& inside )->VoidTask{
+		for( int i=0; i<100; ++i ){
+			sum += co_await Unnested( InsideAny{i, inside} );
+			nested += inside;
+		}
+		++completed;
+	}
+	TEST_F( AnyAwaitTests, UnnestedResumesOnceSuspendReturns ){
+		std::atomic<uint> completed{}; int sum{}; uint nested{}; bool inside{};
+		unnested( completed, sum, nested, inside );
+		ASSERT_EQ( completed.load(), 1u );
+		EXPECT_EQ( sum, 4950 );
+		EXPECT_EQ( nested, 0u ) << "turns carried on from inside Suspend";
+	}
+
+	Ω unnestedOutcomes( std::atomic<uint>& completed, std::atomic<bool>& ok )->TTask<uint32>{
+		let ready = co_await Unnested( ReadyAny{5} );
+		let old = co_await Unnested( Any(CompletedAwait<int>{[]{ return 6; }}) );
+		co_await Unnested( InlineVoidAny{} );
+		uint threw{};
+		try{
+			co_await Unnested( Any(OldThrower{}) );
+		}
+		catch( TestException& ){ ++threw; }//its own type.
+		try{
+			co_await Unnested( ReadyErrorAny{} );
+		}
+		catch( TestException& ){ ++threw; }
+		ok = ready==5 && old==6 && threw==2;
+		++completed;
+	}
+	TEST_F( AnyAwaitTests, UnnestedKeepsTheOutcome ){
+		std::atomic<uint> completed{}; std::atomic<bool> ok{};
+		unnestedOutcomes( completed, ok );
+		ASSERT_TRUE( settle(completed, 1) );
+		EXPECT_TRUE( ok.load() );
+	}
+
+	//Resumed from another thread, before await_suspend has returned or after it, the awaiter is carried on once.
+	Ω unnestedRace( sp<std::atomic<uint>> completed, sp<std::atomic<int>> sum )->VoidTask{
+		for( int i=0; i<500; ++i )
+			*sum += co_await Unnested( ThreadedAny<int>{1, 0ms} );
+		*sum += co_await Unnested( ThreadedAny<int>{1, 5ms} );
+		++*completed;
+	}
+	TEST_F( AnyAwaitTests, UnnestedCrossThreadResumesOnce ){
+		auto completed = ms<std::atomic<uint>>(); auto sum = ms<std::atomic<int>>();
+		unnestedRace( completed, sum );
+		ASSERT_TRUE( settle(*completed, 1) ) << "a cross-thread resume was lost";
+		EXPECT_EQ( sum->load(), 501 );
+	}
+
 	//the runtime_error overloads, which wrap a non-Jde exception instead of dropping it.  Every ResumeExp in the
 	//suite took the Exception&& overload, so the wrapping had no coverage on either the promise or the adapter.
 	struct OldPlainThrower final : VoidAwait{

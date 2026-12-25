@@ -13,8 +13,10 @@ namespace Jde::Access{
 	α FindRights( const jobject& o, sv key )ι->optional<ERights>{
 		if( let array = Json::FindArray(o, key); array )
 			return ToRights( *array );
+		if( let name = Json::FindSV(o, key); name )
+			return ToRight( *name );
 		if( let number = Json::FindNumber<uint>(o, key); number )
-			return (ERights)*number; //the same vocabulary as the names array, just not spelled out.
+			return (ERights)*number; //the same vocabulary as the names, just not spelled out.
 		return nullopt;
 	}
 	Permission::Permission( const jobject& o )ε:

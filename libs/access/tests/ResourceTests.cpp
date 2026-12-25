@@ -22,6 +22,17 @@ namespace Jde::Access::Tests{
 		return QL().QuerySync<jarray>( ql, {}, GetRoot() );
 	}
 
+	Ω expectBadRequest( string ql, sv words )ε->void{
+		try{
+			QL().QuerySync<jvalue>( string{ql}, {}, UserPK{UserPK::System} );
+			ADD_FAILURE() << ql << " was taken";
+		}
+		catch( const Exception& e ){
+			EXPECT_NE( string{e.what()}.find(words), string::npos ) << e.what();
+			EXPECT_EQ( e.HttpStatus(), EHttpStatus::BadRequest ) << ql;
+		}
+	}
+
 	//access-review3 #24:  ResourceSync creates each resource active and disables it in a second, untransacted call.  A failure in
 	//between left the table denying every non-System user, and the next sync skipped any slug that had a row, so it never healed.
 	//This is the real LocalQL with the second call refused - the failure the finding describes - and the sync's own next pass.
@@ -267,7 +278,7 @@ namespace Jde::Access::Tests{
 		constexpr sv schema{ "qlFlagTests" };
 		constexpr sv slug{ "flagNumeric" };
 		let select = Ƒ( R"(resources( schemaName:"{}", slug:"{}" ){{ id allowed }})", schema, slug );
-		EXPECT_THROW( QL().QuerySync<jvalue>(Ƒ(R"(mutation createResource( schemaName:"{0}", name:"{1}", slug:"{1}", allowed:[1,2] ))", schema, slug), {}, UserPK{UserPK::System}), Exception );
+		expectBadRequest( Ƒ(R"(mutation createResource( schemaName:"{0}", name:"{1}", slug:"{1}", allowed:[1,2] ))", schema, slug), "'allowed' takes a list of names, not '1'." );
 		EXPECT_TRUE( QL().QuerySync<jarray>(select, {}, GetRoot()).empty() ) << "the row was created with allowed=0";
 
 		//and the same array through the update path, which has always refused it - the two now refuse it in the same words.
@@ -275,7 +286,7 @@ namespace Jde::Access::Tests{
 		auto rows = QL().QuerySync<jarray>( select, {}, GetRoot() );
 		ASSERT_EQ( rows.size(), 1u );
 		let id = GetId( Json::AsObject(rows[0]) );
-		EXPECT_THROW( QL().QuerySync<jvalue>(Ƒ(R"(mutation updateResource( id:{}, allowed:[1,2] ))", id), {}, UserPK{UserPK::System}), Exception );
+		expectBadRequest( Ƒ(R"(mutation updateResource( id:{}, allowed:[1,2] ))", id), "'allowed' takes a list of names, not '1'." );
 		EXPECT_EQ( serialize(Json::AsObject(QL().QuerySync<jarray>(select, {}, GetRoot())[0]).at("allowed")), R"(["Read"])" );
 		Purge( "resource", id, UserPK{UserPK::System} );
 	}
@@ -289,6 +300,22 @@ namespace Jde::Access::Tests{
 		EXPECT_EQ( Json::AsArray(Json::AsObject(rows[0]), "allowed").size(), 2u );
 		Purge( "resource", GetId(Json::AsObject(rows[0])), UserPK{UserPK::System} );
 	}
+	//ql-review4 #11:  one name is a list of one, and a nullable flags column takes null.
+	TEST_F( ResourceTests, FlagsTakeOneNameOrNull ){
+		const UserPK system{ UserPK::System };
+		constexpr sv create{ R"(mutation createResource( schemaName:"qlFlagTests", name:"flagOne", slug:"flagOne", allowed:{} ))" };
+		constexpr sv select{ R"(resources( schemaName:"qlFlagTests", slug:"flagOne" ){ id allowed })" };
+		expectBadRequest( Ƒ(create, "true"), "'allowed' takes a name, a list of them or a number, not 'true'." );
+		QL().QuerySync<jvalue>( Ƒ(create, R"("Read")"), {}, system );
+		let row = [&]{ return QL().QuerySync<jarray>( string{select}, {}, GetRoot() ).at( 0 ).as_object(); };
+		let id = GetId( row() );
+		EXPECT_EQ( serialize(row().at("allowed")), R"(["Read"])" );
+		QL().QuerySync<jvalue>( Ƒ(R"(mutation updateResource( id:{}, allowed:"Update" ))", id), {}, system );
+		EXPECT_EQ( serialize(row().at("allowed")), R"(["Update"])" );
+		QL().QuerySync<jvalue>( Ƒ("mutation updateResource( id:{}, allowed:null )", id), {}, system );
+		EXPECT_TRUE( row().at("allowed").is_null() ) << serialize( row() );
+		Purge( "resource", id, system );
+	}
 	TEST_F( ResourceTests, UnknownFlagNameIsAnErrorNotAWipe ){
 		constexpr sv schema{ "qlFlagTests" };
 		constexpr sv slug{ "flagTypo" };
@@ -300,7 +327,7 @@ namespace Jde::Access::Tests{
 		let id = GetId( Json::AsObject(rows[0]) );
 		let before = serialize( Json::AsObject(rows[0]).at("allowed") );
 
-		EXPECT_THROW( QL().QuerySync<jvalue>(Ƒ(R"(mutation updateResource( "id":{}, "allowed":["Reed"] ))", id), {}, UserPK{UserPK::System}), Exception );
+		expectBadRequest( Ƒ(R"(mutation updateResource( "id":{}, "allowed":["Reed"] ))", id), "Could not find 'Reed' for allowed" );
 		let after = QL().QuerySync<jarray>( select, {}, GetRoot() );
 		ASSERT_EQ( after.size(), 1u );
 		EXPECT_EQ( serialize(Json::AsObject(after[0]).at("allowed")), before ); //unchanged - the update never ran, rather than running with 0.

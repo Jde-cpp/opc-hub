@@ -10,12 +10,11 @@ namespace Jde::Opc::Gateway{
 	//machine's subscription with it, before the foreign key failed.  Those it decides from OeeHost's rows in memory, since Test
 	//is synchronous and reads none;  a group's delete keyed by its slug is claimed while any machine stands, and handed to
 	//HistGroupMAwait once its row shows no machine over it.
-	//In order:  a generic mutation of oee_stops, oee_intervals or oee_codings refused whatever the caller's rights, since the
-	//engine writes the first two and codeOee and uncodeOee the third;  the table's rights;  the row's checks, libs/oee's rules
-	//on the machine and its signals as the mutation would leave them, a signal set left empty passing, a signal's member in
-	//the machine's group, a calendar the client's cache holds, a reason's code unique and its purge refused while a coding
-	//names it;  the stock op;  and the live side (OeeHost).  A machine's purge runs its live side first, for its rows go
-	//before the statement.  createOeeMachine takes `from`, a time of no column, where the engine starts:  now when absent, and
+	//A generic mutation of oee_stops, oee_intervals or oee_codings is the QL engine's to refuse, by their meta's noMutation.
+	//In order:  the table's rights;  the row's checks, libs/oee's rules on the machine and its signals as the mutation would leave
+	//them, a signal set left empty passing, a signal's member in the machine's group, a calendar the client's cache holds, a
+	//reason's code unique and its purge refused while a coding names it;  the stock op;  and the live side (OeeHost).
+	//A machine's purge runs its live side first, for its rows go before the statement.  createOeeMachine takes `from`, a time of no column, where the engine starts:  now when absent, and
 	//never after it.  A signal's create or update answers `warnings`, a list:  a counter whose member has a deviation band,
 	//and a member whose MinTimeInterval is past `settle`.  Every refusal is a BadRequest;  a row that isn't there is NotFound.
 	//A signal's update that changes its `running` or `ratePeriod`, and a machine's that changes its `idleTimeout`, the engine's

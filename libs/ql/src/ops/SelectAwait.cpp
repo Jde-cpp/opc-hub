@@ -1,15 +1,16 @@
 #include "SelectAwait.h"
 #include <jde/fwk/chrono.h>
+#include <jde/fwk/exceptions/refuse.h>
 #include <jde/fwk/utils/collections.h>
 #include <jde/db/IDataSource.h>
 #include <jde/db/meta/AppSchema.h>
-#include <jde/db/meta/Table.h>
 #include <jde/ql/ql.h>
 #include "../qlInternal.h"
 
 #define let const auto
 
 namespace Jde{
+	constexpr ELogTags _tags{ ELogTags::QL };
 	using namespace DB::Names;
 
 	//#48: the one flags-array parser.  Insert had its own, which `continue`d past a non-string element instead of refusing it -
@@ -17,12 +18,14 @@ namespace Jde{
 	//array through the update path threw.  Both now come here, so they cannot drift again.
 	α QL::ToFlags( const flat_map<uint,string>& values, const jarray& flags, sv memberName, SL sl )ε->uint{
 		uint y{};
-		for( let& jflag : flags )
-			y |= ToEnumKey( values, Json::AsString(jflag), memberName, sl );//AsString throws for anything that is not a flag name.
+		for( let& flag : flags ){
+			REFUSE_IF( !flag.is_string(), "'{}' takes a list of names, not '{}'.", memberName, serialize(flag) );
+			y |= ToEnumKey( values, string{flag.get_string()}, memberName, sl );
+		}
 		return y;
 	}
 	α QL::ToEnumKey( const flat_map<uint,string>& values, str name, sv memberName, SL sl )ε->uint{
-		let key = FindKey( values, name ); THROW_IFSL( !key, "Could not find '{}' for {}", name, memberName );
+		let key = FindKey( values, name ); REFUSE_IF( !key, "Could not find '{}' for {}", name, memberName );
 		return *key;
 	}
 	α QL::GetEnumValues( const DB::Table& table, SL sl )ε->sp<const DB::EnumMap>{
@@ -259,21 +262,8 @@ namespace QL{
 				auto sql = statement.Move();
 				auto rows = co_await DS().SelectAsync( move(sql) );
 				for( auto&& row : rows ){
-					jobject jSubRow;
-					let rowToJson2 = [&row]( const vector<ColumnQL>& columns, jobject& toRow ){
-						int i = 1;//first should be pk of parent table.
-						for( let& c : columns )
-							toRow[c.JsonName] = ValueToJson( move(row[i++]), &c );
-					};
-					rowToJson2( qlTable.Columns, jSubRow );
-					if( fk ){
-						for( let& childTable : qlTable.Tables ){
-							jobject jChildTable;
-							rowToJson2( childTable.Columns, jChildTable );
-							jSubRow[childTable.JsonName] = jChildTable;
-						}
-					}
-					jrow.emplace( row.Get<uint>(0), jSubRow );
+					let parentId = row.Get<uint>( 0 );//its key is selected first.
+					jrow.emplace( parentId, qlTable.ToJson(row, statement.Select.Columns) );
 				}
 			}
 			Query( move(parentSql), move(subTables) );

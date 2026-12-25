@@ -98,6 +98,23 @@ namespace Jde::Opc::Hub::Tests{
 			EXPECT_TRUE( names.contains(string{name}) ) << name;
 	}
 
+	//ql-review4 #15:  a caller's mistake answered 500 `Query failed.`, and what was wrong stayed in the server's log.
+	TEST_F( HubRoutingTests, ACallersMistakeIsNamed ){
+		for( let& [ql,words] : vector<std::pair<sv,sv>>{
+			{"__schema{ types{ name } }", "__schema answers queryType, mutationType and subscriptionType, not 'types'."},
+			{R"(providers( providerType:"Doohickey" ){ id })", "'Doohickey' is not a value of"}
+		} ){
+			try{
+				QL( AppPort(), string{ql} );
+				ADD_FAILURE() << ql << " answered";
+			}
+			catch( const ClientHttpResException& e ){
+				EXPECT_EQ( e.Status(), http::status::bad_request ) << ql;
+				EXPECT_NE( e.Res().Body().find(words), string::npos ) << e.Res().Body();
+			}
+		}
+	}
+
 	//#255:  the instance pages' Web Sessions tab - the hub's own instance lists this process's map, over the one /graphql.
 	TEST_F( HubRoutingTests, WebSessionsOfTheHub ){
 		WebSession session;

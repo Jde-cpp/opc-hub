@@ -289,6 +289,50 @@ namespace Jde::Access::Tests{
 		EXPECT_EQ( Authorizer()->Rights("access", resourceName, executer), ERights::All & ~ERights::Update );
 		PurgeAcl( executer, permissionPK, GetRoot() );
 	}
+	Ω storedRights( PermissionPK pk, sv column )ε->string{
+		return serialize( AsObject(QL().QuerySync<jarray>(Ƒ("permissionRights( id:{} ){{ allowed denied }}", pk.Value), {}, GetRoot()).at(0)).at(column) );
+	}
+	//ql-review4 #11:  a flags column sent a name, `true` or null was written as 0 and answered a success, so a denial was cleared.
+	TEST_F( AclTests, AnUpdateTakesARightByItsName ){
+		const string resourceName{ "groups" };
+		RestoreResource( resourceName, GetRoot() );
+		const UserPK user{ GetId(GetUser("review4-11-update", GetRoot())) };
+		let pk = CreateAcl( user, ERights::All, ERights::None, resourceName, GetRoot() );
+		let update = [&]( sv args ){ QL().QuerySync<jvalue>( Ƒ("mutation updatePermissionRight( id:{}, {} )", pk.Value, args), {}, GetRoot() ); };
+
+		update( R"(denied:"Read")" );
+		EXPECT_EQ( storedRights(pk, "denied"), R"(["Read"])" );
+		EXPECT_EQ( Authorizer()->Rights("access", resourceName, user), ERights::All & ~ERights::Read ) << "the running cache";
+		for( let args : {"denied:true", "denied:null"} ){
+			try{
+				update( args );
+				ADD_FAILURE() << "taken:  " << args;
+			}
+			catch( const Exception& e ){
+				EXPECT_EQ( e.HttpStatus(), EHttpStatus::BadRequest ) << args << " - " << e.what();
+			}
+			EXPECT_EQ( storedRights(pk, "denied"), R"(["Read"])" ) << args;
+			EXPECT_EQ( Authorizer()->Rights("access", resourceName, user), ERights::All & ~ERights::Read ) << args;
+		}
+		update( "denied:[]" );
+		EXPECT_EQ( storedRights(pk, "denied"), "[]" );
+		EXPECT_EQ( Authorizer()->Rights("access", resourceName, user), ERights::All );
+		PurgeAcl( user, pk, GetRoot() );
+		PurgeUser( user, GetRoot() );
+	}
+	//The row held 0 for rights sent by name, where the cache read them.
+	TEST_F( AclTests, AGrantTakesRightsByName ){
+		const string resourceName{ "groups" };
+		RestoreResource( resourceName, GetRoot() );
+		const UserPK user{ GetId(GetUser("review4-11-grant", GetRoot())) };
+		let grant = Ƒ( R"(createAcl( identity:{{ id:{} }}, permissionRight:{{ allowed:["Read","Update"], denied:"Purge", resource:{{ id:{} }} }} ){{ permissionRight{{ id }} }})", user.Value, GetId(SelectResource(resourceName, GetRoot())) );
+		const PermissionPK pk{ AsNumber<PermissionPK::Type>(BlockAwait(Server::AclQLAwait{QL::ParseM(grant, {}, Schemas()), GetRoot()}).as_object(), "permissionRight/id") };
+		EXPECT_EQ( storedRights(pk, "allowed"), R"(["Read","Update"])" );
+		EXPECT_EQ( storedRights(pk, "denied"), R"(["Purge"])" );
+		EXPECT_EQ( Authorizer()->Rights("access", resourceName, user), ERights::Read | ERights::Update );
+		PurgeAcl( user, pk, GetRoot() );
+		PurgeUser( user, GetRoot() );
+	}
 	//access-review3 #6:  Permission's jobject ctor was noexcept but read id/allowed/denied with the throwing Json::AsNumber.  The
 	//mutation layer defaults an omitted allowed/denied to 0 and the notification is built from the mutation's args, so a
 	//roleAdded without one of them crossed the noexcept boundary in RoleChanged and took the process down with std::terminate -

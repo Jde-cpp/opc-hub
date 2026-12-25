@@ -21,10 +21,7 @@ namespace Jde::Opc::Gateway{
 		using enum EMutationQL;
 		if( m.CommandName==DeployCommand || m.CommandName==InjectCommand || m.CommandName==ContextCommand || m.CommandName==ReplayCommand || m.CommandName==CancelRunCommand )
 			return true;
-		let table = m.TableName();
-		if( table==Versions || table==Contexts || table==Runs )
-			return true;
-		return table==Flows && ( m.Type==Create || m.Type==Update || m.Type==Delete || m.Type==Restore || m.Type==Purge );
+		return m.TableName()==Flows && ( m.Type==Create || m.Type==Update || m.Type==Delete || m.Type==Restore || m.Type==Purge );
 	}
 	α FlowMAwait::Test( QL::MutationQL& m, QL::Creds executer, SL sl )->up<TAwait<jvalue>>{
 		return IsApplicable( m ) ? mu<FlowMAwait>( move(m), move(executer), sl ) : nullptr;
@@ -140,10 +137,6 @@ namespace Jde::Opc::Gateway{
 				co_return;
 			}
 			let type = _query.Type;
-			let table = _query.TableName();
-			REFUSE_IF( table==Versions, "{} is written by deployFlow alone:  '{}' is refused.", table, _query.CommandName );
-			REFUSE_IF( table==Contexts, "{} is the flows' own, written as they set their context, and setFlowContext's:  '{}' is refused.", table, _query.CommandName );
-			REFUSE_IF( table==Runs, "{} is a replay's to write:  '{}' is refused.", table, _query.CommandName );
 			_query.DBTable->Authorize( QL::StockRights(type), UserPK(), sl );//asked first:  a purge's live side runs before the statement.
 			_query.CheckVariables( sl );
 			let args = _query.ExtrapolateVariables();

@@ -47,4 +47,12 @@ namespace Jde::App::Server::Tests{
 		EXPECT_TRUE( args("connections").contains("limit") );
 		EXPECT_TRUE( fields.contains("users") && fields.contains("user") );
 	}
+
+	//updateInstanceTagLevel publishes nothing, so its event is not listed (the meta's `events`).
+	TEST( SchemaTests, AnEventIsAdvertisedWhereItsMutationPublishes ){
+		let fields = root( "subscriptionType" );
+		EXPECT_FALSE( fields.contains("instanceTagLevelUpdated") );
+		for( sv name : {"instanceTagLevelCreated"sv, "calendarUpdated"sv, "userCreated"sv} )
+			EXPECT_TRUE( fields.contains(string{name}) ) << name;
+	}
 }
