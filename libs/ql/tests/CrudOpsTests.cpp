@@ -105,6 +105,18 @@ namespace Jde::QL::Tests{
 		EXPECT_EQ( FindNumber<uint>(listener->Body(1), "id"), optional{id} ) << "keyed by slug - the id has to be looked up";
 		EXPECT_EQ( AsSV(listener->Body(1), "description"), "by slug" );
 	}
+	//ql-review4 #13:  `""` is stored as null, so a lookup for `description=''` found no row, and the event had no id.
+	TEST_F( CrudOpsTests, AnUpdateThatClearsAColumnCarriesItsId ){
+		let id = Item( "crud-clear" );
+		auto listener = Listen( "subscription ItemUpdated{ itemUpdated(subscriptionId:$id){ id } }" );
+		constexpr sv clear{ R"(updateItem( slug:"crud-clear", description:"" ))" };
+		Query( Ƒ("mutation {}", clear) );
+		Query( Ƒ(R"(mutation updateItem( id:{}, description:"set" ) {})", id, clear) );//the batch's lookup, in its transaction.
+		EXPECT_TRUE( Select(id, "id description").at("description").is_null() );
+		ASSERT_EQ( listener->Changes.size(), 3u );
+		for( uint i=0; i<3; ++i )
+			EXPECT_EQ( FindNumber<uint>(listener->Body(i), "id"), optional{id} ) << i;
+	}
 	//an enum's key by its name, as a create takes it and __schema advertises it (#429):  the name reached the number the column holds.
 	TEST_F( CrudOpsTests, UpdateTakesAnEnumsName ){
 		let id = Item( "crud-enum-name", Gadget );
@@ -114,6 +126,25 @@ namespace Jde::QL::Tests{
 		EXPECT_EQ( AsSV(Select(id, "id itemType"), "itemType"), Gadget );
 		EXPECT_NE( WhatOf(Ƒ(R"(mutation updateItem( id:{}, itemType:"Doohickey", description:"set" ))", id)).find("Could not find 'Doohickey' for itemType"), string::npos );
 		EXPECT_TRUE( Select(id, "id description").at("description").is_null() ) << "refused whole";
+	}
+	//ql-review4 #15:  each answered 500, whose words the server keeps to itself, so the caller never read which name was wrong.
+	TEST_F( CrudOpsTests, AnUnknownEnumNameIsABadRequest ){
+		let id = Item( "crud-enum-status" );
+		for( let& ql : {
+			string{ R"(mutation createItem( name:"crud-enum-bad", slug:"crud-enum-bad", itemType:"Doohickey" ){ id })" },
+			Ƒ( R"(mutation updateItem( id:{}, itemType:"Doohickey" ))", id ),
+			string{ R"(items( itemType:"Doohickey" ){ id })" },
+			string{ R"(items( itemType:{in:["Gadget","Doohickey"]} ){ id })" }
+		} ){
+			try{
+				Query( ql );
+				ADD_FAILURE() << ql << " was taken";
+			}
+			catch( const Exception& e ){
+				EXPECT_NE( string{e.what()}.find("Doohickey"), string::npos ) << e.what();
+				EXPECT_EQ( e.HttpStatus(), EHttpStatus::BadRequest ) << ql;
+			}
+		}
 	}
 	//#46: a key column is not a settable one - with nothing left to set the update is refused rather than run empty.  An
 	//updateable:false column a caller names is refused for itself (servers-0.2 #11), where it was dropped without a word.

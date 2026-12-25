@@ -30,6 +30,37 @@ namespace Jde::QL::Tests{
 		EXPECT_EQ( mutations[1].Type, EMutationQL::Update );
 	}
 
+	//ql-review4 #2:  the list ended at the first token that wasn't a mutation's name, so what followed a comma, an alias, a comment or
+	//a misspelt verb was dropped, and the request answered as a success.
+	TEST( ParseDocumentTests, ACommaBetweenMutationsIsSkipped ){
+		for( let text : {"mutation { updateStatus(id:1), updateStatus(id:2) }", "mutation updateStatus(id:1){ id },updateStatus(id:2)", "{ mutation{ updateStatus(id:1),\n\t, updateStatus(id:2), } }"} ){
+			let request = parse( text );
+			ASSERT_EQ( request.Mutations().size(), 2u ) << text;
+			EXPECT_EQ( request.Mutations()[1].AsNumber<uint>("id"), 2u ) << text;
+		}
+	}
+	TEST( ParseDocumentTests, WhatFollowsAMutationIsAMutationOrRefused ){
+		constexpr std::array<std::pair<sv,sv>,7> cases{{
+			{ "mutation { updateStatus(id:1) udpateStatus(id:2) }", "'udpateStatus'" },
+			{ "mutation { updateStatus(id:1){ id } second: updateStatus(id:2) }", "'second:'" },
+			{ "mutation { updateStatus(id:1) # the second\n updateStatus(id:2) }", "'#'" },
+			{ "mutation { updateStatus(id:1) (id:2) }", "'('" },
+			{ "mutation updateStatus(id:1) mutation updateStatus(id:2)", "'mutation'" },
+			{ "mutation { updateStatus(id:1) } mutation { updateStatus(id:2) }", "'mutation'" },
+			{ "mutation { updateStatus(id:1) } updateStatus(id:2)", "'updateStatus'" }
+		}};
+		for( let& [text, token] : cases ){
+			try{
+				parse( string{text} );
+				ADD_FAILURE() << "'" << text << "' parsed";
+			}
+			catch( const Exception& e ){
+				EXPECT_NE( string{e.what()}.find(token), string::npos ) << text << ":  " << e.what();
+				EXPECT_EQ( e.HttpStatus(), EHttpStatus::BadRequest ) << text;
+			}
+		}
+	}
+
 	//#19 end to end on the query side (ParserTests covers the mutation side):  a client that pretty-prints its arg list across
 	//lines used to get `(1)boost.json - syntax error` from the whole document.
 	TEST( ParseDocumentTests, MultiLineArgListOnAQuery ){

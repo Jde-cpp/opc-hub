@@ -1,14 +1,8 @@
 #include <jde/ql/LocalSubscriptions.h>
-#include <absl/synchronization/mutex.h>
 #include <jde/db/IDataSource.h>
-#include <jde/db/generators/FromClause.h>
-#include <jde/db/generators/Sql.h>
-#include <jde/db/generators/WhereClause.h>
 #include <jde/db/meta/AppSchema.h>
-#include <jde/db/meta/Table.h>
-#include <jde/db/names.h>
-#include <jde/ql/types/MutationQL.h>
 #include <jde/ql/types/Parser.h>
+#include "types/JsonColumn.h"
 
 #define let const auto
 namespace Jde::QL{
@@ -69,12 +63,11 @@ namespace Jde::QL{
 			let column = table->FindColumn( DB::Names::FromJson(key) );
 			if( !column || column==pk || column->Type==DB::EType::Text || column->Type==DB::EType::NText )//SQL Server compares no text, and in a transaction the refusal would end it.
 				continue;
-			if( value.is_null() ){
-				y.NullColumns.push_back( column );
-				continue;
-			}
 			try{
-				y.Where.Add( column, DB::Value{column->Type, value} ); //Value{EType,jvalue} throws for Guid/VarBinary/TimeSpan/… and on json-kind mismatches - such a column just doesn't narrow the search.
+				if( auto stored = JsonColumn{column}.ToValue(value); stored.is_null() )//as the mutation wrote it:  `""` can be null.
+					y.NullColumns.push_back( column );
+				else
+					y.Where.Add( column, move(stored) ); //ToValue throws for Guid/VarBinary/TimeSpan/… and on json-kind mismatches - such a column just doesn't narrow the search.
 			}
 			catch( const std::exception& ){
 				TRACE( "[{}.{}]'{}' does not convert to the column type - not narrowing the id lookup with it.", table->Name, column->Name, serialize(value) );

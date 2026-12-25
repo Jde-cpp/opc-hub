@@ -509,7 +509,7 @@ namespace Jde::Opc::Gateway::Tests{
 	//#429:  a command by its whole name is in no schema, and a custom mutation's args are not always its table's columns, so
 	//config/introspection declares them to __schema{ mutationType }.
 	TEST_F( QLTests, mutationIntrospection ){
-		let schema = Socket().QuerySync( "__schema{ mutationType{ fields{ name type{ name kind } args{ name type{ name kind ofType{ name kind } } } } } queryType{ fields{ name type{ name kind ofType{ name kind } } args{ name type{ name kind ofType{ name kind } } } } } }" );
+		let schema = Socket().QuerySync( "__schema{ mutationType{ fields{ name type{ name kind } args{ name type{ name kind ofType{ name kind } } } } } queryType{ fields{ name type{ name kind ofType{ name kind } } args{ name type{ name kind ofType{ name kind } } } } } subscriptionType{ fields{ name args{ name type{ name kind } } } } }" );
 		using Fields = flat_map<string,flat_map<string,jobject>>;//a field's args' types, by their names.
 		let root = [&]( sv name ){
 			Fields y;
@@ -544,6 +544,11 @@ namespace Jde::Opc::Gateway::Tests{
 		//the tables' own.
 		EXPECT_TRUE( has("createServerConnection", {"slug", "url"}) );
 		EXPECT_TRUE( has("purgeFlow", {"id"}) );
+		//noMutation:  the tables the engine, the flows' host and codeOee write take no generic mutation, so none is listed.
+		for( let& [name,_] : mutations ){
+			for( let table : {"FlowVersion"sv, "FlowContext"sv, "FlowRun"sv, "OeeStop"sv, "OeeInterval"sv, "OeeCoding"sv} )
+				EXPECT_FALSE( name.ends_with(table) && !QL::SystemMutations().contains(name) ) << name;
+		}
 
 		//queryType:  the queries over no table, declared the same way, beside each table's.
 		let queries = root( "queryType" );
@@ -561,6 +566,15 @@ namespace Jde::Opc::Gateway::Tests{
 		EXPECT_TRUE( has("logs", {"time", "level", "limit"}) );
 		EXPECT_TRUE( has("serverConnections", {"id", "slug", "limit", "orderBy"}) ) << "a table's own";
 		EXPECT_TRUE( has("serverConnection", {"id", "slug"}) );
+
+		//subscriptionType:  no event of a table whose generic mutations are refused (the meta's `noMutation`), nor of one that takes no
+		//generic query, which refuses its subscribers too (noSelect).
+		let subscriptions = root( "subscriptionType" );
+		for( let& [name,_] : subscriptions ){
+			for( let table : {"flowVersion"sv, "flowContext"sv, "flowRun"sv, "oeeStop"sv, "oeeInterval"sv, "oeeCoding"sv} )
+				EXPECT_FALSE( name.starts_with(table) ) << name;
+		}
+		EXPECT_TRUE( subscriptions.contains("flowUpdated") && subscriptions.contains("serverConnectionCreated") );
 	}
 
 	TEST_F( QLTests, serverConnectionIntrospection ){

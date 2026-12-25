@@ -180,6 +180,22 @@ namespace Jde::Opc::Gateway::Tests{
 			PurgeServerCnnctn( recreated->Id );
 	}
 
+	//ql-review4 #3:  the insert proc clears the default ahead of its row, which the taken slug refuses.  sqlite's twin undoes itself, so
+	//a server's run is what checks it.
+	TEST_F( ServerCnnctnDBTests, ARefusedCreateKeepsTheDefault ){
+		const string slug{ "keeps-default" };
+		PurgeServerCnnctn( slug );
+		BlockAwait( CreateServerCnnctnAwait{slug, "opc.tcp://127.0.0.1:4840", "urn:keeps-default"} );
+		let id = SelectServerCnnctn( slug )->Id;
+		absl::Cleanup purge = [id]{ PurgeServerCnnctn( id ); };
+		let defaults = []{ return DS()->ScalerSync<uint>( DB::Sql{Ƒ("select count(*) from {} where is_default=1", GetViewPtr("server_connections")->DBName)} ); };
+		if( !defaults() )
+			RawUpdate( id, "is_default=1" );
+		ASSERT_EQ( defaults(), 1u );
+		EXPECT_THROW( QL().QuerySync<jvalue>(Ƒ("mutation createServerConnection( slug:\"{}\", name:\"Keeps default\", url:\"opc.tcp://127.0.0.1:4840\", isDefault:true ){{id}}", slug), {}, {UserPK::System}), Exception );
+		EXPECT_EQ( defaults(), 1u );
+	}
+
 	//qlhook-removal #2:  the provider step reuses a provider with no row (the seed ships one), and ran before the engine's own
 	//checks - a create the engine refused then purged that provider on its way out.
 	TEST_F( ServerCnnctnDBTests, EngineRefusalKeepsProvider ){

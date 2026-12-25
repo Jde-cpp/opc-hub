@@ -4,10 +4,12 @@
 //declares (Introspection::Roots).  No data source:  the unit schema's tables, read as the parser reads them.
 #include <gtest/gtest.h>
 #include <jde/fwk/co/BlockAwait.h>
+#include <jde/ql/ops/MutationAwait.h>
 #include <jde/ql/ops/TablesAwait.h>
 #include <jde/ql/ql.h>
 #include <jde/ql/types/Introspection.h>
 #include "NullQL.h"
+#include "RecordingListener.h"
 #include "UnitSchema.h"
 
 #define let const auto
@@ -121,6 +123,7 @@ namespace Jde::QL::Tests{
 				let query = QL::ParseQuery( Ƒ("{}{{ id }}", name), {}, schema );
 				EXPECT_EQ( query.DBTable(), table ) << name;
 				EXPECT_EQ( query.IsPlural(), Json::AsSV(Json::AsObject(queries.at(name), "type"), "kind")=="LIST" ) << name;
+				EXPECT_EQ( args(queries.at(name)).contains("groupBy"), query.IsPlural() ) << name << ":  refused of a single row";
 			}
 		}
 	}
@@ -174,6 +177,57 @@ namespace Jde::QL::Tests{
 		EXPECT_TRUE( subscriptions.contains("widgetRestored") ) << names( subscriptions );
 	}
 
+	//A custom mutation may publish nothing, and its event was listed, taken and never sent:  the meta's `events` holds the rest.
+	TEST( SchemaTests, ATablesMetaWithdrawsItsEvents ){
+		constexpr sv columns{ R"("columns":{"id":{"sk":0,"i":0},"name":{"i":1},"deleted":{"type":"DateTime","nullable":true,"i":2}})" };
+		const vector<sp<DB::AppSchema>> schema{ ownSchema("_qlTestsEvents", {
+			table("cams", Ƒ(R"({{{},"events":["None"]}})", columns)),
+			table("gears", Ƒ(R"({{{},"events":["Create","Delete"]}})", columns)),
+			table("shafts", Ƒ("{{{}}}", columns))
+		}) };
+		EXPECT_EQ( names(fields("subscriptionType", schema)), "gearCreated,gearDeleted,gearRestored,shaftCreated,shaftDeleted,shaftPurged,shaftRestored,shaftUpdated" );
+		let mutations = fields( "mutationType", schema );
+		EXPECT_TRUE( mutations.contains("updateCam") && mutations.contains("purgeGear") ) << "the mutations are still taken:  " << names( mutations );
+	}
+
+	//ql-review4 #14:  a table that code of its own writes was listed with a create, an update and a purge, each of which it refused.
+	TEST( SchemaTests, ATableWithNoMutationHasNone ){
+		let columns = [](sv more){ return Ƒ( R"({{"columns":{{"id":{{"sk":0,"i":0}},"name":{{"i":1}},"deleted":{{"type":"DateTime","nullable":true,"i":2}}}}{}}})", more ); };
+		const vector<sp<DB::AppSchema>> schema{ ownSchema("_qlTestsNoMutation", {
+			table("pistons", columns(R"(,"noMutation":"the engine alone writes them.")")),
+			table("rods", columns(""))
+		}) };
+		let mutations = fields( "mutationType", schema );
+		EXPECT_EQ( names(mutations).find("Piston"), string::npos ) << names( mutations );
+		EXPECT_TRUE( mutations.contains("updateRod") );
+		EXPECT_EQ( names(fields("subscriptionType", schema)), "rodCreated,rodDeleted,rodPurged,rodRestored,rodUpdated" ) << "nothing publishes the rest";
+		EXPECT_TRUE( fields("queryType", schema).contains("pistons") ) << "still read";
+		for( let verb : {"create"sv, "update"sv, "delete"sv, "restore"sv, "purge"sv, "add"sv, "remove"sv} ){
+			let command = Ƒ( "{}Piston", verb );
+			try{
+				BlockAwait<MutationAwait,jvalue>( MutationAwait{QL::ParseM(Ƒ("{}( id:1, name:\"x\" )", command), {}, schema), Creds{UserPK{UserPK::System}}, ms<NullQL>(schema), SRCE_CUR} );
+				ADD_FAILURE() << command << " was taken";
+			}
+			catch( const Exception& e ){
+				EXPECT_EQ( string{e.what()}, Ƒ("'{}' is refused:  the engine alone writes them.", command) );
+				EXPECT_EQ( e.HttpStatus(), EHttpStatus::BadRequest );
+			}
+		}
+	}
+
+	//A subscription takes the table's Read as a query does, so a noSelect table refuses every subscriber but the system:  it
+	//has an event no more than it has a query.
+	TEST( SchemaTests, ATableWithNoSelectHasNoEvents ){
+		const vector<sp<DB::AppSchema>> schema{ ownSchema("_qlTestsNoSelect", {
+			table("levers", R"({"columns":{"lever_id":{"sk":0,"i":0},"name":{"i":1}},"noSelect":"read by leverage"})"),
+			table("cranks", R"({"columns":{"crank_id":{"sk":0,"i":0},"name":{"i":1}}})")
+		}) };
+		EXPECT_EQ( names(fields("subscriptionType", schema)), "crankCreated,crankPurged,crankUpdated" );
+		EXPECT_EQ( names(fields("queryType", schema)).find("lever"), string::npos );
+		auto subs = QL::ParseSubscriptions( "subscription leverCreated{ leverCreated(subscriptionId:1){ id } }", {}, schema );
+		EXPECT_THROW( Subscriptions::Listen(ms<RecordingListener>("SchemaTests"), move(subs), UserPK{1}, SRCE_CUR), Exception ) << "what the listing leaves out is what is refused";
+	}
+
 	TEST( SchemaTests, TheRootsAreCutToWhatIsAsked ){
 		let schema = schemas();
 		let y = run( "__schema{ queryType{ name } mutationType{ name kind } subscriptionType{ name description fields{ name } } }", schema );
@@ -195,6 +249,7 @@ namespace Jde::QL::Tests{
 			}
 			catch( const Exception& e ){
 				EXPECT_NE( string{e.what()}.find("queryType, mutationType and subscriptionType"), string::npos ) << e.what();
+				EXPECT_EQ( e.HttpStatus(), EHttpStatus::BadRequest ) << text;//ql-review4 #15:  a 500's words are not sent.
 			}
 		}
 	}

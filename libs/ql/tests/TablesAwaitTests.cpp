@@ -2,10 +2,8 @@
 //the moving branches have to be terminal - review #5 (use-after-move).  NullQL (NullQL.h) is the pathological handler the old code
 //trusted not to exist: it consumes the table and *still* returns null.  No data source is involved: the tables are `system`,
 //so TableQL leaves _dbTable null, and Resume/ResumeExp are synchronous, so BlockAwait drives the coroutine on this thread.
-#include <gtest/gtest.h>
-#include <jde/fwk/co/BlockAwait.h>
-#include <jde/ql/ops/TablesAwait.h>
 #include "NullQL.h"
+#include "globals.h"
 
 #define let const auto
 
@@ -110,6 +108,30 @@ namespace Jde::QL::Tests{
 			EXPECT_THROW( execute(jsonName, ql), Exception ) << jsonName;
 			EXPECT_EQ( ql->LogSettingsQueryCount, 1u ) << jsonName;
 			EXPECT_EQ( ql->LogQueryCount, 0u ) << jsonName;
+		}
+	}
+
+	//ql-review4 #9:  each table of a request ran inside the one before it's await_suspend, so a request of enough of them took the
+	//stack.  Of the three ways a table is answered:  the select, a custom query and a log query.
+	struct TablesStackQL final : LocalQL{
+		TablesStackQL()ι:LocalQL{ Tests::Schemas(), {} }{}
+		α CustomQuery( TableQL& table, Creds, SL )ι->up<TAwait<jvalue>> override{ Stack.Mark(); return table.JsonName=="items" ? mu<InlineAwait>( jarray{} ) : nullptr; }
+		α CustomMutation( MutationQL&, Creds, SL )ι->up<TAwait<jvalue>> override{ return nullptr; }
+		α LogQuery( TableQL&&, Creds, SL )ε->up<TAwait<jvalue>> override{ Stack.Mark(); return mu<InlineAwait>( jarray{} ); }
+		α LogSettingsQuery( TableQL&&, Creds, SL )ε->up<TAwait<jvalue>> override{ return nullptr; }
+		α StatusQuery( TableQL&&, Creds, SL )ε->jobject override{ return {}; }
+		StackSpan Stack;
+	};
+	TEST( TablesAwaitTests, SiblingsShareTheStack ){
+		for( let sibling : {"labels{ id }", "items{ id }", "logs{ id }"} ){
+			auto ql = ms<TablesStackQL>();
+			string document{ "{" };
+			for( uint i=0; i<500; ++i )
+				document += Ƒ( " {}", sibling );
+			let y = BlockAwait<QLAwait<jvalue>,jvalue>( QLAwait<jvalue>{document+" }", {}, System, ql} );
+			EXPECT_EQ( y.as_object().size(), 1u ) << sibling;
+			EXPECT_EQ( ql->Stack.Marks, 500u ) << sibling;
+			EXPECT_LT( ql->Stack.Bytes(), 32*1024u ) << sibling << " stack under the last of its siblings";
 		}
 	}
 }

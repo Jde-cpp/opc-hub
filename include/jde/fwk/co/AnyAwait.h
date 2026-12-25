@@ -1,6 +1,7 @@
 #pragma once
 #ifndef ANY_AWAIT_H
 #define ANY_AWAIT_H
+#include <atomic>
 #include "Task.h"
 #include "Await.h"
 
@@ -153,6 +154,42 @@ namespace Jde{
 			a.ResumeExp( Exception{"Unknown exception from wrapped awaitable.", {ELogLevel::Critical}} );
 		}
 	}
+
+	//co_await Unnested( a ) is co_await a, for a loop as long as a caller makes it.  An awaitable that completes inside its
+	//await_suspend resumes its awaiter from there, so each turn's frames stay on the stack under the next's.  Here that completion
+	//only leaves its result, and await_suspend, those frames gone, answers that nothing suspended.  One on another thread that beats
+	//the answer is taken so too, the awaiter staying on its own thread:  not for an awaitable awaited to change threads.
+	//`inner` is the Any family's, Any() for the rest, and referenced:  a temporary in the co_await expression outlives it.
+	Τ struct UnnestedAwait final : AnyAwaitFor<AwaitResult<T>>{
+		using R = AwaitResult<T>;
+		using base = AnyAwaitFor<R>;
+		UnnestedAwait( T& inner )ι: base{ inner.Source() }, _inner{ inner }{}
+		α await_suspend( coroutine_handle<> h )ι->bool{
+			base::_h = h;
+			Suspend();
+			return !_met.exchange( true, std::memory_order_acq_rel );//suspended, `this` may be gone once this is set.
+		}
+	protected:
+		α Suspend()ι->void override{ Execute(); }
+	private:
+		α Execute()ι->VoidTask{
+			try{
+				if constexpr( std::is_void_v<R> )
+					co_await _inner;
+				else
+					base::_result = co_await _inner;
+			}
+			catch( ... ){
+				base::_error = Exception::FromPtr( std::current_exception(), base::_sl );
+			}
+			if( _met.exchange(true, std::memory_order_acq_rel) )
+				base::ResumeHandle();
+		}
+		T& _inner;
+		std::atomic<bool> _met{};//set by the completion and by await_suspend's end:  whichever is second carries the awaiter on.
+	};
+	Ŧ Unnested( T&& inner )ι->UnnestedAwait<std::remove_reference_t<T>>{ return UnnestedAwait<std::remove_reference_t<T>>{ inner }; }
+
 	//A coroutine any coroutine can co_await, which runs only once awaited:  co_await starts its body (symmetric transfer) and the
 	//body's end resumes the awaiter, rethrowing what escaped it as AnyVoidAwait does.  For work picked now and awaited later - a
 	//VoidTask starts at once, detached, and can answer only through a reference to its awaiter.  Its body co_awaits this family

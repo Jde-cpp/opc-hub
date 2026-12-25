@@ -13,8 +13,18 @@ namespace Jde::QL{
 	using DB::Value;
 	constexpr ELogTags _tags{ ELogTags::QL };
 	Ω getEnumValue( const DB::Column& c, const JsonColumn& qlCol, const jvalue& v, const EnumMaps& enums )->Value;
-	Ω findNested( const DB::Table& table, sv key, const jvalue& value )ε->sp<DB::Table>{//of a row nested in the input, by its key.
-		return value.is_object() ? table.Schema->FindTable( DB::Names::FromJson(DB::Names::ToPlural(key)) ) : nullptr;
+	//A create makes its table's row and the one it extends, no other.  An enum's key is a column, and takes `{ id:N }` (JsonColumn::ToValue).
+	Ω refuseNested( const DB::Table& table, const jobject& input, SL sl )ε->void{
+		let isColumn = [&]( sv key ){
+			auto t = &table;
+			while( t && std::ranges::none_of(t->Columns, [&](let& c){ return JsonColumn{c}.MemberName()==key; }) )
+				t = t->Extends.get();
+			return t!=nullptr;
+		};
+		for( let& [key,value] : input ){
+			if( value.is_object() && !isColumn(key) && table.Schema->FindTable(DB::Names::FromJson(DB::Names::ToPlural(key))) )
+				throw Exception{ sl, ExceptionArgs{EHttpStatus::BadRequest}, "'{}' can't be nested in a create:  create it first, and send its id.", string{key} };
+		}
 	}
 
 	InsertAwait::InsertAwait( sp<DB::Table> table, MutationQL m, UserPK executer, bool identityInsert, sp<DB::ITransaction> transaction, SL sl )ι:
@@ -39,59 +49,37 @@ namespace Jde::QL{
 	}
 	α InsertAwait::Authorize()ε->void{ _table->Authorize( StockRights(_mutation.Type), _userPK, _sl ); }
 	α InsertAwait::HasNothing()Ι->bool{ return _statements.empty() && !_table->HasCustomInsertProc; }
+	//A table's own insert proc can write several rows, and none manages a transaction:  this one covers it, as a purge's (#577).  A
+	//generated proc is the one insert.
+	α InsertAwait::IsAtomic()Ι->bool{
+		return _statements.size()>1 || ( !_identityInsert && _statements.size() && _statements[0].Values.front().first->Table->HasCustomInsertProc );
+	}
 	α InsertAwait::Check()ε->void{
 		Authorize();
 		CreateQuery( *_table, _mutation.ExtrapolateVariables() );
 	}
 
-	//The enum tables whose names CreateQuery resolves, over the same nested rows and extensions.
-	Ω enumTables( const DB::Table& table, const jobject& input, vector<sp<DB::Table>>& y )ε->void{
-		for( let& [key,value] : input ){
-			if( let nested = findNested(table, key, value); nested )
-				enumTables( *nested, value.get_object(), y );
-		}
-		if( table.Extends )
-			enumTables( *table.Extends, input, y );
-		for( let& c : table.Columns ){
-			let v = c->IsEnum() ? input.if_contains( JsonColumn{c}.MemberName() ) : nullptr;
-			if( v && (v->is_string() || v->is_array()) )
-				y.push_back( c->PKTable );
-		}
-	}
-
-	α InsertAwait::CreateQuery( const DB::Table& table, jobject input, bool nested )ε->void{
-		flat_set<string> nestedKeys;
-		for( let& [key,value] : input ){ //look for nested tables.
-			if( let nestedTable = findNested(table, key, value); nestedTable ){
-				let& o = value.get_object();
-				if( o.size()==1 && o.contains("id") && nestedTable->SurrogateKeys.size() ){
-					nestedTable->Authorize( Access::ERights::Read, _userPK, _sl );
-					//#24: the same rule as the pk branch in AddStatement - `identity:{id:N}` on a table that *extends* identities
-					//would pre-seed the back-fill and bind the new row to N, so the id this insert is about to create is dropped.
-					if( table.Extends && table.Extends->Name==nestedTable->Name ){
-						WARNT( ELogTags::QL, "[{}]ignoring the supplied '{}' id - an extension row takes its pk from the row it extends.", table.Name, string{key} );
-					}
-					else
-						_nestedIds.emplace( nestedTable->SurrogateKeys[0]->Name, DB::Value{Json::AsNumber<uint>(o, "id")} );
-				}
-				else{
-					nestedTable->Authorize( Access::ERights::Create, _userPK, _sl );
-					CreateQuery( *nestedTable, o, true );
-					if( nestedTable->SurrogateKeys.size() )
-						nestedKeys.emplace( nestedTable->SurrogateKeys[0]->Name );
-				}
+	//The enum tables whose names CreateQuery resolves, over the same extension.
+	Ω enumTables( const DB::Table& table, const jobject& input, vector<sp<DB::Table>>& y )ι->void{
+		for( auto t = &table; t; t = t->Extends.get() ){
+			for( let& c : t->Columns ){
+				let v = c->IsEnum() ? input.if_contains( JsonColumn{c}.MemberName() ) : nullptr;
+				if( v && (v->is_string() || v->is_array()) )
+					y.push_back( c->PKTable );
 			}
 		}
-		if( table.Extends && !nested )
-			AddStatement( *table.Extends, input, nestedKeys, table.GetSK0()->Criteria );
-		AddStatement( table, input, nestedKeys );
 	}
 
-	α InsertAwait::AddStatement( const DB::Table& table, const jobject& input, const flat_set<string>& nestedKeys, optional<DB::Criteria> criteria )ε->void{
-		bool hasArgs{};//a value of the caller's, or a row nested in the input.
-		string missingColumnsError{};
+	α InsertAwait::CreateQuery( const DB::Table& table, const jobject& input )ε->void{
+		refuseNested( table, input, _sl );
+		if( table.Extends )
+			AddStatement( *table.Extends, input, table.GetSK0()->Criteria );
+		AddStatement( table, input );
+	}
+
+	α InsertAwait::AddStatement( const DB::Table& table, const jobject& input, optional<DB::Criteria> criteria )ε->void{
+		bool hasArgs{};//a value of the caller's.
 		DB::InsertClause statement;
-		vector<sp<DB::Column>> missingColumns;
 		for( let& c : table.Columns ){
 			if( !c->Insertable && (!_identityInsert || !c->IsPK()) ){
 				//What the meta says no create sets, a caller naming it is refused:  it was dropped without a word.  A key keeps its own
@@ -105,8 +93,12 @@ namespace Jde::QL{
 			let memberName = qlCol.MemberName();
 			//#24: an extension's pk is the parent row's id - it comes from the insert a few lines up, never from the client.
 			//Honouring `identityId:N` (or `id:N`) bound the new users row to an existing identity and left the identities row
-			//this mutation just created an orphan;  ignoring it puts the column in _missingColumns, where Execute fills it in.
-			let isExtensionKey = !_identityInsert && c->IsPK() && table.Extends;
+			//this mutation just created an orphan;  ignored, the key is that row's, which Insert fills in.
+			//Every key column, not IsPK's lone one:  `groups` has two, and took a member for any group the caller named.  Its map's
+			//child is no id of the extended row's, so it is refused rather than ignored.
+			let isExtensionKey = !_identityInsert && c->SKIndex && table.Extends;
+			if( isExtensionKey && table.Map && c==table.Map->Child && input.contains(memberName) )
+				throw Exception{ _sl, ExceptionArgs{EHttpStatus::BadRequest}, "'{}' can't be set on a create:  add{} adds it.", memberName, table.JsonName() };
 			if( isExtensionKey && (input.if_contains(memberName) || input.if_contains("id")) )
 				WARNT( ELogTags::QL, "[{}.{}]ignoring the supplied key - an extension row takes its pk from the row it extends.", table.Name, c->Name );
 			if( let jvalue = isExtensionKey ? nullptr : input.if_contains(memberName); jvalue ){// calling a stored proc, so need all columns.
@@ -121,19 +113,11 @@ namespace Jde::QL{
 			//to someone else's identity, is handled by isExtensionKey.
 			else if( let id = !isExtensionKey && c->IsPK() ? input.if_contains("id") : nullptr; id )
 				value = Value{ c->Type, *id };
-			//#238: a key-spelled fk (`histTemplate:{ id:N }`) was read by CreateQuery, so it is an arg now - the missing-column fill
-			//below never reaches a nullable fk, whose default is null.
-			else if( auto nested = !isExtensionKey && c->PKTable ? _nestedIds.find(c->Name) : _nestedIds.end(); nested!=_nestedIds.end() ){
-				hasArgs = true;
-				value = nested->second;
-			}
-			else if( !isExtensionKey && c->PKTable && nestedKeys.contains(c->Name) ){//before the default, which would leave a nullable fk null.
-				hasArgs = true;
-				missingColumns.emplace_back( c );
-			}
 			else if( !c->Default && c->Insertable ){ //insertable=not populated by stored proc, may [not] be an extension record.
 				THROW_IF( !c->PKTable, "No default for '{}' in '{}'. mutation='{}'", c->Name, table.Name, _mutation.ToString() );
-				missingColumns.emplace_back( c );//also needs to be inserted, insert null for now.
+				if( isExtensionKey && c->Name==table.Extends->GetSK0()->Name )
+					_extensionKey = c;
+				//else null, for the db to refuse.
 			}
 			else if( criteria && c->Name==criteria->Column->Name )
 				value = criteria->Value;
@@ -141,21 +125,18 @@ namespace Jde::QL{
 				value = *c->Default;
 			statement.Add( c, value.Variant );
 		}
-		if( hasArgs ){//don't want to insert just identity_id in users table.
-			if( /*table.SequenceColumn() &&*/ !_identityInsert ) //role does not have a seq column, but has a return param.
-				statement.Add( table.SequenceColumn(), (uint)0ul );
-			_statements.emplace_back( move(statement) );
-			_missingColumns.emplace_back( move(missingColumns) );
-		}
+		if( !hasArgs )//don't want to insert just identity_id in users table.
+			return;
+		if( /*table.SequenceColumn() &&*/ !_identityInsert ) //role does not have a seq column, but has a return param.
+			statement.Add( table.SequenceColumn(), (uint)0ul );
+		_statements.emplace_back( move(statement) );
 	}
 
 	α InsertAwait::Insert( DB::ISqlRunner& runner, jarray& y )ε->AnyVoidTask{
-		for( uint i=0; i<_statements.size(); ++i ){
+		for( uint i=0, extended=0; i<_statements.size(); ++i ){
 			auto& statement = _statements[i];
-			for( auto&& missingCol : _missingColumns[i] ){
-				if( auto missingValue = _nestedIds.find(missingCol->Name); missingValue!=_nestedIds.end() )
-					statement.SetValue( missingCol, move(missingValue->second) );
-			}
+			if( i && _extensionKey )
+				statement.SetValue( _extensionKey, DB::Value{extended} );
 
 			uint id{};
 			if( _identityInsert )
@@ -174,13 +155,10 @@ namespace Jde::QL{
 				let rowCount = ( co_await Any(runner.Query(move(sql), false, _sl)) ).RowsAffected;
 				y.push_back( jobject{ {"rowCount",rowCount} } );
 			}
-
-			auto table = statement.Values.size() ? statement.Values.begin()->first->Table : nullptr;
-			if( auto sequence = statement.Values.size() && table->SurrogateKeys.size() ? table->SurrogateKeys[0] : nullptr; sequence )
-				_nestedIds.emplace( sequence->Name, id );
+			extended = id;
 		}
 	}
-	//One coroutine, several statements - the row extended or nested, then its own - in one transaction.  A db failure goes out
+	//One coroutine, the statements - the row extended, then its own - in one transaction (IsAtomic).  A db failure goes out
 	//through ResumeExp, whose dynamic type survives (#28: a duplicate key stays a DBException, and a 409).  A table with rules or
 	//a live side of its own wraps this from its IQL's CustomMutation (the gateway's ServerCnnctnMAwait), which is where the hooks
 	//that used to run here went.
@@ -188,17 +166,17 @@ namespace Jde::QL{
 		jarray y;
 		try{
 			if( _transaction ){
-				auto input = _mutation.ExtrapolateVariables();
+				let input = _mutation.ExtrapolateVariables();
 				vector<sp<DB::Table>> tables;
 				enumTables( *_table, input, tables );
 				co_await ReadEnums( move(tables), _transaction, _enums, _sl );
-				CreateQuery( *_table, move(input) );
+				CreateQuery( *_table, input );
 				if( HasNothing() ){
 					ResumeSilent( {} );
 					co_return;
 				}
 			}
-			co_await Write( *_table->Schema->DS(), _statements.size()>1, [&]( DB::ISqlRunner& runner ){ return Insert( runner, y ); } );
+			co_await Write( *_table->Schema->DS(), IsAtomic(), [&]( DB::ISqlRunner& runner ){ return Insert( runner, y ); } );
 			TRACE( "InsertAwait::Execute: {}", serialize(y) );
 		}
 		catch( runtime_error& e ){

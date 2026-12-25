@@ -63,6 +63,8 @@ Awaitables inherit from `VoidAwait` or `IAwait<TResult, TTask>` in `co/Await.h`.
 
 **Several at once — `co/AllAwait.h`.** `All( a, b, … )` starts several awaitables of either family, unwrapped, and resumes once with a `tuple` of their results (`std::monostate` for a void slot) or the first failing slot's exception in slot order once every slot has settled — nothing here can be cancelled, so it always waits for all; rvalue slots are owned, lvalues referenced, and the source location is the first slot's. The caller's return type is free, as with `Any`.
 
+**A loop the caller sizes — `Unnested` (`co/AnyAwait.h`).** An awaitable that completes inside its own `await_suspend`, as QL's do on sqlite, resumes its awaiter from there, so each turn of a loop keeps its frames on the stack under the next's. `co_await Unnested( a )` carries on once they are gone; `TablesAwait` and `MutationsAwait` await each of a request's siblings so. It takes the Any family (`Any()` for the rest), and not an awaitable awaited to change threads.
+
 **Lazy work — `AnyVoidTask` (`co/AnyAwait.h`).** A coroutine returning `AnyVoidTask` runs only once some coroutine, of any return type, `co_await`s it; its end resumes that awaiter, rethrowing what escaped the body. Use it for work picked now and awaited later (`HistGroupMAwait`'s `before`/`after` pick a `HistHost` edit side), where a `VoidTask` would start at once, detached, and could answer only through a reference to its awaiter. Its body `co_await`s the Any family only (`Any()` for the rest). It owns its frame, so a task nobody awaits just destroys it.
 
 ## Free-function definitions

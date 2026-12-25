@@ -67,6 +67,22 @@ namespace Jde::QL::Tests{
 		EXPECT_EQ( ql->Answered, 1u );
 	}
 
+	//ql-review4 #9:  a mutation ran inside the one before it's await_suspend, so a request of enough of them took the stack.
+	struct MutationsStackQL final : NullQL{
+		α CustomMutation( MutationQL&, Creds, SL )ι->up<TAwait<jvalue>> override{ return nullptr; }
+		α BatchMutation( MutationQL&, Creds, sp<Batch>, SL )ι->up<TAwait<jvalue>> override{ Stack.Mark(); return mu<InlineAwait>( jobject{{"id",7}} ); }
+		StackSpan Stack;
+	};
+	TEST( MutationsAwaitTests, SiblingsShareTheStack ){
+		auto ql = ms<MutationsStackQL>();
+		string document{ "mutation" };
+		for( uint i=0; i<500; ++i )
+			document += " updateStatus( id:7 ){ id }";
+		EXPECT_EQ( run(document, ql).as_array().size(), 500u );
+		EXPECT_EQ( ql->Stack.Marks, 500u );
+		EXPECT_LT( ql->Stack.Bytes(), 32*1024u ) << "stack under the last of its siblings";
+	}
+
 	//What a result request and the subscription fan-out read:  the mutation's result with its extrapolated arguments merged in.
 	//Nested objects merge recursively and arrays union de-duped, rather than b replacing a.  Moved here from fwk's JsonTests.
 	TEST( MutationsAwaitTests, Combine ){

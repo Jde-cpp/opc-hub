@@ -1,8 +1,6 @@
 //#666:  a request's several mutations land together or not at all.  The stock ops share one transaction and publish with its
 //commit;  a custom mutation is refused, but for one its IQL's BatchMutation answers, which holds its lock for the request.
-#include <gtest/gtest.h>
 #include <absl/cleanup/cleanup.h>
-#include <jde/fwk/co/BlockAwait.h>
 #include <jde/access/IAcl.h>
 #include <jde/db/DBException.h>
 #include <jde/db/IDataSource.h>

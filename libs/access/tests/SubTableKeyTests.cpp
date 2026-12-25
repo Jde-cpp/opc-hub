@@ -36,6 +36,13 @@ namespace Jde::Access::Tests{
 			}
 			return y;
 		}
+		//parent A's one permission, by the columns asked of it.
+		α permission( sv columns )ε->jobject{
+			let role = QL().QuerySync<jobject>( Ƒ("role( id:{} ){{ id permissions{{ {} }} }}", _parentA.Value, columns), {}, GetRoot() );
+			let& rows = Json::AsArray( role, "permissions" );
+			EXPECT_EQ( rows.size(), 1u ) << serialize( role );
+			return rows.empty() ? jobject{} : Json::AsObject( rows[0] );
+		}
 		RolePK _parentA{}, _parentB{};
 		PermissionPK _childA{}, _childB{};
 	};
@@ -51,6 +58,18 @@ namespace Jde::Access::Tests{
 		ASSERT_TRUE( nameFirst.contains(_parentA.Value) && nameFirst.contains(_parentB.Value) );
 		EXPECT_EQ( nameFirst.at(_parentA.Value), vector<uint>{_childA.Value} ) << "parent A got another role's members";
 		EXPECT_EQ( nameFirst.at(_parentB.Value), vector<uint>{_childB.Value} ) << "parent B got another role's members";
+	}
 
+	//ql-review4 #7: a child's row was read by position, a cell for each column asked for, where the select holds a column asked for
+	//twice once - so the read ran past the row.
+	TEST_F( SubTableKeyTests, AColumnAskedForTwiceIsReadOnce ){
+		for( let columns : {"id id isRole", "id isRole id", "isRole isRole id"} )
+			EXPECT_EQ( permission(columns), (jobject{{"id", _childA.Value}, {"isRole", false}}) ) << columns;
+		EXPECT_EQ( permission("id id"), (jobject{{"id", _childA.Value}}) );
+	}
+	//No key of permissions leads to permission_rights, so the select has no cell of theirs, and the object was built from the
+	//permission's.
+	TEST_F( SubTableKeyTests, ANestedChildIsNotReadFromItsParentsCells ){
+		EXPECT_EQ( permission("id isRole permissionRights{ id allowed }"), (jobject{{"id", _childA.Value}, {"isRole", false}, {"permissionRights", jobject{}}}) );
 	}
 }

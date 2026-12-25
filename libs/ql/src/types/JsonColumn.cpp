@@ -21,6 +21,8 @@ namespace Jde::QL{
 		return y;
 	}
 	α JsonColumn::ToValue( const jvalue& v )Ε->DB::Value{
+		if( Column->IsFlags() && !v.is_number() && !v.is_null() )
+			throw Exception{ SRCE_CUR, ExceptionArgs{EHttpStatus::BadRequest}, "'{}' takes a name, a list of them or a number, not '{}'.", MemberName(), serialize(v) };
 		let o = isEnumKey(*Column) ? v.if_object() : nullptr;
 		THROW_IF( o && (o->size()!=1 || !o->contains("id")), "'{}' takes an existing {} row's key - {{ id:N }} - not a row to create.", MemberName(), Table().Name );
 		THROW_IF( !o && v.is_object(), "'{}' takes a value, not an object.", MemberName() );

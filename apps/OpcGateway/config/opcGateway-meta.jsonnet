@@ -137,9 +137,13 @@ local attributes( i ) = {
 		},
 		//noSelect:  the engine's three take no generic select, which knows nothing of the group's gate (TableQL::AuthorizeRead).
 		local oeeReads = "the OEE engine's rows are read through oee, oeeStops, oeeLosses and oeeTimeline, each past its machine's group's gate.",
+		//noMutation:  a table that takes no generic mutation, for this reason.  QL refuses each one, whatever the caller's rights,
+		//and __schema lists none.
+		local oeeWrites = "the OEE engine alone writes the table.",
 		oeeStops:{
 			comment: "The engine's:  a machine's stop, from the record that left running to the record that returned, or with unknown a span of unknown time.  No generic mutation",
 			noSelect: oeeReads,
+			noMutation: oeeWrites,
 			columns: {
 				oeeStopId: common.pkSequenced,
 				oeeMachineId: tables.oeeMachines.columns.oeeMachineId+{ pkTable: "oee_machines", sk:null, updateable:false, i:1 },
@@ -153,6 +157,7 @@ local attributes( i ) = {
 		oeeIntervals:{
 			comment: "The engine's:  one row per machine per interval, every one written.  An absent row means the engine has not reached it.  No generic mutation",
 			noSelect: oeeReads,
+			noMutation: oeeWrites,
 			columns: {
 				oeeIntervalId: common.longSequenced,
 				oeeMachineId: tables.oeeMachines.columns.oeeMachineId+{ pkTable: "oee_machines", sk:null, updateable:false, i:1 },
@@ -179,6 +184,7 @@ local attributes( i ) = {
 		oeeCodings:{
 			comment: "An operator's reason over a range of a machine's time.  Written by codeOee and uncodeOee alone;  the engine never touches one.  No generic mutation, and no deleted",
 			noSelect: oeeReads,
+			noMutation: "a coding is written by codeOee and uncodeOee alone.",
 			columns: {
 				oeeCodingId: common.pkSequenced,
 				oeeMachineId: tables.oeeMachines.columns.oeeMachineId+{ pkTable: "oee_machines", sk:null, updateable:false, i:1 },
@@ -248,9 +254,9 @@ local attributes( i ) = {
 				sort: common.types.uint+{ default:0, i:7, comment:"The drawing order within its kind." }
 			}
 		},
-		//Flows (docs/flows/spec.md *Flows*, *Context*, *Replay*).  Every edit of the four is routed by Gateway::CustomMutation, the
-		//hub's HubQL too, to ql/FlowMAwait:  a flow's create, update, delete, restore and purge, whose live side is src/flows, and a
-		//refusal of every generic mutation of the other three, which deployFlow, the host and a replay write.
+		//Flows (docs/flows/spec.md *Flows*, *Context*, *Replay*).  A flow's create, update, delete, restore and purge are routed by
+		//Gateway::CustomMutation, the hub's HubQL too, to ql/FlowMAwait, whose live side is src/flows.  The other three take no generic
+		//mutation:  deployFlow, the host and a replay write them, and publish nothing.
 		flows:{
 			comment: "A flow:  a graph of nodes the gateway runs, deployed as versions (flow_versions)",
 			purgeProc: "flow_purge", //its context, runs and versions go with it, in one transaction:  a purge that fails leaves the flow whole, to start again.
@@ -277,7 +283,8 @@ local attributes( i ) = {
 				userName: common.types.varchar+{ length:256, updateable:false, i:6, personal:true, comment:"The deployer's name as it was then." },
 				comment: common.types.varchar+{ length:2048, nullable:true, updateable:false, i:7 }
 			},
-			naturalKeys: [["flow_id", "version"]]
+			naturalKeys: [["flow_id", "version"]],
+			noMutation: "a version is written by deployFlow alone."
 		},
 		flowContexts:{
 			comment: "A context value (spec *Context*):  a node's, a flow's or the gateway's own.  Written by the host as the flows set them.  No generic mutation, and no deleted",
@@ -288,7 +295,8 @@ local attributes( i ) = {
 				name: common.types.varchar+{ length:256, caseSensitive:true, updateable:false, i:3, comment:"The key, case-sensitive as the flow's store is:  under a server's default collation count and Count were one row.  With the two before it, under mysql's 3072-byte key limit at four bytes a character." },
 				value: common.types.text+{ i:4, comment:"The value as json text." }
 			},
-			naturalKeys: [["flow_id", "node_id", "name"]]
+			naturalKeys: [["flow_id", "node_id", "name"]],
+			noMutation: "the context is the flows' own, written as they set it, and setFlowContext's."
 		},
 		flowRuns:{
 			comment: "A replay of a flow over its sources' history (spec *Replay*).  Written by the replay alone.  No generic mutation, and no deleted",
@@ -304,7 +312,8 @@ local attributes( i ) = {
 				identityId: common.types.uint+{ updateable:false, i:8, personal:true, comment:"Who ran it, as a version's deployer is held." },
 				userName: common.types.varchar+{ length:256, updateable:false, i:9, personal:true },
 				status: common.types.varchar+{ length:2048, nullable:true, i:10, comment:"How the run ended;  null while it is under way." }
-			}
+			},
+			noMutation: "a run is a replay's to write."
 		}
 	},
 	//The gateway's other two Authorize::Test gates (reviews/m2-closing.md #8).  `opcSessions` and `search` are QL *system*

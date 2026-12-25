@@ -1,6 +1,7 @@
 #include <jde/ql/types/FilterQL.h>
 #include <boost/regex.hpp>
 #include <jde/fwk/chrono.h>
+#include <jde/fwk/exceptions/refuse.h>
 #include <jde/fwk/utils/collections.h>
 #include <jde/db/IDataSource.h>
 #include <jde/db/meta/AppSchema.h>
@@ -299,6 +300,7 @@ namespace Jde::QL{
 	}
 }
 namespace Jde{
+	using QL::_tags;
 	α QL::ToString( DB::EOperator op )ι->string{
 		return FromEnum( QLOperatorStrings, op );
 	}
@@ -328,7 +330,7 @@ namespace Jde{
 				optional<uint> id = pkTable->IsEnum() || pkTable->IsFlags
 					? FindKey( *QL::GetEnumValues(*pkTable, sl), name )
 					: pkTable->Schema->DS()->ScalerSyncOpt<uint>( {Ƒ("select min({}) from {} where {}=?", pkTable->GetPK()->Name, pkTable->SqlName(), nameColumn->Name), {DB::Value{name}}}, sl );
-				THROW_IFSL( !id, "[{}.{}]'{}' is not a value of '{}'.", column.Table ? column.Table->Name : string{}, column.Name, name, pkTable->Name );
+				REFUSE_IF( !id, "[{}.{}]'{}' is not a value of '{}'.", column.Table ? column.Table->Name : string{}, column.Name, name, pkTable->Name );
 				return { column.Type, *id };
 			}
 		}

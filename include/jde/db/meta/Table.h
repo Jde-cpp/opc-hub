@@ -48,9 +48,11 @@ namespace Jde::DB{
 		wp<Table> Owner;
 		sp<DB::AppSchema> Schema;
 		Access::ERights Operations{}; //the grantable rights - the resource row's `allowed`; outside them a write is the system's alone, a root read any known user's (Authorize), a child read its parent's (QL::TableQL::AuthorizeRead).
+		Access::ERights Events{ Access::ERights::All }; //the meta's events:  the rights, as `ops` spells them, whose mutations publish - all but where a custom mutation publishes nothing.  QL's subscriptionType lists no other (#429).
 		vector<sp<Table>> Children;
 		vector<vector<string>> NaturalKeys;
 		string PurgeProcName;
+		string NoMutation;//the meta's noMutation:  why the table takes no generic mutation, its rows written by code of its own;  empty when it takes them.
 		string NoSelect;//the meta's noSelect:  why the table takes no generic select, its rows read through queries of its own;  empty when it takes one.
 		string Comment; //the meta's `comment`, as Column's.
 	};
