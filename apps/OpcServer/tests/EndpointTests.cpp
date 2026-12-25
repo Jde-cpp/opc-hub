@@ -68,7 +68,7 @@ namespace Jde::Opc::Server::Tests{
 			unstage();
 		}
 		α Connect()ι->UA_StatusCode{
-			let url = Ƒ( "opc.tcp://127.0.0.1:{}", Settings::FindNumber<PortType>("/opcServer/port").value_or(4940) );
+			let url = Ƒ( "opc.tcp://127.0.0.1:{}", Settings::FindNumber<PortType>("/opcServer/port").value_or(4978) );
 			return UA_Client_connect( Ptr, url.c_str() );
 		}
 		//ActivateSession again, on the session Connect created, with `token` as the issued token's data.

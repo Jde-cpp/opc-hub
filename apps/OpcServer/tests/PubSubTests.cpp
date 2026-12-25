@@ -13,7 +13,7 @@
 namespace Jde::Opc::Server::Tests{
 	//An in-process Part 14 publisher - the PLC emulator's own UA server, minus the emulator - publishing the contract the OpcServer
 	//reads, on the library's endpoint with this suite's pair and trust list (servers plan Phase 6), running on its own thread.
-	//Port 4850 keeps it off the embedded OpcServer's 4940 and a live one's 4840.
+	//Port 4850 keeps it off the embedded OpcServer's 4978 and a live one's 4840.
 	Ω startPublisher()ε->up<Emulator::PlcServer>{
 		UASettings settings{ .Ssl{Settings::FindDefaultObject("/opcServer/ssl")} };
 		settings.ApplicationName = "PubSubTests publisher";

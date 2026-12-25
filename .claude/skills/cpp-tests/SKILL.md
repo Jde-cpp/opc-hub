@@ -38,7 +38,15 @@ cd $buildDir/runtime
 $buildDir/libs/fwk/tests/Jde.Fwk.Tests -tests -settings=$JDE_DIR/libs/fwk/tests/config/Framework.Tests.jsonnet
 
 # Or every suite via ctest (addJdeTest passes -ctest and the env); --preset is broken, see reviews/todo.md §3
-cd $buildDir && ctest
+cd $buildDir && ctest -j
 ```
+
+**In parallel:** `ctest -j` runs every suite at once, as [`linux-ci.yml`](../../../.github/workflows/linux-ci.yml) does. The debug tree's run is then the gateway suite's own length, about 280 s, where one suite after another takes about 560. Nothing serializes two suites, a suite's `RESOURCE_LOCK` keeping only its own sqlite and server runs apart, so each keeps to itself:
+
+- ports no other suite binds: `Jde.App.Server.Tests` 1972; the hub's 1973-1975, 4975-4977, 4745 and 5170 on; `Jde.Opc.Server.Tests` 1976, 1977, 4978 and its publisher's 4849-4850; `Jde.Opc.Tests` 2067-2070, 4940, 4941, 4960, 4645, its throwaway servers' 4855-4866 and 5050 on; the emulator's 4851-4852; `Jde.Web.Tests` 5005;
+- a product name of its own, `Process::ProductName` in its `main.cpp`, which is its certificate store under `~/.config/Jde-Cpp`;
+- its own names for what it writes under `$buildDir/Testing`, the one working directory, and under `/tmp`.
+
+A new suite, or a new port in an old one, keeps to that. Windows CI runs the suites one at a time: the parallel run is unverified there.
 
 **Running a single test:** the `testing.tests` field in the Jsonnet config is the GoogleTest filter. Set it to e.g. `"FileTests.WriteRead"` (or a pattern like `"FileTests.*"`) to restrict the run. Some test binaries look for their config in `~/.Jde-Cpp/Tests.<Lib>/<Lib>.Tests.jsonnet` — symlink the repo config there if missing.

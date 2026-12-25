@@ -127,8 +127,8 @@ and the Google login.
 
 ## Tests
 
-`Jde.Opc.Server.Tests` ([`tests/`](tests)) embeds an AppServer on 2067 and the server on 2070 / opc.tcp 4940.  These
-are the live ports +100, so it runs beside a live hub or service.
+`Jde.Opc.Server.Tests` ([`tests/`](tests)) embeds an AppServer on 1976 and the server on 1977 / opc.tcp 4978.  Nothing
+else binds those ports, so it runs beside a live hub or service and, under `ctest -j`, beside the other suites.
 
 Under ctest it runs on in-memory sqlite: `ctest -R Jde.Opc.Server.Tests`.  Its timeout is `JDE_TEST_TIMEOUT`
 (450 s), set with `-DJDE_TEST_TIMEOUT=<seconds>` at configure; `ctest --timeout` cannot lower it.

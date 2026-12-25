@@ -69,16 +69,16 @@ jobs:
 
       - name: Test
         shell: bash
-        # Run suites serially: addJdeTest gives every suite the same
-        # WORKING_DIRECTORY ($BUILD_DIR/Testing), so they share logs/ and
-        # sqlite-tests.db and must not run in parallel.
+        # Every suite at once: addJdeTest gives them one WORKING_DIRECTORY
+        # ($BUILD_DIR/Testing), where each names its logs, databases and folders
+        # for itself, and each binds ports and keeps a certificate store of its own.
         env:
           # Defensive: resolve any dep .so whose baked rpath points at the host path.
           LD_LIBRARY_PATH: /deps/install/clang++/Debug/lib
         run: |
           set -euo pipefail
           cd "$BUILD_DIR"
-          ctest --output-on-failure
+          ctest -j "$(nproc)" --output-on-failure
 
       - name: Upload test logs
         if: failure()

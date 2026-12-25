@@ -82,7 +82,7 @@ into the caller; it does **not** source `common-error.sh`, so no ERR trap. Every
 | `buildTests <buildDir> <sourceDir> [base]` | builds `<base>.Tests` (`Jde.Opc.Gateway` → `Jde.Opc.Tests`), or everything with no base |
 | `clean <buildDir>` | `cmake --build . --target clean` then deletes every `cmake_pch.hxx.pch` |
 
-Callers: `linux-ci.yml` (`reconfig` then a raw `cmake --build -j $(nproc)` then `ctest`), and the VS Code tasks, which
+Callers: `linux-ci.yml` (`reconfig` then a raw `cmake --build -j $(nproc)` then `ctest -j $(nproc)`), and the VS Code tasks, which
 get the build root from the `extensions/jde` command `jde.repoBuildDir` (`$JDE_BUILD_DIR/$JDE_COMPILER/<basename>`)
 and append `/debug`.
 
@@ -103,7 +103,7 @@ Raw equivalents (what the helpers wrap):
 mkdir -p $B/runtime/logs
 cmake -B $B -S $JDE_DIR -Wno-dev --preset linux-clang-debug-jde   # keep CMakeCache.txt = incremental reconfigure
 cmake --build $B -j8 [--target <t>…]
-cd $B && ctest --timeout 300 --output-on-failure                   # then the cpp-tests skill
+cd $B && ctest -j --timeout 300 --output-on-failure                # then the cpp-tests skill
 ```
 
 Release: `R=…/<checkout>/release; cmake -B $R -S $JDE_DIR -Wno-dev --preset linux-clang-relWithDebInfo-jde -Djde_TESTS=OFF`,

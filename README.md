@@ -122,7 +122,7 @@ cmake -B $REPO_DIR/build/debug -S . --preset linux-clang-debug-repos && cmake --
 B=$JDE_BUILD_DIR/$JDE_COMPILER/opc-hub/debug
 cmake -B $B -S . --preset linux-clang-debug-jde
 cmake --build $B -j 8
-cd $B && ctest --output-on-failure   # in-memory sqlite, no db server; -DJDE_TEST_TIMEOUT=<s> sets the per-suite limit
+cd $B && ctest -j --output-on-failure   # every suite at once, on in-memory sqlite, no db server; -DJDE_TEST_TIMEOUT=<s> sets the per-suite limit
 ```
 
 The release build is `linux-clang-relWithDebInfo-jde` (`win-clang-release-jde` on Windows), which is what the installers

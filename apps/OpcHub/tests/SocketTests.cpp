@@ -11,6 +11,7 @@
 //session - revoking the session closes both.  (Before the merge the two listeners shared one socket map with per-listener
 //ids, so the second one's socket collided and was never reached.)
 namespace Jde::Opc::Hub::Tests{
+	using App::Server::Tests::FromServerMessage;
 	using App::Server::Tests::RawClientSession;
 	using Gateway::Tests::GatewayClientSocket;
 	using Gateway::Tests::GatewayPort;
@@ -20,13 +21,9 @@ namespace Jde::Opc::Hub::Tests{
 		auto app = ms<RawClientSession>( Executor() );
 		BlockAwait( app->RunSession("127.0.0.1", AppPort()) );
 		auto gateway = GatewayClientSocket::Open( "127.0.0.1", GatewayPort(), sessionId );
-		{//bind the app socket to the session: kSessionId
-			App::Proto::FromClient::Transmission t;
-			auto& m = *t.add_messages();
-			m.set_request_id( app->NextRequestId() );
-			m.set_session_id( sessionId );
-			app->Write( move(t) );
-		}
+		//bind the app socket to the session, kSessionId, and wait for its Complete:  a revoke closes the sockets bound by then, and the bind is an await.
+		let bound = App::Server::Tests::Send( *app, [sessionId](auto& m){ m.set_session_id( sessionId ); } );
+		ASSERT_TRUE( app->WaitFor([bound](const FromServerMessage& m){ return m.request_id()==bound && m.value_case()==FromServerMessage::VALUE_NOT_SET; }) ) << "no Complete for the kSessionId";
 		let value = BlockAwait<Web::Client::ClientSocketAwait<jvalue>,jvalue>( gateway->Query("status{ memory }", {}, true) );
 		EXPECT_TRUE( value.as_object().contains("memory") ) << serialize( value );
 
