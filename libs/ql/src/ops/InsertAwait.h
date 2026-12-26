@@ -13,18 +13,18 @@ namespace Jde::QL{
 		α Check()ε->void;//the Create right and the statements, built but not run (QL::CheckCreate).
 		α Suspend()ι->void override{ Execute(); }
 	private:
-		α CreateQuery( const DB::Table& table, jobject input, bool nested=false )ε->void;
-		α AddStatement( const DB::Table& table, const jobject& input, const flat_set<string>& nestedKeys, optional<DB::Criteria> criteria=nullopt )ε->void;//nestedKeys: the pk names of the rows input nests and this creates.
+		α CreateQuery( const DB::Table& table, const jobject& input )ε->void;
+		α AddStatement( const DB::Table& table, const jobject& input, optional<DB::Criteria> criteria=nullopt )ε->void;//nothing, where input holds nothing for the table.
 		α Authorize()ε->void;
 		α HasNothing()Ι->bool;//no statement to run.
+		α IsAtomic()Ι->bool;//can write more than one row.
 		α Insert( DB::ISqlRunner& runner, jarray& y )ε->AnyVoidTask;//the statements, a result for each.
 		α Execute()ι->TAwait<jvalue>::Task;//in a caller's transaction the enum names and the statements' build, then the statements - one coroutine.
 
 		bool _identityInsert;
 		EnumMaps _enums;//read through the caller's transaction, empty without one.
 		//built by await_ready (CreateQuery), which decides from them whether there is anything to suspend for - so they are members, not Execute's locals.
-		vector<vector<sp<DB::Column>>> _missingColumns;
-		flat_map<string,DB::Value> _nestedIds;
-		vector<DB::InsertClause> _statements;
+		vector<DB::InsertClause> _statements;//the row extended, then its own.
+		sp<DB::Column> _extensionKey;//the last statement's, which takes the id the first makes.
 	};
 }

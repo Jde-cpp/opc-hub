@@ -2,9 +2,39 @@
 //The pathological IQL the awaits are driven against:  every custom hook returns null, Schemas() is empty unless given (SchemaTests),
 //and nothing opens a data source.  Shared by TablesAwaitTests (a handler that consumes the table and still returns null) and MutationAwaitTests (no
 //CustomMutation claims a system-named mutation, so it falls through to the stock crud ops).
+#ifdef _MSC_VER
+	#include <intrin.h>
+#endif
 #include <jde/ql/IQL.h>
 
 namespace Jde::QL::Tests{
+	//How much stack lies between the calls that Mark it, a request's siblings each marking theirs (ql-review4 #9).  The frame's own
+	//address:  a local's is on ASan's fake stack.
+	struct StackSpan final{
+		α Mark()ι->void{
+#ifdef _MSC_VER
+			const auto at = (uintptr_t)_AddressOfReturnAddress();
+#else
+			const auto at = (uintptr_t)__builtin_frame_address( 0 );
+#endif
+			_low = std::min( _low, at );
+			_high = std::max( _high, at );
+			++Marks;
+		}
+		α Bytes()Ι->uint{ return Marks ? _high-_low : 0; }
+		uint Marks{};
+	private:
+		uintptr_t _low{ std::numeric_limits<uintptr_t>::max() };
+		uintptr_t _high{};
+	};
+	//Answers from inside its own await_suspend, as a stock op does on sqlite.
+	struct InlineAwait final : TAwait<jvalue>{
+		InlineAwait( jvalue v, SRCE )ι:TAwait<jvalue>{ sl }, _v{ move(v) }{}
+	private:
+		α Suspend()ι->void override{ Resume( move(_v) ); }
+		jvalue _v;
+	};
+
 	struct NullQL : IQL{
 		NullQL( vector<sp<DB::AppSchema>> schemas={} )ι:_schemas{ move(schemas) }{}
 		virtual ~NullQL()=default;//derivable (MutationsAwaitTests answers mutations through it), and IQL itself declares no virtual dtor.

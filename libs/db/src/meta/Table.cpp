@@ -79,8 +79,10 @@ namespace Jde::DB{
 		Map{ getMap(o,*this) },
 		QLView{ o.contains("qlView") ? ms<Table>( Json::AsString(o,"qlView")) : nullptr },
 		Operations{ Json::FindArray(o, "ops") ? Access::ToRights(Json::AsArray(o, "ops")) : DefaultOps },
+		Events{ Json::FindArray(o, "events") ? Access::ToRights(Json::AsArray(o, "events")) : Access::ERights::All },
 		NaturalKeys{ getNaturalKeys(o) },
 		PurgeProcName{ o.contains("purgeProc") ? string{o.at("purgeProc").as_string()} : string{} },
+		NoMutation{ Json::FindString(o, "noMutation").value_or(string{}) },
 		NoSelect{ Json::FindString(o, "noSelect").value_or(string{}) },
 		Comment{ Column::ReadComment(o, "table", name, 2048) }
 	{}

@@ -59,6 +59,7 @@ local common = import 'common-meta.libsonnet';
 				tag: common.types.ulong+{ sk:2, i:2 },
 				levelId: tables.logLevels.columns.levelId+{ pkTable: "log_levels", i:3, sk:null }
 			},
+			events: ["Create"] //updateInstanceTagLevel's own await pushes to the instance and publishes nothing.
 		},
 		connections:{
 			columns: {

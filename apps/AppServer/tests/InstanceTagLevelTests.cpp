@@ -67,6 +67,26 @@ namespace Jde::App::Server::Tests{
 	}
 #endif
 
+	//What the meta's `events` says of the table:  the stock create publishes, updateInstanceTagLevel's own await doesn't.
+	struct TagLevelListener final : QL::IListener{
+		TagLevelListener()ι: QL::IListener{"InstanceTagLevelTests"}{}
+		α OnChange( const jvalue& j, QL::SubscriptionId id )ε->void override{ Ids.push_back( id ); Changes.push_back( j ); }
+		vector<QL::SubscriptionId> Ids;
+		jarray Changes;
+	};
+	TEST_F( InstanceTagLevelTests, OnlyACreatePublishes ){
+		let instanceId = MintInstance( "events" );
+		auto listener = ms<TagLevelListener>();
+		QL::SubscriptionId id{};
+		for( sv event : {"Created", "Updated"} )
+			BlockAwait( move(*Server::QLPtr()->Subscribe(Ƒ("subscription InstanceTagLevel{0}{{ instanceTagLevel{0}(subscriptionId:$id){{ type }} }}", event), jobject{{"id", ++id}}, listener, Jde::UserPK{Jde::UserPK::System})) );
+		RunQL( Ƒ(R"(mutation updateInstanceTagLevel( "id":{}, "text":[{{tags:["sql"],level:"Debug"}}] ))", instanceId) );
+		RunQL( Ƒ(R"(mutation createInstanceTagLevel( instanceId:{}, type:"binary", tag:1, logLevel:"Debug" ))", instanceId) );
+		QL::Subscriptions::StopListen( listener );
+		EXPECT_EQ( TagRows(instanceId).size(), 2u );
+		EXPECT_EQ( listener->Ids, vector<QL::SubscriptionId>{1} ) << serialize( listener->Changes );
+	}
+
 	//an instance with no session is the normal case (it is offline, or it is a browser): the rows are still written.
 	TEST_F( InstanceTagLevelTests, PushToDisconnectedInstanceStillWrites ){
 		let instanceId = MintInstance( "offline" );

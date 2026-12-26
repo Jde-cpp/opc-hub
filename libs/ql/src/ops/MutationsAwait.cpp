@@ -25,7 +25,7 @@ namespace Jde::QL{
 			auto resultRequest = m.ResultRequest; // can't move, some mutations may need it
 			let returnRaw = m.ReturnRaw;
 			let commandName = m.CommandName;
-			auto mutationResult = co_await Any( MutationAwait{m, _creds, _ql, batch, _sl} );
+			auto mutationResult = co_await Unnested( Any(MutationAwait{m, _creds, _ql, batch, _sl}) );//the caller sends as many as it likes.
 			if( !resultRequest )
 				continue;
 			if( IsSystemMutation(commandName) ){//its await shaped the result to the request itself:  merging the arguments in would add them to its lists.

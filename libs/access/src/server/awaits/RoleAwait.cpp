@@ -221,8 +221,8 @@ namespace Jde::Access::Server{
 			}
 			DB::InsertClause insert{ DB::Names::ToSingular(table.DBName)+"_add" };
 			insert.Add( rolePK.Value );
-			insert.Add( Json::FindNumber<uint>(rights, "allowed").value_or(0) );
-			insert.Add( Json::FindNumber<uint>(rights, "denied").value_or(0) );
+			insert.Add( underlying(FindRights(rights, "allowed").value_or(ERights::None)) );//as the cache reads the event.
+			insert.Add( underlying(FindRights(rights, "denied").value_or(ERights::None)) );
 			insert.Add( key.Slug );
 			insert.Add( key.Schema );
 			insert.AddOpt( key.Name );

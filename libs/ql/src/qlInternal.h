@@ -23,7 +23,7 @@ namespace Jde::QL{
 	//types/Introspection.cpp - the __type document, which SelectAwait answers from await_ready, and the __schema one, TablesAwait's
 	//over the QL's schemas.
 	α QueryType( const TableQL& typeTable, UserPK executer, SL sl )ε->jobject;
-	α QuerySchema( const TableQL& schemaTable, const vector<sp<DB::AppSchema>>& schemas )ε->jobject;
+	α QuerySchema( const TableQL& schemaTable, const vector<sp<DB::AppSchema>>& schemas, SL sl )ε->jobject;
 	//types/Parser.cpp - a command SetSystemMutations registered.
 	α IsSystemMutation( sv command )ι->bool;
 	//TableQL.cpp - a guest's generic select (#725):  what its answer holds of a person's, a column whose meta says `personal`, which

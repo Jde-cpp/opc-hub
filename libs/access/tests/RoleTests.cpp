@@ -3,11 +3,8 @@
 #include "gtest/gtest.h"
 #include <jde/access/server/awaits/RoleAwait.h>
 #include <jde/access/Authorize.h>
-#include <jde/fwk/co/BlockAwait.h>
 #include <jde/fwk/io/file.h>
-#include <jde/fwk/settings.h>
-#include <jde/db/meta/Column.h>
-#include <jde/db/meta/Table.h>
+#include <jde/db/DBException.h>
 #include <jde/db/db.h>
 #include <jde/db/IDataSource.h>
 #include <jde/db/meta/AppSchema.h>
@@ -255,6 +252,17 @@ namespace Jde::Access::Tests{
 		Purge( "role", bRole, GetRoot() );
 	}
 
+	//The row held 0 for rights sent by name, where the cache read them.
+	TEST_F( RoleTests, AGrantTakesRightsByName ){
+		const RolePK role{ GetId(getRole("roleRightsByName", GetRoot())) };
+		QL().QuerySync<jvalue>( Ƒ(R"(mutation addRole( id:{}, permissionRight:{{ allowed:["Read","Update"], denied:"Purge", resource:{{ schemaName:"access", slug:"groups" }} }} ))", role.Value), {}, GetRoot() );
+		let permission = GetRolePermission( role, "groups", GetRoot() );
+		ASSERT_FALSE( permission.empty() );
+		EXPECT_EQ( ToRights(Json::AsArray(permission, "allowed")), ERights::Read|ERights::Update );
+		EXPECT_EQ( ToRights(Json::AsArray(permission, "denied")), ERights::Purge );
+		Purge( "role", role, GetRoot() );
+	}
+
 	//access-review3 #7:  Add()/Remove() are noexcept (Suspend is) and asserted the arg's shape with Json::AsObject, so a non-object
 	//`role`/`permissionRight` from a client threw across the boundary into std::terminate - the whole AppServer, for one mutation.
 	//Refused with an exception now.
@@ -365,6 +373,24 @@ namespace Jde::Access::Tests{
 		const RolePK admin{ GetId(getRole("seedAdmin", root)) };
 		Purge( "role", admin, root );
 		Purge( "role", RolePK{GetId(getRole("seedViewer", root))}, root );
+	}
+
+	//ql-review4 #3:  access_role_insert writes the role's permissions row ahead of its own, which the taken slug refuses.  sqlite's
+	//twin undoes itself, so a server's run is what checks it.
+	TEST_F( RoleTests, ARefusedCreateLeavesNoPermissionsRow ){
+		let root = GetRoot();
+		const RolePK role{ GetId(Tests::Get("role", "refusedCreate", root)) };
+		let permissions = []{ return DS().ScalerSync<uint>( DB::Sql{Ƒ("select count(*) from {}", GetTable("permissions")->SqlName())} ); };
+		let before = permissions();
+		try{
+			QL().QuerySync<jvalue>( R"(mutation createRole( name:"refusedCreate2", slug:"refusedCreate" ))", {}, root );
+			ADD_FAILURE() << "the natural key was not enforced";
+		}
+		catch( const DB::DBException& e ){
+			EXPECT_EQ( e.Error, DB::EDbError::Duplicate ) << e.what();
+		}
+		EXPECT_EQ( permissions(), before );
+		Purge( "role", role, root );
 	}
 
 	//reviews/m3-closing.md #1:  a seeded row an admin soft-deleted is still a row - its slug and name keep their unique indexes -

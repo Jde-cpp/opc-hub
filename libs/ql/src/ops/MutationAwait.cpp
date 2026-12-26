@@ -1,8 +1,6 @@
 #include <jde/ql/ops/MutationAwait.h>
 #include <jde/db/EnumCache.h>
-#include <jde/db/ITransaction.h>
 #include <jde/db/meta/AppSchema.h>
-#include <jde/db/meta/Table.h>
 #include <jde/ql/Batch.h>
 #include <jde/ql/IQL.h>
 #include "AddRemoveAwait.h"
@@ -51,6 +49,8 @@ namespace Jde::QL{
 			else{
 				_mutation.CheckVariables( _sl );
 				auto table = _mutation.DBTable;
+				if( table && table->NoMutation.size() )//whatever the caller's rights.
+					throw Exception{ _sl, {ELogTags::QL, 0, EHttpStatus::BadRequest}, "'{}' is refused:  {}", _mutation.CommandName, table->NoMutation };
 				if( _batch && table ){
 					if( let rights = StockRights(_mutation.Type); rights!=Access::ERights::None )
 						table->Authorize( rights, _creds.UserPK(), _sl );//as the op does, here ahead of a connection taken, or waited for.

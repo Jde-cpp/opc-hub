@@ -31,18 +31,16 @@ namespace Jde::QL{
 		return Refused();
 	}
 
-	Ω isEnumName( const DB::Column& c, const jvalue& v )ι->bool{ return c.IsEnum() && !c.IsFlags() && v.is_string(); }
-	//The enum tables whose names this mutation sends, a flags column's or an enum key's, over the same extension chain and the same
-	//arg predicate createUpdate uses.
+	//An enum's key is sent by a name, a flags column by a name or a list of them.  Anything else is JsonColumn::ToValue's.
+	Ω isNamed( const DB::Column& c, const jvalue& v )ι->bool{ return c.IsEnum() && ( v.is_string() || (c.IsFlags() && v.is_array()) ); }
+	//The enum tables whose names this mutation sends, over the same extension chain and the same arg predicate createUpdate uses.
 	Ω enumTables( const DB::Table& table, const jobject& input, vector<sp<DB::Table>>& y )ι->void{
 		if( table.Extends )
 			enumTables( *table.Extends, input, y );
 		for( let& c : table.Columns ){
 			if( !c->Updateable || c->IsPK() || c->SKIndex || !c->PKTable )//#46: the same predicate createUpdate uses, so the two walks stay in step.
 				continue;
-			let jvalue = input.if_contains( JsonColumn{c}.MemberName() );
-			let flags = jvalue && c->IsFlags() ? jvalue->if_array() : nullptr;
-			if( (flags && flags->size()) || (jvalue && isEnumName(*c, *jvalue)) )
+			if( let jvalue = input.if_contains(JsonColumn{c}.MemberName()); jvalue && isNamed(*c, *jvalue) )
 				y.push_back( c->PKTable );
 		}
 	}
@@ -97,18 +95,13 @@ namespace Jde::QL{
 			let jvalue = input.if_contains( qlColumn.MemberName() );
 			if( !jvalue )
 				continue;
-			if( isEnumName(*c, *jvalue) )
-				update.Add( c, {ToEnumKey(enumValues(enums, qlColumn.Table()), string{jvalue->get_string()}, qlColumn.MemberName())} );
-			else if( !c->IsFlags() )
-				update.Add( c, qlColumn.ToValue(*jvalue) );
-			else{
-				uint value = 0;
-				if( let flags = jvalue->if_array(); flags && flags->size() )
-					value = ToFlags( enumValues(enums, qlColumn.Table()), *flags, qlColumn.MemberName() );
-				else if( jvalue->is_number() )
-					value = Json::AsNumber<uint>( *jvalue );
-				update.Add( c, {value} );
+			if( isNamed(*c, *jvalue) ){
+				let& values = enumValues( enums, qlColumn.Table() );
+				let names = jvalue->if_array();
+				update.Add( c, {names ? ToFlags(values, *names, qlColumn.MemberName()) : ToEnumKey(values, string{jvalue->get_string()}, qlColumn.MemberName())} );
 			}
+			else
+				update.Add( c, qlColumn.ToValue(*jvalue) );
 		}
 		THROW_IF( update.Where.Empty(), "There is no where clause." );
 		if( update.Values.size() ){

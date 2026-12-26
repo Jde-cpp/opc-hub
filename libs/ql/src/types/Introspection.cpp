@@ -1,19 +1,17 @@
 #include <jde/ql/types/Introspection.h>
-#include <jde/fwk/io/json.h>
-#include <jde/db/names.h>
+#include <jde/fwk/exceptions/refuse.h>
 #include <jde/db/IDataSource.h>
-#include <jde/db/generators/Functions.h>
 #include <jde/db/meta/AppSchema.h>
 #include <jde/db/meta/DBSchema.h>
-#include <jde/db/meta/Column.h>
-#include <jde/db/meta/Table.h>
 #include <jde/ql/ql.h>
+#include <jde/ql/ops/MutationAwait.h>
 #include "JsonColumn.h"
 #include "../qlInternal.h"
 
 #define let const auto
 
 namespace Jde{
+	constexpr ELogTags _tags{ ELogTags::QL };
 	using namespace Json;
 	QL::Introspection _introspection;
 	α QL::AddIntrospection( Introspection&& x )ι->void{ _introspection += move(x); }
@@ -356,8 +354,8 @@ namespace QL{
 		jTable["enumValues"] = fields;
 		return jTable;
 	}
-
-	α QueryType( const TableQL& typeTable, UserPK executer, SL sl )ε->jobject{
+}
+	α QL::QueryType( const TableQL& typeTable, UserPK executer, SL sl )ε->jobject{
 		let& typeName = typeTable.As<jstring>( "name" ); //variable-aware: raw Args holds the '\b$var' marker when the caller binds name via $variables, which made Find miss the config types.
 		auto dbTable = typeTable.DBTable(); //null for a config-only type (Parser uses FindView when the name is pre-defined) - then preDefined answers everything.
 		let preDefined = _introspection.Find( typeName );
@@ -367,7 +365,7 @@ namespace QL{
 			if( preDefined && !extend )
 				y = preDefined->ToJson( qlTable );
 			else if( qlTable.JsonName=="fields" ){
-				THROW_IF( !dbTable, "__type '{}' has no table and no introspection entry.", typeName );
+				REFUSE_IF( !dbTable, "__type '{}' has no table and no introspection entry.", typeName );
 				y = introspectFields( *dbTable, qlTable );
 				if( extend ){
 					auto& fields = y["fields"].as_array();
@@ -392,14 +390,14 @@ namespace QL{
 					y["enumValues"] = enumValues;
 				}
 				else{
-					THROW_IF( !dbTable, "__type '{}' has no table and no introspection entry.", typeName );
+					REFUSE_IF( !dbTable, "__type '{}' has no table and no introspection entry.", typeName );
 					if( !dbTable->IsEnum() )//not a lookup table:  its rows are a read, authorized as one - through the view a select would use.
 						(dbTable->QLView ? dbTable->QLView : dbTable)->Authorize( Access::ERights::Read, executer, sl );
 					y = introspectEnum( dbTable, qlTable );
 				}
 			}
 			else
-				THROW( "__type data for '{}' not supported", qlTable.JsonName );
+				REFUSE( "__type data for '{}' not supported", qlTable.JsonName );
 		}
 		if( typeTable.FindColumn("description") ){ //#321: the table's meta comment, or a config type's own.
 			let description = preDefined && !extend ? preDefined->Description : dbTable ? dbTable->Comment : string{};
@@ -407,13 +405,16 @@ namespace QL{
 		}
 		return y;
 	}
+namespace QL{
 	Ω rootTable( const DB::Table& table )ι->const DB::Table&{ return table.Extends ? rootTable( *table.Extends ) : table; }
 	//The verbs the engine has a stock op for and does not refuse for the table as it is shaped (ops/MutationAwait.cpp):  update and
 	//purge find a row by its one key (UpdateAwait, PurgeAwait), which a table keyed by several columns has not, delete and restore
-	//set `deleted` (UpdateAwait), add and remove are a map's (AddRemoveAwait).  A start, a stop and an execute have none:  those,
-	//and a verb a custom mutation answers where the engine would refuse, are the config's to declare.
+	//set `deleted` (UpdateAwait), add and remove are a map's (AddRemoveAwait).  None for a table with a noMutation, nor a start, a
+	//stop or an execute:  those, and a verb a custom mutation answers where the engine would refuse, are the config's to declare.
 	Ω stockVerbs( const DB::Table& table )ι->vector<EMutationQL>{
 		using enum EMutationQL;
+		if( table.NoMutation.size() )
+			return {};
 		let hasKey = rootTable( table ).FindPK()!=nullptr;
 		vector<EMutationQL> y{ Create };
 		if( hasKey )
@@ -527,31 +528,35 @@ namespace QL{
 		if( table.Owner.lock() || table.NoSelect.size() )//noSelect:  TableQL refuses its generic query, and its own reads are declared.
 			return;
 		let& view = table.QLView ? *table.QLView : table;
-		auto args = [&]{
+		auto args = [&]( bool isPlural ){
 			vector<InputValue> args;
 			addFilters( view, args );
 			for( let name : {"limit"sv, "offset"sv, "skip"sv} )
 				addArg( args, InputValue{string{name}, scalar("UInt")} );
-			for( let name : {"orderBy"sv, "groupBy"sv} )
-				addArg( args, InputValue{string{name}, scalar("String")} );
+			addArg( args, InputValue{"orderBy", scalar("String")} );
+			if( isPlural )//a single row's is refused (SelectAwait's groupStatement).
+				addArg( args, InputValue{"groupBy", scalar("String")} );
 			return args;
 		};
 		let plural = ToJson( table.Name );
 		if( IsPlural(plural) && ToPlural(FromJson(plural))==table.Name )
-			y.emplace_back( plural, Type::List(rowType(table)), args(), table.Comment );
+			y.emplace_back( plural, Type::List(rowType(table)), args(true), table.Comment );
 		if( let singular = typeName(table); singular.size() && singular!=plural )
-			y.emplace_back( singular, rowType(table), args(), table.Comment );
+			y.emplace_back( singular, rowType(table), args(false), table.Comment );
 	}
 	//<type><Participle>, the participle of each verb the table's mutations have (usings.h), stock or declared:  userCreated, acPurged.
+	//Less those whose mutations publish nothing, which the meta's `events` leaves out:  a subscription to one never hears of it.
 	Ω subscriptionFields( const DB::Table& table, vector<Field>& y )ι->void{
 		let type = typeName( table );
-		if( type.empty() )
+		if( type.empty() || table.NoSelect.size() )//noSelect:  a subscription is a read of the table, refused as its query is (Subscriptions::Listen).
 			return;
 		let& view = table.QLView ? *table.QLView : table;
 		let stock = stockVerbs( table );
 		let& declared = _introspection.Roots[underlying(ERootType::Mutation)];
 		for( uint i=0; i<MutationQLNames.size(); ++i ){
 			let verb = (EMutationQL)i;
+			if( let right = StockRights(verb); right!=Access::ERights::None && empty(table.Events & right) )
+				continue;
 			if( std::ranges::find(stock, verb)==stock.end() && std::ranges::find(declared, mutationName(verb, table), &Field::Name)==declared.end() )
 				continue;
 			vector<InputValue> args;
@@ -615,15 +620,16 @@ namespace QL{
 		y["fields"] = move( fields );
 		return y;
 	}
-	α QuerySchema( const TableQL& schemaTable, const vector<sp<DB::AppSchema>>& schemas )ε->jobject{
+}
+	α QL::QuerySchema( const TableQL& schemaTable, const vector<sp<DB::AppSchema>>& schemas, SL sl )ε->jobject{
 		constexpr array<sv,3> names{ "queryType", "mutationType", "subscriptionType" };//indexed by ERootType.
-		THROW_IF( schemaTable.Tables.empty(), "__schema answers queryType, mutationType and subscriptionType:  name one." );
+		REFUSE_IF( schemaTable.Tables.empty(), "__schema answers queryType, mutationType and subscriptionType:  name one." );
 		jobject y;
 		for( let& table : schemaTable.Tables ){
 			let root = std::ranges::find( names, sv{table.JsonName} );
-			THROW_IF( root==names.end(), "__schema answers queryType, mutationType and subscriptionType, not '{}'.", table.JsonName );
+			REFUSE_IF( root==names.end(), "__schema answers queryType, mutationType and subscriptionType, not '{}'.", table.JsonName );
 			y[table.JsonName] = rootType( (ERootType)(root-names.begin()), schemas, table );
 		}
 		return y;
 	}
-}}
+}

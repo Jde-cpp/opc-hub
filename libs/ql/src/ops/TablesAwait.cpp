@@ -8,7 +8,7 @@ namespace Jde::QL{
 	α TablesAwait::Execute()ι->TAwait<jvalue>::Task{
 		optional<jvalue> y;
 		try{
-			for( auto&& table : _tables ){
+			for( auto&& table : _tables ){//as many as the caller names, so each await is Unnested.
 				ASSERT( !_statement || _statement->From.Joins.size() );
 				//a count per value is a top-level collection's:  refused here, before any handler, as a custom query builds its children itself.
 				if( let grouped = table.GroupedChild(); grouped )
@@ -27,23 +27,23 @@ namespace Jde::QL{
 					let isLogSettings = jsonName=="logSetting" || jsonName=="logSettings";
 					let isLog = jsonName=="log" || jsonName=="logs";
 					if( jsonName=="__schema" )
-						result = QuerySchema( table, _ql->Schemas() );//every schema the parser resolves a name through, whichever database schema each is in.
+						result = QuerySchema( table, _ql->Schemas(), _sl );//every schema the parser resolves a name through, whichever database schema each is in.
 					else if( isStatus )
 						result = _ql->StatusQuery( move(table), _creds, _sl );
 					else if( isLogSettings || isLog ){
 						auto await = isLogSettings ? _ql->LogSettingsQuery( move(table), _creds, _sl ) : _ql->LogQuery( move(table), _creds, _sl );
 						THROW_IF( !await, "[{}]{} returned null.", returnName, isLogSettings ? "LogSettingsQuery" : "LogQuery" ); //the table is gone - there is nothing left to fall back on.
-						result = co_await *await;
+						result = co_await Unnested( Any(*await) );
 					}
 					else if( auto await = _ql->CustomQuery( table, _creds, _sl ); await )
-						result = co_await *await;
+						result = co_await Unnested( Any(*await) );
 				}
 				if( !result ){
 					let mask = _creds.IsGuest() ? optional<GuestMask>{ ToGuestMask(table, _sl) } : nullopt;
 					if( _statement )
-						result = co_await SelectAwait{ move(table), *_statement, _creds.UserPK(), true, _sl };
+						result = co_await Unnested( SelectAwait{move(table), *_statement, _creds.UserPK(), true, _sl} );
 					else
-						result = co_await SelectAwait{ move(table), _creds.UserPK(), true, _sl };
+						result = co_await Unnested( SelectAwait{move(table), _creds.UserPK(), true, _sl} );
 					if( mask && !mask->Empty() )
 						mask->Apply( *result );
 				}
