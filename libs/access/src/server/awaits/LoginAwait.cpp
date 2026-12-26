@@ -1,13 +1,11 @@
 #include <jde/access/server/awaits/LoginAwait.h>
-#include <jde/access/server/accessServer.h>
-#include <jde/access/usings.h>
+#include <jde/fwk/co/AnyAwait.h>
 #include <jde/db/IDataSource.h>
-#include <jde/db/Value.h>
-#include <jde/db/generators/InsertClause.h>
 #include <jde/db/generators/Statement.h>
+#include <jde/db/generators/UpdateClause.h>
 #include <jde/db/meta/AppSchema.h>
-#include <jde/db/meta/Table.h>
 #include <jde/access/Authorize.h>
+#include <jde/access/server/accessServer.h>
 #include "../serverInternal.h"
 
 #define let const auto
@@ -24,7 +22,32 @@ namespace Jde::Access::Server{
 		return LoginAwait{ move(publicKey), move(certificate), move(description), true, sl };
 	}
 
-	α LoginAwait::LoginTask()ι->TAwait<optional<UserPK::Type>>::Task{
+	α LoginAwait::Vouched()ε->Crypto::Certificate{
+		THROW_IF( _certificate.empty(), "No certificate presented." );
+		if( !_own )
+			TrustVerify( _certificate, _sl );
+		THROW_IF( Crypto::ExtractPublicKey(_certificate, _sl)!=_publicKey, "Certificate public key does not match jwt key." );
+		return Crypto::Certificate{ _certificate, _sl };
+	}
+	α LoginAwait::Renewal( UserPK userPK, TimePoint expired )ε->DB::Sql{
+		optional<Crypto::Certificate> info;
+		try{
+			info = Vouched();//not its dates alone:  whoever holds the key can sign a certificate with any.
+		}
+		catch( const runtime_error& e ){
+			throw Exception{ _sl, {EHttpStatus::Unauthorized}, "The certificate this key enrolled with expired '{}', and the login brings none to replace it:  {}", ToIsoString<std::chrono::seconds>(expired), e.what() };
+		}
+		let& users = GetTable( "users" );
+		DB::UpdateClause update;
+		update.Add( users.GetColumnPtr("issuer"), {move(info->Issuer)} );
+		update.Add( users.GetColumnPtr("subject_alt"), {move(info->SubjectAltName)} );
+		update.Add( users.GetColumnPtr("distinguished"), {move(info->DistinguishedName)} );
+		update.Add( users.GetColumnPtr("expiration"), DB::Value{info->Expiration} );
+		update.Add( users.GetColumnPtr("fingerprint"), {move(info->Fingerprint)} );
+		update.Where.Add( users.GetPK(), DB::Value{userPK.Value} );
+		return update.Move();
+	}
+	α LoginAwait::LoginTask()ι->VoidTask{
 		try{
 			let userTable = GetTablePtr( "users" );
 			let identityTable = GetTablePtr( "identities" );
@@ -33,24 +56,24 @@ namespace Jde::Access::Server{
 			where.Add( userTable->GetColumnPtr("exponent"), DB::Value{_publicKey.ExponentInt()} );
 			where.Add( userTable->GetColumnPtr("provider_id"), DB::Value{underlying(EProviderType::Key)} );
 			DB::Statement statement{
-				{ userTable->GetPK() },
+				{ {userTable->GetPK(), userTable->GetColumnPtr("expiration")} },
 				{ DB::Join{userTable->GetPK(), identityTable->GetPK()} },
 				move( where )
 			};
-			auto sql = statement.Move();
-			let userPK = co_await DS().ScalerOpt<UserPK::Type>( move(sql) );
-			if( !userPK ){ //enrollment - the presented certificate must chain to a trust anchor and bind the jwt key; it is also the identity authority.
+			let rows = co_await Any( DS().SelectAsync(statement.Move(), _sl) );
+			if( rows.empty() ){ //enrollment - the presented certificate must chain to a trust anchor and bind the jwt key; it is also the identity authority.
 				THROW_IF( _certificate.empty(), "Public key not enrolled and no certificate presented." );
-				if( !_own )
-					TrustVerify( _certificate, _sl );
-				THROW_IF( Crypto::ExtractPublicKey(_certificate, _sl)!=_publicKey, "Certificate public key does not match jwt key." );
-				Crypto::Certificate info{ _certificate, _sl };
+				auto info = Vouched();
 				THROW_IF( info.CommonName.empty(), "Certificate subject CN is required for enrollment." );
 				auto name = info.Upn.size() ? info.Upn : info.Email.size() ? info.Email : info.CommonName;//UPN → email → CN.
 				InsertUser( _publicKey.ModulusHex(), _publicKey.ExponentInt(), move(info), move(name) );
 			}
-			else
-				ResumeScaler( {*userPK} );
+			else{
+				const UserPK userPK{ rows[0].Get<UserPK::Type>(0) };
+				if( let expiration = rows[0].GetOpt<DB::DBTimePoint>(1); expiration && *expiration<=Clock::now() )
+					co_await Any( DS().Execute(Renewal(userPK, *expiration), _sl) );
+				ResumeScaler( userPK );
+			}
 		}
 		catch( runtime_error& e ){
 			ResumeExp( move(e) );

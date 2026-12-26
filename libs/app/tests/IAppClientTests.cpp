@@ -1,7 +1,12 @@
 //opcserver-review3 #16:  an app client's acl, listener and configure context were process-wide statics, so every IAppClient
 //in one process (Jde.Opc.Tests hosts three) shared the first caller's acl and the last caller's context.  Members now.
 #include <gtest/gtest.h>
+#include <jde/fwk/co/BlockAwait.h>
+#include <jde/fwk/crypto/Certificate.h>
+#include <jde/fwk/crypto/issue.h>
+#include <jde/fwk/settings.h>
 #include <jde/access/Authorize.h>
+#include <jde/app/client/appClient.h>
 #include <jde/app/client/IAppClient.h>
 
 #define let const auto
@@ -34,5 +39,22 @@ namespace Jde::App::Tests{
 		auto a = ms<BareAppClient>();
 		ASSERT_FALSE( a->IsAccessConfigured() );//was a static optional:  configured by any client meant configured for all.
 		ASSERT_THROW( a->ReloadAccess(), std::exception );
+	}
+	//access-review4 #30:  the certificate was re-issued at a start alone, so a process up for its year would log in with an expired
+	//one, which the AppServer refuses.  Nothing listens on the port:  what is asked is what the attempt leaves on disk.
+	TEST( IAppClientTests, ALoginReissuesAnExpiredCertificate ){
+		let dir = fs::temp_directory_path()/Ƒ( "appTests-reissue-{}", Process::ProcessId() );
+		auto client = ms<BareAppClient>();
+		client->Enroll( { {"ssl", jobject{
+			{"certificate", jobject{{"path", (dir/"cert.pem").string()}, {"commonName", "appTests-reissue"}}},
+			{"privateKey", jobject{{"path", (dir/"private.pem").string()}}},
+			{"publicKey", jobject{{"path", (dir/"public.pem").string()}}} }} } );
+		let& path = client->SslSettings->Certificate.Path;
+		Crypto::IssueCertificate( *client->SslSettings, -24h );
+		ASSERT_LT( Crypto::Certificate{Crypto::ReadCertificate(path)}.Expiration, Clock::now() );
+		Settings::Set( "/server/port", 5010 );
+		EXPECT_ANY_THROW( BlockAwait(Client::ConnectAwait{client, false}) );
+		EXPECT_GT( Crypto::Certificate{Crypto::ReadCertificate(path)}.Expiration, Clock::now()+std::chrono::days{364} );
+		fs::remove_all( dir );
 	}
 }

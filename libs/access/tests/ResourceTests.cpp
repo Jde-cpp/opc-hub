@@ -1,3 +1,4 @@
+#include <absl/cleanup/cleanup.h>
 #include "gtest/gtest.h"
 #include "globals.h"
 #include <jde/fwk/co/BlockAwait.h>
@@ -46,17 +47,21 @@ namespace Jde::Access::Tests{
 	//reviews/m3-closing.md #16:  what the Resources page now sends for a filter on its Enforced column - the server applies it
 	//like any other, "null" as `is null` in the bare-array form and "not null" as `ne`.  The page used to drop the arg.
 	TEST_F( ResourceTests, TheEnforcedFilterIsApplied ){
-		let root = GetRoot();
-		let all = QL().QuerySync<jarray>( R"(resources( schemaName:"access", criteria:null ){ id deleted })", {}, root );
-		uint enforced{}, unenforced{};
-		for( let& r : all )
-			++( Json::AsObject(r).at("deleted").is_null() ? enforced : unenforced );
-		ASSERT_TRUE( enforced && unenforced ) << "the fixture needs both:  " << serialize( all );
-		let isNull = QL().QuerySync<jarray>( R"(resources( schemaName:"access", criteria:null, deleted:$deleted ){ id deleted })", {{"deleted", jarray{nullptr}}}, root );
-		EXPECT_EQ( isNull.size(), enforced );
-		EXPECT_TRUE( std::ranges::all_of(isNull, [](let& r){ return Json::AsObject(r).at("deleted").is_null(); }) );
-		let notNull = QL().QuerySync<jarray>( R"(resources( schemaName:"access", criteria:null, deleted:{"ne":null} ){ id deleted })", {}, root );
-		EXPECT_EQ( notNull.size(), unenforced );
+		const UserPK system{ UserPK::System };
+		constexpr sv schema{ "enforcedFilter" };//rows of its own:  which of access' are enforced is up to the tests run before.
+		let create = [&]( sv slug ){ return GetId( QL().QuerySync(Ƒ(R"(mutation createResource( schemaName:"{0}", name:"{1}", slug:"{1}" ){{ id }})", schema, slug), {}, system) ); };
+		let enforced = create( "enforced" ), unenforced = create( "unenforced" );
+		QL().QuerySync<jvalue>( Ƒ("mutation deleteResource( id:{} )", unenforced), {}, system );
+		let ids = [&]( sv deleted, jobject vars ){
+			vector<uint> y;
+			for( let& r : QL().QuerySync<jarray>(Ƒ(R"(resources( schemaName:"{}", criteria:null, deleted:{} ){{ id }})", schema, deleted), move(vars), GetRoot()) )
+				y.push_back( GetId(Json::AsObject(r)) );
+			return y;
+		};
+		EXPECT_EQ( ids("$deleted", {{"deleted", jarray{nullptr}}}), vector<uint>{enforced} );
+		EXPECT_EQ( ids(R"({"ne":null})", {}), vector<uint>{unenforced} );
+		for( let id : {enforced, unenforced} )
+			Purge( "resource", id, system );
 	}
 
 	TEST_F( ResourceTests, SyncHealsARowLeftActiveByAnInterruptedInstall ){
@@ -149,6 +154,129 @@ namespace Jde::Access::Tests{
 		CreateAcl( root, ERights::All, ERights::None, slug, system );
 	}
 
+	//access-review4 #13:  the natural key's nulls all differ to sqlite and MySQL, so a slug took a second root.  Its row was indexed over the
+	//enforced one, and disabling it, as a create does, left the slug open to everyone.
+	TEST_F( ResourceTests, ASlugHasOneRoot ){
+		let root = GetRoot();
+		const UserPK system{ UserPK::System }, unknown{ 999'999 };
+		const string schema{ "resourceTests-13" };
+		let rows = [&]{ return QL().QuerySync<jarray>( Ƒ("resources( schemaName:\"{}\" ){{ id slug criteria deleted }}", schema), {}, root ); };
+		let purgeRows = [&]{
+			for( let& v : rows() )
+				Purge( "resource", GetId(Json::AsObject(v)), system );
+		};
+		purgeRows();//a previous run's.
+		let create = [&]( sv slug, sv criteria={} ){ return Ƒ( R"(mutation createResource( schemaName:"{}", name:"{}", slug:"{}"{}, allowed:255 ){{ id }})", schema, slug, slug, criteria ); };
+		let expectConflict = [&]( string ql, UserPK executer ){
+			try{
+				QL().QuerySync<jvalue>( string{ql}, {}, executer );
+				ADD_FAILURE() << ql << " was taken";
+			}
+			catch( const Exception& e ){
+				EXPECT_EQ( e.HttpStatus(), EHttpStatus::Conflict ) << ql << " - " << e.what();
+			}
+		};
+		let enforced = [&]( const ResourcePK pk ){
+			EXPECT_EQ( Authorizer()->FindActiveResourcePK(schema, "widgets", ""), pk );
+			EXPECT_THROW( Authorizer()->Test(schema, "widgets", ERights::Read, unknown), Exception );
+		};
+		const ResourcePK first{ (ResourcePK::Type)GetId(QL().QuerySync(create("widgets"), {}, system)) };
+		enforced( first );
+		for( let criteria : {"", ", criteria:null", ", criteria:\"\""} )
+			expectConflict( create("widgets", criteria), system );
+		enforced( first );
+
+		let branch = GetId( QL().QuerySync(create("widgets", ", criteria:\"a\""), {}, system) );//any number of these.
+		QL().QuerySync<jvalue>( create("widgets", ", criteria:\"b\""), {}, system );
+		let other = GetId( QL().QuerySync(create("gadgets"), {}, system) );
+		for( let& set : {Ƒ("id:{}, criteria:\"\"", branch), Ƒ("id:{}, criteria:null", branch), Ƒ("id:{}, slug:\"widgets\"", other)} )
+			expectConflict( Ƒ("mutation updateResource( {} )", set), system );
+		QL().QuerySync<jvalue>( Ƒ("mutation deleteResource( id:{} )", first.Value), {}, system );
+		expectConflict( create("widgets"), system );//an unenforced root is the slug's too.
+		QL().QuerySync<jvalue>( Ƒ("mutation restoreResource( id:{} )", first.Value), {}, system );
+		enforced( first );
+		EXPECT_EQ( rows().size(), 4u ) << serialize( rows() );
+		purgeRows();
+	}
+
+	//Two instances of an app start at once:  each reads that a root is missing, and the later create is refused.
+	TEST_F( ResourceTests, SyncTakesTheRootsAnotherMade ){
+		struct BeforeTheOtherQL final : ForwardingQL{
+			using ForwardingQL::ForwardingQL;
+			α Query( string query, jobject vars, UserPK executer, bool returnRaw, SL sl )ε->up<TAwait<jvalue>> override{
+				Creates += query.starts_with( "createResource" );
+				return ForwardingQL::Query( absl::StrReplaceAll(query, {{"resources( schemaName:[\"access\"] )", "resources( schemaName:[\"resourceTests-none\"] )"}}), move(vars), executer, returnRaw, sl );
+			}
+			uint Creates{};
+		};
+		let rows = []{ return QL().QuerySync<jarray>( "resources( schemaName:\"access\" ){ id slug criteria deleted allowed updated }", {}, GetRoot() ); };
+		let before = rows();
+		auto ql = ms<BeforeTheOtherQL>( QLPtr() );
+		EXPECT_NO_THROW( BlockAwait(ResourceSyncAwait{ql, Schemas(), {}, UserPK{UserPK::System}}) );
+		EXPECT_GT( ql->Creates, 1u ) << "each root is tried";
+		EXPECT_EQ( rows(), before );
+	}
+
+	//access-review4 #15:  a stand-alone gateway or OpcServer syncs as its own login, which administers its roots and may not switch
+	//access/resources.  The AppServer un-enforces what such a caller creates, so the row needs no second call that its role is refused.
+	TEST_F( ResourceTests, AnInstanceSyncsWhereResourcesAreEnforced ){
+		struct InstanceQL final : ForwardingQL{//as its socket:  the session's user, whatever the process names.
+			InstanceQL( sp<QL::IQL> inner, UserPK user )ι:ForwardingQL{ move(inner) }, User{ user }{}
+			α Query( string query, jobject vars, UserPK, bool returnRaw, SL sl )ε->up<TAwait<jvalue>> override{ return ForwardingQL::Query( move(query), move(vars), User, returnRaw, sl ); }
+			UserPK User;
+		};
+		let root = GetRoot();
+		const UserPK system{ UserPK::System };
+		const string slug{ "providerTypes" };
+		auto purgeRow = [&]{
+			if( let grant = SelectAcl(root, slug); !grant.empty() )
+				PurgeAcl( root, PermissionPK{GetId(grant)}, system );
+			if( let row = SelectResource(slug, root, true); !row.empty() )
+				Purge( "resource", GetId(row), system );
+		};
+		let resources = SelectResource( "resources", root, true );
+		const ResourcePK resourcesPK{ GetId(resources) };
+		let wasDeleted = !resources.at( "deleted" ).is_null();
+		const UserPK instance{ GetId(GetUser("resource-sync-instance", root)) };
+		purgeRow();
+		vector<PermissionPK> grants;
+		absl::Cleanup restore = [&]{
+			try{
+				for( let pk : grants )
+					PurgeAcl( instance, pk, system );
+				if( wasDeleted )
+					Delete( "resources", resourcesPK, system );
+				purgeRow();
+				BlockAwait( ResourceSyncAwait{QLPtr(), Schemas(), {}, system} );
+				CreateAcl( root, ERights::All, ERights::None, slug, system );//as GetRoot left it.
+			}
+			catch( const std::exception& e ){
+				ADD_FAILURE() << "the resources are not as they were found:  " << e.what();
+			}
+		};
+		if( wasDeleted )
+			Restore( "resources", resourcesPK, system );
+		for( let& v : QL().QuerySync<jarray>(R"(resources( schemaName:"access", criteria:null, deleted:null ){ slug })", {}, system) ){//what TestSchemaAdmin asks of an instance.
+			let active = Json::AsString( v.as_object(), "slug" );
+			grants.push_back( CreateAcl(instance, ERights::Read | ERights::Administer, ERights::None, active, system) );
+		}
+		ASSERT_THROW( Authorizer()->Test("access", "resources", ERights::Delete, instance), Exception );
+
+		auto sync = [&]{ BlockAwait( ResourceSyncAwait{ms<InstanceQL>(QLPtr(), instance), Schemas(), {}, system} ); };
+		EXPECT_NO_THROW( sync() );
+		auto row = SelectResource( slug, root, true );
+		ASSERT_FALSE( row.empty() ) << "the sync made it";
+		EXPECT_FALSE( row.at("deleted").is_null() ) << "unenforced";
+		EXPECT_NO_THROW( sync() ) << "the next start's";
+
+		//The heal's disable is the instance's own, and refused:  the row stays closed to everyone, and the start goes on.
+		Purge( "resource", GetId(row), system );
+		EXPECT_THROW( BlockAwait(ResourceSyncAwait{ms<DeleteRefusingQL>(QLPtr()), Schemas(), {}, system}), Exception );
+		ASSERT_TRUE( SelectResource(slug, root, true).at("deleted").is_null() ) << "an interrupted install's";
+		EXPECT_NO_THROW( sync() );
+		EXPECT_TRUE( SelectResource(slug, root, true).at("deleted").is_null() );
+	}
+
 	TEST_F( ResourceTests, CheckDefaults ){
 		let ql = "resources( schemaName:\"access\", criteria:null ){ id allowed name attributes created deleted updated slug description }";
 		let& resources = QL().QuerySync<jarray>( ql, {}, GetRoot() );
@@ -239,6 +367,55 @@ namespace Jde::Access::Tests{
 
 		Purge( "role", roleId, system );
 		Purge( "resource", kept, system );
+	}
+
+	//access-review4 #31:  MySQL and SQL Server compared a resource's key without case, and the cache with it.  Two nodes differing in
+	//case were one row, and a key in another case passed the admin check, as a resource nobody enforces, and wrote to the one enforced.
+	TEST_F( ResourceTests, AKeysCaseIsItsOwn ){
+		let root = GetRoot();
+		const UserPK system{ UserPK::System };
+		constexpr sv schema{ "caseKeys" }, slug{ "caseSlug" };
+		for( let column : {"schema_name", "slug", "criteria"} )
+			EXPECT_TRUE( GetTable("resources")->GetColumnPtr(column)->CaseSensitive ) << column << " - sqlite compares by case without it";
+		let rows = [&]{ return QL().QuerySync<jarray>( Ƒ("resources( schemaName:\"{}\" ){{ id criteria }}", schema), {}, root ); };
+		for( let& v : rows() )//a previous run's.
+			Purge( "resource", GetId(Json::AsObject(v)), system );
+		let create = [&]( sv criteria ){ return GetId( QL().QuerySync(Ƒ(R"(mutation createResource( schemaName:"{}", name:"{}", slug:"{}", criteria:{}, allowed:255 ){{ id }})", schema, slug, slug, criteria), {}, system) ); };
+		let top = create( "null" ), upper = create( R"("ns=1;s=Pump")" );
+		const RolePK rolePK{ GetId(Get("role", "caseKeys", root)) };
+		const UserPK nobody{ GetId(GetUser("caseKeysNobody", root)) };
+		let grants = [&]( uint resource ){ return QL().QuerySync<jarray>( Ƒ("permissionRights( resourceId:{} ){{ id }}", resource), {}, root ).size(); };
+		let status = [&]( str mutation )->EHttpStatus{
+			try{
+				QL().QuerySync<jvalue>( mutation, {}, nobody );
+			}
+			catch( const Exception& e ){
+				return e.HttpStatus();
+			}
+			return EHttpStatus::None;
+		};
+		let grant = [&]( sv schemaName, sv slugName, sv criteria ){
+			return status( Ƒ(R"(mutation addRole( id:{}, permissionRight:{{ allowed:255, denied:0, resource:{{ schemaName:"{}", slug:"{}", criteria:{} }} }} ))", rolePK.Value, schemaName, slugName, criteria) );
+		};
+		EXPECT_EQ( grant(schema, slug, "null"), EHttpStatus::Forbidden ) << "enforced, and nobody administers it";
+		for( let& [schemaName, slugName] : std::initializer_list<std::pair<sv,sv>>{ {schema, "CASESLUG"}, {"CASEKEYS", slug}, {schema, "caseSlug "}, {"caseKeys ", slug} } ){
+			EXPECT_EQ( grant(schemaName, slugName, "null"), EHttpStatus::NotFound ) << "'" << schemaName << "/" << slugName << "'";
+			EXPECT_EQ( status(Ƒ(R"(mutation purgeResource( schemaName:"{}", slug:"{}", criteria:"ns=1;s=Pump" ))", schemaName, slugName)), schemaName==schema ? EHttpStatus::Forbidden : EHttpStatus::NotFound ) << "'" << schemaName << "/" << slugName << "'";
+		}
+		EXPECT_EQ( rows().size(), 2u ) << "none purged";
+		EXPECT_EQ( grants(top), 0u ) << "none granted";
+
+		QL().QuerySync<jvalue>( Ƒ("mutation createAcl( identity:{{id:{}}}, permissionRight:{{ allowed:{}, denied:0, resource:{{id:{}}} }} )", nobody.Value, underlying(ERights::Administer), top), {}, system );//the root's administrator, and no node's of its own.
+		EXPECT_EQ( grant(schema, slug, R"("ns=1;s=Pump")"), EHttpStatus::Forbidden );
+		EXPECT_EQ( grant(schema, slug, R"("NS=1;S=PUMP")"), EHttpStatus::None ) << "another node, which the root governs";
+		EXPECT_EQ( grants(upper), 0u ) << "it was granted on the one they don't administer";
+		EXPECT_EQ( rows().size(), 3u );
+		EXPECT_NE( create(R"("ns=1;s=pump")"), upper );
+
+		for( let& v : rows() )
+			Purge( "resource", GetId(Json::AsObject(v)), system );
+		Purge( "role", rolePK, root );
+		PurgeUser( nobody, root );
 	}
 
 	//#364:  the cache follows a purge - EventsSubscribeAwait subscribes it.  It never did, so a row purged while enforced kept its

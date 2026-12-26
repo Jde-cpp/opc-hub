@@ -3,14 +3,14 @@
 #include <jde/ql/types/MutationQL.h>
 
 //Writes a table's ops do not declare are the system's alone.  These have callers that are not, so Server::CustomMutation
-//routes them here:  an admin check, then the stock mutation run as the system.
+//routes them here:  an admin check, then the stock mutation run as the system, with the args named for it and no other.
 namespace Jde::Access::Server{
 	struct AdminWriteAwait : TAwait<jvalue>, noncopyable{
 		AdminWriteAwait( QL::MutationQL m, UserPK executer, SRCE )ι:TAwait<jvalue>{ sl }, _mutation{ move(m) }, _executer{ executer }{}
 		α Suspend()ι->void override{ Execute(); }
 	protected:
 		β Test()ε->void=0;
-		β Execute()ι->TAwait<jvalue>::Task;//Test, then the stock mutation as the system.
+		β Execute()ι->TAwait<jvalue>::Task=0;//Test, then the stock mutation as the system.
 		QL::MutationQL _mutation;
 		Jde::UserPK _executer;
 	};
@@ -21,6 +21,7 @@ namespace Jde::Access::Server{
 		using AdminWriteAwait::AdminWriteAwait;
 	private:
 		α Test()ε->void override;
+		α Execute()ι->TAwait<jvalue>::Task override;//its event says which resource, which the arguments don't.
 	};
 
 	//createResource / updateResource - every instance's resource sync (ResourceSyncAwait), which reaches the AppServer as the
@@ -37,10 +38,12 @@ namespace Jde::Access::Server{
 	};
 
 	//createProvider / purgeProvider - a standalone OpcGateway's provider row for an OpcServer connection, run as the gateway's own
-	//login (the hub's run as the system).  A known user with Administer on `users`:  a purge takes the provider's identities with it.
+	//login (the hub's run as the system).  A known user with Administer on `users`:  a purge takes the provider's identities with it,
+	//and says so of each, as its own purge would:  the caches hold identities, and no providers.
 	struct ProviderMAwait final : AdminWriteAwait{
 		using AdminWriteAwait::AdminWriteAwait;
 	private:
 		α Test()ε->void override;
+		α Execute()ι->TAwait<jvalue>::Task override;
 	};
 }

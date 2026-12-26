@@ -75,7 +75,7 @@ local defaultOps = ["Create", "Read", "Update", "Delete", "Purge", "Administer"]
 			columns:{
 				identityId: pkSequenced,
 				providerId: tables.providers.columns.providerId+{ pkTable: "providers", nullable:true, i: 15, sk:null },
-				isGroup: types.bit+{ default: false, i: 101 },
+				isGroup: types.bit+{ default: false, updateable: false, i: 101 },//the cache and the grants know an identity as the kind it was made.
 				email: types.varchar+{ length: 256, nullable: true, comment: "cert SAN rfc822 at key enrollment, login email for Google", i: 110 },//not in slugColumns - roles shares that block.
 			}+slugColumns,
 			naturalKeys:[ ["name","provider_id"], ["slug"] ],
@@ -127,20 +127,20 @@ local defaultOps = ["Create", "Read", "Update", "Delete", "Purge", "Administer"]
 		resources:{
 			columns: {
 				resourceId: smallSequenced,
-				schemaName: types.varchar+{ length: 32, i:1 },
+				schemaName: types.varchar+{ length: 32, caseSensitive: true, i:1 }, //the natural key compares by case, as the authorizer's cache does:  a criteria is a node's id.
 				name: types.varchar+{ length: 64, i:10 },
-				slug:types.varchar+{ length: 32, i:20 },
+				slug:types.varchar+{ length: 32, caseSensitive: true, i:20 },
 				attributes: types.uint16+{ nullable: true, i:30 },
 				created: types.dateTime+{ insertable: false, updateable: false, default: sqlFunctions.now.name, i:40 },
 				updated: types.dateTime+{ nullable: true, insertable: false, updateable: false, i:50 },
 				deleted:types.dateTime+{ nullable: true, insertable: false, updateable: false, i:60 },
 				description: types.varchar+{ length: 2048, nullable: true, i:70 },
-				criteria: types.varchar+{ nullable: true, length:672, i:100 },
+				criteria: types.varchar+{ nullable: true, length:672, caseSensitive: true, i:100 },
 				allowed: types.ulong+{ pkTable: "rights", i:101, nullable:true, comment: "available rights for this resource" }
 			},
 			ops: ["Read", "Delete", "Administer", "Subscribe"], //Create/Update, and Purge by the row's key: an administrator of the row's schema (Server::CustomMutation, ResourceMAwait) - the instances' resource sync, and a gateway purging a hist group's own row with the group (#357).  Purge by id: the system's.
 			purgeProc: "resource_purge", //the grants on the row go with it - its permission_rights rows, the permissions they belong to and their acl and role_members rows - which reference it with no cascade, so a bare delete failed while any grant stood (ResourceTests).
-			naturalKeys: [["schema_name", "slug", "criteria"]],
+			naturalKeys: [["schema_name", "slug", "criteria"]], //one null criteria, a slug's root, is config/sql/<dialect>/access_resources_root.sql's.
 		},
 		permissions:{
 			columns: {

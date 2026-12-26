@@ -7,7 +7,6 @@
 #include <jde/db/awaits/ExecuteAwait.h>
 #include <jde/db/awaits/SelectAwait.h>
 #include <jde/db/Row.h>
-#include <jde/fwk/chrono.h>
 #include <jde/fwk/co/AnyAwait.h>
 #include <jde/ql/ql.h>
 #include <jde/ql/IQL.h>
@@ -29,6 +28,13 @@ namespace Jde::Access::Server{
 	//on the await rather than this frame:  the coroutines take them by reference, and AddPermission reads `rights` again after
 	//its admin check, which suspends when the schema's authorizer is remote.
 	α RoleMAwait::Start()ι->void{
+		try{
+			Authorizer().TestUser( _userPK, _sl );//as AclQLAwait::Suspend, and ahead of the slug's lookup:  the anonymous aren't told which roles there are.
+		}
+		catch( runtime_error& e ){
+			ResumeExp( move(e) );
+			return;
+		}
 		_args = _mutation.ExtrapolateVariables();
 		if( auto id = _mutation.FindId<RolePK::Type>(); id )
 			Dispatch( RolePK{*id} );
@@ -48,18 +54,17 @@ namespace Jde::Access::Server{
 			ResumeExp( move(e) );
 		}
 	}
-	//The notification the listener updates the cache from reads ids (AccessListener::RoleChanged), so a slug-keyed mutation is
-	//rewritten to the pks it resolved to before it is published - here for the role, in ResolveChildren for its members.
 	α RoleMAwait::Dispatch( RolePK rolePK )ι->void{
-		_mutation.Args["id"] = rolePK.Value;
-		_mutation.Args.erase( "slug" );
-		let rights = _args.if_contains( "permissionRight" );
-		if( auto role = _args.if_contains("role"); role && role->is_object() )
-			Members( rolePK, role->get_object() );
-		else if( rights && rights->is_object() && _mutation.Type==QL::EMutationQL::Remove )
+		let role = Json::FindObject( _args, "role" );
+		let rights = Json::FindObject( _args, "permissionRight" );
+		if( role && rights )//one is written, so the other would be dropped without a word (access-review4 #8).
+			ResumeExp( Exception{_sl, ExceptionArgs{EHttpStatus::BadRequest}, "Invalid mutation, expecting 'role' or 'permissionRight', not both."} );
+		else if( role )
+			Members( rolePK, *role );
+		else if( rights && _mutation.Type==QL::EMutationQL::Remove )
 			RemovePermission( rolePK );
-		else if( rights && rights->is_object() )
-			AddPermission( rolePK, rights->get_object() );
+		else if( rights )
+			AddPermission( rolePK, *rights );
 		else
 			ResumeExp( Exception{"Invalid mutation, expecting object 'role' or 'permissionRight'."} );
 	}
@@ -70,12 +75,15 @@ namespace Jde::Access::Server{
 			y = slug->is_array() ? Json::FromArray<string>( slug->get_array() ) : vector<string>{ string{Json::AsString(childRole, "slug")} };
 		return y;
 	}
-	α RoleMAwait::Members( RolePK parentRolePK, const jobject& childRole )ι->void{
+	α RoleMAwait::Members( RolePK parentRolePK, const jobject& childRole )ι->VoidTask{
 		try{
 			TestAccessAdmin( "roles", _userPK, _sl );//TestAddRoleMember in AddMembers is only the cycle check - the executer gate is here, as in AclQLAwait::InsertRole.
 			_children.clear();
 			if( let ids = childRole.if_contains("id"); ids )
 				Json::Visit( *ids, [&](const jvalue& v){ _children.push_back( RolePK{Json::AsNumber<RolePK::Type>(v)} ); } );
+			vector<RolePK> sent{ _children };//the ids alone:  a slug is looked up in access_roles.
+			sent.push_back( parentRolePK );
+			co_await TestIsRole( move(sent), _sl );
 			if( auto slugs = childSlugs(childRole); slugs.size() )
 				ResolveChildren( parentRolePK, move(slugs) );
 			else if( _children.empty() )
@@ -97,8 +105,6 @@ namespace Jde::Access::Server{
 				THROW_IFX( !pk, Exception(_sl, ELogLevel::Debug, "Role '{}' not found.", slug) );
 				_children.push_back( RolePK{*pk} );
 			}
-			jarray ids; for( let child : _children ) ids.push_back( child.Value );
-			_mutation.Args["role"] = jobject{ {"id", move(ids)} };//as above - the listener reads role/id.
 			if( _mutation.Type==QL::EMutationQL::Remove )
 				RemoveMembers( parentRolePK );
 			else
@@ -110,20 +116,45 @@ namespace Jde::Access::Server{
 	}
 	//A member the role already holds is left alone rather than inserted twice:  the seed reruns on every -sync start, and a
 	//duplicate key there would fail the whole file.  The cache's view - loaded at start, kept by the listener.
-	α RoleMAwait::AddMembers( RolePK parentRolePK )ι->DB::ExecuteAwait::Task{
+	α RoleMAwait::AddMembers( RolePK parentRolePK )ε->void{
+		let& table = GetTable( "role_members" );
+		vector<MemberWrite> writes;
+		for( auto childRolePK : _children ){
+			if( Authorizer().IsRoleMember(parentRolePK, childRolePK) )
+				continue;
+			Authorizer().TestAddRoleMember( parentRolePK, childRolePK );
+			DB::InsertClause insert;
+			insert.Add( table.GetColumnPtr("role_id"), parentRolePK.Value );
+			insert.Add( table.GetColumnPtr("member_id"), childRolePK.Value );
+			writes.emplace_back( childRolePK, insert.Move() );
+		}
+		WriteMembers( parentRolePK, move(writes) );
+	}
+	α RoleMAwait::RemoveMembers( RolePK parentRolePK )ε->void{
+		let& table = GetTable( "role_members" );
+		//the membership row only - access_role_remove would also drop the child's access_permissions row, ie purge the role itself.
+		let sql = Ƒ( "delete from {} where {}=? and {}=?", table.DBName, table.GetColumnPtr("role_id")->Name, table.GetColumnPtr("member_id")->Name );
+		vector<MemberWrite> writes;
+		for( let childRolePK : _children )
+			writes.emplace_back( childRolePK, DB::Sql{sql, {DB::Value{parentRolePK.Value}, DB::Value{childRolePK.Value}}} );
+		WriteMembers( parentRolePK, move(writes) );
+	}
+	//All or none:  one written ahead of one that failed was in no event, so the cache didn't have it and its next add was a duplicate
+	//key, until a restart (access-review4 #21).
+	α RoleMAwait::WriteMembers( RolePK parentRolePK, vector<MemberWrite> writes )ι->VoidTask{
 		try{
-			let& table = GetTable( "role_members" );
-			uint rowCount{};
-			for( auto childRolePK : _children ){
-				if( Authorizer().IsRoleMember(parentRolePK, childRolePK) )
-					continue;
-				Authorizer().TestAddRoleMember( parentRolePK, childRolePK );
-				DB::InsertClause insert;
-				insert.Add( table.GetColumnPtr("role_id"), parentRolePK.Value );
-				insert.Add( table.GetColumnPtr("member_id"), childRolePK.Value );
-				rowCount += co_await table.Schema->DS()->Execute( insert.Move() );
+			jarray changed;
+			if( writes.size() ){
+				co_await DS().Transact( [&]( sp<DB::ITransaction> transaction )->AnyVoidTask{
+					for( auto& [childRolePK, sql] : writes ){
+						if( co_await Any(transaction->Execute(move(sql), _sl)) )
+							changed.push_back( childRolePK.Value );
+					}
+				}, _sl );
 			}
-			QL::Subscriptions::OnMutation( _mutation, jvalue{} );
+			let rowCount = changed.size();
+			if( rowCount )
+				QL::Subscriptions::OnCommit( _mutation, {{"id", parentRolePK.Value}, {"role", {{"id", move(changed)}}}} );
 			Resume( rowCount );
 		}
 		catch( runtime_error& e ){
@@ -150,17 +181,6 @@ namespace Jde::Access::Server{
 		y.Schema = schema ? move( *schema ) : auth.GetSchema( y.Slug, sl );
 		return y;
 	}
-	//Deleted rows too:  access_role_add creates a missing root resource unenforced (f8b191cd), and `deleted is null` missed
-	//the very row it had just made - the grant went out with no resource id, the authorizer dropped it, and until a restart
-	//a grant on it by id was refused, enforcing it threw in the listener, and Effective rights read a lockout
-	//(reviews/m3-closing.md #11 - the hub's seed-created `opc.install nodeIds`).  Its id and `deleted` go out with the grant,
-	//so the listener caches the row as it is;  only a live row joins the enforced set here.
-	Ω resourceSelect( const ResourceKey& key )ε->DB::Sql{
-		vector<DB::Value> params{ {key.Schema}, {key.Slug} };
-		if( key.Criteria )
-			params.emplace_back( *key.Criteria );
-		return { Ƒ("select resource_id, deleted from {} where schema_name=? and slug=? and {}", GetTable("resources").DBName, key.Criteria ? "criteria=?" : "criteria is null"), move(params) };
-	}
 	//A grant names a resource there is:  its own row or, for a criteria, its slug's root, under which access_role_add makes a
 	//node's or a group's row.  Only the seed's add makes a root, since it runs before a service declares its own:  a client's
 	//grant on a name that is none answered 200 and left an unenforced row of it.
@@ -168,30 +188,12 @@ namespace Jde::Access::Server{
 		vector<DB::Value> params{ {key.Schema}, {key.Slug} };
 		if( key.Criteria )
 			params.emplace_back( *key.Criteria );
-		return { Ƒ("select resource_id from {} where schema_name=? and slug=? and {}", GetTable("resources").DBName, key.Criteria ? "(criteria is null or criteria=?)" : "criteria is null"), move(params) };
+		return { Ƒ("select schema_name, slug, criteria from {} where schema_name=? and slug=? and {}", GetTable("resources").DBName, key.Criteria ? "(criteria is null or criteria=?)" : "criteria is null"), move(params) };
 	}
-	Ω resourceRow( const DB::Row& row, const ResourceKey& key, Authorize& auth )ε->jobject{
-		const ResourcePK resourcePK{ row.Get<ResourcePK::Type>(0) };
-		jobject y{ {"id", resourcePK.Value} };
-		if( let deleted = row.GetOpt<DB::DBTimePoint>(1); deleted )
-			y["deleted"] = ToIsoString( *deleted );//a string:  Resource(jobject) reads it with Json::FindTimePoint, which takes nothing else
-		else
-			auth.AddResource( resourcePK, key.Schema, key.Slug, key.Criteria.value_or(string{}) );
-		return y;
-	}
-	//a subscription filtering permissionRights{resource(schemaName:…)} hears only the schemas it names.
-	Ω subscribesToSchema( const QL::TableQL& subscription, str schema )ι->bool{
-		let permissionRights = subscription.FindTable( "permissionRights" );
-		let resource = permissionRights ? permissionRights->FindTable( "resource" ) : nullptr;
-		let filter = resource ? resource->FindPtr<jvalue>( "schemaName" ) : nullptr;
-		if( !filter )
-			return true;
-		if( filter->is_string() )
-			return schema==filter->get_string();
-		if( filter->is_array() )
-			return std::ranges::any_of( filter->get_array(), [&](let& v){ return v.is_string() && schema==v.get_string(); } );
-		DBGT( ELogTags::Access, "Unexpected schemaName type in subscription: {}", serialize(*filter) );
-		return false;
+	//The admin check went by the key as it was sent, so a row the database takes for it and the cache doesn't - MySQL and SQL Server
+	//ignore a trailing space - is one nobody checked.
+	Ω isKeys( const DB::Row& row, const ResourceKey& key )ι->bool{
+		return row.GetString(0)==key.Schema && row.GetString(1)==key.Slug && ( row.IsNull(2) || row.GetString(2)==key.Criteria );
 	}
 	//addRole( id:1, permissionRight:{allowed:1, denied:0, resource:{schemaName:"opc.default", slug:"nodeIds", criteria:null}} )
 	α RoleMAwait::AddPermission( RolePK rolePK, const jobject& rights )ι->TAwait<PermissionPK::Type>::Task{
@@ -200,11 +202,12 @@ namespace Jde::Access::Server{
 			let key = resolveResourceKey( Json::AsObject(rights, "resource"), auth, _sl );
 			auto adminCheck = auth.TestAdminGrant( key.Schema, key.Slug, key.Criteria.value_or(""), _userPK );//the schema's OpcServer answers when one is registered - it knows which resource governs the node; else the flat rule, where a criteria without a row falls back to the slug's root (appserver-review3 #13).
 			co_await *adminCheck;
+			co_await TestIsRole( {rolePK}, _sl );
 			let& table = GetTable( "roles" );
 			auto ds = table.Schema->DS();
 			if( !_mutation.AddIfMissing ){
 				let named = co_await Any( ds->SelectAsync(rowOrRootSelect(key)) );
-				THROW_IFX( named.empty(), Exception(_sl, ExceptionArgs{EHttpStatus::NotFound}, "Resource '{}/{}' not found.", key.Schema, key.Slug) );
+				THROW_IFX( named.empty() || !std::ranges::all_of(named, [&]( let& row ){ return isKeys(row, key); }), Exception(_sl, ExceptionArgs{EHttpStatus::NotFound}, "Resource '{}/{}' not found.", key.Schema, key.Slug) );
 			}
 			else{//the seed's add (LocalQL::Upsert):  a role that already holds a grant on this resource keeps it as it is.  access_role_add would have rewritten it with the seed's numbers at every -sync start - Delete back on a hardened Engineer, a deny on Viewer cleared (reviews/m3-closing.md #12, ruled 09-21).
 				let byCriteria = key.Criteria ? "r.criteria=?" : "r.criteria is null";
@@ -221,57 +224,38 @@ namespace Jde::Access::Server{
 			}
 			DB::InsertClause insert{ DB::Names::ToSingular(table.DBName)+"_add" };
 			insert.Add( rolePK.Value );
-			insert.Add( underlying(FindRights(rights, "allowed").value_or(ERights::None)) );//as the cache reads the event.
+			insert.Add( underlying(FindRights(rights, "allowed").value_or(ERights::None)) );
 			insert.Add( underlying(FindRights(rights, "denied").value_or(ERights::None)) );
 			insert.Add( key.Slug );
 			insert.Add( key.Schema );
 			insert.AddOpt( key.Name );
 			insert.AddOpt( key.Criteria );
-			let permissionPK = co_await ds->InsertSeq<PermissionPK::Type>( move(insert) );
-			jobject y;
-			auto& permissionRight = y["permissionRight"].emplace_object();
-			if( auto resourcePK = auth.FindActiveResourcePK(key.Schema, key.Slug, key.Criteria.value_or(string{})); resourcePK )
-				permissionRight["resource"] = jobject{ {"id", resourcePK->Value} };
-			else{
-				let rows = co_await Any( ds->SelectAsync(resourceSelect(key)) );
-				if( rows.size() )
-					permissionRight["resource"] = resourceRow( rows.front(), key, auth );
-			}
-			permissionRight["id"] = permissionPK;
-			QL::Subscriptions::OnMutation( _mutation, y, [&]( QL::TableQL& subscription ){ return subscribesToSchema( subscription, key.Schema ); } );
-			Resume( y );
+			jobject grant;
+			co_await WriteGrant( move(insert), grant, _sl );//its resource too, which access_role_add may have made just now.
+			QL::Subscriptions::OnCommit( _mutation, {{"id", rolePK.Value}, {"permissionRight", grant}} );
+			Resume( jobject{{"permissionRight", move(grant)}} );
 		}
 		catch( runtime_error& e ){
 			ResumeExp( move(e) );
 		}
 	}
 
-	α RoleMAwait::RemoveMembers( RolePK parentRolePK )ι->DB::ExecuteAwait::Task{
+	α RoleMAwait::RemovePermission( RolePK parentRolePK )ι->VoidTask{
 		try{
-			let& table = GetTable( "role_members" );
-			//the membership row only - access_role_remove would also drop the child's access_permissions row, ie purge the role itself.
-			let sql = Ƒ( "delete from {} where {}=? and {}=?", table.DBName, table.GetColumnPtr("role_id")->Name, table.GetColumnPtr("member_id")->Name );
-			uint rowCount{};
-			for( let childRolePK : _children )
-				rowCount += co_await table.Schema->DS()->Execute( DB::Sql{sql, {DB::Value{parentRolePK.Value}, DB::Value{childRolePK.Value}}} );
-			QL::Subscriptions::OnMutation( _mutation, jvalue{} );
-			Resume( rowCount );
-		}
-		catch( runtime_error& e ){
-			ResumeExp( move(e) );
-		}
-	}
-	α RoleMAwait::RemovePermission( RolePK parentRolePK )ι->DB::ExecuteAwait::Task{
-		try{
-			const PermissionPK permissionPK{ _mutation.AsPathNumber<PermissionPK::Type>("permissionRight/id") };
+			const PermissionPK permissionPK{ Json::AsNumber<PermissionPK::Type>(_args, "permissionRight/id") };
 			auto adminCheck = Authorizer().TestAdminRevoke( permissionPK, _userPK, _sl );//the gate AddPermission takes to grant it, on the permission's resource.
 			co_await *adminCheck;
 			let& table = GetTable( "roles" );
 			DB::InsertClause remove{ DB::Names::ToSingular(table.DBName)+"_remove" };
 			remove.Add( parentRolePK.Value );
 			remove.Add( permissionPK.Value );
-			let y = co_await table.Schema->DS()->Execute( remove.Move() );
-			QL::Subscriptions::OnMutation( _mutation, jvalue{} );
+			jobject grant;
+			uint y{};
+			co_await table.Schema->DS()->Transact( [&]( sp<DB::ITransaction> transaction )->AnyVoidTask{
+				co_await ReadGrant( *transaction, permissionPK, grant, _sl );//while it stands, as AclQLAwait::PurgeAcl.  The check above is by the cache, which can be behind the row.
+				y = co_await Any( transaction->Execute(remove.Move(), _sl) );
+			}, _sl );
+			QL::Subscriptions::OnCommit( _mutation, {{"id", parentRolePK.Value}, {"permissionRight", move(grant)}} );
 			ResumeScaler( y );
 		}
 		catch( runtime_error& e ){

@@ -7,8 +7,8 @@
 //delete failed, leaving an identity row nothing could purge (access-review3 #14).  PurgeAwait still follows with its own
 //`delete from access_identities` for the extended table; that is a no-op after this.  For a user only, as the group twin is
 //for a group (access-refactor B5).
-namespace Jde::DB::Sqlite::AccessProcs{
-	α RegisterAccessUserPurge( IProcs& procs )ι->void{
+namespace Jde::DB::Sqlite{
+	α AccessProcs::RegisterAccessUserPurge( IProcs& procs )ι->void{
 		procs.RegisterProc( "access_user_purge", [&procs]( sqlite3& db, const vector<Value>& params, RowΛ*, SL sl )->uint{
 			if( procs.ScalarUInt(db, "select 1 from access_identities where identity_id=? and is_group=0", {params[0]}, sl) ){
 				procs.ExecuteStatement( db, "delete from access_profiles where identity_id=?", {params[0]}, nullptr, sl );

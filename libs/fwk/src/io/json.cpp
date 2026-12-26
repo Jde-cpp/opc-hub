@@ -108,7 +108,14 @@ namespace Jde{
 
 	α Json::FindTimePoint( const jobject& o, sv path )ι->optional<TimePoint>{
 		let v = FindValue( o, path );
-		return v && v->is_string() ? Chrono::ToTimePoint( string{v->get_string()} ) : optional<TimePoint>{};
+		if( !v || !v->is_string() )
+			return {};
+		try{
+			return Chrono::ToTimePoint( string{v->get_string()} );
+		}
+		catch( const Exception& ){//no time, a client's text perhaps:  logged where it was thrown.
+			return {};
+		}
 	}
 
 	α Json::FindTimeZone( const jobject& o, sv path, const std::chrono::time_zone& dflt, ELogLevel level, SL sl )ι->const std::chrono::time_zone&{

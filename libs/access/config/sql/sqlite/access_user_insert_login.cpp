@@ -4,8 +4,8 @@
 
 //Twin of ../mysql/access_user_insert_login.sql - the generated access_identity_insert `call` is inlined via IdentityInsert.
 //	params: [0]=_login_name, [1]=_provider_id, [2]=_provider_slug; out _identity_id returned as the result row.
-namespace Jde::DB::Sqlite::AccessProcs{
-	α RegisterAccessUserInsertLogin( IProcs& procs )ι->void{
+namespace Jde::DB::Sqlite{
+	α AccessProcs::RegisterAccessUserInsertLogin( IProcs& procs )ι->void{
 		procs.RegisterProc( "access_user_insert_login", [&procs]( sqlite3& db, const vector<Value>& params, RowΛ* onRow, SL sl )->uint{
 			Value providerId = params[1];
 			optional<string> providerName;

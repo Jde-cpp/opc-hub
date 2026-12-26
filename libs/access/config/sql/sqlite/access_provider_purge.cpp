@@ -4,8 +4,8 @@
 //	params: [0]=_provider_id; no out params.
 //The identities' children go first - profiles, acl rows, group rows - or the users/identities deletes fail on their fk
 //(access-review3 #14); the same set access_user_purge takes for one identity.
-namespace Jde::DB::Sqlite::AccessProcs{
-	α RegisterAccessProviderPurge( IProcs& procs )ι->void{
+namespace Jde::DB::Sqlite{
+	α AccessProcs::RegisterAccessProviderPurge( IProcs& procs )ι->void{
 		procs.RegisterProc( "access_provider_purge", [&procs]( sqlite3& db, const vector<Value>& params, RowΛ*, SL sl )->uint{
 			procs.ExecuteStatement( db, "delete from access_profiles where identity_id in ( select identity_id from access_identities where provider_id=? )", {params[0]}, nullptr, sl );
 			procs.ExecuteStatement( db, "delete from access_acl where identity_id in ( select identity_id from access_identities where provider_id=? )", {params[0]}, nullptr, sl );

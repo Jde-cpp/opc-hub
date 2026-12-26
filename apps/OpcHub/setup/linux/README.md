@@ -196,7 +196,7 @@ services create:
   OpcHub/                                                the product dir (Process::ProductName): created here by the
                                                          service -> OpcHub.db, ssl/, *.log
     access-meta.jsonnet access-ql.jsonnet app-meta.jsonnet opcGateway-meta.jsonnet common-meta.libsonnet
-    sql/  access.mutation, access.roles (libs/access/config/release.*), app.mutation, sqlite views + trigger (*.sql)
+    sql/  access.mutation, access.roles (libs/access/config/release.*), app.mutation, sqlite views, trigger + index (*.sql)
           access_google.mutation, access_opcServer.mutation, access_opcServer.roles, gateway_opcServer.mutation - the
           OPC UA server's (libs/access/config/release-*, apps/OpcGateway/config/release-opcServer.mutation): the Web
           UI's Google provider, the server as the default connection with its provider row, the OPC Server Instance role

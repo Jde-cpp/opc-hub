@@ -203,7 +203,7 @@ C:\ProgramData\Jde-Cpp
   OpcHub\                                                the product dir (Process::ProductName): created here by the service -> OpcHub.db, ssl\, *.log
     access-meta.jsonnet access-ql.jsonnet app-meta.jsonnet opcGateway-meta.jsonnet common-meta.libsonnet
     sql\  access.mutation (libs/access/config/release.mutation) access.roles (libs/access/config/release.roles)
-          app.mutation, the sqlite *.sql views and trigger
+          app.mutation, the sqlite *.sql views, trigger and index
           with the OPC UA Server: access_google.mutation, access_opcServer.mutation, access_opcServer.roles
           (libs/access/config/release-google.mutation, release-opcServer.mutation, release-opcServer.roles),
           gateway_opcServer.mutation (apps/OpcGateway/config/release-opcServer.mutation)

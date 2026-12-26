@@ -61,7 +61,7 @@ namespace Jde::QL::Tests{
 		auto transaction = BlockAwait( DS().Begin() );
 		let item = Track( AsNumber<uint>(Run(transaction, R"(mutation createItem( name:"tx-commit", slug:"tx-commit", itemType:"Gadget" ))").at(0).as_object(), "id") );
 		Run( transaction, Ƒ(R"(mutation updateItem( id:{}, description:"set" ))", item) );
-		Run( transaction, Ƒ("mutation addItemLabel( id:{}, labelId:{} )", item, label) );
+		Run( transaction, Ƒ("mutation addItemLabel( itemId:{}, labelId:{} )", item, label) );
 		Run( transaction, Ƒ("mutation purgeLabel( id:{} )", spare) );
 		EXPECT_EQ( heard(), 0u ) << "published before the commit";
 		BlockAwait( transaction->Commit() );
@@ -72,6 +72,8 @@ namespace Jde::QL::Tests{
 		EXPECT_EQ( heard(), 4u );
 		ASSERT_EQ( created->Changes.size(), 1u );
 		EXPECT_EQ( AsNumber<uint>(created->Body(0), "id"), item );
+		ASSERT_EQ( added->Changes.size(), 1u );
+		EXPECT_EQ( FindNumber<uint>(added->Body(0), "id"), item );//sent as itemId.
 	}
 	TEST_F( TransactionOpsTests, AHandedTransactionRolledBackLeavesNothing ){
 		let label = Label( "tx-rollback-label" );

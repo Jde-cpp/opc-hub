@@ -1,6 +1,7 @@
 #include <jde/access/AccessListener.h>
-#include <jde/ql/ql.h>
+#include <jde/fwk/process/process.h>
 #include <jde/access/Authorize.h>
+#include <jde/access/awaits/ConfigureAwait.h>
 #include "accessInternal.h"
 
 #define let const auto
@@ -19,13 +20,122 @@ namespace Jde::Access{
 		_observers.erase( handle );
 	}
 	α AccessListener::Shutdown( bool terminate, SL )ι->void{
+		{
+			ul _{ _loadMutex };
+			_loader = {};
+			if( _loadWait )
+				_loadWait.Cancel();
+		}
 		if( terminate )
 			return;
 		_qlServer->Unsubscribe( sp<QL::IListener>{sp<void>{}, this}, {} );
 	}
 	α AccessListener::OnChange( const jvalue& j, QL::SubscriptionId clientId )ε->void{
-		Apply( j, clientId );
+		{
+			ul _{ _heldMutex };
+			if( _holds ){
+				_held.push_back( {j, clientId} );
+				return;
+			}
+		}
+		try{
+			Apply( j, clientId );
+		}
+		catch( const runtime_error& e ){
+			AskLoad( e.what() );
+			throw;
+		}
 		Notify();
+	}
+	AccessListener::Hold::Hold( sp<AccessListener> listener )ι:
+		_listener{ move(listener) }{
+		ul _{ _listener->_heldMutex };
+		++_listener->_holds;
+	}
+	//The snapshot may have some of these already.  In order they still end at the last one's state, as each writes what it names whatever
+	//the cache held;  one whose row a later one removed may find none, and costs a load it didn't need.
+	AccessListener::Hold::~Hold(){
+		for( bool applied{};; ){
+			vector<HeldChange> held;
+			{
+				ul _{ _listener->_heldMutex };
+				if( _listener->_holds==1 )//else another load's hold still stands, and they are its to apply.
+					held.swap( _listener->_held );
+				if( held.empty() )
+					--_listener->_holds;
+			}
+			if( held.empty() ){
+				if( applied )
+					Notify();
+				return;
+			}
+			for( let& [change, id] : held ){
+				try{
+					_listener->Apply( change, id );
+					applied = true;
+				}
+				catch( const runtime_error& e ){
+					DBGT( ELogTags::Access, "[{}]a change held during a load did not apply: {} - {}", _listener->Name, e.what(), serialize(change) );
+					_listener->AskLoad( e.what() );
+				}
+			}
+		}
+	}
+	α AccessListener::SetLoader( Loader f )ι->void{
+		ul _{ _loadMutex };
+		_loader = move( f );
+	}
+	α AccessListener::AskLoad( sv why )ι->void{
+		{
+			ul _{ _loadMutex };
+			if( !_loader )
+				return;
+			_loadAsked = true;
+			if( _loading )
+				return;
+			_loading = true;
+		}
+		WARNT( ELogTags::Access, "[{}]a change did not apply - loading the access cache again: {}", Name, why );
+		LoadAgain( weak_from_this() );
+	}
+	α AccessListener::LoadAgain( wp<AccessListener> weak )ι->VoidTask{
+		for( ;; ){
+			DurationTimer wait{ 1s };//after each load too, so changes that never apply cost no more than one a second.
+			if( auto self = weak.lock(); self ){
+				ul _{ self->_loadMutex };
+				self->_loadWait = wait.Canceller();
+				if( !self->_loader )//shut down during the load.
+					self->_loadWait.Cancel();
+			}
+			let waited = co_await wait;
+			auto self = weak.lock();
+			if( !self )
+				co_return;
+			Loader load;
+			{
+				ul _{ self->_loadMutex };
+				if( waited && !Process::ShuttingDown() )
+					load = self->_loader;
+				self->_loadWait = {};
+				self->_loadAsked = false;
+				if( !load ){
+					self->_loading = false;
+					co_return;
+				}
+			}
+			try{
+				co_await load( self );
+				INFOT( ELogTags::Access, "[{}]Loaded the access cache again.", self->Name );
+			}
+			catch( const runtime_error& e ){//a client whose socket dropped loads as it reconnects.
+				WARNT( ELogTags::Access, "[{}]Could not load the access cache again - it is stale until the next change that does not apply, reconnect or restart: {}", self->Name, e.what() );
+			}
+			ul _{ self->_loadMutex };
+			if( !self->_loadAsked ){
+				self->_loading = false;
+				co_return;
+			}
+		}
 	}
 	α AccessListener::Notify()ι->void{
 		vector<Observer> observers;
@@ -56,8 +166,10 @@ namespace Jde::Access{
 			return;
 		}
 		if( !id ){
-			if( event!=(User|Updated) ) //an update keyed by name or slug renames nobody - UpdateAwait keys on the name before it sets one - and the name is all the cache holds of a user.
+			if( event!=(User|Updated) ){ //an update keyed by name or slug renames nobody - UpdateAwait keys on the name before it sets one - and the name is all the cache holds of a user.
 				WARNT( ELogTags::Access, "[{}]a notification for event {} carried no id, and nothing else finds the row - the access cache is stale for it until a reload: {}", Name, hex(underlying(event)), serialize(object) );
+				AskLoad( "it carried no id" );
+			}
 			return;
 		}
 		let pk = *id;
@@ -156,11 +268,16 @@ namespace Jde::Access{
 		using enum ESubscription;
 		switch( event ){
 			case Created:
+			case Updated:
 				if( !resourcePK ){ //an insert's id comes back from its proc's out row, so this is not expected - but pk 0 in the cache would be worse than a stale one.
-					WARNT( ELogTags::Access, "[{}]a resource Created notification carried no id - not cached: {}", Name, serialize(o) );
+					WARNT( ELogTags::Access, "[{}]a resource {} notification carried no id - not cached: {}", Name, event==Created ? "Created" : "Updated", serialize(o) );
+					AskLoad( "it carried no id" );
 					break;
 				}
-				Authorizer().CreateResource( {resourcePK, o} );
+				if( event==Created )
+					Authorizer().CreateResource( {resourcePK, o} );
+				else
+					Authorizer().UpdateResource( resourcePK, o );
 				break;
 			case Deleted:
 			case Restored:

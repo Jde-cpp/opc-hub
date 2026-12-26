@@ -34,17 +34,16 @@ namespace Jde::Access::Server{
 			}();
 			optional<jarray> members;
 			bool haveId{};
+			//Anything past the key has to find the group:  under `group(id:5, deleted:null)` a deleted one's members came back.
+			let keyAlone = IsKeyAlone( _query );
 			_query.JsonName = _query.IsPlural() ? "identities" : "identity"; //from members, want distinct + nothing in members table except for members.
 			_query.SetDBTable( GetTablePtr("identities", _sl) );//the rename alone left _dbTable on access_groups - the member map, one row per member - so SelectStatement joined it to its identities base and fanned a group out into one row per member.
 			_query.AddFilter( "is_group", true );
 			_query.ReturnRaw = true;
-			let keyOnly = std::ranges::all_of( _query.Args, [](let& arg){ return arg.key()=="id" || arg.key()=="slug" || arg.key()=="is_group"; } );
 			let plural = _query.IsPlural();
-			let addedId = !plural && !keyOnly && _query.Columns.empty() && _query.AddColumn( "id" );
+			//the members are matched to their group by its id, so one not asked for is selected, and taken out below (access-review4 #22).
+			let addedId = !keyAlone && ( membersQL || (!plural && _query.Columns.empty()) ) && _query.AddColumn( "id" );
 			auto groupWhere = QL::ToWhereClause( _query, GetTable("identities") );//the members query's filter:  the QLAwait below moves _query.
-			//the shortcut serves one group's members - `group(id:5){ groupMembers{…} }` needs nothing from identities.  Selecting id
-			//queries:  `groups{ id }` and `group(slug:"x"){ id }` used to come back empty whatever the table held.  So does a filter past
-			//the key:  `group(id:5, deleted:null)` has to find the group, or a deleted one's members came back under it.
 			let query = !_query.Columns.empty();
 			auto groups = query ? co_await QL::QLAwait( move(_query), system, _sl ) : _query.DefaultResult();
 			if( query && !plural && (groups.is_null() || (groups.is_object() && groups.get_object().empty())) ){//no group, so no members to hang on it
@@ -62,17 +61,13 @@ namespace Jde::Access::Server{
 				else if( membersResult.is_object() )
 					members = jarray{ move(membersResult.get_object()) };
 			}
-			if( !members ){
-				Resume( jvalue{move(groups)} );
-				co_return;
-			}
 			auto addMembers = [&](jobject& group){
-				const GroupPK groupPK{ Json::FindNumber<GroupPK::Type>(group, "id").value_or(0) };//did not ask for group_id.
+				const GroupPK groupPK{ keyAlone ? 0 : Json::AsNumber<GroupPK::Type>(group, "id") };
 				jarray groupMembers;
 				for( auto&& memberValue : *members ){
 					auto& member = memberValue.as_object();
 					const GroupPK memberGroupPK{ Json::FindNumber<GroupPK::Type>(member, "groupId").value_or(0) };//group already assigned
-					if( !groupPK || memberGroupPK==groupPK ){
+					if( keyAlone || memberGroupPK==groupPK ){
 						member.erase( "groupId" );
 						if( haveId )
 							member["id"] = Json::AsNumber<IdentityPK::Type>( member, "memberId" );
@@ -82,10 +77,14 @@ namespace Jde::Access::Server{
 				}
 				group["groupMembers"] = groupMembers;
 			};
-			if( !groups.is_null() )
-				Json::Visit( groups, addMembers );
-			if( addedId )
-				groups.as_object().erase( "id" );
+			if( !groups.is_null() ){
+				Json::Visit( groups, [&](jobject& group){
+					if( members )
+						addMembers( group );
+					if( addedId )
+						group.erase( "id" );
+				} );
+			}
 			Resume( move(groups) );
 		}
 		catch( boost::system::system_error& e ){

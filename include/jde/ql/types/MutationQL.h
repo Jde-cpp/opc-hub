@@ -20,6 +20,7 @@ namespace Jde::QL{
 		optional<TableQL> ResultRequest;
 		bool ReturnRaw;
 		EMutationQL Type;
+		jobject EventFields;//what a custom mutation that reruns this as the stock op knows of the row, and its subscribers hear beside the result and the arguments.
 		bool AddIfMissing{};//LocalQL::Upsert's adds - the seeds':  an add whose target already holds it changes nothing, so an admin's edit to a seeded grant survives the next start (reviews/m3-closing.md #12).  Only RoleMAwait's permission add reads it; a member add skips an existing member anyway.
 	};
 	//The variables a mutation makes available:  its result a, with its extrapolated arguments b merged in.  Objects merge

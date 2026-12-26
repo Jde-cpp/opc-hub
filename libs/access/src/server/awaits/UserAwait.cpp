@@ -46,10 +46,12 @@ namespace Jde::Access::Server{
 		try{
 			_query.Tables.clear();
 			_query.ReturnRaw = true;
-			auto userInfo = _query.Columns.size() ? co_await QL::QLAwait<jvalue>( move(_query), {}, _executer, _sl ) : jobject{};
+			let keyAlone = IsKeyAlone( _query );
+			let addedId = !keyAlone && _query.AddColumn( "id" );//the groups are matched to their user by it, so it is taken out below (access-review4 #22).
+			auto userInfo = keyAlone ? jobject{} : co_await QL::QLAwait<jvalue>( move(_query), {}, _executer, _sl );
 			if( !userInfo.is_null() ){
 				Json::Visit( userInfo, [&](jobject& user){
-					let userPK = user.contains("id") ? QL::AsId<UserPK::Type>( user ) : optional<UserPK::Type>{};
+					let userPK = keyAlone ? optional<UserPK::Type>{} : QL::AsId<UserPK::Type>( user );
 					jarray userGroups;
 					for( auto v=groups.begin(); v!=groups.end(); ){
 						auto& group = v->as_object();
@@ -61,6 +63,8 @@ namespace Jde::Access::Server{
 							v = std::next(v);
 					}
 					user["groups"] = userGroups;
+					if( addedId )
+						user.erase( "id" );
 				} );
 			}
 			Resume( move(userInfo) );

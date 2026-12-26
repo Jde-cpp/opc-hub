@@ -57,7 +57,7 @@ hub        all      data/OpcHub                                   libs/db/config
 hub        all      data/OpcHub/sql!                              libs/access/config/release.mutation  access.mutation  #the release seed, not the dev one
 hub        all      data/OpcHub/sql!                              libs/access/config/release.roles  access.roles  #the roles, Viewer … Owner
 hub        all      data/OpcHub/sql!                              apps/AppServer/config/app.mutation
-hub        all      data/OpcHub/sql!                              libs/access/config/sql/sqlite/*.sql  #<schema>_*.sql - the sqlite views;  the procs are compiled into the MODULEs
+hub        all      data/OpcHub/sql!                              libs/access/config/sql/sqlite/*.sql  #<schema>_*.sql - the sqlite views, trigger and index;  the procs are compiled into the MODULEs
 hub        all      data/OpcHub/sql!                              apps/AppServer/config/sql/sqlite/*.sql
 hub        all      data/OpcHub/sql!                              apps/OpcGateway/config/sql/sqlite/*.sql
 

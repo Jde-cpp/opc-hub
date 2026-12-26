@@ -127,8 +127,11 @@ namespace Jde::QL{
 		for( let& arg : input ){
 			if( arg.key()=="id" || arg.key()=="slug" )
 				continue;
-			if( let column = table.FindColumn( arg.key() ); column )
-				update.Where.Add( column, DB::Value{column->Type, arg.value()} );
+			//Each narrows the statement, so one that names no column of the table it updates is refused:  dropped, more rows went than the
+			//caller named.  By its json name, `schemaName` - by its sql one it was dropped too.
+			let column = deleted->Table->FindColumn( DB::Names::FromJson(arg.key()) );
+			THROW_IFX( !column, Exception(_sl, ExceptionArgs{EHttpStatus::BadRequest}, "'{}' can't pick the rows of {}:  {} has no such column.", string{arg.key()}, _mutation.CommandName, deleted->Table->Name) );
+			update.Where.Add( column, JsonColumn{column}.ToValue(arg.value()) );
 		}
 		return update;
 	}

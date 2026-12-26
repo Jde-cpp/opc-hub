@@ -193,6 +193,13 @@ namespace Jde::QL::Tests{
 		EXPECT_TRUE( purged->Changes.empty() ) << "a 0-row purge was published";
 	}
 
+	//access-review4 #23:  an argument that names no column was dropped, and the delete was wider than the caller said.
+	TEST_F( CrudOpsTests, ADeleteByNoColumnIsRefused ){
+		let id = Item( "crud-no-column" );
+		EXPECT_NE( WhatOf(R"(mutation deleteItem( slug:"crud-no-column", nam:"nomatch" ))").find("'nam'"), string::npos );
+		EXPECT_EQ( AsNumber<uint>(Select(id), "id"), id ) << "the row was deleted";
+	}
+
 	//purge:  the row itself goes, deleted or not, and the subscriber hears the id.
 	TEST_F( CrudOpsTests, PurgeRemovesTheRowAndNotifies ){
 		let id = Item( "crud-purge" );

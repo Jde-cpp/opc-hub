@@ -39,7 +39,9 @@ namespace Jde::Opc::Server{
 		//Configure and AssignRights) is a denial, never a guess.
 		α TestAdminNode( str slug, str criteria, UserPK user, SRCE )ε->void;
 
+		β Load( Access::Identities&& identities, Access::ResourcePermissions&& resources, flat_map<Access::RolePK,Access::Role>&& roles, flat_multimap<Access::IdentityPK,Access::PermissionRole>&& acl )ι->void override;//a reconnect's snapshot, which no event reports (access-review4 #12).
 		β CreateResource( Access::Resource&& resource )ε->void override;
+		β UpdateResource( Access::ResourcePK pk, const jobject& args )ε->bool override;
 		β UpdateResourceDeleted( Access::ResourcePK pk, sv schemaName, const jobject& args, bool restored )ε->void override;
 		β PurgeResource( Access::ResourcePK pk )ι->void override;//#364:  purges are heard now, so the node map follows - a purged row no longer governs its node.
 		//A grant on a node mints its resource in the db, and the roleAdded event is all the cache hears of it - no resourcesCreated,

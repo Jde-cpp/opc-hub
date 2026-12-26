@@ -12,6 +12,19 @@
 #include "globals.h"
 
 #define let const auto
+namespace Jde::Access{
+	α Tests::GetRolePermission( RolePK rolePK, sv resourceName, UserPK executer )ε->jobject{
+		jobject vars{ {"roleId", rolePK.Value}, {"resource", resourceName} };
+		let q = "role( id:$roleId ){permissionRight{id allowed denied resource(slug:$resource,criteria:null)} }";
+		let role = BlockAwait( Server::RoleAwait{QL::ParseQuery(q, vars, Schemas()), executer} ).as_object(); //{"role":{"member":{"id":1,"allowed":[],"denied":[]}}}
+		return Json::FindDefaultObject( role, "permissionRight" );
+	}
+	α Tests::InsertRolePermission( RolePK rolePK, sv resourceName, ERights allowed, ERights denied, UserPK executer )ε->void{
+		jobject vars{ {"roleId", rolePK.Value}, {"allowed", underlying(allowed)}, {"denied", underlying(denied)}, {"resource", resourceName} };
+		let q = "addRole( id:$roleId, permissionRight:{allowed:$allowed, denied:$denied, resource:{slug:$resource}} )";
+		BlockAwait( Server::RoleMAwait{QL::ParseM(q, vars, Schemas()), executer} );
+	}
+}
 namespace Jde::Access::Tests{
 	using namespace Json;
 	class RoleTests : public ::testing::Test{
@@ -30,13 +43,7 @@ namespace Jde::Access::Tests{
 		let q = "mutation removeRole( id:$parent, role:{id:$child} )";
 		return BlockAwait( Server::RoleMAwait{QL::ParseM(q, vars, Schemas()), userPK} );
 	}
-	α GetRolePermission( RolePK rolePK, sv resourceName, UserPK executer )ε->jobject{
-		jobject vars{ {"roleId", rolePK.Value}, {"resource", resourceName} };
-		let q = "role( id:$roleId ){permissionRight{id allowed denied resource(slug:$resource,criteria:null)} }";
-		let role = BlockAwait( Server::RoleAwait{QL::ParseQuery(q, vars, Schemas()), executer} ).as_object(); //{"role":{"member":{"id":1,"allowed":[],"denied":[]}}}
-		return Json::FindDefaultObject( role, "permissionRight" );
-	}
-	//as above, on one schema's resource - a slug like `logs` that several schemas carry.
+	//Tests::GetRolePermission on one schema's resource - a slug like `logs` that several schemas carry.
 	α GetRolePermission( RolePK rolePK, sv schemaName, sv resourceName, UserPK executer )ε->jobject{
 		jobject vars{ {"roleId", rolePK.Value}, {"schema", schemaName}, {"resource", resourceName} };
 		let q = "role( id:$roleId ){permissionRight{id allowed denied resource(schemaName:$schema,slug:$resource,criteria:null)} }";
@@ -62,9 +69,7 @@ namespace Jde::Access::Tests{
 			}
 		}
 		else{
-			jobject vars{ {"roleId", rolePK.Value}, {"allowed", underlying(allowed)}, {"denied", underlying(denied)}, {"resource", resourceName} };
-			auto q = "addRole( id:$roleId, permissionRight:{allowed:$allowed, denied:$denied, resource:{slug:$resource}} )";
-			BlockAwait( Server::RoleMAwait{QL::ParseM(q, vars, Schemas()), userPK} );
+			InsertRolePermission( rolePK, resourceName, allowed, denied, userPK );
 			permission = GetRolePermission( rolePK, resourceName, userPK );
 		}
 		return permission;
@@ -102,6 +107,8 @@ namespace Jde::Access::Tests{
 		//includeDeleted:  a run that threw before the purge below left the role deleted, and getRole's create then tripped roles.slug
 		const RolePK rolePK{ GetId( Get("role", "roleFilteredTest", GetRoot(), {}, true) ) };
 		AddRolePermission( rolePK, "users", ERights::Read, ERights::None, GetRoot() );
+		const RolePK livePK{ GetId(getRole("roleFilteredLive", GetRoot())) };
+		AddRolePermission( livePK, "users", ERights::Read, ERights::None, GetRoot() );
 		QL().QuerySync<jvalue>( Ƒ("mutation deleteRole( id:{} )", rolePK.Value), {}, GetRoot() );
 		let q = "roles( deleted:null ){ id name permissionRight{ id resource(slug:\"users\", criteria:null){ id } } }";
 		let roles = BlockAwait( Server::RoleAwait{QL::ParseQuery(q, {}, Schemas()), GetRoot()} ).as_array();
@@ -111,6 +118,7 @@ namespace Jde::Access::Tests{
 			EXPECT_TRUE( role.as_object().contains("name") ) << serialize( role );
 		}
 		Purge( "role", rolePK, GetRoot() );//its permission with it
+		Purge( "role", livePK, GetRoot() );
 	}
 
 	//reviews-issue/317-deleted-rows.md #5:  a singular permissionRight was looked for under "permissionsRight", so every role got a
@@ -290,11 +298,29 @@ namespace Jde::Access::Tests{
 		CreateAcl( user, rolePK, root );
 		ASSERT_FALSE( SelectAcl(user, rolePK).empty() );
 		ASSERT_EQ( Authorizer()->Rights("access", "groups", user), ERights::Read );
+		let grants = [&]{ return DS().ScalerSync<uint>( {Ƒ("select count(*) from {} where identity_id=?", GetTable("acl")->SqlName()), {DB::Value{user.Value}}} ); };//an acl query joins the role, so finds none once it is gone.
+		ASSERT_EQ( grants(), 1u );
 
 		EXPECT_NO_THROW( Purge("role", rolePK, root) ); //used to throw on the acl fk.
 		EXPECT_TRUE( QL().QuerySync<jarray>(R"(roles( slug:"rolePurgeAssigned" ){ id })", {}, root).empty() );
-		EXPECT_EQ( QL().QuerySync<jarray>(Ƒ("acl( identityId:{} ){{ identityId permissionRight{{ id }} }}", user.Value), {}, root).size(), 0u ) << "the grant went with the role";
+		EXPECT_EQ( grants(), 0u ) << "the grant went with the role";
 		EXPECT_EQ( Authorizer()->Rights("access", "groups", user), ERights::None ); //and the cache dropped it.
+	}
+	//access-review4 #11:  a role no grant has named isn't cached, so its delete was passed over and its first grant cached it live.
+	TEST_F( RoleTests, ARoleDeletedBeforeItsFirstGrantGivesNothing ){
+		let root = GetRoot();
+		RestoreResource( "groups", root );
+		const RolePK rolePK{ GetId(getRole("roleDeletedUnseen", root)) };
+		const UserPK user{ GetId(GetUser("roleDeletedUnseenUser", root)) };
+		CreateAcl( user, rolePK, root );
+		Delete( "roles", rolePK, root );
+		AddRolePermission( rolePK, "groups", ERights::Read, ERights::None, root );
+		EXPECT_EQ( Authorizer()->Rights("access", "groups", user), ERights::None ) << "the role is deleted";
+		Restore( "roles", rolePK, root );
+		EXPECT_EQ( Authorizer()->Rights("access", "groups", user), ERights::Read );
+
+		Purge( "role", rolePK, root );
+		PurgeUser( user, root );
 	}
 	TEST_F( RoleTests, PurgeNestedChildRole ){
 		let root = GetRoot();
@@ -306,6 +332,128 @@ namespace Jde::Access::Tests{
 		EXPECT_TRUE( GetRoleChild(parent, child, root).empty() ) << "no membership row left pointing at a permission that is no longer a role";
 		EXPECT_FALSE( QL().QuerySync<jarray>(R"(roles( slug:"rolePurgeNestedParent" ){ id })", {}, root).empty() ) << "the parent survives";
 		Purge( "role", parent, root );
+	}
+	//access-review4 #9:  a direct grant and a role share one pk space, and purgeRole and a role's members took either.  The proc
+	//deleted the grant, which the cache - it holds no role of that pk - went on enforcing.
+	TEST_F( RoleTests, PurgeRoleLeavesADirectGrant ){
+		let root = GetRoot();
+		RestoreResource( "groups", root );
+		const UserPK user{ GetId(GetUser("rolePurgeGrantUser", root)) };
+		let grant = CreateAcl( user, ERights::Read, ERights::None, "groups", root );
+		EXPECT_NO_THROW( Purge("role", RolePK{grant.Value}, root) );//no role of that pk, so nothing goes.
+		EXPECT_FALSE( SelectAcl(user, "groups").empty() ) << "purgeRole took a user's direct grant";
+		EXPECT_EQ( Authorizer()->Rights("access", "groups", user), ERights::Read );
+		PurgeAcl( user, grant, root );
+	}
+	TEST_F( RoleTests, OnlyARoleIsAMember ){
+		let root = GetRoot();
+		RestoreResource( "groups", root );
+		const RolePK parent{ GetId(getRole("roleOnlyRolesParent", root)) };
+		const RolePK child{ GetId(getRole("roleOnlyRolesChild", root)) };
+		const RolePK sibling{ GetId(getRole("roleOnlyRolesSibling", root)) };
+		const UserPK user{ GetId(GetUser("roleOnlyRolesUser", root)) };
+		let grant = CreateAcl( user, ERights::All, ERights::None, "groups", root );
+		let mutate = [&]( sv op, string ids ){ BlockAwait( Server::RoleMAwait{QL::ParseM(Ƒ("mutation {}Role( id:{}, role:{{ id:{} }} )", op, parent.Value, ids), {}, Schemas()), root} ); };
+
+		EXPECT_THROW( mutate("add", std::to_string(grant.Value)), Exception );
+		EXPECT_THROW( mutate("add", Ƒ("[{},{}]", child.Value, grant.Value)), Exception );
+		EXPECT_TRUE( GetRolePermission(parent, "groups", root).empty() ) << "the user's grant is the role's too";
+		EXPECT_TRUE( GetRoleChild(parent, child, root).empty() ) << "refused, so none of the list is added";
+		EXPECT_NO_THROW( mutate("add", Ƒ("[{},{}]", child.Value, sibling.Value)) );
+		EXPECT_FALSE( GetRoleChild(parent, child, root).empty() );
+		EXPECT_FALSE( GetRoleChild(parent, sibling, root).empty() );
+		EXPECT_NO_THROW( mutate("remove", Ƒ("[{0},{0}]", sibling.Value)) ) << "sent twice, one role";
+		EXPECT_TRUE( GetRoleChild(parent, sibling, root).empty() );
+
+		let own = GetId( AddRolePermission(parent, "groups", ERights::Read, ERights::None, root) );
+		EXPECT_THROW( mutate("remove", std::to_string(own)), Exception );
+		EXPECT_FALSE( GetRolePermission(parent, "groups", root).empty() ) << "the role's own permission went, past its resource's admin";
+
+		PurgeAcl( user, grant, root );
+		Purge( "role", parent, root );
+		Purge( "role", child, root );
+		Purge( "role", sibling, root );
+	}
+	//access-review4 E:  the parent's pk is typed by its row as a member's is.  A grant's, or no row's, reached access_role_add, which made a
+	//permission and its rights before the membership failed on its key, and no transaction undid them.
+	TEST_F( RoleTests, OnlyARoleHasMembers ){
+		let root = GetRoot();
+		RestoreResource( "groups", root );
+		const RolePK child{ GetId(getRole("roleOnlyRolesHoldChild", root)) };
+		const UserPK user{ GetId(GetUser("roleOnlyRolesHoldUser", root)) };
+		let grant = CreateAcl( user, ERights::Read, ERights::None, "groups", root );
+		let permissions = [&]{ return DS().ScalerSync<uint>( {Ƒ("select count(*) from {}", GetTable("permissions")->SqlName())} ); };
+		let before = permissions();
+		for( let parent : {(uint)grant.Value, (uint)4'000'000'000} ){
+			for( let& ql : {
+				Ƒ("mutation addRole( id:{}, permissionRight:{{ allowed:255, denied:0, resource:{{slug:\"groups\"}} }} )", parent),
+				Ƒ("mutation addRole( id:{}, role:{{ id:{} }} )", parent, child.Value),
+				Ƒ("mutation removeRole( id:{}, role:{{ id:{} }} )", parent, child.Value)} ){
+				try{
+					BlockAwait( Server::RoleMAwait{QL::ParseM(ql, {}, Schemas()), root} );
+					ADD_FAILURE() << "accepted:  " << ql;
+				}
+				catch( const Exception& e ){
+					EXPECT_EQ( e.HttpStatus(), EHttpStatus::NotFound ) << ql << " - " << e.what();
+				}
+			}
+		}
+		EXPECT_EQ( permissions(), before ) << "a refused grant left its permission behind";
+		PurgeAcl( user, grant, root );
+		Purge( "role", child, root );
+	}
+	//access_role_remove takes either pk, so a role's named as a permission would leave its parent past the Administer of `roles` that asks.
+	TEST_F( RoleTests, ARoleIsNotRemovedAsAPermission ){
+		let root = GetRoot();
+		RestoreResource( "groups", root );
+		RestoreResource( "roles", root );
+		const RolePK parent{ GetId(getRole("roleAsPermissionParent", root)) };
+		const UserPK groupsAdmin{ GetId(GetUser("roleAsPermissionAdmin", root)) };
+		let admin = CreateAcl( groupsAdmin, ERights::Administer, ERights::None, "groups", root );
+		const RolePK child{ GetId(getRole("roleAsPermissionChild", root)) };
+		ASSERT_FALSE( AddRoleMember(parent, child, root).empty() );
+		try{
+			RemoveRolePermission( parent, PermissionPK{child.Value}, groupsAdmin );
+			ADD_FAILURE() << "a role was removed as a permission";
+		}
+		catch( const Exception& e ){
+			EXPECT_EQ( e.HttpStatus(), EHttpStatus::NotFound ) << e.what();
+		}
+		EXPECT_FALSE( GetRoleChild(parent, child, root).empty() ) << "a groups admin took a role out of another";
+		PurgeAcl( groupsAdmin, admin, root );
+		Purge( "role", parent, root );
+		Purge( "role", child, root );
+	}
+	//access-review4 #8:  a mutation naming both wrote its `role`, on Administer of `roles` alone, and published the client's
+	//arguments, of which the caches read `permissionRight` - a grant, or its removal, that no row and no admin check backed.
+	TEST_F( RoleTests, AMemberAndAPermissionAreNotOneMutation ){
+		let root = GetRoot();
+		RestoreResource( "groups", root );
+		const RolePK parent{ GetId(getRole("roleBothParent", root)) };
+		const RolePK child{ GetId(getRole("roleBothChild", root)) };
+		const UserPK user{ GetId(GetUser("roleBothUser", root)) };
+		CreateAcl( user, parent, root );
+		ASSERT_FALSE( AddRoleMember(parent, child, root).empty() );
+		let resourcePK = GetId( SelectResource("groups", root) );
+		let refused = [&]( sv op, string rights ){
+			try{
+				BlockAwait( Server::RoleMAwait{QL::ParseM(Ƒ("mutation {}Role( id:{}, role:{{ id:{} }}, permissionRight:{{ {} }} )", op, parent.Value, child.Value, rights), {}, Schemas()), root} );
+				ADD_FAILURE() << op << " took both";
+			}
+			catch( const Exception& e ){
+				EXPECT_EQ( e.HttpStatus(), EHttpStatus::BadRequest ) << e.what();
+			}
+		};
+
+		refused( "add", Ƒ("id:999999, allowed:255, denied:0, resource:{{ id:{} }}", resourcePK) );
+		EXPECT_EQ( Authorizer()->Rights("access", "groups", user), ERights::None ) << "the cache holds a grant the database does not";
+		let own = GetId( AddRolePermission(parent, "groups", ERights::Read, ERights::None, root) );
+		refused( "remove", Ƒ("id:{}", own) );
+		EXPECT_EQ( Authorizer()->Rights("access", "groups", user), ERights::Read ) << "the cache dropped a grant the database keeps";
+		EXPECT_FALSE( GetRoleChild(parent, child, root).empty() );
+
+		Purge( "role", parent, root );
+		Purge( "role", child, root );
 	}
 	//Purging a role stripped every direct grant of its child roles:  access_role_purge deleted the acl rows of every member of the
 	//role, and a member that is itself a role is shared - its grants are its own, not the parent's.  The cache never dropped them
@@ -545,7 +693,7 @@ namespace Jde::Access::Tests{
 		for( let slug : {"acl", "groups", "resources", "roles"} )
 			EXPECT_EQ( gatewayInstanceOn("access", slug), ERights::Read ) << slug;
 		EXPECT_EQ( gatewayInstanceOn("access", "users"), ERights::Read|ERights::Administer );
-		for( let slug : {"serverConnections", "histTemplates", "histTemplateNodes", "histGroups", "histGroupNodes", "sessions", "search", "endpoint"} )//opcGateway-meta.jsonnet's tables and resources
+		for( let slug : {"serverConnections", "histTemplates", "histTemplateNodes", "histGroups", "histGroupNodes", "oeeMachines", "oeeMachineSignals", "oeeStops", "oeeIntervals", "oeeReasons", "oeeCodings", "oeeLines", "oeeLineMembers", "oeeFloors", "oeeFloorShapes", "flows", "flowVersions", "flowContexts", "flowRuns", "sessions", "search", "endpoint"} )//opcGateway-meta.jsonnet's tables and resources;  the hub's suite asks it of each root the gateway declares.
 			EXPECT_EQ( gatewayInstanceOn("gateway", slug), ERights::Administer ) << slug;
 		EXPECT_EQ( gatewayInstanceOn("app", "logs"), ERights::Read|ERights::Update );
 		EXPECT_TRUE( GetRoleChild(gatewayInstance, viewer, root).empty() ) << "a machine account, not a person:  no Viewer";
@@ -597,6 +745,18 @@ namespace Jde::Access::Tests{
 			let line = text.substr( insert, text.find('\n', insert)-insert );
 			EXPECT_NE( line.find(spelling), string::npos ) << file << ": " << line;
 		}
+	}
+	//access-review4 #29:  `is [not] distinct from` is SQL Server 2022's, and an older server refuses the proc that has one.  By
+	//source, as above.
+	TEST_F( RoleTests, SqlServerProcsRunBefore2022 ){
+		let& scriptPaths = Settings::FindDefaultArray( "/dbServers/scriptPaths" );
+		ASSERT_FALSE( scriptPaths.empty() );
+		uint files{};
+		for( let& entry : fs::directory_iterator{fs::path{string{Json::AsSV(scriptPaths[0])}}.parent_path()/"sqlServer"} ){
+			++files;
+			EXPECT_FALSE( IO::Load(entry.path()).contains("distinct from") ) << entry.path().filename();
+		}
+		EXPECT_GT( files, 0u );
 	}
 	//access-review3 #27:  the server-dialect procs declared allowed/denied narrower than the ulong columns they write (tinyint on
 	//sqlServer, and mysql's upsert), and slug/criteria wider than theirs - a right above bit 7 would have failed on one dialect
@@ -839,6 +999,76 @@ namespace Jde::Access::Tests{
 		Purge( "role", granted, root );
 		PurgeUser( holder, root );
 		Purge( "resource", resourcePK, UserPK{UserPK::System} );
+	}
+
+	//access-review4 #3:  a live row's `deleted` was left out of the grant's result, so the client's stood in the event.  One that is
+	//no time threw in Resource's noexcept constructor and ended the process;  one that is cached the live row as deleted.
+	TEST_F( RoleTests, AGrantsDeletedIsTheRows ){
+		let root = GetRoot();
+		const UserPK system{ UserPK::System };
+		constexpr sv slug{ "review4Deleted" };
+		let select = Ƒ( R"(resources( schemaName:"access", slug:"{}" ){{ id criteria deleted }})", slug );
+		let purge = [&]{
+			for( let& v : QL().QuerySync<jarray>(select, {}, root) )
+				Purge( "resource", GetId(Json::AsObject(v)), system );
+		};
+		purge();//a previous run's rows.
+		const RolePK rolePK{ GetId(getRole("roleReview4Deleted", root)) };
+		seedAdd( Ƒ(R"(addRole( id:{}, permissionRight:{{ allowed:2, denied:0, resource:{{ schemaName:"access", slug:"{}" }} }} ))", rolePK.Value, slug), system );//the root a criteria's row is made under.
+		let add = [&]( sv criteria, sv deleted ){
+			let q = Ƒ( R"(addRole( id:{}, permissionRight:{{ allowed:2, denied:0, resource:{{ schemaName:"access", slug:"{}", criteria:"{}", deleted:"{}" }} }} ))", rolePK.Value, slug, criteria, deleted );
+			return BlockAwait( Server::RoleMAwait{QL::ParseM(q, {}, Schemas()), system} ).as_object();
+		};
+		for( let deleted : {"2020-01-01T00:00:00Z", "x"} ){
+			let criteria = Ƒ( "by{}", deleted[0] );
+			for( let made : {"makes the row", "finds it active"} ){
+				let added = add( criteria, deleted );
+				let resource = Authorizer()->FindResource( ResourcePK{Json::AsNumber<ResourcePK::Type>(added, "permissionRight/resource/id")} );
+				ASSERT_TRUE( resource ) << deleted << " - the grant " << made;
+				EXPECT_EQ( resource->Criteria, criteria );
+				EXPECT_FALSE( resource->IsDeleted ) << deleted << " - the grant " << made;
+			}
+		}
+		Purge( "role", rolePK, root );
+		purge();
+	}
+
+	//access-review4 #2:  the grant is written on the row `resource` names, by its id where it has one, and the event told the
+	//caches the names the client sent with it - which they took for the row's, and re-pointed another table's root at it.
+	TEST_F( RoleTests, AGrantsEventNamesItsRow ){
+		let root = GetRoot();
+		const UserPK system{ UserPK::System };
+		RestoreResource( "roles", root );
+		constexpr sv slug{ "review4Names" };
+		let select = Ƒ( R"(resources( schemaName:"access", slug:"{}" ){{ id }})", slug );
+		let purge = [&]{
+			for( let& v : QL().QuerySync<jarray>(select, {}, root) )
+				Purge( "resource", GetId(Json::AsObject(v)), system );
+		};
+		purge();//a previous run's rows.
+		const RolePK rolePK{ GetId(getRole("roleReview4Names", root)) };
+		seedAdd( Ƒ(R"(addRole( id:{}, permissionRight:{{ allowed:2, denied:0, resource:{{ schemaName:"access", slug:"{}" }} }} ))", rolePK.Value, slug), system );
+		let add = [&]( string resource ){
+			let q = Ƒ( "addRole( id:{}, permissionRight:{{ allowed:2, denied:0, resource:{{ {} }} }} )", rolePK.Value, resource );
+			let added = BlockAwait( Server::RoleMAwait{QL::ParseM(q, {}, Schemas()), system} ).as_object();
+			return ResourcePK{ Json::AsNumber<ResourcePK::Type>(added, "permissionRight/resource/id") };
+		};
+		let cached = [&]( ResourcePK pk )->string{ let r = Authorizer()->FindResource( pk ); return r ? Ƒ( "{}.{}[{}]", r->Schema, r->Slug, r->Criteria ) : string{}; };
+		let expected = Ƒ( "access.{}[zz]", slug );
+
+		let pk = add( Ƒ(R"(schemaName:"access", slug:"{}", criteria:"zz")", slug) );
+		ASSERT_EQ( cached(pk), expected );
+		let roles = Authorizer()->FindActiveResourcePK( "access", "roles", {} );
+		ASSERT_TRUE( roles );
+		EXPECT_EQ( add(Ƒ(R"(id:{}, schemaName:"access", slug:"roles")", pk.Value)), pk );
+		EXPECT_EQ( cached(pk), expected );
+		EXPECT_EQ( Authorizer()->FindActiveResourcePK("access", "roles", {}), roles ) << "`roles` is enforced by its own row";
+		EXPECT_EQ( cached(add(Ƒ(R"(slug:"{}", criteria:"yy")", slug))), Ƒ("access.{}[yy]", slug) ) << "the schema its slug stands for";
+
+		Purge( "role", rolePK, root );
+		purge();
+		if( roles )
+			Authorizer()->AddResource( *roles, "access", "roles", {} );//as it was, for the suite's later cases, where the above fails.
 	}
 
 	TEST_F( RoleTests, DeletedLoad ){

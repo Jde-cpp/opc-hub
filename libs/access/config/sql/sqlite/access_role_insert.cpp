@@ -4,8 +4,8 @@
 
 //Twin of ../mysql/access_role_insert.sql.
 //	params: [0]=_name, [1]=_slug, [2]=_attributes, [3]=_description; out _role_id returned as the result row.
-namespace Jde::DB::Sqlite::AccessProcs{
-	α RegisterAccessRoleInsert( IProcs& procs )ι->void{
+namespace Jde::DB::Sqlite{
+	α AccessProcs::RegisterAccessRoleInsert( IProcs& procs )ι->void{
 		procs.RegisterProc( "access_role_insert", [&procs]( sqlite3& db, const vector<Value>& params, RowΛ* onRow, SL sl )->uint{
 			procs.ExecuteStatement( db, "insert into access_permissions( is_role ) values( ? )", {Value{true}}, nullptr, sl );
 			let roleId = procs.LastInsertRowId( db );

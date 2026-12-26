@@ -53,6 +53,21 @@ namespace Jde::QL::Tests{
 		ASSERT_EQ( removed->Changes.size(), 1u );
 		EXPECT_EQ( AsNumber<uint>(removed->Body(0), "labelId"), red );
 	}
+	//access-review4 #10:  the event names the parent the statements took, as `id` whichever way it was sent, and the children they changed.
+	TEST_F( AddRemoveOpsTests, AnEventIsWhatWasWritten ){
+		let item = Item( "map-event" );
+		let other = Item( "map-event-other" );
+		let red = Label( "map-event-red" );
+		let blue = Label( "map-event-blue" );
+		auto added = Listen( "subscription ItemLabelAdded{ itemLabelAdded(subscriptionId:$id){ id itemId labelId } }" );
+		auto removed = Listen( "subscription ItemLabelRemoved{ itemLabelRemoved(subscriptionId:$id){ id itemId labelId } }" );
+		Query( Ƒ("mutation addItemLabel( id:{}, itemId:{}, labelId:{} )", other, item, red) );
+		Query( Ƒ("mutation removeItemLabel( itemId:{}, labelId:[{},{}] )", item, blue, red) );
+		ASSERT_EQ( added->Changes.size(), 1u );
+		EXPECT_EQ( added->Body(0), (jobject{{"id", item}, {"itemId", item}, {"labelId", red}}) ) << serialize( added->Body(0) );
+		ASSERT_EQ( removed->Changes.size(), 1u );
+		EXPECT_EQ( removed->Body(0), (jobject{{"id", item}, {"itemId", item}, {"labelId", jarray{red}}}) ) << serialize( removed->Body(0) );
+	}
 	//A create's keys are its columns.  An object naming the other table made a row there too, or stood for its key.
 	TEST_F( AddRemoveOpsTests, ACreateNestsNoRow ){
 		let item = Item( "map-nest" );

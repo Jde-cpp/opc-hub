@@ -51,6 +51,28 @@ namespace Jde::Access::Tests{
 		EXPECT_EQ( Json::FindDefaultSV(group("id description"), "description"), groupBefore ) << "updateUser reached a group";
 	}
 
+	//access-review4 #17:  an update flipped the row's kind, and the cache kept it as what it was.  A create's `isGroup` won over its own
+	//table's, so createUser made a group with a users row.
+	TEST_F( IdentityKindTests, NoMutationSetsTheKind ){
+		let refused = [&]( string ql ){
+			try{
+				mutate( ql );
+				ADD_FAILURE() << "accepted:  " << ql;
+			}
+			catch( const Exception& e ){
+				EXPECT_EQ( e.HttpStatus(), EHttpStatus::BadRequest ) << e.what();
+			}
+		};
+		refused( Ƒ("updateUser( id:{}, isGroup:true )", _user.Value) );
+		EXPECT_FALSE( user("id").empty() ) << "the user is a group";
+		refused( Ƒ("updateGroup( id:{}, isGroup:false )", _group.Value) );
+		EXPECT_FALSE( group("id").empty() ) << "the group is a user";
+		refused( R"(createUser( name:"kindMade", slug:"kindMade", loginName:"kindMade", isGroup:true ))" );
+		refused( R"(createGroup( name:"kindMade", slug:"kindMade", isGroup:false ))" );
+		refused( R"(createGroup( name:"kindMade", slug:"kindMade", isGroup:true ))" );//its own kind too:  the mutation's name says it.
+		EXPECT_EQ( DS().ScalerSync<uint>({Ƒ("select count(*) from {} where slug='kindMade'", GetTable("identities")->SqlName())}), 0u );
+	}
+
 	TEST_F( IdentityKindTests, PurgeStaysInItsKind ){
 		let grant = CreateAcl( _user, ERights::Read, ERights::None, "groups", GetRoot() );
 		EXPECT_NO_THROW( mutate(Ƒ("purgeGroup( id:{} )", _user.Value)) );

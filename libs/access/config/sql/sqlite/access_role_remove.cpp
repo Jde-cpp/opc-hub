@@ -10,8 +10,8 @@
 //permission the role doesn't own and every delete is scoped to the role anyway: keyed on the permission alone, the first
 //statement dropped the rights row of another role's permission - or of a direct acl grant - before the last one failed
 //on its fk (access-review3 #2).  mysql/sqlServer autocommit per statement, so there the damage stuck.
-namespace Jde::DB::Sqlite::AccessProcs{
-	α RegisterAccessRoleRemove( IProcs& procs )ι->void{
+namespace Jde::DB::Sqlite{
+	α AccessProcs::RegisterAccessRoleRemove( IProcs& procs )ι->void{
 		procs.RegisterProc( "access_role_remove", [&procs]( sqlite3& db, const vector<Value>& params, RowΛ*, SL sl )->uint{
 			constexpr sv isMember = "select 1 from access_role_members where role_id=? and member_id=?";
 			THROW_IFX(

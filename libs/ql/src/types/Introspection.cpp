@@ -456,14 +456,16 @@ namespace QL{
 			addArg( args, toArg(pk, "id") );
 	}
 	//What a create or an update sets, by the member its op reads (JsonColumn):  the table's columns and those of what it
-	//extends, less the keys, a map's two columns, which are its add's and remove's, and what the meta says the op can't set.
-	Ω addSettable( const DB::Table& table, bool create, vector<InputValue>& args )ι->void{
+	//extends, less the keys, a map's two columns, which are its add's and remove's, what the meta says the op can't set, and the
+	//kind, which the table itself says (InsertAwait's isKind).
+	Ω addSettable( const DB::Table& table, bool create, vector<InputValue>& args, const optional<DB::Criteria>& kind={} )ι->void{
 		if( table.Extends )
-			addSettable( *table.Extends, create, args );
+			addSettable( *table.Extends, create, args, table.GetSK0()->Criteria );
 		for( let& c : table.Columns ){
 			let isMap = table.Map && ( c==table.Map->Parent || c==table.Map->Child );
 			let isKey = c->IsPK() || ( c->SKIndex && (!create || table.Extends) );
-			if( !isMap && !isKey && (create ? c->Insertable : c->Updateable) )
+			let isKind = kind && c->Name==kind->Column->Name;
+			if( !isMap && !isKey && !isKind && (create ? c->Insertable : c->Updateable) )
 				addArg( args, toArg(c, JsonColumn{c}.MemberName(), true) );
 		}
 	}

@@ -25,19 +25,25 @@ namespace Jde::Access{
 					co_return;
 				}
 			}
-			//The four at once (#345):  each only reads, none needs another's rows, and the snapshot still swaps once below - on a client they are
-			//round trips to the AppServer, so a startup or reconnect waits for the slowest instead of the sum.
-			auto [identities, resources, roles, acl] = co_await All( IdentityLoadAwait{QlServer, Executer}, ResourceLoadAwait{QlServer, Schemas, OpcServerInstance, Executer, AllSchemas}, RoleLoadAwait{QlServer, Executer}, AclLoadAwait{QlServer, Executer} );
-			Authorizer->Load( move(identities), move(resources), move(roles), move(acl) );
-			AccessListener::Notify();//a reload's snapshot is a change no event reports.
-			if( !Reload ){//a reload's subscriptions are still live (Replay re-issued them) - it was only ever about the snapshot.
-				vector<string> schemaNames;//empty = every schema:  the await then sends no predicate at all - an empty array would be an In filter matching nothing.
-				if( !AllSchemas ){
-					for( let& schema : Schemas )
-						schemaNames.push_back( InstanceSchemaName(schema->Name, OpcServerInstance) );
+			Listener->SetLoader( [ql=QlServer, schemas=Schemas, authorizer=Authorizer, executer=Executer, instance=OpcServerInstance, all=AllSchemas]( sp<AccessListener> listener ){
+				return ConfigureAwait{ ql, schemas, authorizer, executer, move(listener), instance, true, all };
+			} );
+			{
+				const AccessListener::Hold hold{ Listener };//from before the subscribes, so no change falls between them and the snapshot (#292);  its end applies what came meanwhile.
+				if( !Reload ){//a reload's subscriptions are still live (Replay re-issued them) - it was only ever about the snapshot.
+					vector<string> schemaNames;//empty = every schema:  the await then sends no predicate at all - an empty array would be an In filter matching nothing.
+					if( !AllSchemas ){
+						for( let& schema : Schemas )
+							schemaNames.push_back( InstanceSchemaName(schema->Name, OpcServerInstance) );
+					}
+					EventsSubscribeAwait subscribe{ QlServer, move(schemaNames), Executer, Listener };
+					co_await Any( subscribe );
 				}
-				EventsSubscribeAwait subscribe{ QlServer, move(schemaNames), Executer, Listener };
-				co_await Any( subscribe );
+				//The four at once (#345):  each only reads, none needs another's rows, and the snapshot still swaps once below - on a client they are
+				//round trips to the AppServer, so a startup or reconnect waits for the slowest instead of the sum.
+				auto [identities, resources, roles, acl] = co_await All( IdentityLoadAwait{QlServer, Executer}, ResourceLoadAwait{QlServer, Schemas, OpcServerInstance, Executer, AllSchemas}, RoleLoadAwait{QlServer, Executer}, AclLoadAwait{QlServer, Executer} );
+				Authorizer->Load( move(identities), move(resources), move(roles), move(acl) );
+				AccessListener::Notify();//a reload's snapshot is a change no event reports.
 			}
 			Resume();
 		}

@@ -10,8 +10,8 @@ namespace Jde::Access{
 	α IdentityLoadAwait::Load()ι->VoidTask{
 		try{
 			auto identitiesQuery = _ql->QueryArray( "identities{ id deleted name is_group }", {}, _executer, true, _sl );
-			auto groupsQuery = _ql->QueryArray( "groups{ id deleted groupMembers{id} }", {}, _executer, true, _sl );
-			let [values, jgroups] = co_await All( *identitiesQuery, *groupsQuery );//at once (#345):  the groups are matched to the identities once both are in.
+			auto groupsQuery = _ql->QueryArray( "groups{ id deleted groupMembers{id isGroup} }", {}, _executer, true, _sl );
+			let [values, jgroups] = co_await All( *identitiesQuery, *groupsQuery );//at once (#345).  Two reads, so a group or a member made between them is in the groups alone (#292):  each says what it is, and none is looked up.
 			Identities identities;
 			for( let& value : values ){
 				let& identity = Json::AsObject( value );
@@ -27,10 +27,11 @@ namespace Jde::Access{
 			for( let& value : jgroups ){
 				let& group = Json::AsObject(value);
 				const GroupPK groupPK{ Json::AsNumber<GroupPK::Type>(group, "id") };
-				auto p = identities.Groups.find(groupPK); THROW_IF( p==identities.Groups.end(), "[{}]Group not found", groupPK.Value );
-				for( let& member : Json::AsArray(group, "groupMembers") ){
-					let memberPK{ Json::AsNumber<IdentityPK::Type>(Json::AsObject(member), "id") };
-					p->second.Members.emplace( identities.Users.contains(UserPK{memberPK}) ? IdentityPK{UserPK{memberPK}} : IdentityPK{GroupPK{memberPK}} );
+				auto p = identities.Groups.try_emplace( groupPK, Group{groupPK, Json::FindTimePoint(group, "deleted").has_value()} ).first;
+				for( let& jmember : Json::AsArray(group, "groupMembers") ){
+					let& member = Json::AsObject( jmember );
+					let memberPK{ Json::AsNumber<IdentityPK::Type>(member, "id") };
+					p->second.Members.emplace( Json::AsBool(member, "isGroup") ? IdentityPK{GroupPK{memberPK}} : IdentityPK{UserPK{memberPK}} );
 				}
 			}
 			Resume( std::move(identities) );
