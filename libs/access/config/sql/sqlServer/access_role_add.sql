@@ -5,7 +5,7 @@ create or alter proc [dbo].access_role_add( @role_id int, @allowed bigint, @deni
 	from access_resources
 	where slug=@resourceSlug
 		and schema_name = coalesce(@schema, schema_name)
-		and criteria is not distinct from @criteria;
+		and ( criteria=@criteria or (criteria is null and @criteria is null) );
 	if @resource_id is null begin
 		-- install-issues #25: a *root* (criteria-null) resource that exists only because a role referenced it (the seed's addRole
 		-- on opc.install nodeIds, run before the OpcServer declares it) ships deleted, i.e. unenforced - creating it enforced closed

@@ -39,6 +39,7 @@ namespace Jde::Access{
 		Roles = move( roles );
 		Acl = move( acl );
 		SetUserPermissions( {} );
+		Loaded = true;
 	}
 	α Authorize::AddResource( ResourcePK resourcePK, string schema, string resourceSlug, string criteria )ι->void{
 		ul _{ Mutex };
@@ -61,6 +62,8 @@ namespace Jde::Access{
 		}
 	}
 
+	constexpr sv _nodeSlug{ "nodeIds" };//an OpcServer's nodes:  a row's criteria is its NodeId.
+	Ω isOpcSchema( str schema )ι->bool{ return schema.contains( '.' ); }//an OpcServer's, "opc.<server>".
 	//A bare slug names a schema only when one schema carries it.  An app schema wins over the opc ones ("opc.<server>"), which
 	//answer only when one live one has the slug, since every OpcServer registers the same `nodeIds`.  Two app schemas with the slug
 	//are as ambiguous as two opc ones - the hub's app/sessions and gateway/sessions, where the first by pk used to answer
@@ -73,7 +76,7 @@ namespace Jde::Access{
 		for( let& [_,resource] : Resources ){
 			if( resource.Slug!=resourceSlug )
 				continue;
-			let isApp = !resource.Schema.contains('.');
+			let isApp = !isOpcSchema( resource.Schema );
 			if( !isApp && resource.IsDeleted )
 				continue;
 			auto& found = isApp ? app : opc;
@@ -91,12 +94,15 @@ namespace Jde::Access{
 	}
 	α Authorize::Test( str schemaName, str resourceName, ERights rights, UserPK executer, SL sl )ε->void{
 		rl _{ Mutex };
+		TestLoaded( executer, sl );
 		auto resourcePK = FindActiveResourcePKLocked( schemaName, resourceName, {} );
 		if( resourcePK )//else not enabled
 			TestRights( *resourcePK, resourceName, rights, executer, sl );
 	}
 	α Authorize::Check( str schemaName, str resourceName, str criteria, ERights rights, UserPK userPK, SL sl )ι->std::expected<void, Access::AccessException>{
 		rl _{ Mutex };
+		if( auto loaded = CheckLoaded(userPK, sl); !loaded )
+			return loaded;
 		auto resourcePK = FindActiveResourcePKLocked( schemaName, resourceName, criteria );
 		if( !resourcePK && criteria.size() )
 			resourcePK = FindActiveResourcePKLocked( schemaName, resourceName, {} );//an unmapped criteria inherits the slug's root, as TestAdminLocal.
@@ -113,6 +119,8 @@ namespace Jde::Access{
 		if( executer.Value==UserPK::System )
 			return {};
 		rl _{ Mutex };
+		if( auto loaded = CheckLoaded(executer, sl); !loaded )
+			return loaded;
 		auto resourcePK = FindActiveResourcePKLocked( schemaName, resourceName, criteria );
 		if( !resourcePK && criteria.size() )
 			resourcePK = FindActiveResourcePKLocked( schemaName, resourceName, {} );
@@ -127,9 +135,21 @@ namespace Jde::Access{
 	}
 
 	Ω accessException( EHttpStatus status, UserPK executer, SL sl )ι->Access::AccessException{
+		if( status==EHttpStatus::ServiceUnavailable )
+			return Access::AccessException{ sl, executer, ELogLevel::Debug, status, "Starting:  the access rights are not loaded yet." };
 		return status==EHttpStatus::Unauthorized
 			? Access::AccessException{ sl, executer, ELogLevel::Debug, EHttpStatus::Unauthorized, "User not found." }
 			: Access::AccessException{ sl, executer, ELogLevel::Debug, "User is deleted." };
+	}
+
+	α Authorize::CheckLoaded( UserPK executer, SL sl )Ι->std::expected<void, Access::AccessException>{
+		if( Loaded || executer.Value==UserPK::System )
+			return {};
+		return std::unexpected( accessException(EHttpStatus::ServiceUnavailable, executer, sl) );
+	}
+	α Authorize::TestLoaded( UserPK executer, SL sl )Ε->void{
+		if( auto loaded = CheckLoaded(executer, sl); !loaded )
+			throw move(loaded.error());
 	}
 
 	//FindUserLocked's error as the exception:  Unauthorized for an executer nobody knows, Forbidden for one who may not.
@@ -151,6 +171,8 @@ namespace Jde::Access{
 	α Authorize::FindUserLocked( UserPK executer )Ι->std::expected<const User*,EHttpStatus>{
 		if( executer.Value==UserPK::System )
 			return nullptr;
+		if( !Loaded )
+			return std::unexpected{ EHttpStatus::ServiceUnavailable };
 		auto user = Users.find( executer );
 		if( user==Users.end() )
 			return std::unexpected{ EHttpStatus::Unauthorized };//not a known user - anonymous or stale - the one case the client's 401 policy is for.
@@ -185,6 +207,7 @@ namespace Jde::Access{
 
 	α Authorize::TestAdminResource( ResourcePK resourcePK, UserPK executer, SL sl )ε->void{
 		rl _{ Mutex };
+		TestLoaded( executer, sl );
 		auto resource=Resources.find( resourcePK );
 		if( resource!=Resources.end() && !resource->second.IsDeleted )
 			TestAdmin( resource->second, executer, sl );
@@ -210,6 +233,7 @@ namespace Jde::Access{
 	}
 	α Authorize::TestAdminLocal( str schema, str resource, str criteria, UserPK executer, SL sl )ε->void{
 		rl _{ Mutex };
+		TestLoaded( executer, sl );
 		auto active = [&]( str c ) ABSL_SHARED_LOCKS_REQUIRED(Mutex)->const Resource*{ //the row decides:  AddResource indexes a pk without caching its row.
 			let pk = FindActiveResourcePKLocked( schema, resource, c );
 			auto p = pk ? Resources.find( *pk ) : Resources.end();
@@ -220,9 +244,24 @@ namespace Jde::Access{
 			p = active( {} );//an unmapped criteria inherits the slug's root, as OpcAuthorize::UserRights does for an unmapped node.
 		if( p )//else permissions are not enabled for the slug - passes, as Test does.
 			TestAdmin( *p, executer, sl );
+		else if( criteria.size() && resource==_nodeSlug && isOpcSchema(schema) )
+			TestAdminNodeLocal( schema, criteria, executer, sl );
+	}
+	α Authorize::TestAdminNodeLocal( str schema, str criteria, UserPK executer, SL sl )ε->void{
+		bool governed{};
+		for( let& [_,row] : Resources ){
+			if( row.IsDeleted || row.Criteria.empty() || row.Slug!=_nodeSlug || row.Schema!=schema )
+				continue;
+			if( row.Criteria==criteria )
+				return TestAdmin( row, executer, sl );
+			governed = true;
+		}
+		if( governed && executer.Value!=UserPK::System )
+			throw Access::AccessException{ sl, executer, ELogLevel::Debug, "No OpcServer answers for '{}', and only it can say who administers node '{}'.", schema, criteria };
 	}
 	α Authorize::TestSchemaAdmin( str schema, UserPK executer, SL sl )ε->void{
 		rl _{ Mutex };
+		TestLoaded( executer, sl );
 		if( auto slugs = SchemaResources.find(schema); slugs!=SchemaResources.end() ){
 			for( let& [_, criterias] : slugs->second ){
 				auto root = criterias.find( string{} );
@@ -277,7 +316,7 @@ namespace Jde::Access{
 		rl _{ Mutex };
 		auto resourcePK = FindActiveResourcePKLocked( schemaName, resourceName, {} );
 		if( !resourcePK )//not enabled
-			return ERights::All;
+			return Loaded || executer.Value==UserPK::System ? ERights::All : ERights::None;
 		let configured = ConfiguredRightsLocked( executer, *resourcePK );
 		return configured ? configured->Effective() : ERights::None;
 	}
@@ -285,6 +324,8 @@ namespace Jde::Access{
 		if( executer.Value==UserPK::System )
 			return { ERights::All, true };
 		rl _{ Mutex };
+		if( !Loaded )
+			return { ERights::None, true };
 		auto resourcePK = FindActiveResourcePKLocked( schemaName, resourceName, criteria );
 		if( !resourcePK && criteria.size() )
 			resourcePK = FindActiveResourcePKLocked( schemaName, resourceName, {} );//an unmapped criteria inherits the slug's root, as Check.
@@ -490,6 +531,28 @@ namespace Jde::Access{
 				std::erase_if( user.Permissions, [pk]( let& p ){ return p.second.ResourcePK==pk; } );
 		}
 	}
+	α Authorize::UpdateResource( ResourcePK pk, const jobject& args )ε->bool{
+		ul _{ Mutex };
+		auto p = Resources.find( pk );
+		if( p==Resources.end() ){//another app's, or one that just moved to this one's schema, with grants the event doesn't name:  that takes a load.
+			THROW_IFX( args.contains("schemaName"), Exception(SRCE_CUR, ELogLevel::Debug, "Resource not found pk: {}, args:'{}'", pk.Value, serialize(args)) );
+			return false;
+		}
+		Resource updated{ p->second };
+		auto set = [&]( sv name, string& member ){
+			if( args.contains(name) )
+				member = Json::FindDefaultSV( args, name );
+		};
+		set( "schemaName", updated.Schema );
+		set( "slug", updated.Slug );
+		set( "criteria", updated.Criteria );
+		if( updated.Schema==p->second.Schema && updated.Slug==p->second.Slug && updated.Criteria==p->second.Criteria )
+			return false;
+		Unindex( p->second );
+		Index( updated );
+		p->second = move( updated );
+		return true;
+	}
 	//A pk names one row.  No pk - the fan-out could not pick one, because a by-slug delete hit several - names every row of that
 	//schema+slug, and the db changed all of them, so the cache does too (access-review3 #22).
 	α Authorize::UpdateResourceDeleted( ResourcePK pk, sv schemaName, const jobject& args, bool restored )ε->void{
@@ -497,9 +560,11 @@ namespace Jde::Access{
 		if( !pk )
 			pk = ResourcePK{ Json::FindNumber<ResourcePK::Type>(args, "id").value_or(0) };
 		let slug = Json::FindSV( args, "slug" );
+		let criteria = args.contains( "criteria" ) ? Json::FindDefaultSV( args, "criteria" ) : optional<sv>{};//null is a root's.
 		uint applied{};
 		for( auto&& [resourcePK, resource] : Resources ){ //&&: flat_map iterates a proxy pair.
-			if( pk ? pk!=resource.PK : !((schemaName.empty() || resource.Schema==schemaName) && slug && *slug==resource.Slug) ) //no schema in the mutation means the db matched the slug in every schema.
+			//without a pk the event is of every row its key matched in the db:  each schema's and each criteria's, where it names none.
+			if( pk ? pk!=resource.PK : !((schemaName.empty() || resource.Schema==schemaName) && slug && *slug==resource.Slug && (!criteria || *criteria==resource.Criteria)) )
 				continue;
 			++applied;
 			resource.IsDeleted = restored ? optional<DB::DBTimePoint>{} : DB::DBClock::now();
@@ -668,8 +733,7 @@ namespace Jde::Access{
 
 	α	Authorize::DeleteRestoreRole( RolePK rolePK, bool deleted )ι->void{
 		ul _{ Mutex };
-		if( auto p = Roles.find(rolePK); p!=Roles.end() )
-			p->second.IsDeleted = deleted;
+		Roles.try_emplace( rolePK, rolePK, deleted ).first->second.IsDeleted = deleted;//a role no grant has named isn't cached, and its first would cache it live (access-review4 #11).
 		Recalc();//not sure a better way than recalc all users.
 	}
 	α Authorize::PurgeRole( RolePK rolePK )ι->void{

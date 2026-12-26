@@ -20,6 +20,7 @@ namespace Jde::QL{
 		//before this answers, else on the data source, each on its own.
 		α Write( DB::IDataSource& ds, bool atomic, function<AnyVoidTask(DB::ISqlRunner&)> statements )ι->AnyVoidTask;
 		α Resume( jvalue&& v )ι->void;//publishes, then hands the value to the awaiter - the caller's last use of `this`.
+		α Resume( jvalue&& v, jobject row )ι->void;//the same, for an op that knows what it wrote:  `row` is the event, and none of the client's arguments.
 		α ResumeSilent( jvalue&& v )ι->void{ base::Resume( move(v) ); }//nothing was written, so nothing is published.
 		α Refuse( Exception&& e )ι->void{ _error = e.Move(); }//#25: raised in await_ready (an in-memory acl check needs no suspension), rethrown by the awaiter's co_await.
 		α Refused()Ι->bool{ return _error!=nullptr; }
@@ -30,6 +31,7 @@ namespace Jde::QL{
 		sp<DB::ITransaction> _transaction;
 	private:
 		Ω IsEvent( const jvalue& v )ι->bool;
+		α Publish( jobject&& row )ι->void;//now, or once the caller's transaction commits.
 		α ResumeQueued( jvalue v )ι->VoidTask;//Resume in the caller's transaction.
 	};
 	inline IMutationAwait::~IMutationAwait(){}
@@ -51,6 +53,11 @@ namespace Jde::QL{
 		}
 		if( isEvent )
 			Subscriptions::OnMutation( _mutation, v );
+		base::Resume( move(v) );
+	}
+	Ξ IMutationAwait::Resume( jvalue&& v, jobject row )ι->void{
+		if( IsEvent(v) )
+			Publish( move(row) );
 		base::Resume( move(v) );
 	}
 }

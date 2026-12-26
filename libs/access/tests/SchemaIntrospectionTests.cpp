@@ -124,11 +124,17 @@ namespace Jde::Access::Tests{
 		EXPECT_FALSE( mutations.contains("updateAc") ) << "a grant is purged and made again";
 
 		EXPECT_EQ( Str::Join(mutations.at("updatePermissionRight"), ","), "allowed,denied,id" ) << "PermissionRightMAwait refuses a resourceId";
+		//what the others of AdminWriteAwait.cpp take, by name:  a column their tables gain is one to name there, or to refuse here.
+		EXPECT_EQ( Str::Join(mutations.at("createResource"), ","), "allowed,attributes,criteria,description,name,schemaName,slug" );
+		EXPECT_EQ( Str::Join(mutations.at("updateResource"), ","), "allowed,attributes,criteria,description,id,name,schemaName,slug" );
+		EXPECT_EQ( Str::Join(mutations.at("createProvider"), ","), "providerType,slug" );
 
 		//a group's create and update set the identity's columns, its add and remove the map's.
 		let& create = mutations.at( "createGroup" );
 		EXPECT_TRUE( create.contains("name") && create.contains("slug") ) << Str::Join( create, "," );
 		EXPECT_FALSE( create.contains("memberId") || create.contains("identityId") || create.contains("id") ) << Str::Join( create, "," );
+		for( let name : {"createUser", "createGroup", "updateUser", "updateGroup"} )
+			EXPECT_FALSE( mutations.at(name).contains("isGroup") ) << name;
 		EXPECT_TRUE( mutations.at("updateGroup").contains("id") );
 		EXPECT_EQ( Str::Join(mutations.at("addGroup"), ","), "id,identityId,memberId" );
 		EXPECT_EQ( Str::Join(mutations.at("purgeGroup"), ","), "id" );

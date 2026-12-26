@@ -363,6 +363,7 @@ namespace Jde::Opc::Hub::Tests{
 	//right of every root the hub declares, so a table a release adds fails here until the seed names it.  The historian's, OEE's,
 	//the calendars' and the flows' tables went in with no line.  The seed names the installed OPC UA server's schema, opc.install:
 	//the server here is another instance, so its roots are asked of their opc.install twins, rows the seed's reference made.
+	//And Gateway Instance, Administer on each of the gateway's:  its sync is refused where one is enforced that it lacks (access-review4 #15).
 	TEST_F( HubRoutingTests, OwnerHoldsEveryRightOnEveryResource ){
 		auto app = App::Server::AppClient();
 		constexpr sv slug{ "hubOwnerRights" };
@@ -395,8 +396,9 @@ namespace Jde::Opc::Hub::Tests{
 			}
 		};
 		ASSERT_NO_THROW( DB::SeedFile(schema, seed.filename().string(), IO::Load(seed), App::Server::QLPtr(), false) );
-		let owner = findRole( "owner" ).value_or( 0 );
+		let owner = findRole( "owner" ).value_or( 0 ), instance = findRole( "gateway-instance" ).value_or( 0 );
 		ASSERT_NE( owner, 0u ) << "the seed made no owner";
+		ASSERT_NE( instance, 0u ) << "nor a gateway-instance";
 		let resources = Json::AsArray( ql("resources( criteria:null ){ id schemaName slug allowed }").as_object(), "resources" );
 		flat_map<string,uint> ids;//by schema/slug
 		for( let& v : resources ){
@@ -412,14 +414,17 @@ namespace Jde::Opc::Hub::Tests{
 			++declared;
 			let schemaName = Json::AsSV( r, "schemaName" );
 			let key = Ƒ( "{}/{}", schemaName.starts_with("opc") ? "opc.install" : schemaName, Json::AsSV(r, "slug") );
-			Access::ERights held{};
+			Access::ERights held{}, instanceHeld{};
 			if( let id = ids.find(key); id!=ids.end() ){
 				for( let& role : Json::AsArray(Json::AsObject(ql(Ƒ("resourceRights( id:{} ){{ roles{{ id allowed }} }}", id->second)).as_object(), "resourceRights"), "roles") ){
-					if( Json::AsNumber<uint>(Json::AsObject(role), "id")==owner )
-						held = (Access::ERights)Json::AsNumber<uint8>( Json::AsObject(role), "allowed" );
+					let roleId = Json::AsNumber<uint>( Json::AsObject(role), "id" );
+					if( roleId==owner || roleId==instance )
+						( roleId==owner ? held : instanceHeld ) = (Access::ERights)Json::AsNumber<uint8>( Json::AsObject(role), "allowed" );
 				}
 			}
 			EXPECT_EQ( underlying(held & allowed), underlying(allowed) ) << "owner on " << key;
+			if( schemaName=="gateway" )
+				EXPECT_EQ( underlying(instanceHeld), underlying(Access::ERights::Administer) ) << "gateway-instance on " << key;
 		}
 		EXPECT_GT( declared, 30u ) << "the access, app and gateway tables, and the OPC UA server's two";
 	}

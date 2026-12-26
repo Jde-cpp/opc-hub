@@ -100,11 +100,11 @@ namespace Jde::QL{
 			return {};
 		}
 	}
-	//What a mutation's subscribers hear of its row:  the result's fields and the arguments'.
-	Ω eventRow( const jobject& args, jvalue result )ι->jobject{
+	//What a mutation's subscribers hear of its row:  what its await says of it, the result's fields and the arguments'.
+	Ω eventRow( const MutationQL& m, const jobject& args, jvalue result )ι->jobject{
 		if( let array = result.try_as_array(); array && array->size() )
 			result = ( *array )[0];
-		return result.is_object() ? Combine( result.get_object(), args ) : args;
+		return Combine( m.EventFields, result.is_object() ? Combine(result.get_object(), args) : args );
 	}
 
 	//#53: the subscription's own arguments are a predicate, and the generic fan-out never evaluated one - only the log path did
@@ -133,14 +133,13 @@ namespace Jde::QL{
 			if( let value = toUnderlying(*p); value && !Filter::Test(*value, filters, _tags) )
 				return false;
 		}
-		return true;
+		return std::ranges::all_of( fields.Tables, [&]( let& child ){//#340
+			let row = available.if_contains( child.JsonName );
+			return !row || !row->is_object() || passesFilter( child, row->get_object() );
+		} );
 	}
 
-	//comes from a mutation.
-	α Subscriptions::OnMutation( const MutationQL& m, jvalue result )ι->void{
-		OnMutation( m, move(result), nullptr );
-	}
-	Ω notify( const MutationQL& m, function<bool(QL::TableQL&)> isApplicable, function<jobject()> row )ι->void{
+	Ω notify( const MutationQL& m, function<jobject()> row )ι->void{
 		try{
 			vector<ListenerSubs> matches;
 			{
@@ -152,8 +151,6 @@ namespace Jde::QL{
 			}//callbacks & db access below happen outside the lock - listeners can (un)subscribe from OnChange.
 			jobject available;
 			for( auto& sub : matches ){
-				if( isApplicable && !isApplicable(sub.Fields) )
-					continue;
 				if( available.empty() )
 					available = row();
 				if( !passesFilter(sub.Fields, available) )
@@ -173,10 +170,10 @@ namespace Jde::QL{
 			ERR( "[{}]{} fan-out failed before its subscribers were notified: {}", m.TableName(), ToString(m.Type), e.what() );
 		}
 	}
-	α Subscriptions::OnMutation( const MutationQL& m, jvalue result, function<bool(QL::TableQL&)> isApplicable )ι->void{
-		notify( m, move(isApplicable), [&]{
+	α Subscriptions::OnMutation( const MutationQL& m, jvalue result )ι->void{
+		notify( m, [&]{
 			let args = m.ExtrapolateVariables();
-			auto y = eventRow( args, move(result) );
+			auto y = eventRow( m, args, move(result) );
 			//match every scalar arg that maps to a column - slug alone is ambiguous (e.g. resources rows differing only by criteria).
 			//Args only: the result's fields are server-formatted (a `$now` default needn't byte-match what was written) and today carry nothing but id/rowCount anyway.
 			if( !y.contains("id") ){
@@ -190,7 +187,7 @@ namespace Jde::QL{
 	//that fails ends the transaction, so its throw is the mutation's.
 	α Subscriptions::ReadRow( const MutationQL& m, jvalue result, sp<DB::ISqlRunner> runner, jobject& row )ι->AnyVoidTask{
 		let args = m.ExtrapolateVariables();
-		row = eventRow( args, move(result) );
+		row = eventRow( m, args, move(result) );
 		if( row.contains("id") )
 			co_return;
 		{
@@ -208,7 +205,7 @@ namespace Jde::QL{
 			row["id"] = *id;
 	}
 	α Subscriptions::OnCommit( const MutationQL& m, jobject row )ι->void{
-		notify( m, nullptr, [&]{ return move(row); } );
+		notify( m, [&]{ return move(row); } );
 	}
 
 	α Subscriptions::StopListen( sp<IListener> listener, vector<SubscriptionId> ids, SL sl )ι->jarray{

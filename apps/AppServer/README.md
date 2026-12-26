@@ -63,6 +63,9 @@ The standalone does not serve the site. Only the hub's config names a site direc
 - **Trust** (`/access/trustedCertDirs`): a client certificate dropped in one of these dirs may enroll by key login. The
   dirs are the OpcServer's, a split gateway's and the PLC emulator's. Production products only; the test binaries
   anchor their own dirs.
+
+  Once the enrolled certificate expires, the login needs a renewed one on the same key, in one of these dirs. The products
+  re-issue their own each year. One copied here from another machine has to be copied again.
 - **Guest** (`/access/guest`, `src/Guest.*`): a user's slug. A session nobody signed in to acts as that user, so a
   public site's visitor gets that user's rights. It is hidden as shipped (`null`), so every session with no sign-in is
   anonymous.

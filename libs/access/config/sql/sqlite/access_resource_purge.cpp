@@ -10,8 +10,8 @@
 //too, but never holds rights of its own on a resource:  is_role=0 keeps one out of the list should a row ever say otherwise;
 //its rights row still goes.  The members are collected first, as access_role_purge's are:  the rights rows must go before the
 //permission rows can (fk), and would take the list with them.
-namespace Jde::DB::Sqlite::AccessProcs{
-	α RegisterAccessResourcePurge( IProcs& procs )ι->void{
+namespace Jde::DB::Sqlite{
+	α AccessProcs::RegisterAccessResourcePurge( IProcs& procs )ι->void{
 		procs.RegisterProc( "access_resource_purge", [&procs]( sqlite3& db, const vector<Value>& params, RowΛ*, SL sl )->uint {
 			vector<Value> members;
 			RowΛ collect = [&members]( Row&& row ){ members.push_back( Value{row.Get<uint>(0)} ); };

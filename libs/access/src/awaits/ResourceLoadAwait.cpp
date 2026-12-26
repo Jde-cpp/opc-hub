@@ -72,7 +72,14 @@ namespace Jde::Access{
 					let id = Json::AsNumber<ResourcePK::Type>( resource, "id" );
 					if( Json::AsArray(co_await *_qlServer->Query(Ƒ("permissionRights( resourceId:{} ){{ id }}", id), {}, _executer)).empty() ){
 						INFOT( ELogTags::Access, "[{}.{}]resource {} is active with no rights on it - disabling it, as the installation that created it meant to.", schemaName, Json::AsString(resource, "slug"), id );
-						co_await *_qlServer->Query( Ƒ("deleteResource( id:{} )", id), {}, _executer );
+						try{
+							co_await *_qlServer->Query( Ƒ("deleteResource( id:{} )", id), {}, _executer );
+						}
+						catch( const Exception& e ){//an instance's login may not switch access/resources where that is enforced:  the table stays closed, which is no reason not to start.
+							if( e.HttpStatus()!=EHttpStatus::Forbidden )
+								throw;
+							WARNT( ELogTags::Access, "[{}.{}]resource {} stays enforced with no rights on it, closed to everyone, until an administrator disables it or grants on it: {}", schemaName, Json::AsString(resource, "slug"), id, e.what() );
+						}
 					}
 				}
 
@@ -99,8 +106,20 @@ namespace Jde::Access{
 					}
 					auto create = Ƒ( "createResource( schemaName:\"{}\", name:\"{}\", slug:\"{}\", allowed:{}, description:\"From installation\" ){{id}}",
 						schemaName, name, move(jsonName), underlying(ops) );
-					let resourceId = QL::AsId<ResourcePK::Type>( co_await *_qlServer->Query(move(create), {}, _executer) );
-					co_await *_qlServer->Query( Ƒ("deleteResource( id:{} )", resourceId), {}, _executer );
+					ResourcePK::Type resourceId;
+					try{
+						resourceId = QL::AsId<ResourcePK::Type>( co_await *_qlServer->Query(move(create), {}, _executer) );
+					}
+					catch( const Exception& e ){
+						if( e.HttpStatus()!=EHttpStatus::Conflict )
+							throw;
+						continue;//another instance of the app, starting too, made the root since the read above, and disables it.
+					}
+					//The server disabled an instance's create itself (ResourceMAwait):  asking again takes Delete on access/resources, which no
+					//instance's role holds, and stopped the start where that is enforced (access-review4 #15).
+					let made = co_await *_qlServer->Query( Ƒ("resource( id:{} ){{ deleted }}", resourceId), {}, _executer );
+					if( let deleted = made.is_object() ? made.get_object().if_contains("deleted") : nullptr; !deleted || deleted->is_null() )
+						co_await *_qlServer->Query( Ƒ("deleteResource( id:{} )", resourceId), {}, _executer );
 				}
 			}
 			Resume();

@@ -137,6 +137,15 @@ namespace Jde::Tests{
 		EXPECT_FALSE( Json::FindSV(c, "a/n").has_value() ) << "wrong kind is nullopt, as with a key";
 	}
 
+	//access-review4 #3:  FindTimePoint is noexcept over the throwing Chrono::ToTimePoint, so a string that is no time ended the process.
+	TEST_F( JsonTests, FindTimePointOfNoTimeIsNullopt ){
+		for( let text : {"x", "", "2024-01-02", "2024-13-45T00:00:00Z", "2024-01-02T03:04:05+ab"} )
+			EXPECT_FALSE( Json::FindTimePoint(jobject{{"at", text}}, "at").has_value() ) << text;
+		EXPECT_FALSE( Json::FindTimePoint(jobject{{"at", nullptr}}, "at").has_value() );
+		EXPECT_FALSE( Json::FindTimePoint(jobject{{"at", 5}}, "at").has_value() );
+		EXPECT_FALSE( Json::FindTimePoint(jobject{}, "at").has_value() );
+	}
+
 	//Eval builds a conversion's message only once it is throwing, so a success pays for no serialize - the failure still names the
 	//value, in the one shape every value conversion shares.
 	TEST_F( JsonTests, AsConversionsNameTheValueOnFailure ){

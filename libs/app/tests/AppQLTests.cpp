@@ -85,6 +85,7 @@ namespace Jde::App::Tests{
 	//settings - after the user.
 	struct AppAuthorize final : Access::Authorize{
 		AppAuthorize( string slug="logs" )ι:Authorize{ "AppQLTests" }{
+			Loaded = true;
 			CreateResource( Access::Resource{_resource, jobject{{"schemaName","app"},{"slug",slug}}} );
 			AddResource( _resource, "app", slug, {} );
 			CreateUser( user().UserPK(), "user" );
@@ -149,11 +150,20 @@ namespace Jde::App::Tests{
 	}
 	//No logs row - the install default:  the log and its settings are anyone's, signed in or not.
 	TEST( AppQLTests, AnUnenforcedLogsResourceIsOpen ){
-		auto ql = ms<QLStub>( ms<Access::Authorize>("AppQLTests"), "app" );
+		auto ql = ms<QLStub>( ms<AppAuthorize>("instances"), "app" );
 		for( let& creds : {user(), anonymous()} ){
 			EXPECT_EQ( status([&]{ ql->LogQuery(table("logs","{limit:1}"), creds, SRCE_CUR); }), EHttpStatus::None );
 			EXPECT_EQ( status([&]{ ql->LogSettingsQuery(table("logSettings"), creds, SRCE_CUR); }), EHttpStatus::None );
 			EXPECT_EQ( mutationStatus(*ql, creds), EHttpStatus::None );
+		}
+	}
+	//access-review4 #7:  but not while the rights are still to load, as an OpcServer's are for as long as its hub is away.
+	TEST( AppQLTests, TheLogRoutesWaitForTheRights ){
+		auto ql = ms<QLStub>( ms<Access::Authorize>("AppQLTests"), "app" );
+		for( let& creds : {user(), anonymous()} ){
+			EXPECT_EQ( status([&]{ ql->LogQuery(table("logs","{limit:1}"), creds, SRCE_CUR); }), EHttpStatus::ServiceUnavailable );
+			EXPECT_EQ( status([&]{ ql->LogSettingsQuery(table("logSettings"), creds, SRCE_CUR); }), EHttpStatus::ServiceUnavailable );
+			EXPECT_EQ( mutationStatus(*ql, creds), EHttpStatus::ServiceUnavailable );
 		}
 	}
 }

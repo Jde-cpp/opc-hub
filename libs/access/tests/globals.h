@@ -25,6 +25,10 @@ namespace Jde::Access::Tests{
 	α SelectAcl( IdentityPK identityPK, string resourceSlug )ε->jobject;
 	α SelectAcl( IdentityPK identityPK, RolePK rolePK )ε->jobject;
 
+	//RoleTests.cpp
+	α InsertRolePermission( RolePK rolePK, sv resourceName, ERights allowed, ERights denied, UserPK executer )ε->void;//the bare mutation:  AddRolePermission reads first, and a refused read hides the mutation's own gate.
+	α GetRolePermission( RolePK rolePK, sv resourceName, UserPK executer )ε->jobject;
+
 	α Add( const DB::Table& table, uint pk, vector<uint> members, UserPK userPK )ε->void;
 	α AddToGroup( GroupPK id, vector<IdentityPK> members, UserPK userPK )ε->void;
 	α Remove( const DB::Table& table, uint groupId, vector<uint> members, UserPK userPK )ε->void;

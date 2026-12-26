@@ -97,6 +97,9 @@ namespace Jde::QL{
 			//Every key column, not IsPK's lone one:  `groups` has two, and took a member for any group the caller named.  Its map's
 			//child is no id of the extended row's, so it is refused rather than ignored.
 			let isExtensionKey = !_identityInsert && c->SKIndex && table.Extends;
+			let isKind = criteria && c->Name==criteria->Column->Name;//users' is_group:  which of the tables extending this one made the row.
+			if( isKind && input.contains(memberName) )
+				throw Exception{ _sl, ExceptionArgs{EHttpStatus::BadRequest}, "'{}' can't be set on a create:  the table created says it.", memberName };
 			if( isExtensionKey && table.Map && c==table.Map->Child && input.contains(memberName) )
 				throw Exception{ _sl, ExceptionArgs{EHttpStatus::BadRequest}, "'{}' can't be set on a create:  add{} adds it.", memberName, table.JsonName() };
 			if( isExtensionKey && (input.if_contains(memberName) || input.if_contains("id")) )
@@ -119,7 +122,7 @@ namespace Jde::QL{
 					_extensionKey = c;
 				//else null, for the db to refuse.
 			}
-			else if( criteria && c->Name==criteria->Column->Name )
+			else if( isKind )
 				value = criteria->Value;
 			else
 				value = *c->Default;

@@ -10,6 +10,8 @@
 #include <jde/db/meta/AppSchema.h>//GetSchema().Authorizer
 #include <jde/ql/ql.h>
 #include <jde/ql/QLAwait.h>
+#include <jde/access/AccessListener.h>
+#include <jde/app/server/ql/AppServerQL.h>
 #include <jde/web/server/Sessions.h>
 #include <jde/opc/server/UAConfig.h>
 #include <jde/opc/server/UATrust.h>
@@ -926,6 +928,62 @@ namespace Jde::Opc::Server::Tests{
 
 		auth.UpdateResourceDeleted( scratchPK, _resource, jobject{{"id",scratchPK.Value}}, false );
 		EXPECT_EQ( auth.NodeRights(serverNode, reader), _readerAllowed ) << "deleting it hands the node back to the root, also without a restart";
+	}
+
+	//access-review4 #12:  a reconnect's reload swaps the snapshot with no event to re-map the nodes on, so what an operator
+	//enforced while the link was down stayed open until a restart.  The cache is put behind the db by hand, as missed events leave it.
+	TEST_F( AccessTests, AReloadRemapsTheNodes ){
+		auto& auth = static_cast<OpcAuthorize&>( *GetSchema().Authorizer );
+		let reader = UserPK{ (UserPK::Type)_users.at("readerUser") };
+		let stranger = UserPK{ std::numeric_limits<UserPK::Type>::max() };
+		let root = NodeId::ObjectsFolder();
+		const NodeId denied{ criteriaNode() };
+		for( let& row : _app->QuerySync<jarray>("resources( schemaName:$schema, slug:\"nodeIds\" ){id}", {{"schema", _resource}}) ){
+			const Access::ResourcePK pk{ Json::AsNumber<Access::ResourcePK::Type>(Json::AsObject(row), "id") };
+			auth.UpdateResourceDeleted( pk, _resource, jobject{{"id",pk.Value}}, false );
+		}
+		ASSERT_EQ( auth.NodeRights(root, stranger), ERights::All ) << "before: to the cache, nothing is enforced";
+
+		BlockAwait( _app->ReloadAccess() );
+		EXPECT_EQ( auth.NodeRights(root, stranger), ERights::None ) << "the enforced root is the db's";
+		EXPECT_EQ( auth.NodeRights(root, reader), _readerAllowed );
+		EXPECT_EQ( auth.NodeRights(denied, reader), ERights::None ) << "the node's own resource is mapped again";
+	}
+
+	//access-review4 B, step 3:  an event this server's cache can't apply loads it again, from the AppServer over the socket.
+	TEST_F( AccessTests, AChangeThatDoesNotApplyLoadsAgain ){
+		auto& auth = static_cast<OpcAuthorize&>( *GetSchema().Authorizer );
+		let stranger = UserPK{ std::numeric_limits<UserPK::Type>::max() };
+		let root = NodeId::ObjectsFolder();
+		const Access::ResourcePK rootPK{ Json::AsNumber<Access::ResourcePK::Type>(_app->QuerySync("resource( schemaName:$schema, slug:\"nodeIds\", criteria:null ){id}", {{"schema", _resource}}), "id") };
+		auth.UpdateResourceDeleted( rootPK, _resource, jobject{{"id",rootPK.Value}}, false );
+		ASSERT_EQ( auth.NodeRights(root, stranger), ERights::All ) << "before: to the cache, the root isn't enforced";
+
+		let unknown = jobject{ {"id",0xFFFFFF}, {"allowed",1} };
+		EXPECT_THROW( _app->Listener()->OnChange(jvalue{jobject{{"permissionRightUpdated", unknown}}}, (QL::SubscriptionId)underlying(Access::ESubscription::Permission | Access::ESubscription::Updated)), Exception );
+		EXPECT_TRUE( WaitUntil([&]{ return auth.NodeRights(root, stranger)==ERights::None; }) ) << "the enforced root is the db's";
+	}
+
+	//access-review4 #11:  a node resource given another node, which no event told this server.
+	TEST_F( AccessTests, ANodeResourceMovedToAnotherNodeIsRemapped ){
+		auto& auth = static_cast<OpcAuthorize&>( *GetSchema().Authorizer );
+		let reader = UserPK{ (UserPK::Type)_users.at("readerUser") };
+		const NodeId from{ criteriaNode() };
+		const NodeId to{ UA_NODEID_NUMERIC(0, UA_NS0ID_SERVER_NAMESPACEARRAY) };
+		let pk = Json::AsNumber<Access::ResourcePK::Type>( _app->QuerySync("resource( schemaName:$schema, slug:\"nodeIds\", criteria:$criteria ){id}", {{"schema", _resource}, {"criteria", from.ToString()}}), "id" );
+		auto move = [&]( const NodeId& node ){//the system's, in the AppServer:  nobody administers the row.
+			BlockAwait<QL::QLAwait<jvalue>,jvalue>( QL::QLAwait<jvalue>{"updateResource( id:$id, criteria:$criteria )", {{"id", pk}, {"criteria", node.ToString()}}, UserPK{UserPK::System}, App::Server::QLPtr()} );
+		};
+		ASSERT_EQ( auth.NodeRights(from, reader), ERights::None );
+		ASSERT_EQ( auth.NodeRights(to, reader), _readerAllowed );
+
+		move( to );
+		absl::Cleanup back = [&]{
+			move( from );
+			EXPECT_TRUE( WaitUntil([&]{ return auth.NodeRights(from, reader)==ERights::None; }) );
+		};
+		EXPECT_TRUE( WaitUntil([&]{ return auth.NodeRights(to, reader)==ERights::None; }) );
+		EXPECT_EQ( auth.NodeRights(from, reader), _readerAllowed ) << "the root's again";
 	}
 
 	//reviews-issue/252-effective-rights-group.md #1:  a grant on a node adds to the root's and takes nothing from it.  Another

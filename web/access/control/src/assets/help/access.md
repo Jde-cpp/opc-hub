@@ -31,6 +31,8 @@ A user's page has four tabs: **Properties**, the **Groups** the user belongs to,
 
 **Properties** describes the account. A user that signs in with a certificate also gets two sections: **Public key**, with the key and its modulus, and **Certificate**, with the subject, issuer, fingerprint, subject alternative names and expiry. The modulus, subject, issuer and fingerprint each have a copy button.
 
+Past the expiry, the sign-in is refused until the client presents a renewed certificate that the server trusts. The section then shows the new one.
+
 The provider and the login name are fixed once the user exists.
 
 **Effective rights** is what the user can actually do on each resource through every group and role. It is the same answer the server enforces.

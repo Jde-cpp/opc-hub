@@ -3,6 +3,8 @@
 namespace Jde::Access{
 	struct AccessException : Exception{
 		AccessException( AccessException&& from )ι=default;
+		//As DBException's:  std::current_exception copies on Windows, byte for byte where there is no copy constructor.  Silent:  the original logs.
+		AccessException( const AccessException& from )ι:Exception{ from }, Executer{ from.Executer }{ SetLevel( ELogLevel::NoLog ); }
 		//Forbidden by default:  every throw site is an authorization check against an already-authenticated executer, and the
 		//web client treats a 401 as a stale credential - re-auth prompt, anonymous retry, logout (access-review3 #17).  Pass
 		//Unauthorized explicitly for the one case that is about who the executer is rather than what they may do.

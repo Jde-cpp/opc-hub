@@ -2,11 +2,17 @@
 #include <jde/db/IDataSource.h>
 
 namespace Jde::QL{
+	α IMutationAwait::Publish( jobject&& row )ι->void{
+		if( _transaction )
+			_transaction->AfterCommit( [m=_mutation, row=move(row)]{ Subscriptions::OnCommit( m, row ); } );
+		else
+			Subscriptions::OnCommit( _mutation, move(row) );
+	}
 	α IMutationAwait::ResumeQueued( jvalue v )ι->VoidTask{
 		try{
 			jobject row;
 			co_await Subscriptions::ReadRow( _mutation, v, _transaction, row );
-			_transaction->AfterCommit( [m=_mutation, row=move(row)]{ Subscriptions::OnCommit( m, row ); } );
+			Publish( move(row) );
 		}
 		catch( runtime_error& e ){
 			ResumeExp( move(e) );

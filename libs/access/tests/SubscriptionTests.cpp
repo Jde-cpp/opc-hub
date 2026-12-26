@@ -54,6 +54,11 @@ namespace Jde::Access::Tests{
 		return y;
 	}
 
+	Ω isDeleted( sv slug )ε->bool{
+		let rows = QL().QuerySync<jarray>( Ƒ(R"(resources( schemaName:"{}", slug:"{}" ){{ id deleted }})", Schema, slug), {}, GetRoot() );
+		return !Json::AsObject( rows.at(0) ).at( "deleted" ).is_null();
+	}
+
 	//A null arg is a value the client may send ("deleted: null"), and `created` is server-defaulted (insertable:false,
 	//default:now), so the old `created is null` term matched no row, ScalerSync threw on the empty result, and the fan-out died
 	//before notifying anyone.  Nulls no longer join the lookup, so the other args still find the row.
@@ -177,13 +182,11 @@ namespace Jde::Access::Tests{
 		let ids = resourceIds( slug ); ASSERT_EQ( ids.size(), 1u );
 
 		auto listener = listen();
-		//`name`, not `schemaName`:  CreateDeleteRestore looks the extra arg up with Table::FindColumn, which takes the sql name, so
-		//only args whose json and sql spellings coincide ever reach the where clause.  That is the finding's own `name:"nomatch"`.
 		deleteResource( slug, ", name:\"nomatch\"" );//matches no row - and is reported as success.
 		QL::Subscriptions::StopListen( listener );
 
 		EXPECT_TRUE( listener->Changes.empty() ) << "a statement that matched nothing was published as an event";
-		EXPECT_EQ( resourceIds(slug).size(), 1u ) << "the row really was untouched - that is the point";//soft-deleted rows drop out.
+		EXPECT_FALSE( isDeleted(slug) ) << "the row really was untouched - that is the point";
 	}
 	//the control, on the same row: the delete that does match still notifies.
 	TEST( SubscriptionTests, TheSameDeleteWithoutTheExtraPredicateDoesNotify ){
@@ -195,6 +198,7 @@ namespace Jde::Access::Tests{
 		deleteResource( slug );
 		QL::Subscriptions::StopListen( listener );
 		EXPECT_EQ( listener->Changes.size(), 1u );
+		EXPECT_TRUE( isDeleted(slug) );
 	}
 
 	//ql-review3 #53: the generic fan-out never evaluated a subscription's own arguments - only SubscribeLog::Write did, column by
@@ -403,6 +407,36 @@ namespace Jde::Access::Tests{
 		PurgeUser( nobody, root );
 	}
 
+	//access-review4 #23:  a column whose json name isn't its sql one was dropped from the where clause, so `schemaName` toggled every
+	//schema's row;  and the event that names no row, for the several it hit, was applied to the slug's criteria rows too.
+	TEST( SubscriptionTests, ADeleteByKeyReachesTheRowsItNamesAlone ){
+		constexpr sv slug{ "subByKey" };
+		const UserPK system{ UserPK::System };
+		let create = [&]( sv schema, sv criteria ){
+			QL().QuerySync<jvalue>( Ƒ(R"(mutation createResource( schemaName:"{0}", name:"{1}", slug:"{1}", criteria:{2}, allowed:255 ))", schema, slug, criteria), {}, system );
+			let row = QL().QuerySync<jarray>( Ƒ(R"(resources( schemaName:"{}", slug:"{}", criteria:{} ){{ id }})", schema, slug, criteria), {}, system );
+			return ResourcePK{ GetId(Json::AsObject(row.at(0))) };
+		};
+		const array<ResourcePK,3> rows{ create("subByKeyA", "null"), create("subByKeyB", "null"), create("subByKeyA", "\"c\"") };
+		let expect = [&]( sv mutation, array<bool,3> live ){
+			QL().QuerySync<jvalue>( Ƒ("mutation {}", mutation), {}, system );
+			for( uint i=0; i<rows.size(); ++i ){
+				let stored = DS().ScalerSync<uint>( {Ƒ("select count(*) from {} where resource_id={} and deleted is null", GetTable("resources")->SqlName(), rows[i].Value)} );
+				EXPECT_EQ( stored==1, live[i] ) << mutation << " - row " << i << " in the database";
+				let cached = Authorizer()->FindResource( rows[i] );
+				EXPECT_TRUE( cached && !cached->IsDeleted==live[i] ) << mutation << " - row " << i << " in the cache";
+			}
+		};
+		expect( Ƒ(R"(deleteResource( slug:"{}" ))", slug), {false, false, false} );
+		expect( Ƒ(R"(restoreResource( slug:"{}", schemaName:"subByKeyA" ))", slug), {true, false, true} );
+		expect( Ƒ(R"(restoreResource( slug:"{}", criteria:null ))", slug), {true, true, true} );
+		expect( Ƒ(R"(deleteResource( slug:"{}", criteria:null ))", slug), {false, false, true} );
+		expect( Ƒ(R"(restoreResource( slug:"{}", criteria:"" ))", slug), {true, true, true} );//null, as the engine stores it.
+		expect( Ƒ(R"(deleteResource( slug:"{}", criteria:"c", schemaName:"subByKeyA" ))", slug), {true, true, false} );
+		for( let row : rows )
+			Purge( "resource", row.Value, system );
+	}
+
 	//appserver-review3 #13:  the server's Configure subscribes with no schema predicate now - its Authorize gates and answers every
 	//schema's grants (TestSchemaAdmin, and the flat rule behind TestAdminGrant), so it has to see every schema's rows change.  This
 	//suite's schema is not "access":  before, the startup listener's resourcesCreated(schemaName:["access"]) dropped the event and
@@ -422,7 +456,7 @@ namespace Jde::Access::Tests{
 		PurgeUser( nobody, root );
 	}
 
-	//...and role grants:  RoleMAwait::AddPermission delivers roleAdded only to subscribers whose resource(schemaName:…) names the
+	//...and role grants:  roleAdded is delivered only to subscribers whose resource(schemaName:…) names the
 	//permission's schema - the server's listener names none now - so a grant on another schema reaches the cache:  a holder of the
 	//role administers the resource, which it did not before the grant.  The row is created first (the previous pin) so the grant's
 	//admin check has something to enforce - System grants, as root holds nothing on a new row.
@@ -449,6 +483,205 @@ namespace Jde::Access::Tests{
 		PurgeUser( holder, root );
 	}
 
+	//access-review4 #8:  a role's member added again, or removed when it is none, changes no row, so no subscriber hears of it.
+	TEST( SubscriptionTests, AMembershipIsHeardWhenItChanges ){
+		let root = GetRoot();
+		const RolePK parent{ GetId(Get("role", "subMembershipParent", root)) };
+		const RolePK child{ GetId(Get("role", "subMembershipChild", root)) };
+		for( let op : {"add", "remove"} ){
+			auto listener = listenTo( Ƒ("subscription Role{0}{{ role{0}(subscriptionId:$id){{ id role{{ id }} }} }}", op==sv{"add"} ? "Added" : "Removed") );
+			let mutate = [&]{ BlockAwait( Server::RoleMAwait{QL::ParseM(Ƒ("mutation {}Role( id:{}, role:{{ id:{} }} )", op, parent.Value, child.Value), {}, Schemas()), root} ); };
+			mutate();
+			EXPECT_EQ( listener->Changes.size(), 1u ) << op;
+			mutate();
+			EXPECT_EQ( listener->Changes.size(), 1u ) << op << " of nothing";
+			QL::Subscriptions::StopListen( listener );
+		}
+		//...and of several, sent by slug too, it hears the ones that changed.
+		const RolePK other{ GetId(Get("role", "subMembershipOther", root)) };
+		let mutate = [&]( string ql ){ QL().QuerySync<jvalue>( "mutation "+ql, {}, root ); };
+		mutate( Ƒ("addRole( id:{}, role:{{ id:{} }} )", parent.Value, child.Value) );
+		auto listener = listenTo( "subscription RoleAdded{ roleAdded(subscriptionId:$id){ id slug role{ id slug } } }" );
+		mutate( R"(addRole( slug:"subMembershipParent", role:{ slug:["subMembershipChild", "subMembershipOther"] } ))" );
+		QL::Subscriptions::StopListen( listener );
+		ASSERT_EQ( listener->Changes.size(), 1u );
+		EXPECT_EQ( listener->Resource(0), (jobject{{"id", parent.Value}, {"role", {{"id", jarray{other.Value}}}}}) ) << serialize( listener->Resource(0) );
+		Purge( "role", parent, root );
+		Purge( "role", child, root );
+		Purge( "role", other, root );
+	}
+
+	//access-review4 A:  an access event is what was written - the ids, the stored rights, the resource's key - and nothing else the
+	//client sent.
+	TEST( SubscriptionTests, AnAccessEventIsWhatWasWritten ){
+		let root = GetRoot();
+		let mutate = [&]( string ql ){ return QL().QuerySync<jvalue>( "mutation "+ql, {}, root ); };
+		let resourcePK = GetId( SelectResource("groups", root) );
+		const RolePK role{ GetId(Get("role", "subWrittenRole", root)) };
+		const UserPK user{ GetId(GetUser("subWrittenUser", root)) };
+		constexpr sv fields{ "permissionRight{ id allowed denied resource{ id schemaName slug criteria deleted } } role{ id }" };
+		auto listen = [&]( sv name ){ return listenTo( Ƒ("subscription {}{}{{ {}(subscriptionId:$id){{ id identity{{ id }} {} }} }}", (char)std::toupper(name[0]), name.substr(1), name, fields) ); };
+		auto only = [&]( TestListener& l )->jobject{ EXPECT_EQ( l.Changes.size(), 1u ); return l.Changes.empty() ? jobject{} : l.Resource( 0 ); };
+		RestoreResource( "groups", root );
+		const jobject resource{ {"id", resourcePK}, {"schemaName", "access"}, {"slug", "groups"}, {"criteria", nullptr}, {"deleted", nullptr} };
+
+		auto aclCreated = listen( "aclCreated" );
+		mutate( Ƒ(R"(createAcl( id:5, identity:{{ id:{} }}, role:{{ id:77777 }}, permissionRight:{{ id:88888, allowed:"Read", resource:{{ id:{}, slug:"roles", criteria:"x", deleted:"x" }} }} ))", user.Value, resourcePK) );
+		QL::Subscriptions::StopListen( aclCreated );
+		let acl = only( *aclCreated );
+		const PermissionPK grant{ GetId(SelectAcl(user, "groups")) };
+		EXPECT_EQ( acl, (jobject{{"identity", {{"id", user.Value}}}, {"permissionRight", {{"id", grant.Value}, {"allowed", 2}, {"denied", 0}, {"resource", resource}}}}) ) << serialize( acl );
+
+		auto aclPurged = listen( "aclPurged" );
+		mutate( Ƒ("purgeAcl( id:5, identity:{{ id:{} }}, role:{{ id:{} }} )", user.Value, grant.Value) );
+		mutate( Ƒ("purgeAcl( identity:{{ id:{} }}, role:{{ id:{} }} )", user.Value, role.Value) );//held by no one, so no row goes.
+		QL::Subscriptions::StopListen( aclPurged );
+		let purged = only( *aclPurged );
+		EXPECT_EQ( purged, (jobject{{"identity", {{"id", user.Value}}}, {"permissionRight", {{"id", grant.Value}, {"allowed", 2}, {"denied", 0}, {"resource", resource}}}}) ) << serialize( purged ) << "as it stood";
+
+		auto roleAdded = listen( "roleAdded" );
+		let added = mutate( Ƒ(R"(addRole( id:{}, permissionRight:{{ id:88888, allowed:["Read","Update"], denied:"Purge", resource:{{ id:{}, slug:"roles", deleted:"x" }} }} ))", role.Value, resourcePK) );
+		QL::Subscriptions::StopListen( roleAdded );
+		let right = only( *roleAdded );
+		const PermissionPK rolePermission{ GetId(GetRolePermission(role, "groups", root)) };
+		EXPECT_EQ( right, (jobject{{"id", role.Value}, {"permissionRight", {{"id", rolePermission.Value}, {"allowed", 6}, {"denied", 16}, {"resource", resource}}}}) ) << serialize( right ) << serialize( added );
+
+		Purge( "role", role, root );
+		PurgeUser( user, root );
+	}
+
+	//access-review4 #11:  no cache heard an updateResource, so each went on enforcing the key the row had.
+	TEST( SubscriptionTests, AnUpdatedResourcesKeyReachesTheCache ){
+		let root = GetRoot();
+		const UserPK system{ UserPK::System };
+		constexpr sv moved{ "qlSubTestsMoved" };
+		auto rows = [&]( string args ){ return QL().QuerySync<jarray>( Ƒ("resources( {} ){{ id }}", args), {}, root ); };
+		for( let& v : rows(Ƒ(R"(schemaName:["{}","{}"], slug:["subKey","subKeyMoved"])", Schema, moved)) )//a previous run's.
+			Purge( "resource", GetId(Json::AsObject(v)), system );
+		auto create = [&]( sv schema, sv slug, sv criteria )->ResourcePK{
+			QL().QuerySync<jvalue>( Ƒ(R"(mutation createResource( schemaName:"{0}", name:"{1}", slug:"{1}", criteria:{2} ))", schema, slug, criteria), {}, system );
+			return ResourcePK{ GetId(Json::AsObject(rows(Ƒ(R"(schemaName:"{}", slug:"{}", criteria:{})", schema, slug, criteria)).at(0))) };
+		};
+		let from = create( Schema, "subKey", "null" ), to = create( moved, "subKeyMoved", "null" );//a criteria's row counts under an enforced root alone.
+		let pk = create( Schema, "subKey", R"("a")" );
+		auto update = [&]( sv set ){ QL().QuerySync<jvalue>( Ƒ("mutation updateResource( id:{}, {} )", pk.Value, set), {}, system ); };
+		auto active = []( sv schema, string slug, string criteria ){ return Authorizer()->FindActiveResourcePK( string{schema}, slug, criteria ); };
+		ASSERT_EQ( active(Schema, "subKey", "a"), pk );
+
+		update( R"(criteria:"b")" );
+		EXPECT_EQ( active(Schema, "subKey", "b"), pk );
+		EXPECT_FALSE( active(Schema, "subKey", "a") ) << "the key it had";
+		update( R"(description:"no key")" );
+		EXPECT_EQ( active(Schema, "subKey", "b"), pk );
+		update( Ƒ(R"(slug:"subKeyMoved", schemaName:"{}")", moved) );
+		EXPECT_EQ( active(moved, "subKeyMoved", "b"), pk );
+		EXPECT_FALSE( active(Schema, "subKey", "b") );
+		Purge( "resource", to, system );
+		update( "criteria:null" );
+		EXPECT_EQ( active(moved, "subKeyMoved", ""), pk ) << "the root";
+
+		Delete( "resources", pk, system );
+		Purge( "resource", from, system );
+		update( Ƒ(R"(slug:"subKey", schemaName:"{}")", Schema) );
+		EXPECT_FALSE( active(Schema, "subKey", "") ) << "still unenforced";
+		Restore( "resources", pk, system );
+		EXPECT_EQ( active(Schema, "subKey", ""), pk );
+		Purge( "resource", pk, system );
+	}
+
+	//access-review4 #11:  purgeProvider's proc takes the provider's identities, and only providerPurged was published, which no
+	//cache subscribes to:  a purged user kept every right until a restart.
+	TEST( SubscriptionTests, AProvidersPurgePurgesItsUsers ){
+		let root = GetRoot();
+		const UserPK system{ UserPK::System };
+		constexpr sv slug{ "subPurgedProvider" };
+		auto provider = QL().QuerySync( Ƒ("provider( name:\"{}\" ){{ id }}", slug), {}, root );
+		if( provider.empty() )
+			provider = QL().QuerySync( Ƒ("createProvider( slug:\"{}\", providerType:{} ){{ id }}", slug, underlying(EProviderType::OpcServer)), {}, system );
+		const ProviderPK providerPK{ (ProviderPK)GetId(provider) };
+		const UserPK granted{ GetId(GetUser("subPurgedGranted", root, false, providerPK)) }, other{ GetId(GetUser("subPurgedOther", root, false, providerPK)) }, kept{ GetId(GetUser("subPurgedKept", root)) };
+		CreateAcl( granted, ERights::Read, ERights::None, "providerTypes", root );
+		ASSERT_NO_THROW( Authorizer()->TestUser(granted) );
+
+		auto users = listenTo( "subscription UserPurged{ userPurged(subscriptionId:$id){id} }" );
+		auto providers = listenTo( "subscription ProviderPurged{ providerPurged(subscriptionId:$id){id} }" );
+		Purge( "provider", providerPK, system );
+		QL::Subscriptions::StopListen( users );
+		QL::Subscriptions::StopListen( providers );
+		flat_set<UserPK::Type> purged;
+		for( uint i=0; i<users->Changes.size(); ++i )
+			purged.emplace( GetId(users->Resource(i)) );
+		EXPECT_EQ( purged, (flat_set<UserPK::Type>{granted.Value, other.Value}) );
+		EXPECT_EQ( providers->Changes.size(), 1u );
+		EXPECT_THROW( Authorizer()->TestUser(granted), Exception ) << "gone from the db, and still a user to the cache";
+		EXPECT_THROW( Authorizer()->TestUser(other), Exception );
+		EXPECT_NO_THROW( Authorizer()->TestUser(kept) );
+		PurgeUser( kept, root );
+	}
+
+	//#340:  what an app subscribes for its own schemas' resources, the schema a filter on the nested `resource`, reached it for every
+	//schema's grants.  Each event the app's listener would hear is recorded in its place.
+	struct RecordingQL final : ForwardingQL{
+		RecordingQL()ι:ForwardingQL{ QLPtr() }{}
+		α Subscribe( string&& query, jobject vars, sp<QL::IListener>, UserPK executer, SL sl )ε->up<TAwait<vector<QL::SubscriptionId>>> override{ return ForwardingQL::Subscribe( move(query), move(vars), Heard, executer, sl ); }
+		sp<TestListener> Heard{ ms<TestListener>() };
+	};
+	TEST( SubscriptionTests, AGrantIsHeardByItsSchemasAlone ){
+		let root = GetRoot();
+		constexpr sv slug{ "subOwnSchema" };
+		for( let id : resourceIds(slug) )//a previous run's row.
+			Purge( "resource", id, UserPK{UserPK::System} );
+		createResource( slug );
+		let ids = resourceIds( slug ); ASSERT_EQ( ids.size(), 1u );
+		const RolePK role{ GetId(Get("role", "subOwnSchemaRole", root)) };
+		const UserPK user{ GetId(GetUser("subOwnSchemaUser", root)) };
+		//System's, as root holds nothing on the new row.
+		let mutate = []( string ql, UserPK executer=UserPK{UserPK::System} ){ return QL().QuerySync<jvalue>( "mutation "+ql, {}, executer ); };
+
+		auto own = ms<RecordingQL>(); auto other = ms<RecordingQL>();
+		auto listener = ms<AccessListener>( QLPtr() );
+		BlockAwait( EventsSubscribeAwait{own, {"access", string{Schema}}, UserPK{UserPK::System}, listener} );
+		BlockAwait( EventsSubscribeAwait{other, {"access"}, UserPK{UserPK::System}, listener} );
+		auto heard = [&]( sv event, sv table ){//by the grant's own schema, and by no other.
+			ASSERT_EQ( own->Heard->Changes.size(), 1u ) << event;
+			EXPECT_TRUE( own->Heard->Changes[0].contains(table) ) << serialize( own->Heard->Changes[0] );
+			EXPECT_TRUE( other->Heard->Changes.empty() ) << event << ":  " << serialize( other->Heard->Changes[0] );
+			own->Heard->Changes.clear(); other->Heard->Changes.clear();
+		};
+		let resource = Ƒ( R"(resource:{{ id:{} }})", ids[0] );
+		let acl = mutate( Ƒ("createAcl( identity:{{ id:{} }}, permissionRight:{{ allowed:255, {} }} ){{ permissionRight{{ id }} }}", user.Value, resource) );
+		heard( "aclCreated", "acl" );
+		let grant = Json::AsNumber<PermissionPK::Type>( acl.is_array() ? acl.at(0).as_object() : acl.as_object(), "permissionRight/id" );
+		mutate( Ƒ("updatePermissionRight( id:{}, denied:16 )", grant), user );//the grantee's, who administers it.
+		heard( "permissionRightUpdated", "permission_rights" );
+		mutate( Ƒ("purgeAcl( identity:{{ id:{} }}, permissionRight:{{ id:{} }} )", user.Value, grant) );
+		heard( "aclPurged", "acl" );
+
+		mutate( Ƒ("addRole( id:{}, permissionRight:{{ allowed:255, {} }} )", role.Value, resource) );
+		heard( "roleAdded", "roles" );
+		let right = QL().QuerySync<jvalue>( Ƒ("role( id:{} ){{ permissionRights{{ id }} }}", role.Value), {}, root );
+		mutate( Ƒ("removeRole( id:{}, permissionRight:{{ id:{} }} )", role.Value, Json::AsNumber<PermissionPK::Type>(right.at("permissionRights").at(0).as_object(), "id")) );
+		heard( "roleRemoved", "roles" );
+
+		mutate( Ƒ("createAcl( identity:{{ id:{} }}, role:{{ id:{} }} )", user.Value, role.Value) );//a role is every schema's.
+		mutate( Ƒ("purgeAcl( identity:{{ id:{} }}, role:{{ id:{} }} )", user.Value, role.Value) );
+		EXPECT_EQ( own->Heard->Changes.size(), 2u );
+		EXPECT_EQ( other->Heard->Changes.size(), 2u );
+		own->Heard->Changes.clear(); other->Heard->Changes.clear();
+
+		mutate( Ƒ("deleteResource( id:{} )", ids[0]) );//by id alone, as the Enforced toggle sends it:  another app's cache holds no such row, and would load again for it.
+		heard( "resourceDeleted", "resources" );
+		mutate( Ƒ("restoreResource( id:{} )", ids[0]) );
+		heard( "resourceRestored", "resources" );
+		mutate( Ƒ("purgeResource( id:{} )", ids[0]) );
+		heard( "resourcePurged", "resources" );
+
+		QL::Subscriptions::StopListen( own->Heard );
+		QL::Subscriptions::StopListen( other->Heard );
+		Purge( "role", role, root );
+		PurgeUser( user, root );
+	}
+
 	//access-refactor A7:  EventTypeSubscribeAwait loops over the event bits - each bit asked for is one subscription, its id entity | event.
 	TEST( SubscriptionTests, SubscribesEveryEventAskedFor ){
 		using enum ESubscription;
@@ -459,7 +692,7 @@ namespace Jde::Access::Tests{
 			ids.push_back( id.to_number<uint>() );
 		vector<uint> expected;
 		for( let e : {User|Created, User|Updated, User|Deleted, User|Restored, User|Purged, Group|Created, Group|Deleted, Group|Restored, Group|Purged, Group|Added, Group|Removed,
-			Role|Deleted, Role|Restored, Role|Purged, Role|Added, Role|Removed, Resources|Created, Resources|Deleted, Resources|Restored, Resources|Purged, Permission|Updated, Acl|Created, Acl|Purged} )
+			Role|Deleted, Role|Restored, Role|Purged, Role|Added, Role|Removed, Resources|Created, Resources|Updated, Resources|Deleted, Resources|Restored, Resources|Purged, Permission|Updated, Acl|Created, Acl|Purged} )
 			expected.push_back( underlying(e) );
 		std::ranges::sort( ids );
 		std::ranges::sort( expected );

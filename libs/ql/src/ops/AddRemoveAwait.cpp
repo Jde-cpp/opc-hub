@@ -59,6 +59,7 @@ namespace Jde::QL{
 	//`groups`) is wrapped there too (GroupAddMAwait), the stock add running as this.
 	α AddRemoveAwait::Execute()ι->TAwait<jvalue>::Task{
 		uint rowCount{};
+		jobject event;
 		try{
 			_table->Authorize( StockRights(_mutation.Type), _userPK, _sl );
 			let isAdd = _mutation.Type==EMutationQL::Add;
@@ -82,15 +83,25 @@ namespace Jde::QL{
 				for( let& p : params.ChildParams )
 					statements.push_back( {sql, {params.ParentParam, p}} );
 			}
+			jarray changed;
 			co_await Write( *_table->Schema->DS(), statements.size()>1, [&]( DB::ISqlRunner& runner )->AnyVoidTask{
-				for( auto& statement : statements )
-					rowCount += co_await Any( runner.Execute(move(statement), _sl) );
+				for( uint i=0; i<statements.size(); ++i ){
+					let count = co_await Any( runner.Execute(move(statements[i]), _sl) );
+					if( count )
+						changed.push_back( params.ChildParams[i].ToJson() );
+					rowCount += count;
+				}
 			} );
+			//The parent as `id`, whichever spelling was sent:  the listeners read that alone, and with both sent it named the row not written (access-review4 #10).
+			let parent = params.ParentParam.ToJson();
+			event = { {"id", parent}, {DB::Names::ToJson(map.Parent->Name), parent} };
+			let childName = DB::Names::ToJson( map.Child->Name );
+			event[childName] = Json::FindArray( input, childName ) || changed.empty() ? jvalue{move(changed)} : move( changed[0] );
 		}
 		catch( runtime_error& e ){
 			ResumeExp( move(e) );
 			co_return;
 		}
-		Resume( jvalue{rowCount} );
+		Resume( jvalue{rowCount}, move(event) );
 	}
 }

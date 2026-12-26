@@ -63,6 +63,24 @@ namespace Jde::Access::Tests{
 		PurgeUser( member, root );
 	}
 
+	//access-review4 #24:  an object bound whole.  createAcl and removeRole read the ids inside it from the raw args, where it is a marker.
+	TEST( MutationVariableTests, AccessObjectsFromVariables ){
+		let root = GetRoot();
+		const UserPK user{ GetId(GetUser("review4-24-user", root)) };
+		const RolePK role{ GetId(Get("role", "review4-24-role", root)) };
+		let mutate = [&]( string ql, jobject vars ){ EXPECT_NO_THROW( QL().QuerySync<jvalue>("mutation "+ql, move(vars), root) ) << ql; };
+		const jobject right{ {"allowed", 2}, {"denied", 0}, {"resource", {{"schemaName", "access"}, {"slug", "groups"}}} };
+		mutate( "createAcl( identity:$i, permissionRight:$p )", {{"i", {{"id", user.Value}}}, {"p", right}} );
+		EXPECT_FALSE( SelectAcl(user, "groups").empty() );
+		mutate( "addRole( id:$id, permissionRight:$p )", {{"id", role.Value}, {"p", right}} );
+		let held = GetRolePermission( role, "groups", root );
+		ASSERT_FALSE( held.empty() );
+		mutate( "removeRole( id:$id, permissionRight:$p )", {{"id", role.Value}, {"p", {{"id", GetId(held)}}}} );
+		EXPECT_TRUE( GetRolePermission(role, "groups", root).empty() );
+		Purge( "role", role, root );
+		PurgeUser( user, root );
+	}
+
 	TEST( MutationVariableTests, ATypoInAQueryFilterIsAnErrorNotZeroRows ){
 		let root = GetRoot();
 		const string slug{ "review36-query" };

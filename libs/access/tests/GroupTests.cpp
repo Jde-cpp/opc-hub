@@ -5,6 +5,7 @@
 #include <jde/ql/types/TableQL.h>
 #include <jde/ql/types/MutationQL.h>
 #include <jde/fwk/str.h>
+#include <jde/access/Authorize.h>
 #include "globals.h"
 
 #define let const auto
@@ -188,6 +189,49 @@ namespace Jde::Access::Tests{
 		PurgeUser( member, root );
 	}
 
+	//access-review4 #22:  children are matched to their parent by its id, and with none asked for the first row took every row's.
+	TEST_F( GroupTests, ChildrenOfARowWithoutItsIdAreItsOwn ){
+		let root = GetRoot();
+		const array<GroupPK,2> groups{ GroupPK{GetId(GetGroup("no-id-group-a", root))}, GroupPK{GetId(GetGroup("no-id-group-b", root))} };
+		const array<UserPK,2> users{ UserPK{GetId(GetUser("no-id-user-a", root))}, UserPK{GetId(GetUser("no-id-user-b", root))} };
+		for( uint i=0; i<2; ++i )
+			AddToGroup( groups[i], {users[i]}, root );
+		let expect = [&]( str parent, str child, const array<uint,2>& children ){
+			let args = Ƒ( R"(slug:["no-id-{0}-a","no-id-{0}-b"])", parent );
+			let ids = [&]( const jobject& row ){
+				vector<uint> y;
+				for( let& o : AsArray(row, child) )
+					y.push_back( GetId(AsObject(o)) );
+				return y;
+			};
+			let named = QL().QuerySync<jarray>( Ƒ("{}s( {} ){{ slug {}{{ id }} }}", parent, args, child), {}, root );
+			ASSERT_EQ( named.size(), 2u ) << serialize( named );
+			for( let& v : named ){
+				let& row = AsObject( v );
+				EXPECT_EQ( ids(row), vector<uint>{children[AsSV(row, "slug").ends_with('a') ? 0 : 1]} ) << serialize( row );
+				EXPECT_FALSE( row.contains("id") ) << "not asked for:  " << serialize( row );
+			}
+			let bare = QL().QuerySync<jvalue>( Ƒ("{}s( {} ){{ {}{{ id }} }}", parent, args, child), {}, root );
+			ASSERT_TRUE( bare.is_array() && bare.get_array().size()==2 ) << "asked for its children alone:  " << serialize( bare );
+			for( let& v : bare.get_array() )
+				EXPECT_TRUE( ids(AsObject(v)).size()==1 && !AsObject(v).contains("id") ) << serialize( v );
+			for( let columns : {"slug", ""} ){//the one row of a filter that is no key.
+				let one = QL().QuerySync( Ƒ("{}( {} ){{ {} {}{{ id }} }}", parent, args, columns, child), {}, root );
+				EXPECT_EQ( ids(one).size(), 1u ) << serialize( one );
+			}
+		};
+		expect( "group", "groupMembers", {users[0].Value, users[1].Value} );
+		expect( "user", "groups", {groups[0].Value, groups[1].Value} );
+		let gone = QL().QuerySync<jvalue>( Ƒ(R"(user( id:{}, deleted:{{"ne":null}} ){{ groups{{ id }} }})", users[0].Value), {}, root );
+		EXPECT_FALSE( gone.is_object() && gone.get_object().contains("groups") ) << "a user the filter leaves out:  " << serialize( gone );
+
+		for( uint i=0; i<2; ++i ){
+			RemoveFromGroup( groups[i], {users[i]}, root );
+			PurgeGroup( groups[i], root );
+			PurgeUser( users[i], root );
+		}
+	}
+
 	//ql-review3 #13: QL::getChildParentParams accepts the map parent column's json name as well as "id", but the group hook of
 	//the day read only "id", with AsNumber, inside a noexcept frame, so `addGroup( identityId:N, memberId:[M] )` from anyone
 	//holding Update on groups terminated the server.  GroupAddMAwait reads both spellings.
@@ -202,6 +246,33 @@ namespace Jde::Access::Tests{
 
 		RemoveFromGroup( group, {member}, root );
 		PurgeGroup( group, root );
+		PurgeUser( member, root );
+	}
+
+	//access-review4 #10:  ...and the event carried the client's spelling, of which the caches read `id` alone:  a member removed by
+	//`identityId` kept what the group passes on until a restart, and with both sent the cache changed the other group.
+	TEST_F( GroupTests, AChangeByParentColumnNameReachesTheCache ){
+		let root = GetRoot();
+		RestoreResource( "roles", root );
+		const GroupPK group{ GetId(GetGroup("review4-10-group", root)) };
+		const GroupPK other{ GetId(GetGroup("review4-10-other", root)) };
+		const UserPK member{ GetId(GetUser("review4-10-member", root)) };
+		let grant = CreateAcl( group, ERights::Read, ERights::None, "roles", root );
+		let rights = [&]{ return Authorizer()->Rights( "access", "roles", member ); };
+		let mutate = [&]( string ql ){ QL().QuerySync<jvalue>( "mutation "+ql, {}, root ); };
+		ASSERT_EQ( rights(), ERights::None );
+
+		mutate( Ƒ("addGroup( identityId:{}, memberId:[{}] )", group.Value, member.Value) );
+		EXPECT_EQ( rights(), ERights::Read );
+		mutate( Ƒ("removeGroup( identityId:{}, memberId:[{}] )", group.Value, member.Value) );
+		EXPECT_EQ( rights(), ERights::None );
+		mutate( Ƒ("addGroup( id:{}, identityId:{}, memberId:[{}] )", other.Value, group.Value, member.Value) );
+		EXPECT_EQ( rights(), ERights::Read ) << "identityId's group is the one written";
+
+		RemoveFromGroup( group, {member}, root );
+		PurgeAcl( group, grant, root );
+		PurgeGroup( group, root );
+		PurgeGroup( other, root );
 		PurgeUser( member, root );
 	}
 

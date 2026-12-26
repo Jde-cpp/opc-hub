@@ -72,6 +72,15 @@ namespace Jde::Access::Tests{
 		EXPECT_TRUE( QL().QuerySync<jarray>("seeds( name:\"ghsa-g354\" ){ name }", {}, root).empty() );
 	}
 
+	//access-review4 #6:  a request of several mutations captures its refusal and rethrows it once rolled back, which copies it on
+	//Windows alone:  there an AccessException's copy shared the original's buffers, and the process crashed.
+	TEST_F( UndeclaredWriteTests, ARefusalOfSeveralIsRefusedAsOneIs ){
+		const string ql{ "mutation{ createPermission( isRole:false ) createPermission( isRole:false ) }" };
+		expectRefused( ql, UserPK{}, EHttpStatus::Unauthorized );
+		expectRefused( ql, _intruder, EHttpStatus::Forbidden );
+		EXPECT_THROW( QL().QuerySync<jvalue>(ql, {}, _intruder), Access::AccessException ) << "its type kept";
+	}
+
 	//updatePermissionRight is the Permissions tab's save, so it is not the system's alone:  Server::CustomMutation routes it
 	//through an Administer check on the grant's resource - the right that drops the grant - before the stock update runs.
 	TEST_F( UndeclaredWriteTests, UpdatePermissionRightNeedsAdministerOnItsResource ){
@@ -100,6 +109,7 @@ namespace Jde::Access::Tests{
 		RestoreResource( resource, root );
 		EXPECT_EQ( Authorizer()->Rights("access", resource, holder), ERights::All );
 		PurgeAcl( holder, permissionPK, root );
+		expectRefused( update, root, EHttpStatus::NotFound );//the cache still has the permission, and its row is gone (access-review4 E).
 		PurgeUser( holder, root );
 	}
 
@@ -191,6 +201,83 @@ namespace Jde::Access::Tests{
 		Purge( "resource", rootRow, system );
 	}
 
+	//access-review4 #32:  ...and with that OpcServer disconnected, or not connected yet, the flat rule passed any user on the branch, on a
+	//node below it, and on the branch's purge, which takes its grants.
+	TEST_F( UndeclaredWriteTests, AProtectedBranchIsNoOnesWithoutItsServer ){
+		let root = GetRoot();
+		const UserPK system{ UserPK::System };
+		constexpr sv schema{ "opc.review4-32" };
+		let purgeRows = [&]{
+			for( let& v : QL().QuerySync<jarray>(Ƒ("resources( schemaName:\"{}\" ){{ id deleted }}", schema), {}, root) )
+				Purge( "resource", GetId(Json::AsObject(v)), system );
+		};
+		purgeRows();//a previous run's.
+		let create = [&]( sv criteria ){ return GetId( QL().QuerySync(Ƒ(R"(mutation createResource( schemaName:"{}", name:"nodeIds", slug:"nodeIds"{} ){{ id }})", schema, criteria), {}, system) ); };
+		Delete( "resources", create({}), root );
+		let branch = create( ", criteria:\"branch\"" );
+		let role = GetId( Get("role", "review4-32-role", root) );
+		let add = [&]( sv criteria ){ return Ƒ( R"(mutation addRole( id:{}, permissionRight:{{ allowed:255, denied:0, resource:{{ schemaName:"{}", slug:"nodeIds", criteria:"{}" }} }} ))", role, schema, criteria ); };
+		let mutate = [&]( str ql, UserPK executer ){ EXPECT_NO_THROW( QL().QuerySync<jvalue>(ql, {}, executer) ) << ql; };
+		mutate( add("branch"), system );
+		let grant = GetId( Json::FindDefaultObject(QL().QuerySync(Ƒ(R"(role( id:{} ){{ permissionRight{{ id resource( schemaName:"{}", criteria:"branch" ){{ id }} }} }})", role, schema), {}, root), "permissionRight") );
+		let remove = Ƒ( "mutation removeRole( id:{}, permissionRight:{{ id:{} }} )", role, grant );
+		let purge = Ƒ( R"(mutation purgeResource( schemaName:"{}", slug:"nodeIds", criteria:"branch" ))", schema );
+		for( let& ql : {add("branch"), add("child"), remove, purge} )
+			expectRefused( ql, _intruder, EHttpStatus::Forbidden );
+		EXPECT_EQ( QL().QuerySync<jarray>(Ƒ("resources( schemaName:\"{}\" ){{ id deleted }}", schema), {}, root).size(), 2u ) << "no row for the child, and the branch's still there";
+
+		mutate( Ƒ("mutation createAcl( identity:{{ id:{} }}, permissionRight:{{ allowed:32, denied:0, resource:{{ id:{} }} }} )", _intruder.Value, branch), system );
+		expectRefused( add("child"), _intruder, EHttpStatus::Forbidden );//the branch's administrator, but only the server knows the node is below it.
+		mutate( remove, _intruder );
+		mutate( add("branch"), _intruder );
+		mutate( purge, _intruder );
+
+		Purge( "role", role, root );
+		purgeRows();
+	}
+
+	//access-review4 #14, ruled 2026-12-25:  a grant is a known user's to make or drop.  The admin checks pass anyone on an unenforced
+	//resource, and an anonymous caller handed out a role - checked on `roles` alone, whatever it holds.  Any user still passes them there.
+	TEST_F( UndeclaredWriteTests, AGrantNeedsAKnownUser ){
+		let root = GetRoot();
+		vector<uint> opened;
+		for( let slug : {"groups", "roles"} ){
+			if( let resource = SelectResource(slug, root, true); resource.at("deleted").is_null() ){
+				opened.push_back( GetId(resource) );
+				Delete( "resources", opened.back(), root );
+			}
+		}
+		let id = _intruder.Value;
+		let role = GetId( Get("role", "review4-14-role", root) );
+		let child = GetId( Get("role", "review4-14-child", root) );
+		let groups = GetId( SelectResource("groups", root, true) );
+		let right = Ƒ( "permissionRight:{{ allowed:2, denied:0, resource:{{ id:{} }} }}", groups );
+		let run = [&]( str ql )->jvalue{//refused to the anonymous, and then a user's with no grant on anything.
+			expectRefused( "mutation "+ql, UserPK{}, EHttpStatus::Unauthorized );
+			jvalue y;
+			EXPECT_NO_THROW( y = QL().QuerySync<jvalue>("mutation "+ql, {}, _intruder) ) << ql;
+			return y;
+		};
+		expectRefused( R"(mutation addRole( slug:"review4-14-none", role:{ id:1 } ))", UserPK{}, EHttpStatus::Unauthorized );//ahead of the lookup:  which roles there are is not told either.
+		run( Ƒ("addRole( id:{}, {} )", role, right) );
+		run( Ƒ("addRole( slug:\"review4-14-role\", role:{{ id:{} }} )", child) );
+		run( Ƒ("createAcl( identity:{{ id:{} }}, role:{{ id:{} }} )", id, role) );
+		run( Ƒ("createAcl( identity:{{ id:{} }}, {} )", id, right) );
+		let held = [&]( str ql ){ return QL().QuerySync<jarray>( ql, {}, root ); };
+		let grants = held( Ƒ("acl( identityId:{} ){{ identityId permissionRight{{ id }} }}", id) );
+		EXPECT_EQ( grants.size(), 1u ) << serialize( grants );
+
+		run( Ƒ("purgeAcl( identity:{{ id:{} }}, permissionRight:{{ id:{} }} )", id, grants.empty() ? 0 : Json::AsNumber<uint>(Json::AsObject(grants[0]), "permissionRight/id")) );
+		run( Ƒ("purgeAcl( identity:{{ id:{} }}, role:{{ id:{} }} )", id, role) );
+		run( Ƒ("removeRole( id:{}, role:{{ id:{} }} )", role, child) );
+		run( Ƒ("removeRole( id:{}, permissionRight:{{ id:{} }} )", role, GetId(GetRolePermission(RolePK{(RolePK::Type)role}, "groups", root))) );
+
+		Purge( "role", role, root );
+		Purge( "role", child, root );
+		for( let resource : opened )
+			Restore( "resources", resource, root );
+	}
+
 	//The positive half of the resource gates where they bite (review #11):  a user granted Administer on an enforced root writes the
 	//schema's rows, and on an enforced criteria row once granted that row too - the intruder, holding nothing, writes neither.
 	TEST_F( UndeclaredWriteTests, AnEnforcedSchemasAdminWritesItsRows ){
@@ -269,7 +356,12 @@ namespace Jde::Access::Tests{
 			expectRefused( ql, _intruder, EHttpStatus::Forbidden );
 		}
 		EXPECT_TRUE( QL().QuerySync(select, {}, root).empty() );
+		//and the args each names, no other (access-review4 C).
+		expectRefused( "mutation createProvider( slug:\"ghsa-g354-p\", providerType:\"OpcServer\", name:\"ghsa-g354-p\" ){ id }", admin, EHttpStatus::BadRequest );
+		EXPECT_TRUE( QL().QuerySync(select, {}, root).empty() );
 		let id = GetId( QL().QuerySync(create, {}, admin) );
+		expectRefused( Ƒ("mutation purgeProvider( id:{}, slug:\"ghsa-g354-p\" )", id), admin, EHttpStatus::BadRequest );
+		EXPECT_FALSE( QL().QuerySync(select, {}, root).empty() ) << "a refused purge took the provider";
 		EXPECT_NO_THROW( QL().QuerySync<jvalue>(Ƒ("mutation purgeProvider( id:{} )", id), {}, admin) );
 		EXPECT_TRUE( QL().QuerySync(select, {}, root).empty() );
 
@@ -277,6 +369,39 @@ namespace Jde::Access::Tests{
 		if( !wasEnforced )
 			Delete( "resources", usersPK, system );
 		PurgeUser( admin, root );
+	}
+
+	//access-review4 C:  each of these runs as the system once its caller is checked, so it writes the args named for it and no other.
+	//One it had no column for was dropped, and the rest written.
+	TEST_F( UndeclaredWriteTests, AnAdminGatedWriteTakesItsNamedArgsAlone ){
+		let root = GetRoot();
+		const UserPK system{ UserPK::System };
+		constexpr sv schema{ "ghsa-g354-args" };
+		auto expectNamed = [&]( str ql, sv arg ){
+			try{
+				QL().QuerySync<jvalue>( ql, {}, _intruder );
+				ADD_FAILURE() << "accepted:  " << ql;
+			}
+			catch( const Exception& e ){
+				EXPECT_EQ( e.HttpStatus(), EHttpStatus::BadRequest ) << ql << " - " << e.what();
+				EXPECT_NE( string{e.what()}.find(Ƒ("not '{}'", arg)), string::npos ) << ql << " - " << e.what();
+			}
+		};
+		auto rows = [&]( sv where )->jarray{ return QL().QuerySync<jarray>( Ƒ("resources( schemaName:\"{}\"{} ){{ id description deleted }}", schema, where), {}, root ); };
+		for( let& row : rows("") )//a previous run's.
+			Purge( "resource", GetId(Json::AsObject(row)), system );
+		//its admin check passes anyone:  nobody enforces the schema.
+		constexpr sv create{ R"(mutation createResource( schemaName:"{0}", name:"{1}", slug:"{1}"{2} ){{ id }})" };
+		expectNamed( Ƒ(create, schema, "refused", ", rights:255"), "rights" );
+		expectNamed( Ƒ(create, schema, "refused", ", id:4000000000"), "id" );
+		expectNamed( Ƒ(create, schema, "refused", ", deleted:null"), "deleted" );
+		EXPECT_TRUE( rows("").empty() ) << "a refused create made a row";
+		let id = GetId( QL().QuerySync(Ƒ(create, schema, "taken", R"(, attributes:1, description:"made", criteria:"row", allowed:["Read"])"), {}, _intruder) );
+		expectNamed( Ƒ("mutation updateResource( id:{}, description:\"moved\", resourceId:{} )", id, id+5000), "resourceId" );
+		EXPECT_EQ( Json::AsString(Json::AsObject(rows("").at(0)), "description"), "made" ) << "a refused update wrote its other columns";
+		EXPECT_NO_THROW( QL().QuerySync<jvalue>(Ƒ("mutation updateResource( id:{}, name:\"moved\", slug:\"moved\", attributes:2, description:\"moved\", criteria:\"moved\", allowed:[\"Read\",\"Update\"] )", id), {}, _intruder) );
+		EXPECT_EQ( Json::AsString(Json::AsObject(rows(", slug:\"moved\", criteria:\"moved\"").at(0)), "description"), "moved" );
+		Purge( "resource", id, system );
 	}
 
 	//The controls:  the system still writes them - the seeds, ResourceLoadAwait and the hub's provider insert all run as System -

@@ -1,7 +1,7 @@
 //review3 #34:  the LocalSubscriptions registry had no ql-side test - the only in-tree callers of Subscriptions:: outside the
 //library are three access tests that assert id recovery in the payload with one listener, not registry behaviour.  So nothing
 //pinned the exact {TableName,Type} key (which #8 fell foul of), StopListen's empty-ids-means-all, the per-listener throw
-//swallowing (#55), or the isApplicable filter.  DB-free: a system MutationQL resolves no DBTable, so MutationQL::TableName()
+//swallowing (#55).  DB-free: a system MutationQL resolves no DBTable, so MutationQL::TableName()
 //is "" and a Subscription built with that name matches the same key; findId returns early with no pk, so nothing opens a
 //data source; Listen/OnMutation/StopListen are static.
 #include <gtest/gtest.h>
@@ -103,20 +103,6 @@ namespace Jde::QL::Tests{
 		EXPECT_EQ( warnings[0].Level, ELogLevel::Warning );
 	}
 
-	//The 3-arg overload's predicate - the caller's scoping, alongside the subscriber's own args since #53.  It is handed the
-	//TableQL and decides per subscription, before the payload is built.
-	TEST_F( SubscriptionsTests, IsApplicableFiltersPerSubscription ){
-		auto wanted = Listener( "wanted" );
-		auto skipped = Listener( "skipped" );
-		listen( wanted, 41, fields({"id","name"}) );
-		listen( skipped, 42, fields({"id"}) );
-
-		Subscriptions::OnMutation( mutated(), jobject{}, []( TableQL& f ){ return f.FindColumn("name")!=nullptr; } );
-
-		EXPECT_EQ( wanted->Changes.size(), 1u );
-		EXPECT_TRUE( skipped->Changes.empty() );
-	}
-
 	//StopListen's two modes, and #56's premise:  an id list removes exactly those, an empty list removes all of that listener's.
 	//Both return what they removed, and neither touches another listener's registrations.
 	TEST_F( SubscriptionsTests, StopListenWithIdsRemovesOnlyThose ){
@@ -192,6 +178,28 @@ namespace Jde::QL::Tests{
 		listen( listener, 85, fields({"id"}, jobject{{"absent","y"}}) );
 		Subscriptions::OnMutation( mutated(), jobject{} );
 		EXPECT_EQ( listener->Changes.size(), 1u );
+	}
+	//#340:  a sub-table's args are a predicate too, on the object the event has under its name, at any depth.
+	TEST_F( SubscriptionsTests, ASubTablesArgIsAPredicateToo ){
+		auto nested = [&]( sv listener, SubscriptionId id, sv name ){
+			auto y = Listener( string{listener} );
+			auto f = fields( {"id"} );
+			f.Tables.push_back( fields({"id"}) );
+			f.Tables[0].JsonName = "sub";
+			f.Tables[0].Tables.push_back( fields({"id"}, jobject{{"name",jarray{name, "other"}}}) );
+			f.Tables[0].Tables[0].JsonName = "leaf";
+			listen( y, id, move(f) );
+			return y;
+		};
+		auto match = nested( "match", 87, "x" );
+		auto miss = nested( "miss", 88, "nomatch" );
+		Subscriptions::OnMutation( mutated("createStatus", R"({id:1, sub:{id:2, leaf:{id:3, name:"x"}}})"), jobject{} );
+		EXPECT_EQ( match->Changes.size(), 1u );
+		EXPECT_TRUE( miss->Changes.empty() );
+		for( sv sub : {R"(sub:{id:2, leaf:{id:3}})", R"(sub:{id:2})", "sub:null", "other:1"} )//unknowable, so delivered, as a column's is.
+			Subscriptions::OnMutation( mutated("createStatus", Ƒ("{{id:1, {}}}", sub)), jobject{} );
+		EXPECT_EQ( match->Changes.size(), 5u );
+		EXPECT_EQ( miss->Changes.size(), 4u );
 	}
 	//and paging keys are not predicates - `limit` in the args must not be compared against anything.
 	TEST_F( SubscriptionsTests, PagingArgsAreNotPredicates ){

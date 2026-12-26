@@ -7,8 +7,8 @@
 //An upsert on (identity, resource):  resource_id already encodes the criteria, so the lookup asks nothing about it - the old
 //`criteria is null` (a column only access_resources has) could never match a criteria-scoped resource, every re-grant minted a
 //new permission, and the identity's rights became the OR of every grant ever made (access-review3 #12).
-namespace Jde::DB::Sqlite::AccessProcs{
-	α RegisterAccessAcUpsertPermission( IProcs& procs )ι->void{
+namespace Jde::DB::Sqlite{
+	α AccessProcs::RegisterAccessAcUpsertPermission( IProcs& procs )ι->void{
 		procs.RegisterProc( "access_ac_upsert_permission", [&procs]( sqlite3& db, const vector<Value>& params, RowΛ* onRow, SL sl )->uint{
 			auto permissionId = procs.ScalarUInt( db,
 				"select max(permission_id) from access_acl join access_permission_rights using(permission_id)"

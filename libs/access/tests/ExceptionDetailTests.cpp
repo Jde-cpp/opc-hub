@@ -4,6 +4,7 @@
 //base 500, losing DBException's classification: a duplicate-key createUser looked like a server fault instead of a 409.
 #include "gtest/gtest.h"
 #include <jde/db/DBException.h>
+#include <jde/access/AccessException.h>
 #include "globals.h"
 
 #define let const auto
@@ -25,5 +26,16 @@ namespace Jde::Access::Tests{
 			EXPECT_NE( dynamic_cast<const DB::DBException*>(&e), nullptr ) << "the dynamic type did not survive: " << e.what();
 		}
 		PurgeUser( existing, root );
+	}
+
+	//access-review4 #6:  std::current_exception copies on Windows, and an exception with no copy constructor was copied byte for
+	//byte, its buffers freed twice.  Without the constructor this does not compile.
+	TEST( ExceptionDetailTests, AnAccessExceptionsCopyIsSilentAndKeepsItsState ){
+		const Access::AccessException e{ SRCE_CUR, UserPK{7}, ELogLevel::Trace, EHttpStatus::Unauthorized, "denied '{}'", "roles" };
+		const Access::AccessException copy{ e };
+		EXPECT_EQ( copy.Level(), ELogLevel::NoLog ) << "the original logs";
+		EXPECT_EQ( copy.HttpStatus(), EHttpStatus::Unauthorized );
+		EXPECT_EQ( copy.Executer, UserPK{7} );
+		EXPECT_STREQ( copy.what(), "denied 'roles'" );
 	}
 }

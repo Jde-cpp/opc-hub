@@ -127,11 +127,22 @@ namespace Jde::Opc::Server{
 		_enabled = walk.Enforcing;
 	}
 
+	α OpcAuthorize::Load( Access::Identities&& identities, Access::ResourcePermissions&& resources, flat_map<Access::RolePK,Access::Role>&& roles, flat_multimap<Access::IdentityPK,Access::PermissionRole>&& acl )ι->void{
+		Access::Authorize::Load( move(identities), move(resources), move(roles), move(acl) );
+		ReassignRights( "the access snapshot was reloaded" );
+	}
 	α OpcAuthorize::CreateResource( Access::Resource&& resource )ε->void{
 		let mine = resource.Slug=="nodeIds" && resource.Schema==_app;
 		Access::Authorize::CreateResource( move(resource) );
 		if( mine )
 			ReassignRights( "a nodeIds resource was created" );
+	}
+	α OpcAuthorize::UpdateResource( Access::ResourcePK pk, const jobject& args )ε->bool{
+		let wasMine = IsNodeResource( pk, {}, {} );
+		let moved = Access::Authorize::UpdateResource( pk, args );
+		if( moved && (wasMine || IsNodeResource(pk, {}, {})) )
+			ReassignRights( "a nodeIds resource was updated" );
+		return moved;
 	}
 	α OpcAuthorize::UpdateResourceDeleted( Access::ResourcePK pk, sv schemaName, const jobject& args, bool restored )ε->void{
 		let mine = IsNodeResource( pk, schemaName, args );

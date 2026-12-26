@@ -12,9 +12,13 @@
 //(the old `permission_id in ( members )` deletes stripped every direct grant of every child role).  The same courtesy
 //goes to a bare member something else still references - another role's membership, an acl row.  The owned members are
 //collected first:  the membership rows must go before the permission rows can (fk), and would take the list with them.
-namespace Jde::DB::Sqlite::AccessProcs{
-	α RegisterAccessRolePurge( IProcs& procs )ι->void{
+//Every statement is for a role only:  the id comes from purgeRole, but direct grants share access_permissions, and this would
+//otherwise take a user's grant (access-review4 #9).
+namespace Jde::DB::Sqlite{
+	α AccessProcs::RegisterAccessRolePurge( IProcs& procs )ι->void{
 		procs.RegisterProc( "access_role_purge", [&procs]( sqlite3& db, const vector<Value>& params, RowΛ*, SL sl )->uint{
+			if( !procs.ScalarUInt(db, "select 1 from access_permissions where permission_id=? and is_role=1", {params[0]}, sl) )
+				return 0;
 			vector<Value> owned;
 			RowΛ collect = [&owned]( Row&& row ){ owned.push_back( Value{row.Get<uint>(0)} ); };
 			procs.ExecuteStatement( db,

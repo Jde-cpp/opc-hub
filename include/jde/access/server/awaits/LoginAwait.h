@@ -5,6 +5,8 @@
 #include <jde/db/awaits/ScalerAwait.h>
 
 namespace Jde::Access::Server{
+	//The user of a key that signed a login.  A new key is enrolled by its certificate, trusted under /access/trustedCertDirs.  The key
+	//alone does from then on, until that certificate expires:  the login after needs one that would enroll it, which is stored in its place.
 	struct LoginAwait final : TAwait<UserPK>{
 		using base = TAwait<UserPK>;
 		LoginAwait( Crypto::PublicKey publicKey, vector<byte> certificate, string&& description, SRCE )ι;
@@ -14,7 +16,9 @@ namespace Jde::Access::Server{
 		α Suspend()ι->void override;
 	private:
 		LoginAwait( Crypto::PublicKey publicKey, vector<byte> certificate, string&& description, bool own, SL sl )ι;
-		α LoginTask()ι->TAwait<optional<UserPK::Type>>::Task;
+		α LoginTask()ι->VoidTask;
+		α Vouched()ε->Crypto::Certificate;//the presented certificate, trusted and the key's.
+		α Renewal( UserPK userPK, TimePoint expired )ε->DB::Sql;
 		α InsertUser( string&& modulusHex, uint32_t exponent, Crypto::Certificate&& info, string name )ι->DB::ScalerAwait<UserPK::Type>::Task;
 		vector<byte> _certificate;
 		string _description;

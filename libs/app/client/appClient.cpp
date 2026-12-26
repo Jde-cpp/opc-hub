@@ -1,7 +1,7 @@
 #include <jde/app/client/appClient.h>
 #include <jde/fwk/co/AnyAwait.h>
 #include <jde/fwk/co/BlockAwait.h>
-#include <jde/web/client/ClientSsl.h>
+#include <jde/fwk/crypto/issue.h>
 #include <jde/fwk/process/execution.h>
 #include <jde/fwk/process/process.h>
 #include <jde/db/db.h>
@@ -9,6 +9,7 @@
 #include <jde/access/AccessListener.h>
 #include <jde/access/Authorize.h>
 #include <jde/access/client/accessClient.h>
+#include <jde/web/client/ClientSsl.h>
 #include <jde/web/client/http/ClientHttpAwait.h>
 #include <jde/web/client/http/ClientHttpResException.h>
 #include <jde/web/client/socket/ClientQL.h>
@@ -30,7 +31,7 @@ namespace Jde::App{
 		}
 		catch( runtime_error& e ){
 			//Not fatal, and not silent: authorization keeps answering from the snapshot it has, which is what it did before this ran
-			//at all - but it is stale, and only a restart or the next reconnect will refresh it.
+			//at all - but it is stale, and only a restart, the next reconnect or a change it can't apply (AccessListener::AskLoad) will refresh it.
 			WARNT( ELogTags::App|ELogTags::Access, "Could not reload the access snapshot on the new session: {}", e.what() );
 		}
 	}
@@ -68,6 +69,12 @@ namespace Jde::App::Client{
 	α ServerSettings::Port()ι->PortType{ return Settings::FindNumber<PortType>("/server/port").value_or(1967); }
 
 	Ω getJwt( const Crypto::CryptoSettings& cryptoSettings )ε->Web::Jwt{
+		try{
+			Crypto::EnsureKeyCertificate( cryptoSettings, ELogLevel::Debug );//Enroll's was at the start:  a process up for the certificate's year would present an expired one, and be refused.
+		}
+		catch( const runtime_error& e ){//what is on disk may have hours left, and the AppServer says when it hasn't.
+			WARNT( ELogTags::App, "Could not re-issue the login's certificate: {}", e.what() );
+		}
 		auto certificate = Crypto::ReadCertificate( cryptoSettings.Certificate.Path );//sole key material - the jwt derives the public key from it; the server's TrustStore chains it at enrollment.
 		const Crypto::Certificate info{ certificate };//the cert is also the identity authority - claims mirror the server's enrollment derivation (name: UPN → email → CN, slug: CN) so they can't disagree with what enrollment records.
 		auto name = info.Upn.size() ? info.Upn : info.Email.size() ? info.Email : info.CommonName;

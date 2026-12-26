@@ -16,8 +16,44 @@
 #include "globals.h"
 
 #define let const auto
+namespace Jde::Access{
+	α Tests::SelectAcl( IdentityPK identityPK, string resourceSlug )ε->jobject{
+		jobject vars{ {"identityId", identityPK.Underlying()}, {"resource", resourceSlug} };
+		let q = "acl( identityId:$identityId ){ identityId permissionRight{ id allowed denied resource(slug:$resource){deleted}} }";
+		let acl = BlockAwait( Server::AclQLSelectAwait{ QL::ParseQuery(q, vars, Schemas()), GetRoot()} ).as_array();
+		return acl.empty() ? jobject{} : Json::AsObject(acl[0], "/permissionRight");
+	}
+	α Tests::SelectAcl( IdentityPK identityPK, RolePK rolePK )ε->jobject{
+		let ql = Ƒ( "acl(identityId:{})<identityId role(id:{})<id slug deleted>>", identityPK.Underlying(), rolePK.Value );
+		let acl = QL().QuerySync<jarray>( Str::Replace(Str::Replace(ql,"<","{"), ">", "}"), {}, GetRoot() );
+		return acl.empty() ? jobject{} : Json::AsObject(acl[0], "/role");
+	}
+	α Tests::CreateAcl( IdentityPK identityPK, ERights allowed, ERights denied, string resource, UserPK executer )ε->PermissionPK{
+		let resourcePK = Json::AsNumber<ResourcePK::Type>( SelectResource(resource, {UserPK::System}, true), "id" );
+		jobject vars{ {"id", identityPK.Underlying()}, {"allowed", underlying(allowed)}, {"denied", underlying(denied)}, {"resource", resourcePK} };
+		let q = "createAcl( identity:{ id:$id }, permissionRight:{ allowed:$allowed, denied:$denied, resource:{id:$resource}} ){ permissionRight{id} }";
+		let y = BlockAwait( Server::AclQLAwait{ QL::ParseM(q, vars, Schemas()), executer} ).as_object();
+		return PermissionPK{Json::AsNumber<PermissionPK::Type>( y, "permissionRight/id" )};
+	}
+	α Tests::PurgeAcl( IdentityPK identityPK, PermissionPK permissionPK, UserPK executer )ε->void{
+		let q = Ƒ( "purgeAcl( identity:{{ id:{} }}, permissionRight:{{ id:{} }} )", identityPK.Underlying(), permissionPK.Value );
+		BlockAwait( Server::AclQLAwait{ QL::ParseM(q, {}, Schemas()), executer} );
+	}
+	α Tests::CreateAcl( IdentityPK identityPK, RolePK rolePK, UserPK executer )ε->void{
+		let existing = SelectAcl( identityPK, rolePK );
+		if( existing.empty() ){
+			jobject vars{ {"id", identityPK.Underlying()}, {"roleId", rolePK.Value} };
+			let q = "createAcl( identity:{ id:$id }, role:{ id:$roleId } )";
+			BlockAwait( Server::AclQLAwait{ QL::ParseM(q, vars, Schemas()), executer} );
+		}
+	}
+	α Tests::RestoreResource( string name, UserPK executer )ε->void{
+		auto resource = SelectResource( name, executer, true );
+		if( !resource.at("deleted").is_null() )
+			Restore( "resources", GetId(resource), executer );
+	}
+}
 namespace Jde::Access::Tests{
-	α GetRolePermission( RolePK rolePK, sv resourceName, UserPK executer )ε->jobject;
 	α AddRolePermission( RolePK rolePK, sv resourceName, ERights allowed, ERights denied, UserPK executer )ε->jobject;
 	α AddRoleMember( RolePK parentRolePK, RolePK childRolePK, UserPK executer )ε->jobject;
 	α RemoveRolePermission( RolePK rolePK, PermissionPK permissionPK, UserPK executer )ε->jvalue;
@@ -38,37 +74,6 @@ namespace Jde::Access::Tests{
 	flat_map<string,UserPK> AclTests::_usersPKs;
 	ResourcePK AclTests::_resourcePK;
 
-	α SelectAcl( IdentityPK identityPK, string resourceSlug )ε->jobject{
-		jobject vars{ {"identityId", identityPK.Underlying()}, {"resource", resourceSlug} };
-		let q = "acl( identityId:$identityId ){ identityId permissionRight{ id allowed denied resource(slug:$resource){deleted}} }";
-		let acl = BlockAwait( Server::AclQLSelectAwait{ QL::ParseQuery(q, vars, Schemas()), GetRoot()} ).as_array();
-		return acl.empty() ? jobject{} : Json::AsObject(acl[0], "/permissionRight");
-	}
-	α SelectAcl( IdentityPK identityPK, RolePK rolePK )ε->jobject{
-		let ql = Ƒ( "acl(identityId:{})<identityId role(id:{})<id slug deleted>>", identityPK.Underlying(), rolePK.Value );
-		let acl = QL().QuerySync<jarray>( Str::Replace(Str::Replace(ql,"<","{"), ">", "}"), {}, GetRoot() );
-		return acl.empty() ? jobject{} : Json::AsObject(acl[0], "/role");
-	}
-	α CreateAcl( IdentityPK identityPK, ERights allowed, ERights denied, string resource, UserPK executer )ε->PermissionPK{
-		let resourcePK = AsNumber<ResourcePK::Type>( SelectResource(resource, {UserPK::System}, true), "id" );
-		jobject vars{ {"id", identityPK.Underlying()}, {"allowed", underlying(allowed)}, {"denied", underlying(denied)}, {"resource", resourcePK} };
-		let q = "createAcl( identity:{ id:$id }, permissionRight:{ allowed:$allowed, denied:$denied, resource:{id:$resource}} ){ permissionRight{id} }";
-		let y = BlockAwait( Server::AclQLAwait{ QL::ParseM(q, vars, Schemas()), executer} ).as_object();
-		return PermissionPK{Json::AsNumber<PermissionPK::Type>( y, "permissionRight/id" )};
-	}
-	α PurgeAcl( IdentityPK identityPK, PermissionPK permissionPK, UserPK executer )ε->void{
-		let q = Ƒ( "purgeAcl( identity:{{ id:{} }}, permissionRight:{{ id:{} }} )", identityPK.Underlying(), permissionPK.Value );
-		BlockAwait( Server::AclQLAwait{ QL::ParseM(q, {}, Schemas()), executer} );
-	}
-	α CreateAcl( IdentityPK identityPK, RolePK rolePK, UserPK executer )ε->void{
-		let existing = SelectAcl( identityPK, rolePK );
-		if( existing.empty() ){
-			jobject vars{ {"id", identityPK.Underlying()}, {"roleId", rolePK.Value} };
-			let q = "createAcl( identity:{ id:$id }, role:{ id:$roleId } )";
-			BlockAwait( Server::AclQLAwait{ QL::ParseM(q, vars, Schemas()), executer} );
-		}
-	}
-
 	α GetAcl( IdentityPK identityPK, string resource, ERights allowed, ERights denied )ε->jobject{
 		auto entry = SelectAcl( identityPK, resource );
 		if( entry.empty() ){
@@ -85,11 +90,6 @@ namespace Jde::Access::Tests{
 			}
 		}
 		return entry;
-	}
-	α RestoreResource( string name, UserPK executer )ε->void{
-		auto resource = SelectResource( name, executer, true );
-		if( !resource.at("deleted").is_null() )
-			Restore( "resources", GetId(resource), executer );
 	}
 
 	α AclTests::SetUpTestCase()ε->void{
@@ -133,7 +133,7 @@ namespace Jde::Access::Tests{
 		const RolePK rolePK{ GetId( Get("role", "EnabledPermissionsTest", GetRoot()) ) };
 		if( let existingPermission = GetRolePermission( rolePK, resourceName, GetRoot() ); !existingPermission.empty() )
 			RemoveRolePermission( rolePK, PermissionPK{GetId(existingPermission)}, GetRoot() );
-		EXPECT_THROW( AddRolePermission(rolePK, resourceName, ERights::All, ERights::None, executer), Exception );
+		EXPECT_THROW( InsertRolePermission(rolePK, resourceName, ERights::All, ERights::None, executer), Exception );
 		RestoreResource( "roles", GetRoot() );
 		EXPECT_THROW( CreateAcl(_usersPKs["intruder"], rolePK, executer), Exception );
 		//review #3 #1 - RoleMAwait's add/remove branches gate on the executer, not only the cycle check.
@@ -218,7 +218,7 @@ namespace Jde::Access::Tests{
 		const RolePK rolePK{ GetId( Get("role", "HierarchyPermissionsTest", GetRoot()) ) };
 		if( auto permission = GetRolePermission(rolePK, groupResource, GetRoot()); !permission.empty() )
 			RemoveRolePermission( rolePK, PermissionPK{GetId(permission)}, GetRoot() );
-		EXPECT_THROW( AddRolePermission(rolePK, groupResource, ERights::All, ERights::None, hierarchyUser), Exception );
+		EXPECT_THROW( InsertRolePermission(rolePK, groupResource, ERights::All, ERights::None, hierarchyUser), Exception );
 	}
 	TEST_F( AclTests, TestDeny ){
 		let resourceName = "groups";
@@ -415,6 +415,24 @@ namespace Jde::Access::Tests{
 		EXPECT_EQ( Authorizer()->Rights("access", "groups", victim), ERights::None );
 		PurgeAcl( rolesAdmin, PermissionPK{rolesAdminPK}, GetRoot() );
 		PurgeAcl( groupsAdmin, PermissionPK{groupsAdminPK}, GetRoot() );
+	}
+	//access-review4 #9:  createAcl's role:{id} took a direct grant's pk, gated on Administer of `roles` alone - so a roles admin
+	//could hold any identity's grant on any resource, the cache typing the pk a role until a restart read it as the grant.
+	TEST_F( AclTests, CreateAclTakesNoGrantForARole ){
+		RestoreResource( "roles", GetRoot() );
+		RestoreResource( "groups", GetRoot() );
+		const UserPK rolesAdmin{ GetId(GetUser("createAclRolesAdmin", GetRoot())) };
+		const UserPK victim{ GetId(GetUser("createAclVictim", GetRoot())) };
+		const PermissionPK rolesAdminPK{ GetId(GetAcl(rolesAdmin, "roles", ERights::Administer, ERights::None)) };
+		const PermissionPK grantPK{ GetId(GetAcl(victim, "groups", ERights::All, ERights::None)) };
+		auto create = [&]( uint pk ){
+			BlockAwait( Server::AclQLAwait{QL::ParseM(Ƒ("createAcl( identity:{{ id:{} }}, role:{{ id:{} }} )", rolesAdmin.Value, pk), {}, Schemas()), rolesAdmin} );
+		};
+
+		EXPECT_THROW( create(grantPK.Value), Exception );
+		EXPECT_TRUE( SelectAcl(rolesAdmin, "groups").empty() ) << "the victim's grant is the roles admin's too";
+		PurgeAcl( victim, grantPK, GetRoot() );
+		PurgeAcl( rolesAdmin, rolesAdminPK, GetRoot() );
 	}
 	//access-review3 #12:  access_ac_upsert_permission looked the existing grant up with `criteria is null` - a column only
 	//access_resources has, and one resource_id already pins - so for a criteria-scoped resource the lookup never matched, every
@@ -947,6 +965,7 @@ namespace Jde::Access::Tests{
 	//under `identity`.  An identities child is the exception:  rows under `identities`, shaped by the query.
 	TEST_F( AclTests, SelectShapes ){
 		let root = GetRoot();
+		RestoreResource( "groups", root );
 		let userJson = GetUser( "aclShapeUser", root );
 		const UserPK user{ GetId(userJson) };
 		let name = Json::AsString( userJson, "name" );
@@ -977,5 +996,44 @@ namespace Jde::Access::Tests{
 		PurgeAcl( user, grant, root );
 		Purge( "role", rolePK, root );
 		PurgeUser( user, root );
+	}
+
+	//access-review4 #4:  count(*) is no table's column, and the select read its table's name to place it - a null dereference, from
+	//any caller while acl is unenforced.  It goes under the table that asks for it, acl's own with the identity like its columns.
+	TEST_F( AclTests, SelectCounts ){
+		let root = GetRoot();
+		const UserPK user{ GetId(GetUser("aclCountUser", root)) };
+		const RolePK rolePK{ GetId(Get("role", "aclCountRole", root)) };
+		let groups = CreateAcl( user, ERights::Read, ERights::None, "groups", root );
+		let users = CreateAcl( user, ERights::Read, ERights::None, "users", root );
+		CreateAcl( user, rolePK, root );
+		let expect = [&]( string children, string json ){
+			let ql = Ƒ( "acl( identityId:{} ){{ {} }}", user.Value, children );
+			EXPECT_EQ( BlockAwait(Server::AclQLSelectAwait{QL::ParseQuery(ql, {}, Schemas()), root}), parse(json) ) << children;
+		};
+		expect( "permissionRight{ count }", R"([{"permissionRight":{"count":2}}])" );
+		expect( "permissionRights{ resource{ count } }", R"([{"permissionRight":{"resource":{"count":2}}}])" );
+		expect( "role{ count }", R"([{"role":{"count":1}}])" );
+		expect( "count permissionRight{ count }", R"([{"permissionRight":{"count":2},"identity":{"count":2}}])" );
+		expect( "identities{ count } role{ count }", R"([{"role":{"count":1},"identity":{"count":1}}])" );
+		expect( "permissions{ count }", R"([{"permissions":{"count":3}}])" );//no nesting:  the query's own shape, which counted already.
+
+		PurgeAcl( user, groups, root );
+		PurgeAcl( user, users, root );
+		Purge( "role", rolePK, root );
+		PurgeUser( user, root );
+	}
+
+	//access-review4 #5:  the lookup's awaiter read the arguments by a reference to InsertAcl's local, gone once the lookup suspends.
+	//sqlite answers inline, so only a server's run (args/mysql, args/sqlServer) read freed memory here.
+	TEST_F( AclTests, CreateByAMissingSlugNamesIt ){
+		let ql = Ƒ( R"(createAcl( identity:{{ id:{} }}, permissionRight:{{ allowed:2, denied:0, resource:{{ schemaName:"noSuchSchema", slug:"noSuchResource" }} }} ))", GetRoot().Value );
+		try{
+			BlockAwait( Server::AclQLAwait{QL::ParseM(ql, {}, Schemas()), GetRoot()} );
+			ADD_FAILURE() << "granted on a resource there is not";
+		}
+		catch( const Exception& e ){
+			EXPECT_STREQ( e.what(), "Resource not found for slug 'noSuchResource' schema 'noSuchSchema'" );
+		}
 	}
 }

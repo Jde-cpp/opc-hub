@@ -5,7 +5,7 @@
 // the tables' own verbs (libs/ql Introspection.cpp, #429).
 local String = { kind:"SCALAR", name:'String' };
 local NonNullString = { kind: 'NON_NULL', name:null, ofType:String };
-local Id = { kind: 'NON_NULL', name:null, ofType:{kind:"SCALER", name:"ID"} };
+local Id = { kind: 'NON_NULL', name:null, ofType:{kind:"SCALAR", name:"ID"} };
 local Attributes = { kind:"SCALAR", name: 'UInt' };
 local DateTime = { kind:"SCALAR",name:'DateTime' };
 local NonNullDateTime = { kind:'NON_NULL',name:null, ofType: DateTime };

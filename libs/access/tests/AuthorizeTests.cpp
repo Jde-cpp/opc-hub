@@ -8,7 +8,7 @@ namespace Jde::Access::Tests{
 	using enum ERights;
 	//in-memory unit tests - no db/ql. exercises the recalculation logic directly.
 	struct TestAuthorize final : Authorize{
-		TestAuthorize()ι:Authorize{"AuthorizeTests"}{}
+		TestAuthorize()ι:Authorize{"AuthorizeTests"}{ Loaded = true; }//these fill the caches themselves.
 		//The caches, for single-threaded inspection - outside the -Wthread-safety contract, which is about the service's threads.
 		ABSL_NO_THREAD_SAFETY_ANALYSIS α Acl()ι->auto&{ return Authorize::Acl; }
 		ABSL_NO_THREAD_SAFETY_ANALYSIS α Groups()ι->auto&{ return Authorize::Groups; }
@@ -358,6 +358,43 @@ namespace Jde::Access::Tests{
 
 		auth->UpdateResourceDeleted( criteriaPK, _schema, jobject{{"id",criteriaPK.Value}}, false );
 		EXPECT_NO_THROW( auth->TestAdminLocal(_schema, _slug, criteria, _user) ) << "a deleted criteria row falls back to the root";
+	}
+
+	//access-review4 #32:  a node's row holds under an open root (OpcAuthorize), and with no OpcServer connected the flat rule passed
+	//everyone on it, and on a node below it.  Any other criteria row is inert there, as Test reads it.
+	TEST( AuthorizeTests, TestAdminLocalOfANodeUnderAnOpenRoot ){
+		auto auth = createAuthorizer();
+		const string opc{ "opc.a" }, nodeIds{ "nodeIds" }, branch{ "ns=4;i=1" }, other{ "ns=4;i=2" };
+		constexpr ResourcePK rootPK{ 2 }, branchPK{ 3 };
+		let create = [&]( ResourcePK pk, str schema, str slug, str criteria={} ){ auth->CreateResource( Resource{pk, jobject{{"schemaName",schema},{"slug",slug},{"criteria",criteria}}} ); };
+		let testAdmin = [&]( str criteria, UserPK user=_user ){ return status( [&]{ auth->TestAdminLocal(opc, nodeIds, criteria, user); } ); };
+		let setDeleted = [&]( ResourcePK pk, bool deleted ){ auth->UpdateResourceDeleted( pk, opc, jobject{{"id",pk.Value}}, !deleted ); };
+		create( rootPK, opc, nodeIds );
+		setDeleted( rootPK, true );
+		EXPECT_FALSE( testAdmin(branch) ) << "no node has a live row:  open, as its server would leave it";
+
+		create( branchPK, opc, nodeIds, branch );
+		EXPECT_EQ( testAdmin(branch), EHttpStatus::Forbidden );
+		EXPECT_EQ( testAdmin(other), EHttpStatus::Forbidden ) << "it may be below the branch, which its server alone knows";
+		EXPECT_FALSE( testAdmin({}) ) << "the root's own row, unenforced";
+		for( let& criteria : {branch, other} )
+			EXPECT_FALSE( testAdmin(criteria, UserPK{UserPK::System}) );
+		auth->AddAcl( _user.Value, {PermissionPK{10}, branchPK, Administer, None} );
+		EXPECT_FALSE( testAdmin(branch) ) << "the branch's administrator";
+		EXPECT_EQ( testAdmin(other), EHttpStatus::Forbidden );
+
+		setDeleted( rootPK, false );
+		EXPECT_EQ( testAdmin(other), EHttpStatus::Forbidden ) << "an enforced root is the unmapped node's";
+		auth->AddAcl( _user.Value, {PermissionPK{11}, rootPK, Administer, None} );
+		EXPECT_FALSE( testAdmin(other) );
+		setDeleted( rootPK, true );
+		setDeleted( branchPK, true );
+		for( let& criteria : {branch, other} )
+			EXPECT_FALSE( testAdmin(criteria) ) << "no live row again";
+
+		create( ResourcePK{4}, "gateway", "histGroups", "guid" );
+		for( let criteria : {"guid", "guid2"} )
+			EXPECT_NO_THROW( auth->TestAdminLocal("gateway", "histGroups", criteria, _user) ) << "nothing enforces a group's row under an open root, nor administers it";
 	}
 
 	//Historian 5a (#222):  Test with a criteria - a hist group by its id (spec *Authorization*) - resolves as TestAdminLocal does:

@@ -12,6 +12,8 @@ namespace Jde::Access{
 	namespace Server{ struct AuthenticateAwait; struct LoginAwait; }
 	struct Identities; struct Listener; struct Permission; struct ResourcePermissions;
 
+	//Until its first Load every check refuses all but the system, ServiceUnavailable:  no row is cached, which would read as a site
+	//that enforces nothing, and a process listens before its snapshot is in (access-review4 #7).
 	struct Authorize /*final*/ : IAcl, std::enable_shared_from_this<Authorize>{
 		Authorize( string app )ι:_app{move(app)}{}
 		virtual ~Authorize()=default;
@@ -54,7 +56,9 @@ namespace Jde::Access{
 		α TestAdminGrant( str schema, str resource, str criteria, UserPK userPK, SRCE )ι->up<AnyVoidAwait>;
 		//The flat rule, on this cache alone:  the active (schema,slug,criteria) row when there is one - a mapped criteria is its
 		//own resource, root does not inherit down - else the slug's criteria-less root row, which an unmapped criteria inherits
-		//as an unmapped node inherits it in OpcAuthorize::UserRights.  Neither active = not enabled, passes as Test does.
+		//as an unmapped node inherits it in OpcAuthorize::UserRights.  Neither active = not enabled, passes as Test does - but for an
+		//OpcServer's nodes, whose rows hold under an open root:  a node with a live row takes its administrator, and one without, where
+		//others have them, is refused, as only its server knows which of them it is below (access-review4 #32).
 		α TestAdminLocal( str schema, str resource, str criteria, UserPK userPK, SRCE )ε->void;
 		α TestAdminResource( ResourcePK resourcePK, UserPK userPK, SRCE )ε->void;
 		α TestAdminPermission( PermissionPK permissionPK, UserPK userPK, SRCE )ε->void;
@@ -108,10 +112,12 @@ namespace Jde::Access{
 		α Holders( ResourcePK resourcePK )Ι->optional<ResourceHolders>;//nullopt for a pk the cache never saw.
 		α IsRoleMember( RolePK parent, RolePK child )Ι->bool;//a direct member, as the cache holds it - RoleMAwait::AddRole's no-op check for a re-add (the seed reruns on every -sync start).
 	protected:
-		α Load( Identities&& identities, ResourcePermissions&& resources, flat_map<RolePK,Role>&& roles, flat_multimap<IdentityPK,PermissionRole>&& acl )ι->void;
+		β Load( Identities&& identities, ResourcePermissions&& resources, flat_map<RolePK,Role>&& roles, flat_multimap<IdentityPK,PermissionRole>&& acl )ι->void;
 		ABSL_SHARED_LOCKS_REQUIRED(Mutex) α FindResourceLocked( const Resource& resource )Ι->const Resource*;
 		ABSL_SHARED_LOCKS_REQUIRED(Mutex) α FindActiveResourcePKLocked( str schemaName, str resourceName, str criteria )Ι->optional<ResourcePK>;
-		ABSL_SHARED_LOCKS_REQUIRED(Mutex) α FindUserLocked( UserPK executer )Ι->std::expected<const User*,EHttpStatus>;//null for the System; Unauthorized = an unknown user, Forbidden = a deleted one.
+		ABSL_SHARED_LOCKS_REQUIRED(Mutex) α CheckLoaded( UserPK executer, SL sl )Ι->std::expected<void, Access::AccessException>;
+		ABSL_SHARED_LOCKS_REQUIRED(Mutex) α TestLoaded( UserPK executer, SL sl )Ε->void;
+		ABSL_SHARED_LOCKS_REQUIRED(Mutex) α FindUserLocked( UserPK executer )Ι->std::expected<const User*,EHttpStatus>;//null for the System; Unauthorized = an unknown user, Forbidden = a deleted one, ServiceUnavailable before the first Load.
 		ABSL_SHARED_LOCKS_REQUIRED(Mutex) α ConfiguredRightsLocked( UserPK executer, ResourcePK resourcePK )Ι->std::expected<AllowedDisallowed,EHttpStatus>;//System is granted everything; errors as FindUserLocked.
 		ABSL_SHARED_LOCKS_REQUIRED(Mutex) α IdentityRightsLocked( IdentityPK identity )Ι->vector<ResourceRights>;//UserRights' and GroupRights' walk.
 		ABSL_SHARED_LOCKS_REQUIRED(Mutex) α TestRights( ResourcePK resourcePK, sv resourceName, ERights rights, UserPK executer, SL sl )Ε->void;
@@ -119,6 +125,7 @@ namespace Jde::Access{
 
 		string _app;
 		mutable absl::Mutex Mutex;
+		bool Loaded ABSL_GUARDED_BY(Mutex){};
 		/// Active only <schemaName, <resourceJsonName,<criteria, resourcePK>>>
 		flat_map<string, flat_map<string,flat_map<string,Access::ResourcePK>>> SchemaResources ABSL_GUARDED_BY(Mutex);
 		ABSL_EXCLUSIVE_LOCKS_REQUIRED(Mutex) α Index( const Resource& resource )ι->void;//a deleted row is a no-op.
@@ -151,6 +158,7 @@ namespace Jde::Access{
 		α UpdatePermission( PermissionPK permissionPK, optional<ERights> allowed, optional<ERights> denied )ε->void;
 
 		β CreateResource( Resource&& resource )ε->void;
+		β UpdateResource( ResourcePK pk, const jobject& args )ε->bool;//the schema, slug and criteria `args` names;  whether they moved the row.
 		β UpdateResourceDeleted( ResourcePK pk, sv schemaName, const jobject& args, bool restored )ε->void;
 		β PurgeResource( ResourcePK pk )ι->void;//the row and what access_resource_purge takes with it:  the permissions on it, and the acl rows and role members naming them.
 
@@ -167,6 +175,7 @@ namespace Jde::Access{
 		α PurgeUser( UserPK identityPK )ι->void;
 
 		ABSL_SHARED_LOCKS_REQUIRED(Mutex) α TestAdmin( const Resource& resource, UserPK userPK, SL sl )ε->void;
+		ABSL_SHARED_LOCKS_REQUIRED(Mutex) α TestAdminNodeLocal( str schema, str criteria, UserPK userPK, SL sl )ε->void;//TestAdminLocal's, for a node under an open root.
 		ABSL_SHARED_LOCKS_REQUIRED(Mutex) α ToIdentityPK( IdentityPK::Type userGroupPK )Ι->IdentityPK;
 
 		/// Includes inactive resources.

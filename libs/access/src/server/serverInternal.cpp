@@ -1,8 +1,10 @@
 #include <jde/access/server/accessServer.h>
 #include <mutex>
-#include <jde/db/meta/AppSchema.h>
+#include <jde/fwk/chrono.h>
 #include <jde/fwk/crypto/TrustDirs.h>
 #include <jde/fwk/crypto/TrustStore.h>
+#include <jde/db/IDataSource.h>
+#include <jde/db/meta/AppSchema.h>
 #include <jde/ql/LocalQL.h>
 #include <jde/ql/LocalSubscriptions.h>
 #include <jde/ql/ql.h>
@@ -20,6 +22,7 @@
 #include "awaits/UserAwait.h"
 #include "../accessInternal.h"
 
+#define let const auto
 
 namespace Jde::Access{
 	constexpr ELogTags _tags{ ELogTags::Access };
@@ -47,6 +50,16 @@ namespace Jde::Access{
 	}
 	α Server::AccessSchema()ι->DB::AppSchema&{ return GetSchema(); }
 	α Server::LocalQL()ι->QL::LocalQL&{ ASSERT(_ql);  return *_ql; }
+	//The event of a change no mutation of its own made.
+	Ω publish( string command, jobject row )ι->void{
+		try{
+			QL::MutationQL m{ command, move(row), ms<jobject>(), {}, false, Server::LocalQL().Schemas(), false };
+			QL::Subscriptions::OnMutation( m, {} );
+		}
+		catch( const std::exception& e ){
+			WARNT( _tags, "{}'s event was not published - a cache that should have heard it is stale until it reloads: {}", command, e.what() );
+		}
+	}
 	//The login procs (user_insert_login, user_insert_key) create users outside the mutation path, so the userCreated event every
 	//client's AccessListener subscribes to (EventsSubscribeAwait) never fired for them - a user born after a client's Configure
 	//was absent from that client's snapshot, and denied on a protected node tree, until the client restarted (opcserver-review3
@@ -54,13 +67,10 @@ namespace Jde::Access{
 	//are what the subscription's `{id name}` is trimmed from.  Called after the server's own CreateUser, so an in-process
 	//listener finds the user already there.
 	α Server::PublishUserCreated( UserPK userPK, string name )ι->void{
-		try{
-			QL::MutationQL m{ "createUser", jobject{{"id", userPK.Value}, {"name", move(name)}}, ms<jobject>(), {}, false, LocalQL().Schemas(), false };
-			QL::Subscriptions::OnMutation( m, jvalue{userPK.Value} );
-		}
-		catch( const std::exception& e ){
-			WARNT( _tags, "[{}]userCreated not published - a client configured before this login will not see the user until it reloads: {}", userPK.Value, e.what() );
-		}
+		publish( "createUser", {{"id", userPK.Value}, {"name", move(name)}} );
+	}
+	α Server::PublishPurged( UserPK::Type identityPK, bool isGroup )ι->void{
+		publish( isGroup ? "purgeGroup" : "purgeUser", {{"id", identityPK}} );
 	}
 	α Server::Authorizer()ι->Access::Authorize&{ return LocalQL().Authorizer(); }
 	α Server::TestAccessAdmin( str slug, UserPK executer, SL sl )ε->void{ Authorizer().TestAdminLocal( AccessSchema().Name, slug, {}, executer, sl ); }
@@ -88,6 +98,48 @@ namespace Jde::Access{
 		}
 	}
 	α Server::DS()ι->DB::IDataSource&{ return LocalQL().DS(); }
+	α Server::TestIsRole( vector<RolePK> rolePKs, SL sl )ε->AnyVoidTask{
+		if( rolePKs.empty() )
+			co_return;
+		const flat_set<RolePK> distinct{ rolePKs.begin(), rolePKs.end() };//a pk sent twice is one row.
+		vector<DB::Value> params;
+		for( let pk : distinct )
+			params.emplace_back( pk.Value );
+		let& roles = GetTable( "roles" );
+		DB::WhereClause where{ roles.GetPK(), move(params) };
+		auto text = Ƒ( "select count(*) from {} {}", roles.SqlName(), where.ToString() );
+		let count = co_await Any( DS().Scaler<uint>({move(text), move(where.Params())}, sl) );
+		THROW_IFX( count!=distinct.size(), Exception(sl, ExceptionArgs{EHttpStatus::NotFound}, "Role not found in '{}'.", Str::Join(distinct | std::views::transform(&RolePK::Value))) );
+	}
+	α Server::WriteGrant( DB::InsertClause proc, jobject& grant, SL sl )ε->AnyVoidTask{
+		co_await DS().Transact( [&]( sp<DB::ITransaction> transaction )->AnyVoidTask{
+			auto [sql, outParam] = DB::scalerQuery<PermissionPK::Type>( move(proc) );
+			const PermissionPK pk{ DB::scalerRequired<PermissionPK::Type>(sl)( co_await Any(transaction->Query(move(sql), outParam, sl)) ) };
+			co_await ReadGrant( *transaction, pk, grant, sl );
+		}, sl );
+	}
+	α Server::ReadGrant( DB::ISqlRunner& db, PermissionPK pk, jobject& grant, SL sl )ε->AnyVoidTask{
+		co_await FindGrant( db, pk, grant, sl );
+		THROW_IFX( !grant.contains("resource"), Exception(sl, ExceptionArgs{EHttpStatus::NotFound}, "Permission '{}' not found.", pk.Value) );
+	}
+	α Server::FindGrant( DB::ISqlRunner& db, PermissionPK pk, jobject& grant, SL sl )ε->AnyVoidTask{
+		grant = { {"id", pk.Value} };
+		auto text = Ƒ( "select p.allowed, p.denied, r.resource_id, r.schema_name, r.slug, r.criteria, r.deleted from {} p join {} r on r.resource_id=p.resource_id where p.permission_id=?",
+			GetTable("permission_rights").DBName, GetTable("resources").DBName );
+		let rows = ( co_await Any(db.Query({move(text), {DB::Value{pk.Value}}}, false, sl)) ).Rows;
+		if( rows.empty() )
+			co_return;
+		let& row = rows.front();
+		let deleted = row.GetOpt<DB::DBTimePoint>( 6 );
+		grant = {
+			{"id", pk.Value}, {"allowed", row.Get<uint>(0)}, {"denied", row.Get<uint>(1)},
+			{"resource", {
+				{"id", row.Get<ResourcePK::Type>(2)}, {"schemaName", row.GetString(3)}, {"slug", row.GetString(4)},
+				{"criteria", row.IsNull(5) ? jvalue{nullptr} : jvalue{row.GetString(5)}}, {"deleted", deleted ? jvalue{ToIsoString(*deleted)} : jvalue{nullptr}}//a live row's nulls are said:  a listener can't tell what is left out from what is not known.
+			}}
+		};
+	}
+	α Server::IsKeyAlone( const QL::TableQL& query )ι->bool{ return !query.IsPlural() && query.Columns.empty() && query.Args.size()==1 && query.FindKey(); }
 	α Server::GetTablePtr( str name, SL sl )ε->sp<DB::Table>{ return LocalQL().GetTablePtr(name, sl); }
 	α Server::GetTable( str name, SL sl )ε->const DB::Table&{ return LocalQL().GetTable(name, sl); }
 
@@ -120,6 +172,10 @@ namespace Jde::Access{
 	α Server::CustomMutation( QL::MutationQL& m, QL::Creds creds, SL sl )ι->up<TAwait<jvalue>>{
 		up<TAwait<jvalue>> y;
 		using enum QL::EMutationQL;
+		if( m.TableName()=="resources" && (m.Type==Delete || m.Type==Restore || m.Type==Purge) && !m.Args.contains("schemaName") ){//its event says which schema, so an app hears of its own alone (#340):  another's cache has no such row.
+			if( let resource = Authorizer().FindResource(ResourcePK{Json::FindNumber<ResourcePK::Type>(m.ExtrapolateVariables(), "id").value_or(0)}); resource )
+				m.EventFields["schemaName"] = resource->Schema;
+		}
 		if( m.TableName()=="acl" && (m.Type==Purge || m.Type==Create) )
 			y = mu<Access::Server::AclQLAwait>( move(m), creds.UserPK(), sl );
 		else if( (m.Type==Add || m.Type==Remove) && m.TableName()=="roles" )
@@ -130,12 +186,14 @@ namespace Jde::Access{
 			y = mu<Access::Server::ProfileAwait>( move(m), creds, sl );
 		else if( m.TableName()=="resources" && m.Type==Purge && m.Args.contains("schemaName") )//by its key - a gateway purging a hist group's own row with the group (#357), the hub's as the system too.  ResourceMAwait resolves the key to the id the stock purge takes, and reruns it so:  a purge by id alone is the system's.
 			y = mu<Access::Server::ResourceMAwait>( move(m), creds.UserPK(), sl );
+		else if( m.TableName()=="providers" && m.Type==Purge )//the system's too, a hub's gateway's:  its users' events.
+			y = mu<Access::Server::ProviderMAwait>( move(m), creds.UserPK(), sl );
 		else if( creds.UserPK().Value!=UserPK::System ){//writes the tables' ops do not declare, open to an admin.  The awaits rerun them as the system, which skips this branch.
 			if( m.TableName()=="permission_rights" && m.Type==Update )//the Permissions tab's save.
 				y = mu<Access::Server::PermissionRightMAwait>( move(m), creds.UserPK(), sl );
 			else if( m.TableName()=="resources" && (m.Type==Create || m.Type==Update) )//the instances' resource sync.
 				y = mu<Access::Server::ResourceMAwait>( move(m), creds.UserPK(), sl );
-			else if( m.TableName()=="providers" && (m.Type==Create || m.Type==Purge) )//a standalone gateway's OpcServer connection.
+			else if( m.TableName()=="providers" && m.Type==Create )//a standalone gateway's OpcServer connection.
 				y = mu<Access::Server::ProviderMAwait>( move(m), creds.UserPK(), sl );
 		}
 		return y;
