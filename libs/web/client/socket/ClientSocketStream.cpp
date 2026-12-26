@@ -5,36 +5,39 @@
 #include "webClientUtils.h"
 
 #define let const auto
-namespace Jde::Web::Client{
-	constexpr ELogTags _connectTag{ ELogTags::Socket | ELogTags::Client };
+namespace Jde::Web{
 	static const string _userAgent{ Ƒ("({})Jde.Web.Client - {}", Process::ProductVersion, BOOST_BEAST_VERSION) };
 	static const string _sslUserAgent{ Ƒ("({})Jde.Web.Client SSL - {}", Process::ProductVersion, BOOST_BEAST_VERSION) };
-	α UserAgent( bool ssl )ι->str{ return ssl ? _sslUserAgent : _userAgent; }
+	α Client::UserAgent( bool ssl )ι->str{ return ssl ? _sslUserAgent : _userAgent; }
+
+namespace Client{
+	constexpr ELogTags _connectTag{ ELogTags::Socket | ELogTags::Client };
 
 	//TWs: websocket::stream<beast::tcp_stream> | SslSocketStream, explicitly instantiated for both below.
-	//The write queue & close state machine are SocketCore's, shared with the server; this adds connect/handshake and the read.
+	//The read loop, write queue & close state machine are SocketCore's, shared with the server; this adds connect/handshake.
 	template<class TWs>
 	struct ClientSocketStream final: IClientSocketStream, SocketCore<TWs,IClientSocketSession>{
 		using Core = SocketCore<TWs,IClientSocketSession>;
-		//_ws lives on the strand, so the connect/handshake/read completions run there unbound.
-		ClientSocketStream( typename Core::StrandType strand, auto&... ctx )ι:Core{ strand, typename Core::StrandType{strand}, ctx... }{ _ws.binary( true ); }
+		//_ws and _resolver live on the strand, so the resolve/connect/handshake completions run there unbound.
+		ClientSocketStream( typename Core::StrandType strand, auto&... ctx )ι:Core{ strand, typename Core::StrandType{strand}, ctx... }, _resolver{ strand }{ _ws.binary( true ); }
 
+		α Resolve( str host, str port, sp<IClientSocketSession> session )ι->void override{ _resolver.async_resolve( host, port, beast::bind_front_handler(&IClientSocketSession::OnResolve, move(session)) ); }
 		α OnResolve( tcp::resolver::results_type results, sp<IClientSocketSession> session )ι->void override;
 		α OnConnect( tcp::resolver::results_type::endpoint_type ep, string& host, sp<IClientSocketSession> session )ι->void override;
 		α AfterHandshake( const string& host, sp<IClientSocketSession> session )ι->void override;
-		α AsyncRead( sp<IClientSocketSession> session )ι->void override;
+		α Read( sp<IClientSocketSession> session )ι->void override{ Core::Read( move(session) ); }
 		α AsyncWrite( string buffer, sp<IClientSocketSession> session )ι->void override{ Core::Write( move(buffer), move(session) ); }
 		α Close( sp<IClientSocketSession> session, bool terminate, SL sl )ι->void override;
-		α ReadBuffer()ι->std::span<uint8_t> override{ return std::span<uint8_t>{(uint8_t*)_buffer.data().data(), _buffer.size()}; }
 		α IsSsl()Ι->bool override{ return _isSsl; }
 		α IsClosing()Ι->bool override{ return Core::IsClosing(); }
+		α Strand()Ι->const typename Core::StrandType& override{ return Core::_strand; }
 		α Post( function<void()>&& f )ι->void override{ net::post( Core::_strand, [self=this->shared_from_this(), f=move(f)]{ f(); } ); }
 	private:
 		static constexpr bool _isSsl = std::is_same_v<TWs,SslSocketStream>;
-		α OnClosed( sp<IClientSocketSession> session, beast::error_code ec )ι->void override;
-		α OnWriteError( sp<IClientSocketSession> session, beast::error_code ec )ι->void override;
-		using Core::_ws; using Core::_open;
-		beast::flat_buffer _buffer;
+		α OnRead( const sp<IClientSocketSession>& session, std::span<uint8_t> message )ι->void override;
+		α OnClosed( sp<IClientSocketSession> session, beast::error_code reason )ι->void override;
+		using Core::_ws;
+		tcp::resolver _resolver;
 	};
 
 	α IClientSocketStream::Create( net::io_context& ioc, optional<ssl::context>& ctx )ι->sp<IClientSocketStream>{
@@ -55,8 +58,7 @@ namespace Jde::Web::Client{
 		if constexpr( _isSsl ){
 			beast::get_lowest_layer( _ws ).expires_after( std::chrono::seconds(30) );// Set a timeout on the operation
 			if( !SSL_set_tlsext_host_name(_ws.next_layer().native_handle(), host.c_str()) ){// Set SNI Hostname (many hosts need this to handshake successfully)
-				let ec = beast::error_code( static_cast<int>(::ERR_get_error()), net::error::get_ssl_category() );
-				CodeException{ static_cast<std::error_code>(ec), ELogTags::SocketClientRead };
+				session->OnSslHandshake( beast::error_code(static_cast<int>(::ERR_get_error()), net::error::get_ssl_category()) );
 				return;
 			}
 			Ssl::SetVerifyHost( _ws.next_layer(), host );//C1: bind the peer's certificate to the host we dialled, not just to a trusted anchor.
@@ -76,14 +78,9 @@ namespace Jde::Web::Client{
 			req.set( http::field::user_agent, userAgent );
 		}));
 		_ws.async_handshake( host, session->_target, [this, self=this->shared_from_this(), session]( beast::error_code ec ){// Perform the websocket handshake - the session's target, "/" unless it asked for a path.
-			_open = !ec;
-			session->OnHandshake( ec );
+			if( this->Opened(ec) )
+				session->OnHandshake( ec );
 		} );
-	}
-
-	$::AsyncRead( sp<IClientSocketSession> session )ι->void{
-		_buffer.consume( _buffer.size() );
-		_ws.async_read( _buffer, beast::bind_front_handler(&IClientSocketSession::OnRead, session) );
 	}
 
 	$::Close( sp<IClientSocketSession> session, bool terminate, SL )ι->void{
@@ -92,15 +89,15 @@ namespace Jde::Web::Client{
 		Core::Close( move(session), terminate ? websocket::close_code::going_away : websocket::close_code::normal );
 	}
 
-	$::OnWriteError( sp<IClientSocketSession> /*session*/, beast::error_code ec )ι->void{
-		CodeException{ static_cast<std::error_code>(ec), ELogTags::SocketClientWrite };//TODO look at returning an error to caller.
+	$::OnRead( const sp<IClientSocketSession>& session, std::span<uint8_t> message )ι->void{
+		session->OnReadData( message );
 	}
 
 	//The session's OnClose is what completes CloseClientSocketSessionAwait.
-	$::OnClosed( sp<IClientSocketSession> session, beast::error_code ec )ι->void{
-		session->OnClose( ec );
+	$::OnClosed( sp<IClientSocketSession> session, beast::error_code reason )ι->void{
+		session->OnClose( reason );
 	}
 #undef $
 	template struct ClientSocketStream<websocket::stream<beast::tcp_stream>>;
 	template struct ClientSocketStream<SslSocketStream>;
-}
+}}

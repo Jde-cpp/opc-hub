@@ -3,6 +3,7 @@
 #include <jde/app/server/HttpRequestAwait.h>
 #include <jde/app/server/LocalClient.h>
 #include "ServerSocketSession.h"
+#include "awaits/ForwardExecutionAwait.h"
 
 #define let const auto
 namespace Jde::App{
@@ -27,6 +28,16 @@ namespace Jde::App{
 		});
 		return y;
 	}
+	Ω registered()ι->vector<sp<Server::ServerSocketSession>>{ return sessions( [](let& s){ return s->ConnectionPK()!=0; } ); }
+	static const sp<Web::Server::Sessions> _webSessions = []{
+		auto y = ms<Web::Server::Sessions>();
+		y->OnEnded( []( let& sessionIds ){//an instance's copy of one would go on without it.
+			for( let& instance : registered() )
+				instance->WriteSessionsEnded( sessionIds );
+		} );
+		return y;
+	}();
+	α Server::WebSessions()ι->const sp<Web::Server::Sessions>&{ return _webSessions; }
 	α Server::Schemas()ι->const vector<sp<DB::AppSchema>>&{ return Server::QL().Schemas(); }
 
 	α Server::SetAppPKs( const ConnectionPks& pks )ι->void{
@@ -156,8 +167,7 @@ namespace Jde::App{
 	}
 
 	α Server::QuerySessions( QL::TableQL ql, UserPK executer, SL sl )ι->QuerySessionsAwait{
-		auto registered = sessions( [](let& s){ return s->ConnectionPK()!=0; } );//skip not-yet-registered sessions: no status to report and they share ConnectionPK 0.
-		return QuerySessionsAwait{ move(ql), executer, move(registered), sl };
+		return QuerySessionsAwait{ move(ql), executer, registered(), sl };//skip not-yet-registered sessions: no status to report and they share ConnectionPK 0.
 	}
 	//instancePK names an app instance (App.FromClient.proto app_instance_pk); nullopt = any instance of appPK.  The session, not
 	//a write to it:  a caller that must register state keyed to the target learns the connection *before* the request goes on
@@ -173,13 +183,13 @@ namespace Jde::App{
 }
 namespace Jde::App::Server{
 	RequestHandler::RequestHandler( jobject&& settings )ι:
-		IRequestHandler{ move(settings), Server::AppClient() }
+		IAppRequestHandler{ move(settings), Server::AppClient(), Server::WebSessions() }
 	{}
 	α RequestHandler::HandleRequest( HttpRequest&& req, SL sl )ι->up<IHttpRequestAwait>{
 		return mu<HttpRequestAwait>( move(req), sl );
 	}
-	α RequestHandler::WebsocketSession( sp<IRestStream>&& stream, beast::flat_buffer&& buffer, TRequestType req, tcp::endpoint userEndpoint, uint32 connectionIndex )ι->sp<IWebsocketSession>{
-		auto session = ms<ServerSocketSession>( move(stream), move(buffer), move(req), move(userEndpoint), connectionIndex );
+	α RequestHandler::WebsocketSession( sp<ISocketStream>&& stream, TRequestType req, tcp::endpoint userEndpoint, uint32 connectionIndex )ι->sp<IWebsocketSession>{
+		auto session = ms<ServerSocketSession>( move(stream), move(req), move(userEndpoint), connectionIndex );
 		AddSocketSession( session );
 		return session;
 	}

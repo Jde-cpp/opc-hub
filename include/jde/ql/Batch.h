@@ -10,6 +10,7 @@ namespace Jde::QL{
 		CommitException( Exception&& inner, SL sl )ι;
 		α Move()ι->up<Exception> override{ return mu<CommitException>( move(*this) ); }
 		[[noreturn]] α Throw()->void override;
+		α ClientDetail()Ι->string override{ return What(); }
 	};
 	//A request's several mutations (#666):  they land together or not at all.  MutationsAwait runs a request of more than one
 	//mutation in one, handing it to each:  a commit once every one has answered, a rollback at the first refusal.

@@ -3,6 +3,7 @@
 #include <jde/fwk/process/execution.h>
 #include <absl/cleanup/cleanup.h>
 #include <jde/fwk/utils/Stopwatch.h>
+#include <jde/tests/Capture.h>
 #include <jde/tests/WaitUntil.h>
 #include "../src/GatewayAppClient.h"
 #include "../src/async/ConnectAwait.h"
@@ -1532,6 +1533,38 @@ namespace Jde::Opc::Gateway::Tests{
 			ASSERT_NO_THROW( sw.CheckTimeout(10s, 1ms) );
 	}
 
+	//Nothing awaits its ack, which finds the socket gone.
+	Ω unacked( sp<GatewayClientSocket> socket, ServerCnnctnNK slug, sp<IListener> listener )ι->ClientSocketAwait<FromServer::SubscriptionAck>::Task{
+		try{
+			co_await socket->Subscribe( move(slug), {Intensity}, move(listener) );
+		}
+		catch( const std::exception& ){}
+	}
+	//web-review4 #38:  a connect that fails once the socket has closed answers a session that nothing but the Subscribe holds.
+	TEST_F( SubscribeTests, SocketClosedMidConnect ){
+		const string slug{ "subscribeTestsClosedMidConnect" };
+		const Logging::Capture closes{ ELogTags::SocketServerRead, ELogLevel::Trace };
+		Logging::Capture answers{ ELogTags::Exception, ELogLevel::Debug };
+		boost::asio::io_context ctx;
+		boost::asio::ip::tcp::acceptor silent{ ctx, {boost::asio::ip::make_address("127.0.0.1"), 0} };//answers no HEL, so the connect waits until `peer` closes.
+		silent.non_blocking( true );
+		boost::asio::ip::tcp::socket peer{ ctx };
+		PurgeServerCnnctn( slug );//a row left by an earlier run names another port.
+		GetConnection( slug, Ƒ("opc.tcp://127.0.0.1:{}", silent.local_endpoint().port()), {} );
+		absl::Cleanup purge = [&]{ PurgeServerCnnctn( slug ); };
+
+		auto session = GatewayClientSocket::Open( "localhost", GatewayPort(), AppClient()->SessionId() );
+		let id = Ƒ( "{:x}", session->Id() );
+		unacked( session, slug, _listener );
+		ASSERT_TRUE( WaitUntil([&]{ boost::system::error_code ec; silent.accept( peer, ec ); return !ec; }) ) << "the Subscribe's connect reached the listener";
+		BlockAwait( session->Close(false, SRCE_CUR) );
+		let closed = Ƒ( "[{}.0]ServerSocket::OnClose.", id );
+		ASSERT_TRUE( WaitUntil([&]{ return !closes.Find(closed).empty(); }) );
+		answers.Restart();
+		peer.close();
+		EXPECT_TRUE( WaitUntil([&]{ return !answers.Find( [&](const Logging::Entry& e){ return e.Message().starts_with(Ƒ("[{}.", id)); } ).empty(); }) ) << "the Subscribe ended on the session it started on";
+	}
+
 	//reviews/m2-closing.md #15 - the harness's own leak, and the soak is scored by this harness.  The test client registers a
 	//subscribe's record before it writes the request, and only the ack ever took it out:  a request that failed - answered
 	//with an error, or on a socket that had gone - left its record, listener and all, for the life of the process, and
@@ -1555,6 +1588,25 @@ namespace Jde::Opc::Gateway::Tests{
 		EXPECT_EQ( session->PendingSubscriptionRecords(), 0u ) << "a subscribe on a dead socket left its record";
 		EXPECT_ANY_THROW( unsubscribe(*session) );
 		EXPECT_EQ( session->PendingSubscriptionRecords(), 0u ) << "an unsubscribe on a dead socket left its record";
+	}
+
+	//An answer whose request has already failed finds no task:  the test client drops it, and is there for the next.
+	TEST_F( SubscribeTests, AnAnswerNobodyAwaitsIsDropped ){
+		const Logging::Capture reads{ ELogTags::SocketClientRead, ELogLevel::Critical };
+		auto session = GatewayClientSocket::Open( "localhost", GatewayPort(), AppClient()->SessionId() );
+		auto send = [&]( string frame, RequestId id, sv unknown ){
+			session->Write( Protobuf::Deserialize<FromClient::Transmission>(move(frame)) );
+			if( unknown.size() )
+				EXPECT_TRUE( WaitUntil([&]{ return !reads.Find(Ƒ("[{:x}]No {} request found.", id, unknown)).empty(); }) ) << unknown;
+			EXPECT_NO_THROW( session->QuerySync("serverConnections{ slug }", {}) );
+		};
+		auto id = session->NextRequestId();
+		send( FromClientUtils::Query("serverConnections{ slug }", {}, true, id), id, {} );
+		id = session->NextRequestId();
+		send( FromClientUtils::Subscription(string{OpcServerSlug}, {Intensity}, id), id, "subscription" );
+		id = session->NextRequestId();
+		send( FromClientUtils::Unsubscription(string{OpcServerSlug}, {Intensity}, id), id, "unsubscribe" );
+		BlockAwait( session->Close(false, SRCE_CUR) );
 	}
 
 	//Sessions racing to connect to the same slug coalesce in ConnectAwait::_requests, and a Create() failure fans the

@@ -17,6 +17,7 @@ namespace Jde::App{
 	α LogQLAwait::Execute()ι->TAwait<jvalue>::Task{
 		try{
 			auto& log = Logging::GetLogger<ProtoLog>();
+			const LogFilter filter{ _ql, _sl };
 			let bounds = TimeBounds( _ql.Filter() );
 			let& [start, end] = bounds;
 			bool readLocal = !end || *end > log.DailyFileStart();
@@ -24,7 +25,7 @@ namespace Jde::App{
 			let timeAsc = ob.size() && ob[0].first=="time" && ob[0].second;
 			ArchiveQuery archive{ move(_hidden) };
 			if( readLocal && !timeAsc ){
-				archive.Append( _ql, co_await Any(DailyLoadAwait{log}) );
+				archive.Append( filter, co_await Any(DailyLoadAwait{log}) );
 				readLocal = false;
 				TRACE( "Daily entries: {}, complete: {}", archive.EntrySize(), archive.IsComplete(_ql) );
 			}
@@ -43,13 +44,13 @@ namespace Jde::App{
 					auto records = co_await Log::ArchiveReadAwait{ file, _sl };
 					if( !records )
 						continue;
-					archive.Append( _ql, move(*records) );
+					archive.Append( filter, move(*records) );
 					if( archive.IsComplete(_ql) )
 						break;
 				}
 			}
 			if( readLocal && !archive.IsComplete(_ql) )
-				archive.Append( _ql, co_await Any(DailyLoadAwait{log}) );
+				archive.Append( filter, co_await Any(DailyLoadAwait{log}) );
 			Resume( archive.ToJson(_ql) );
 		}
 		catch( runtime_error& e ){

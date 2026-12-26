@@ -1,7 +1,7 @@
 #include "OpcServerSession.h"
 #include <jde/fwk/io/crc.h>
 #include <absl/synchronization/mutex.h>
-#include <jde/web/server/Sessions.h>
+#include "../GatewayAppClient.h"
 #define let const auto
 
 namespace Jde::Opc::Gateway{
@@ -9,19 +9,19 @@ namespace Jde::Opc::Gateway{
 	static flat_map<SessionPK,flat_map<ServerCnnctnNK,Credential>> _sessions ABSL_GUARDED_BY(_sessionsMutex);
 	//Nothing but an explicit /logout ever removed an entry, so this was a high-water mark:  every web session that had touched
 	//a slug since startup, counted by opcSessions long after the session itself was gone.  (opcConnections never drifted the
-	//same way - its _clients drain on the idle ttl.)  Web::Server's store is the authority and trims itself on expiry, so an id
+	//same way - its _clients drain on the idle ttl.)  WebSessions() is the authority and trims itself on expiry, so an id
 	//it no longer knows - or knows only as expired, which UpdateExpiration will not revive - has no session behind it.  Called
 	//under the caller's lock at the two growth points and on the read; the map is tiny, so an O(n) sweep is cheaper than a timer.
 	Ω isLive( SessionPK sessionId )ι->bool{
-		let session = Web::Server::Sessions::Find( sessionId );
-		return session && session->Expiration>steady_clock::now();
+		let session = WebSessions()->Find( sessionId );
+		return session && session->IsLive();
 	}
 	//A session someone has signed in to.  A login page's request always has a live session - the web server gives every
 	//request without an Authorization header a fresh one (Sessions::UpsertAwait) - but an anonymous one, no user behind it,
 	//or the guest's (#483), whose user is every visitor's.
 	Ω isSignedIn( SessionPK sessionId )ι->bool{
-		let session = Web::Server::Sessions::Find( sessionId );
-		return session && session->Expiration>steady_clock::now() && session->UserPK && !session->IsGuest;
+		let session = WebSessions()->Find( sessionId );
+		return session && session->IsLive() && session->UserPK && !session->IsGuest;
 	}
 	ABSL_EXCLUSIVE_LOCKS_REQUIRED(_sessionsMutex) Ω pruneDeadSessions()ι->void{
 		for( auto p = _sessions.begin(); p!=_sessions.end(); ){

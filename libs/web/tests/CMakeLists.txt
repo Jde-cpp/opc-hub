@@ -30,7 +30,7 @@ set( CMAKE_INCLUDE_CURRENT_DIR ON )
 
 find_package( GTest REQUIRED )
 target_link_libraries( ${targetName} GTest::gtest_main )
-target_link_libraries( ${targetName} Jde.App.Shared Jde.Web.Server )
+target_link_libraries( ${targetName} Jde.Web.Server ) #and no Jde.App.* or Jde.Access:  the library works without them.
 target_link_libraries( ${targetName} fmt::fmt )
 if( WIN32 )
 	target_include_directories( ${targetName} PRIVATE ${ZLIB_INCLUDE_DIRS} )

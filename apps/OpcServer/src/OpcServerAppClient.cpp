@@ -2,14 +2,15 @@
 #include <jde/app/IApp.h>
 #include <jde/app/client/appClient.h>
 #include <jde/app/log/LogSettingsAwait.h>
+#include <jde/app/web/SessionGraphQL.h>
 #include <jde/ql/IQL.h>
 #include <jde/ql/QLAwait.h>
 #include "ql/OpcQL.h"
+#include "web/WebServer.h"
 #include "globals.h"
 #include "access/OpcAuthorize.h"
 #include <jde/access/AccessException.h>
 #include <jde/db/meta/AppSchema.h>
-#include <jde/web/server/SessionGraphQL.h>
 #define let const auto
 
 namespace Jde::Opc::Server{
@@ -40,14 +41,15 @@ namespace Jde::Opc::Server{
 	//socket is the only way in - OpcQL routes no sessions query, since opcAuthorize holds no app schema and so no `sessions`
 	//resource a gate on this server's own /graphql could refuse with.
 	α OpcServerAppClient::ClientQuery( QL::RequestQL&& q, Jde::UserPK executer, SL sl )ε->up<TAwait<jvalue>>{
-		if( Web::Server::SessionGraphQL::IsForwarded(q) )
-			return Web::Server::SessionGraphQL::Forwarded( AppClient() ).Select( q.Queries().front(), executer, sl );
+		if( App::SessionGraphQL::IsForwarded(q) )
+			return App::SessionGraphQL::Forwarded( WebSessions(), AppClient() ).Select( q.Queries().front(), executer, sl );
 		if( isLogSettings(q) )
 			return mu<QL::QLAwait<>>( move(q), QL::Creds{executer}, Server::QLPtr(), sl );
 		if( q.IsQueries() && std::ranges::all_of(q.Queries(), [](const auto& t){ return t.JsonName=="adminCheck"; }) )
 			return mu<OpcServerQL>( move(q), executer, sl );
 		return IAppClient::ClientQuery( move(q), executer, sl );
 	}
+	α OpcServerAppClient::OnSessionsEnded( const flat_set<SessionPK>& sessionIds )ι->void{ WebSessions()->Remove( sessionIds ); }
 
 	//The AppServer's delegated admin check (ServerSocketSession::TestAdminAwait, appserver-review3 #13):  who may grant on a node
 	//is whoever administers the resource governing it, which only this server can resolve (OpcAuthorize::TestAdminNode).  The

@@ -11,6 +11,6 @@ namespace Jde::Opc::Hub{
 	struct RequestHandler final : App::Server::RequestHandler{
 		RequestHandler( jobject&& settings )ι: App::Server::RequestHandler{ move(settings) }{}
 		α HandleRequest( Web::Server::HttpRequest&& req, SRCE )ι->up<Web::Server::IHttpRequestAwait> override;
-		α WebsocketSession( sp<Web::Server::IRestStream>&& stream, beast::flat_buffer&& buffer, Web::Server::TRequestType req, tcp::endpoint userEndpoint, uint32 connectionIndex )ι->sp<Web::Server::IWebsocketSession> override;
+		α WebsocketSession( sp<Web::Server::ISocketStream>&& stream, Web::Server::TRequestType req, tcp::endpoint userEndpoint, uint32 connectionIndex )ι->sp<Web::Server::IWebsocketSession> override;
 	};
 }

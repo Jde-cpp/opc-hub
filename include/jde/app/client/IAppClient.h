@@ -32,13 +32,15 @@ namespace Jde::App::Client{
 		//Called by Client::Connect once a session replaces one that dropped, its subscriptions being re-issued:  what a client holds
 		//of the AppServer's rows has a gap the events never filled, and a QLServer() kept from the old session died with it.
 		β OnReconnected()ι->void{}
+		//The AppServer's push, of every session of its own that ends:  a client with web sessions ends its copies.
+		β OnSessionsEnded( const flat_set<SessionPK>& /*sessionIds*/ )ι->void{}
 		//Virtual with QLServer/AddSession so an embedded client (OpcHub: the gateway hosted beside the AppServer) can answer
 		//in-process - the socket bodies stay the default.
 		β UserPK()Ι->Jde::UserPK{ auto p=LoadSession(); return p ? p->UserPK() : Jde::UserPK{0}; }
 		β QLServer()Ε->sp<QL::IQL>{ auto p=Session(); return p->QLServer(); }
 		α PublicKey()Ι->const Crypto::PublicKey& override{ return ServerPublicKey; }
 
-		α SessionInfoAwait( SessionPK sessionPK, SRCE )ι->up<TAwait<Web::FromServer::SessionInfo>> override;
+		α SessionInfoAwait( SessionPK sessionPK, bool hasSocket=false, SRCE )ι->up<TAwait<Web::FromServer::SessionInfo>> override;
 		β AddSession( str domain, str loginName, Access::ProviderPK providerPK, str userEndPoint, bool isSocket, SRCE )ε->up<TAwait<Web::FromServer::SessionInfo>>;//up<TAwait>, as SessionInfoAwait: the socket and the in-process implementations differ in type.
 		α Jwt( SRCE )ε->await<Web::Jwt>;
 		α Login( Web::Jwt&& jwt, SRCE )ε->up<TAwait<Web::FromServer::SessionInfo>> override;

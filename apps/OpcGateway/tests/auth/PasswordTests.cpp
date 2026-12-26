@@ -1,4 +1,4 @@
-#include <jde/web/server/Sessions.h>
+#include "../../src/GatewayAppClient.h"
 #include "../../src/auth/PasswordAwait.h"
 #include "Auth.h"
 
@@ -22,10 +22,10 @@ namespace Jde::Opc::Gateway::Tests{
 	static up<Exception> _failure;
 	static uint _completed{};
 	const string _password = "0123456789ABCD";
-	//sessionId: the web session the login is made from (HttpRequestAwait::Login's _request.SessionInfo) - a live one, minted
-	//in-process on the embedded AppServer, as the web server gives a login page's request:  anonymous, no user behind it.
+	//sessionId: the web session the login is made from (HttpRequestAwait::Login's _request.SessionInfo) - a live one of
+	//the gateway's, as its web server gives a login page's request:  anonymous, no user behind it.
 	//pruneDeadSessions drops any id no web session owns, which is what happened to the literal `1` this used to pass.
-	Ω session()ι->SessionPK{ return Web::Server::Sessions::Add( Jde::UserPK{}, "localhost", false )->SessionId; }
+	Ω session()ι->SessionPK{ return Gateway::WebSessions()->Add( Jde::UserPK{}, "localhost", false )->SessionId; }
 	//The bookkeeping in a plain function, not in the coroutine:  with the lock and the notify in the body after the try/catch,
 	//clang 22.1's optimizer (-O3, the release preset) crashed in jump-threading on the resume function - the tag build of
 	//2026.09.01.  Out of line, the coroutine is one await and one call.
@@ -120,7 +120,7 @@ namespace Jde::Opc::Gateway::Tests{
 		let minted = _sessionIds[1];
 		EXPECT_NE( minted, 0u );
 		EXPECT_NE( minted, anonymous ) << "the login kept the page's anonymous session";
-		let web = Web::Server::Sessions::Find( minted );
+		let web = Gateway::WebSessions()->Find( minted );
 		ASSERT_TRUE( web ) << hex( minted );
 		EXPECT_TRUE( web->UserPK ) << "the minted session has no user";
 		let creds = GetCredential( minted, opcId );
@@ -138,7 +138,7 @@ namespace Jde::Opc::Gateway::Tests{
 		ASSERT_EQ( _sessionIds.size(), 1u );
 		let user = GetCredential( _sessionIds[0], opcId )->UserPK();
 		ASSERT_TRUE( user );
-		let signedIn = Web::Server::Sessions::Add( user, "localhost", false )->SessionId;
+		let signedIn = Gateway::WebSessions()->Add( user, "localhost", false )->SessionId;
 		AuthenticateTest( opcId, signedIn );
 		waitFor( 2 );
 		ASSERT_FALSE( _failure ) << _failure->what();
@@ -159,7 +159,7 @@ namespace Jde::Opc::Gateway::Tests{
 		ASSERT_EQ( _sessionIds.size(), 1u );
 		let user = GetCredential( _sessionIds[0], opcId )->UserPK();
 		ASSERT_TRUE( user );
-		let guest = Web::Server::Sessions::Add( Jde::UserPK{user.Value+1}, "localhost", false );//any user but the credential's
+		let guest = Gateway::WebSessions()->Add( Jde::UserPK{user.Value+1}, "localhost", false );//any user but the credential's
 		guest->IsGuest = true;
 		AuthenticateTest( opcId, guest->SessionId );
 		waitFor( 2 );
@@ -167,7 +167,7 @@ namespace Jde::Opc::Gateway::Tests{
 		ASSERT_EQ( _sessionIds.size(), 2u );
 		let minted = _sessionIds[1];
 		EXPECT_NE( minted, guest->SessionId ) << "the login kept the guest's session";
-		let web = Web::Server::Sessions::Find( minted );
+		let web = Gateway::WebSessions()->Find( minted );
 		ASSERT_TRUE( web ) << hex( minted );
 		EXPECT_EQ( web->UserPK.Value, user.Value );
 		EXPECT_FALSE( web->IsGuest );

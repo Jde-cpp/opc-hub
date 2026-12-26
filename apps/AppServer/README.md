@@ -132,6 +132,7 @@ suites:
 - `WebSessionGateTests`: the `sessions` resource gate, where listing takes Read and purging takes Administer;
 - `WebGuestTests`: the guest a session with no sign-in acts as (`/access/guest`), how it follows that user's
   create, delete and rename, and that it is signed no jwt, nor logs in with one this server signed;
+- `GoogleLoginTests`: a Google token's sign-in, refused where Google hasn't verified the email;
 - `ConnectionTests`: the connection rows;
 - `CalendarTests`: the shift calendar's tables, validation and its own operations
   ([spec](../../docs/calendar/spec.md)).

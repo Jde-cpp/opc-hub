@@ -4,15 +4,13 @@
 #include <jde/web/server/IWebsocketSession.h>
 #include <jde/app/proto/LogProto.h>
 #include <jde/app/server/appStartup.h>
-#include <jde/app/server/awaits/AddSessionAwait.h>
-#include "awaits/ForwardExecutionAwait.h"
 
 namespace Jde::App::Server{
 	using namespace Jde::Web::Server;
 
 	struct ServerSocketSession final: TWebsocketSession<Proto::FromServer::Transmission,Proto::FromClient::Transmission>, Access::IAdminAcl{
 		using base = TWebsocketSession<Proto::FromServer::Transmission,Proto::FromClient::Transmission>;
-		ServerSocketSession( sp<IRestStream> stream, beast::flat_buffer&& buffer, TRequestType&& request, tcp::endpoint&& userEndpoint, uint32 connectionIndex )ι;
+		ServerSocketSession( sp<ISocketStream> stream, TRequestType&& request, tcp::endpoint&& userEndpoint, uint32 connectionIndex )ι;
 		//The kInstance registration's pks - one value, not three members.  A _sessions visitor that matched a session on Program
 		//and then read Connection could catch AddInstance between two plain stores and bind a forward to connection 0:  a key no
 		//reply names and OnCloseConnection's sweep skips (appserver-review3 #14).
@@ -21,12 +19,15 @@ namespace Jde::App::Server{
 		α Instance()Ι->Proto::FromClient::Instance{ lg _{_registrationMutex}; return _instance; }//copy under the lock: _instance is written on this session's strand (AddInstance) while _sessions visitors read it from other threads.
 		α InstancePK()Ι->ProgInstPK{ return Pks().Instance; }
 		α ConnectionPK()Ι->ConnectionPK{ return Pks().Connection; }
-		α UserPK()Ι->Jde::UserPK override{ return Session() ? Session()->UserPK : Jde::UserPK{}; }//the adopted session is the only identity this socket has - see SessionUserPK.
+		α UserPK()Ι->Jde::UserPK override{ auto p = Session(); return p ? p->UserPK : Jde::UserPK{}; }//the adopted session is the only identity this socket has - see SessionUserPK.
+		α WriteSessionsEnded( const flat_set<SessionPK>& sessionIds )ι->void;
 	private:
 		α OnRead( Proto::FromClient::Transmission&& transmission )ι->void override;
-		α OnClose()ι->void override;//OnDisconnect is not overridden: the base now routes it here (#6), which is all this override did.
-		α GetJwt( Jde::RequestId requestId )ι->TAwait<jobject>::Task;
-		α Login( string&& jwt, RequestId requestId )ι->TAwait<sp<Web::Server::SessionInfo>>::Task;
+		α OnClose()ι->void override;
+		α SubscribeLogs( vector<QL::Subscription>&& subs, Jde::UserPK executer )ε->void override;
+		α UnsubscribeLogs( const vector<QL::SubscriptionId>& ids )ι->void override;
+		α GetJwt( Jde::RequestId requestId )ι->Web::SessionTask;
+		α Login( string&& jwt, RequestId requestId )ι->Web::SessionTask;
 		α ProcessTransmission( Proto::FromClient::Transmission&& transmission, optional<Jde::UserPK> userPK, optional<RequestId> clientRequestId, uint8 depth )ι->void;
 		α SendQueryClient( QL::TableQL&& query, Jde::UserPK executer, RequestId requestId )ι->void override;
 		α SharedFromThis()ι->sp<ServerSocketSession>{ return std::static_pointer_cast<ServerSocketSession>(shared_from_this()); }
@@ -38,23 +39,23 @@ namespace Jde::App::Server{
 		α WriteSubscription( App::ProgramPK appPK, App::ProgInstPK instancePK, const Logging::Entry& e, const QL::Subscription& sub )ι->void override;
 		α WriteComplete( RequestId requestId )ι->void override;
 
-		α AddSession( Proto::FromClient::AddSession addSession, RequestId clientRequestId, SL sl )ι->AddSessionAwait::Task;
-		α AddInstance( Proto::FromClient::Instance instance, RequestId requestId )ι->TAwait<sp<Web::Server::SessionInfo>>::Task;
+		α AddSession( Proto::FromClient::AddSession addSession, RequestId clientRequestId, SL sl )ι->Web::SessionTask;
+		α AddInstance( Proto::FromClient::Instance instance, RequestId requestId )ι->Web::SessionTask;
 		α LocalQL()Ι->sp<QL::IQL> override;
 		α Execute( string&& bytes, optional<Jde::UserPK> userPK, RequestId clientRequestId, uint8 depth )ι->void;
-		α ForwardExecution( Proto::FromClient::ForwardExecution&& clientMsg, bool anonymous, RequestId clientRequestId, SRCE )ι->ForwardExecutionAwait::Task;
-		α GraphQL( string&& query, jobject variables, bool returnRaw, RequestId requestId, optional<Jde::UserPK> executer )ι->QL::QLAwait<jvalue>::Task;
+		α ForwardExecution( Proto::FromClient::ForwardExecution&& clientMsg, bool anonymous, RequestId clientRequestId, SRCE )ι->Web::SessionTask;
+		α GraphQL( string&& query, jobject variables, bool returnRaw, RequestId requestId, optional<Jde::UserPK> executer )ι->Web::SessionTask;
 		α SaveLogBatch( Log::Proto::ClientBatch&& batch, RequestId requestId )ι->uint;//the entries logged.
 		α SendAck( uint32 id )ι->void override;
-		α SessionInfo( SessionPK sessionId, RequestId requestId )ι->void;
-		α SetSessionId( SessionPK sessionId, RequestId requestId )->Web::Server::Sessions::UpsertAwait::Task;
+		α SessionInfo( const Proto::FromClient::SessionRequest& ask, RequestId requestId )ι->void;
+		α SetSessionId( SessionPK sessionId, RequestId requestId )ι->Web::SessionTask;
 		α Adopt( SessionPK sessionId, SRCE )ι->Web::Server::Sessions::UpsertAwait;//binds this socket to an existing web session (kInstance, kSessionId).
 		α WriteFailedAdoption( runtime_error&& e, RequestId requestId )ι->void;//then closes the socket after too many failed adoptions - a 32-bit id is otherwise cheap to brute-force.
 
 		Proto::FromClient::Instance _instance;
 		App::ConnectionPks _pks;
 		mutable mutex _registrationMutex;//guards _instance and _pks together: AddInstance publishes both on this session's strand while _sessions visitors read them from other threads.
-		SessionPK _instanceSessionId{};//the web session kInstance adopted - removed in OnClose.
+		optional<SessionPK> _instanceSessionId;//the web session kInstance adopted - removed in OnClose.
 		uint8 _failedAdoptions{};
 		LogProto::ReceivedStrings _logStrings;//read on this session's strand only, as its transmissions are.
 	};

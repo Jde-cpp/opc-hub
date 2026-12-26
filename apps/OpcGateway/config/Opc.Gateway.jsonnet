@@ -247,6 +247,7 @@ function( sync=false )
 		trustedProxies:: [], //the addresses of the fronts before this listener, whose X-Forwarded-For names the caller - App.Server.jsonnet.
 		maxLogLength: 255,
 		bodyLimit: 10000,
+		ioTimeout:: "PT30S", //how long a peer may take over each step of a request - App.Server.jsonnet.
 		accessControl: {
 			allowOrigin: "sameHost",
 			allowMethods: "GET, POST, OPTIONS",
@@ -259,11 +260,11 @@ function( sync=false )
 				company:: "Jde-Cpp",
 				fileName: args.instanceName + ".web",
 				commonName: args.instanceName + ".web.$(HostName)",
-				country:: "US",
+				country:: "",
 			},
 			privateKey:{ passcode: "$(JDE_PASSCODE)" }, //the web key; same rule as gateway.issuedCerts.privateKey below.
-			publicKey:: "{AppDataFolder}/ssl/public/public.pem",
-			dh:: "{AppDataFolder}/certs/dh.pem"
+			publicKey:{ path:: "$(ProgramData)/Jde-Cpp/$(PRODUCT_NAME)/ssl/public/" + args.instanceName + ".web.pem" },
+			dh:: "$(ProgramData)/Jde-Cpp/$(PRODUCT_NAME)/ssl/dh.pem"
 		},
 		clientSettings:{
 			googleAuthClientId: "445012155442-1v8ntaa22konm0boge6hj5mfs15o9lvd.apps.googleusercontent.com"

@@ -6,6 +6,7 @@
 #include <jde/fwk/co/Await.h>
 #include <jde/fwk/co/Timer.h>
 #include <jde/fwk/io/protobuf.h>
+#include <jde/web/SessionTask.h>
 
 namespace Jde::Web::Client{
 	struct IClientSocketSession; template<class TWs> struct ClientSocketStream;
@@ -32,9 +33,9 @@ namespace Jde::Web::Client{
 		IClientSocketSession( sp<net::io_context> ioc, optional<ssl::context>& ctx )ι;// Resolver and socket require an io_context
 		virtual ~IClientSocketSession()=default;
 		α Shutdown( bool terminate, SL sl )ι->void override;
-		α AddTask( RequestId requestId, PendingTask&& task )ι->void;
-		//started per request alongside AddTask: if nothing has answered by the deadline the caller would otherwise wait forever.
-		α AddTimeout( RequestId requestId, SRCE )ι->VoidTask;
+		//Every request:  registers `task` under its id, with a deadline (/web/client/socketRequestTimeout), and writes the frame.  Once
+		//registered, any thread may answer or fail it, ending the awaitable that called us:  everything is taken by value.
+		Ω Send( sp<IClientSocketSession> session, string frame, RequestId requestId, PendingTask task, SL sl )ι->void;
 		α PopTask( RequestId requestId )ι->PendingTask;//empty if requestId is not pending:  answered, failed, or never a request.
 
 		α Run( string host, PortType port, string target, CreateClientSocketSessionAwait::Handle h )ι->void;// Start the asynchronous operation
@@ -51,6 +52,7 @@ namespace Jde::Web::Client{
 		[[nodiscard]] α Close( bool terminate, SL sl )ι{ return CloseClientSocketSessionAwait(shared_from_this(), terminate, sl); }
 		α Host()Ι->str{ return _host; }
 		α Id()ι->uint32{ return _id; }
+		α Strand()Ι->optional<net::strand<net::io_context::executor_type>>;//where OnReadData and OnClose run:  none once closed.
 	protected:
 		//Fails every pending task - the socket is gone, so none can be answered.  An override adds its own bookkeeping around this.
 		β CloseTasks( beast::error_code ec )ι->void;
@@ -58,12 +60,14 @@ namespace Jde::Web::Client{
 		//app client reconnects on close, so this is recoverable rather than fatal.
 		α CloseOnError( string reason, SRCE )ι->void;
 		α HasTask( RequestId requestId )Ι->bool{ return _tasks.contains( requestId ); }
+		//if nothing has answered by the deadline the caller would otherwise wait forever.
+		α AddTimeout( RequestId requestId, SL sl )ι->SessionTask;
 		//Cancel the deadline AddTimeout armed for this request, if it is still pending.  A DurationTimer that is never
 		//cancelled is *live asio work*: `io_context::run` cannot return while one is queued, so an answered request used to
 		//hold the executor - and with it every shutdown - for the balance of its full requestTimeout.
 		α CancelTimeout( RequestId requestId )ι->void;
 		α CancelTimeouts()ι->void;//every one of them - the socket is gone, so nothing they guard can still be answered.
-		β OnClose( beast::error_code ec )ι->void;
+		β OnClose( beast::error_code ec )ι->void;//strand.  Once, however the socket ended;  ec: why, empty for a Close of ours that went well.
 		//mirrors the server's StreamPtr (IWebsocketSession.h): _stream is written by OnClose on the strand and read from other
 		//threads - Write from any caller, Close from a shutdown thread - so always take a copy through here, never touch the
 		//member directly, and treat null as "already closed".
@@ -76,17 +80,16 @@ namespace Jde::Web::Client{
 		α OnConnect( beast::error_code ec, tcp::resolver::results_type::endpoint_type ep )ι->void;
 		α OnSslHandshake(beast::error_code ec )ι->void;
 		α OnHandshake( beast::error_code ec )ι->void;
-		α OnRead( beast::error_code ec, uint bytes_transferred )ι->void;
 		β OnReadData( std::span<uint8_t> transmission )ι->void=0;
+		α FailConnect( beast::error_code ec, ELogTags tags, SRCE )ι->void;//strand.  Fails the connect's caller, if it still waits.
 
-		tcp::resolver _resolver;
 		mutable std::mutex _streamMutex;
 		sp<IClientSocketStream> _stream;
 		string _host;
 		string _target{ "/" };
 		sp<net::io_context> _ioContext;
 		optional<Web::FromServer::SessionInfo> _sessionInfo;
-		CreateClientSocketSessionAwait::Handle _connectHandle;
+		CreateClientSocketSessionAwait::Handle _connectHandle;//strand-confined:  resumed by the handshake, by what failed before it, or by OnClose.
 		CloseClientSocketSessionAwait::Handle _closeHandle;//strand-confined:  set by the close await's hop onto the strand, resumed by OnClose.
 		boost::concurrent_flat_map<RequestId,PendingTask> _tasks;
 		//The deadline per in-flight request, so answering one can cancel it.  The server side has always kept its timers this

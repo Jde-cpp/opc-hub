@@ -2,7 +2,6 @@
 #include <jde/fwk/io/file.h>
 #include <jde/fwk/crypto/issue.h>
 #include <jde/tests/HttpTest.h>
-#include <jde/web/server/Sessions.h>
 #include <jde/app/server/appStartup.h>
 #include <jde/app/server/LocalClient.h>
 #include "../../OpcGateway/src/GatewayAppClient.h"
@@ -141,7 +140,7 @@ namespace Jde::Opc::Hub::Tests{
 		let sessions = Json::AsArray( QL(AppPort(), Ƒ("sessions( instanceId:{} ){{ endpoint }}", instanceId), caller.Authorization).as_object(), "sessions" );
 		EXPECT_TRUE( std::ranges::any_of(sessions, [](let& s){ return Json::AsString(s.as_object(), "endpoint")=="10.255.0.16"; }) ) << serialize( sessions );
 		QL( AppPort(), Ƒ("mutation purgeSession( id:\"{}\" )", other.Authorization), caller.Authorization );
-		EXPECT_FALSE( Web::Server::Sessions::Find(other.Id) );
+		EXPECT_FALSE( App::Server::WebSessions()->Find(other.Id) );
 	}
 
 	//POST /login by shape: a Bearer JWT is the app's, a JSON body with `opc` the gateway's OPC login, neither is the app's 401.
@@ -157,7 +156,7 @@ namespace Jde::Opc::Hub::Tests{
 		WebSession session;
 		let res = Post( AppPort(), "/logout", "{}", session.Authorization );
 		EXPECT_TRUE( Json::AsBool(res.Json(), "removed") );
-		EXPECT_FALSE( Web::Server::Sessions::Find(session.Id) );
+		EXPECT_FALSE( App::Server::WebSessions()->Find(session.Id) );
 	}
 
 	//install-issues #54:  the page's OPC sign-out sent no Authorization, so the hub removed the session made for the request,
@@ -174,12 +173,12 @@ namespace Jde::Opc::Hub::Tests{
 
 		let anonymous = Post( AppPort(), "/logout", "{}" );
 		EXPECT_FALSE( Json::AsBool(anonymous.Json(), "removed") ) << "a logout naming no session reported one removed";
-		EXPECT_TRUE( Web::Server::Sessions::Find(sessionId) );
+		EXPECT_TRUE( App::Server::WebSessions()->Find(sessionId) );
 		EXPECT_TRUE( Gateway::GetCredential(sessionId, Gateway::Tests::OpcServerSlug) );
 
 		let named = Post( AppPort(), "/logout", "{}", authorization );
 		EXPECT_TRUE( Json::AsBool(named.Json(), "removed") );
-		EXPECT_FALSE( Web::Server::Sessions::Find(sessionId) );
+		EXPECT_FALSE( App::Server::WebSessions()->Find(sessionId) );
 		EXPECT_FALSE( Gateway::GetCredential(sessionId, Gateway::Tests::OpcServerSlug) ) << "the OPC credential outlived the session";
 	}
 
@@ -205,7 +204,7 @@ namespace Jde::Opc::Hub::Tests{
 		WebSession session;
 		let data = QL( GatewayPort(), "status{ memory }", session.Authorization ).as_object();
 		EXPECT_TRUE( Json::AsObject(data, "status").contains("memory") ) << serialize( data );
-		EXPECT_TRUE( Web::Server::Sessions::Remove(session.Id) );
+		EXPECT_TRUE( App::Server::WebSessions()->Remove(session.Id) );
 		EXPECT_THROW( QL(GatewayPort(), "status{ memory }", session.Authorization), ClientHttpResException );//revoked on one surface, gone on the other.
 	}
 
@@ -249,6 +248,13 @@ namespace Jde::Opc::Hub::Tests{
 			EXPECT_EQ( Get(AppPort(), route).Body(), index.Body() ) << route;
 		for( let target : {"/missing.js", "/assets/../Opc.Hub.Tests.jsonnet", "/.git/config"} )
 			EXPECT_EQ( FailureStatus([&]{ Get(AppPort(), target); }), optional{http::status::not_found} ) << target;
+		//web-review4 #6:  a leading "//" was looked up from the disk's root, and its answer told what is there:  404 for a file, the
+		//page for none and a 500 with the path where the hub may not look.
+		for( let target : {"//etc/passwd", "//etc/nope", "/%2Fetc/passwd", "///etc/passwd", "//root/x"} )
+			EXPECT_EQ( FailureStatus([&]{ Get(AppPort(), target); }), optional{http::status::not_found} ) << target;
+		let tooLong = "/"+string( 300, 'a' );//past a file name's 255, which was a 500 with the site's path.
+		EXPECT_EQ( Get(AppPort(), tooLong).Body(), index.Body() );
+		EXPECT_EQ( FailureStatus([&]{ Get(AppPort(), tooLong+".js"); }), optional{http::status::not_found} );
 		EXPECT_TRUE( Get(AppPort(), "/opcGateways").Json().contains("servers") );//the api's own GET, ahead of the page
 	}
 

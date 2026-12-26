@@ -48,6 +48,10 @@ message SubscriptionAck{
 	repeated uint32 server_ids = 1;
 }
 
+message SessionsEnded{//appServer->instance:  logged out, purged or lapsed.  An instance ends the copy it holds of any.
+	repeated uint32 session_ids = 1;
+}
+
 message Message{
 	uint32 request_id=1;
 	oneof value{
@@ -61,6 +65,7 @@ message Message{
 		ConnectionInfo connection_info = 9;
 		string jwt = 10;
 		ClientQuery client_query = 11;
+		SessionsEnded sessions_ended = 12;
 
 		bytes execute_anonymous = 33; //appServer->2ndServer, no user context.
 		Jde.App.Proto.Execute execute = 34; //execute with user context.

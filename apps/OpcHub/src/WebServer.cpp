@@ -10,14 +10,14 @@ namespace Jde::Opc::Hub{
 	α RequestHandler::HandleRequest( Web::Server::HttpRequest&& req, SL sl )ι->up<Web::Server::IHttpRequestAwait>{
 		return mu<Hub::HttpRequestAwait>( move(req), sl );
 	}
-	α RequestHandler::WebsocketSession( sp<Web::Server::IRestStream>&& stream, beast::flat_buffer&& buffer, Web::Server::TRequestType req, tcp::endpoint userEndpoint, uint32 connectionIndex )ι->sp<Web::Server::IWebsocketSession>{
+	α RequestHandler::WebsocketSession( sp<Web::Server::ISocketStream>&& stream, Web::Server::TRequestType req, tcp::endpoint userEndpoint, uint32 connectionIndex )ι->sp<Web::Server::IWebsocketSession>{
 		sv target{ req.target() };
 		if( let query = target.find('?'); query!=sv::npos )
 			target = target.substr( 0, query );
 		if( target.empty() || target=="/" )
-			return App::Server::RequestHandler::WebsocketSession( move(stream), move(buffer), move(req), move(userEndpoint), connectionIndex );
+			return App::Server::RequestHandler::WebsocketSession( move(stream), move(req), move(userEndpoint), connectionIndex );
 		if( target==OpcSocketPath )
-			return Gateway::Server::Accept( move(stream), move(buffer), move(req), move(userEndpoint), connectionIndex );
+			return Gateway::Server::Accept( move(stream), move(req), move(userEndpoint), connectionIndex );
 		WARN( "[{}]websocket upgrade on '{}' - not a protocol path ('/' app, '{}' opc); declined.", connectionIndex, target, OpcSocketPath );
 		return nullptr;
 	}

@@ -2,7 +2,6 @@
 #include <jde/fwk/co/BlockAwait.h>
 #include <jde/tests/AccessHelpers.h>
 #include <jde/tests/HttpTest.h>
-#include <jde/web/server/Sessions.h>
 #include <jde/app/server/LocalClient.h>
 #include "../../OpcGateway/src/GatewayAppClient.h"
 #include "../../OpcGateway/tests/utils/GatewayClientSocket.h"
@@ -30,15 +29,15 @@ namespace Jde::Opc::Hub::Tests{
 		};
 		purge();
 		const Jde::UserPK guest{ Json::AsNumber<Jde::UserPK::Type>( app->QuerySync<jobject>("createUser( slug:$slug, name:$slug ){ id }", {{"slug", slug}}), "id" ) };
-		absl::Cleanup purged{ [&]{ purge(); EXPECT_FALSE( Web::Server::Sessions::Guest() ) << "the purge cleared the guest"; } };
-		ASSERT_EQ( Web::Server::Sessions::Guest().Value, guest.Value ) << "the listener's userCreated sets the guest";
+		absl::Cleanup purged{ [&]{ purge(); EXPECT_FALSE( App::Server::WebSessions()->Guest() ) << "the purge cleared the guest"; } };
+		ASSERT_EQ( App::Server::WebSessions()->Guest().Value, guest.Value ) << "the listener's userCreated sets the guest";
 
 		let res = Get( AppPort(), "/opcGateways" );
 		let id = Minted( res );
 		ASSERT_TRUE( id ) << "a caller with no Authorization was told no session";
-		absl::Cleanup remove{ [&]{ Web::Server::Sessions::Remove( *id ); } };
-		ASSERT_TRUE( Web::Server::Sessions::Find(*id) );
-		EXPECT_EQ( Web::Server::Sessions::Find(*id)->UserPK.Value, guest.Value );
+		absl::Cleanup remove{ [&]{ App::Server::WebSessions()->Remove( *id ); } };
+		ASSERT_TRUE( App::Server::WebSessions()->Find(*id) );
+		EXPECT_EQ( App::Server::WebSessions()->Find(*id)->UserPK.Value, guest.Value );
 
 		Gateway::Tests::GetConnection( OpcServerSlug );//the embedded server's row, as the gateway's suites make it.
 		Gateway::Tests::EnforceResource( "gateway", "serverConnections", true );

@@ -1,5 +1,4 @@
 #include <jde/web/server/Server.h>
-#include <jde/app/IApp.h>
 #include <jde/fwk/process/execution.h>
 #include <jde/web/usings.h>
 #include "ServerImpl.h"

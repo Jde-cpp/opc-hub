@@ -75,6 +75,7 @@ function( sync=false )
 		host: "localhost",//advertised to the AppServer registry - the frontend fetches this host, and allowOrigin 'sameHost' requires it to match the page's host (localhost:4200).
 		port: 1970,
 		trustedProxies:: [], //the addresses of the fronts before this listener, whose X-Forwarded-For names the caller - App.Server.jsonnet.
+		ioTimeout:: "PT30S", //how long a peer may take over each step of a request - App.Server.jsonnet.
 		ssl:{
 			certificate:{
 				commonName: args.instanceName + ".web"
@@ -87,8 +88,9 @@ function( sync=false )
 		resource: args.buildTarget,
 		description: "Test OPC",
 		ssl:{
+			local fileName = args.instanceName + (if std.get(args, "buildTarget")=="debug" then ".debug" else "") + ".webServer.pem", //the code's default commonName, as none is set here.
 			certificate: {
-				path:: "{ApplicationDataFolder}/ssl/certs/OpcServer.pem",
+				path:: "$(ProgramData)/Jde-Cpp/$(PRODUCT_NAME)/ssl/certs/" + fileName,
 				//The URI is the applicationUri the endpoint advertises (libs/opc/server UAConfig.cpp), which a gateway connection's
 				//certificateUri and the emulator's serverApplicationUri must match.  The names are what a client holds the url's host
 				//to;  args.hostNames (args/install) adds the others it reaches the server by, as DNS entries.  A changed SAN re-issues
@@ -98,13 +100,13 @@ function( sync=false )
 				country: "US",
 			},
 			privateKey: {
-				path:: "{ApplicationDataFolder}/ssl/private/OpcServer.pem",
+				path:: "$(ProgramData)/Jde-Cpp/$(PRODUCT_NAME)/ssl/private/" + fileName,
 				passcode: "$(JDE_PASSCODE)" //encrypts the key at rest; empty/unset = cleartext (the startup log says which). Change only with the key deleted.
 			},
 			publicKey:{
-				path:: "{ApplicationDataFolder}/ssl/public/OpcServer.pem"
+				path:: "$(ProgramData)/Jde-Cpp/$(PRODUCT_NAME)/ssl/public/" + fileName
 			},
-			dh:: "{ApplicationDataFolder}/ssl/dh.pem",
+			dh:: "$(ProgramData)/Jde-Cpp/$(PRODUCT_NAME)/ssl/dh.pem",
 		},
 		configFiles: [
 			"$(UA_NODE_SETS)/DI/Opc.Ua.Di.NodeSet2.xml",

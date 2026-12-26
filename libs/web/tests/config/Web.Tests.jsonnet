@@ -59,15 +59,15 @@ local logsDir = std.extVar("logsDir");
 		},
 		ssl: {
 			certificate:{
-				path:: "{ApplicationDataFolder}/ssl/certs/server.pem",
+				path:: "$(ProgramData)/Jde-Cpp/$(PRODUCT_NAME)/ssl/certs/web-tests.pem",
 				subjectAltName: "DNS:localhost,IP:127.0.0.1",
 				company:: "Jde-Cpp",
-				country:: "US",
+				country:: "",
 				commonName: "web-tests"//subject CN - TLS clients match the SAN, not this.
 			},
-			privateKey:: "{ApplicationDataFolder}/ssl/private/server.pem",
-			publicKey:: "{ApplicationDataFolder}/ssl/public/server.pem",
-			dh:: "{ApplicationDataFolder}/ssl/dh.pem"
+			privateKey:{ path:: "$(ProgramData)/Jde-Cpp/$(PRODUCT_NAME)/ssl/private/web-tests.pem" },
+			publicKey:{ path:: "$(ProgramData)/Jde-Cpp/$(PRODUCT_NAME)/ssl/public/web-tests.pem" },
+			dh:: "$(ProgramData)/Jde-Cpp/$(PRODUCT_NAME)/ssl/dh.pem"
 		}
 	},
 	web:{

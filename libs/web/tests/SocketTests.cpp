@@ -8,12 +8,15 @@
 #include <jde/web/Jwt.h>
 #include <jde/web/client/ClientSsl.h>
 #include <jde/web/client/http/ClientHttpAwait.h>
+#include <jde/web/client/http/ClientHttpResException.h>
 #include <jde/web/client/socket/ClientSocketAwait.h>
 #include <jde/web/server/IHttpRequestAwait.h>
-#include <jde/web/server/Sessions.h>
+#include <jde/web/server/Web.FromServer.h>
+#include <jde/ql/ql.h>
 #include <jde/tests/Capture.h>
 #include <jde/tests/WaitUntil.h>
 #include "../server/ServerImpl.h"
+#include "mocks/ServerSocketSession.h"//before the test's proto, whose Web::Proto hides Jde::Proto from IWebsocketSession.h.
 #include "mocks/ClientSocketSession.h"
 #include "mocks/ServerMock.h"
 
@@ -89,9 +92,7 @@ namespace Jde::Web{
 	Ω connect()->SessionPK{
 		return BlockAwait<ClientSocketAwait<SessionPK>,SessionPK>( _clientSession->Connect( _sessionId ) );
 	}
-	Ω login()->void{
-		if( _sessionId )
-			return;
+	Ω loginJwt()->string{
 		Crypto::CryptoSettings settings{ "http/ssl" };//the client signs the jwt with its own key pair - the server's 'web.tests' identity is not the caller's.
 		if( !fs::exists(settings.PrivateKey.Path) || !fs::exists(settings.PublicKey.Path) ){//first run on a machine; no certificate needed, the mock '/login' verifies the signature against the jwt's key.
 			settings.CreateDirs();
@@ -99,8 +100,15 @@ namespace Jde::Web{
 		}
 		auto publicKey = Crypto::ReadPublicKey( settings.PublicKey.Path );
 		Web::Jwt jwt{ move(publicKey), {0}, "testUser", "testUserCallSign", 0, "127.0.0.1", Clock::now()+1h, {}/*description*/, settings.PrivateKey };
-		auto await = ClientHttpAwait{ Host, "/login", serialize(jobject{{"jwt", jwt.Payload()}}), Port };
-		let res = BlockAwait<ClientHttpAwait,ClientHttpRes>( move(await) );
+		return jwt.Payload();
+	}
+	Ω postLogin( string jwt )->ClientHttpRes{
+		return BlockAwait<ClientHttpAwait,ClientHttpRes>( ClientHttpAwait{Host, "/login", serialize(jobject{{"jwt", move(jwt)}}), Port} );
+	}
+	Ω login()->void{
+		if( _sessionId )
+			return;
+		let res = postLogin( loginJwt() );
 		_sessionId = *Str::TryTo<SessionPK,16>( res[http::field::authorization] );
 		INFO( "({:x})Loggin Complete.", _sessionId );
 	}
@@ -113,6 +121,19 @@ namespace Jde::Web{
 		login();
 		connectSocket( move(ctx) );
 	}
+	TEST_F( SocketTests, ALoginThatDoesNotVerifyIsRefused ){
+		auto jwt = loginJwt();
+		auto& signature = jwt[jwt.rfind('.')+1];
+		signature = signature=='A' ? 'B' : 'A';
+		try{
+			let res = postLogin( move(jwt) );
+			FAIL() << "expected unauthorized, got " << (uint32)res.Status();
+		}
+		catch( const Client::ClientHttpResException& e ){
+			EXPECT_EQ( http::status::unauthorized, e.Status() );
+		}
+	}
+
 	TEST_F( SocketTests, CreatePlain ){
 		Stopwatch sw{ "WebTests::CreatePlain", ELogTags::Test };
 		createSession();
@@ -131,32 +152,32 @@ namespace Jde::Web{
 	//denied - otherwise a guessed or leaked id is a full account takeover (appserver-review2 #3, Sessions.cpp UpdateExpiration).
 	//Driven through the Sessions API rather than the socket because both ends of a localhost socket share 127.0.0.1.
 	TEST_F( SocketTests, SessionEndpointBinding ){
-		using Server::SessionInfo; using Server::Sessions::UpsertAwait;
-		let info = Server::Sessions::Add( Jde::UserPK{7}, "10.9.9.1", true );//session bound to 10.9.9.1.
+		using Server::SessionInfo; using UpsertAwait = Server::Sessions::UpsertAwait;
+		let info = Mock::WebSessions()->Add( Jde::UserPK{7}, "10.9.9.1", true );//session bound to 10.9.9.1.
 		let id = Ƒ("{:x}", info->SessionId);
 		let resume = []( str authorization, str endpoint )->sp<SessionInfo> {
-			return BlockAwait<UpsertAwait,sp<SessionInfo>>( UpsertAwait{ authorization, endpoint, true, nullptr } );
+			return BlockAwait<UpsertAwait,sp<SessionInfo>>( UpsertAwait{ Mock::WebSessions(), authorization, endpoint, true, nullptr } );
 		};
 		EXPECT_THROW( resume(id, "10.9.9.2"), Exception ) << "a session id must not resume from a different endpoint";
 		let same = resume( id, "10.9.9.1" );
 		ASSERT_TRUE( same ) << "the minting endpoint must still resume the session";
 		EXPECT_EQ( info->SessionId, same->SessionId );
-		Server::Sessions::Remove( info->SessionId );
+		Mock::WebSessions()->Remove( info->SessionId );
 	}
 
 	//sessions{lastUpdate} reported the mint time:  both paths that slide Expiration left LastServerUpdate behind (web-refactor B5).
 	TEST_F( SocketTests, SessionLastUpdateSlides ){
-		using Server::SessionInfo; using Server::Sessions::UpsertAwait;
-		let info = Server::Sessions::Add( Jde::UserPK{7}, "10.9.9.4", true );
-		let minted = info->LastServerUpdate;
+		using Server::SessionInfo; using UpsertAwait = Server::Sessions::UpsertAwait;
+		let info = Mock::WebSessions()->Add( Jde::UserPK{7}, "10.9.9.4", true );
+		let minted = info->LastServerUpdate.load();
 		std::this_thread::sleep_for( 2ms );
-		BlockAwait<UpsertAwait,sp<SessionInfo>>( UpsertAwait{Ƒ("{:x}", info->SessionId), "10.9.9.4", true, nullptr} );
-		let resumed = info->LastServerUpdate;
+		BlockAwait<UpsertAwait,sp<SessionInfo>>( UpsertAwait{Mock::WebSessions(), Ƒ("{:x}", info->SessionId), "10.9.9.4", true, nullptr} );
+		let resumed = info->LastServerUpdate.load();
 		EXPECT_GT( resumed, minted ) << "a resume (UpdateExpiration) must move it";
 		std::this_thread::sleep_for( 2ms );
-		Server::Sessions::Extend( info->SessionId );
-		EXPECT_GT( info->LastServerUpdate, resumed ) << "an Extend must move it";
-		Server::Sessions::Remove( info->SessionId );
+		Mock::WebSessions()->Extend( info->SessionId );
+		EXPECT_GT( info->LastServerUpdate.load(), resumed ) << "an Extend must move it";
+		Mock::WebSessions()->Remove( info->SessionId );
 	}
 
 	//web-review3 #10: FromSessionId's catch treated every SessionInfoAwait failure as "anonymous user" and cached it under the
@@ -164,20 +185,20 @@ namespace Jde::Web{
 	//gateway - turned that user anonymous for RestSessionTimeout, with UpdateExpiration refreshing the entry instead of ever
 	//asking again.  Only a negative answer may be cached.
 	TEST_F( SocketTests, TransportFailureNotCachedAsAnonymous ){
-		using Server::SessionInfo; using Server::Sessions::UpsertAwait;
+		using Server::SessionInfo; using UpsertAwait = Server::Sessions::UpsertAwait;
 		let resume = []( SessionPK id, EHttpStatus status )->sp<SessionInfo> {
-			return BlockAwait<UpsertAwait,sp<SessionInfo>>( UpsertAwait{ Ƒ("{:x}", id), "10.9.9.3", true, Mock::FailingAppClient(status) } );
+			return BlockAwait<UpsertAwait,sp<SessionInfo>>( UpsertAwait{ Mock::WebSessions(), Ƒ("{:x}", id), "10.9.9.3", true, Mock::FailingAppClient(status) } );
 		};
 		constexpr SessionPK transportId{ 0x7A11 };
 		EXPECT_THROW( resume(transportId, EHttpStatus::InternalServerError), Exception ) << "'could not ask' must surface, not answer anonymous";
-		EXPECT_FALSE( Server::Sessions::Find(transportId) ) << "a transport failure must not seed _sessions - the entry would then answer from cache without ever asking again";
+		EXPECT_FALSE( Mock::WebSessions()->Find(transportId) ) << "a transport failure must not seed _sessions - the entry would then answer from cache without ever asking again";
 
 		constexpr SessionPK missingId{ 0x7A12 };
 		let anon = resume( missingId, EHttpStatus::NotFound );//'no such session' - the case the anonymous cache is actually for.
 		ASSERT_TRUE( anon ) << "a negative answer still resolves to an anonymous session";
 		EXPECT_EQ( Jde::UserPK{0}, anon->UserPK );
-		EXPECT_TRUE( Server::Sessions::Find(missingId) ) << "and it is cached, so a repeated dead id does not re-ask every request";
-		Server::Sessions::Remove( missingId );
+		EXPECT_TRUE( Mock::WebSessions()->Find(missingId) ) << "and it is cached, so a repeated dead id does not re-ask every request";
+		Mock::WebSessions()->Remove( missingId );
 	}
 
 	//The other half of the guard above (web-review3 #4).  UpdateExpiration only covers what is already in _sessions; when it denies
@@ -185,49 +206,49 @@ namespace Jde::Web{
 	//answer and rebinding UserEndpoint to the requester turned a sniffed id into a takeover, and cached it locally so every later
 	//request hit the rebound entry.  Uses a non-local IApp - Mock::AppClient()'s IsLocal() short-circuits the fallback entirely.
 	TEST_F( SocketTests, SessionEndpointBindingViaAppServer ){
-		using Server::SessionInfo; using Server::Sessions::UpsertAwait;
+		using Server::SessionInfo; using UpsertAwait = Server::Sessions::UpsertAwait;
 		constexpr SessionPK sessionId{ 0x519E };//not in _sessions - the attacker's id is one the gateway has never seen.
 		let id = Ƒ( "{:x}", sessionId );
 		let resume = []( str authorization, str endpoint, str mintedAt )->sp<SessionInfo> {
-			return BlockAwait<UpsertAwait,sp<SessionInfo>>( UpsertAwait{ authorization, endpoint, true, Mock::ForeignAppClient(string{mintedAt})} );
+			return BlockAwait<UpsertAwait,sp<SessionInfo>>( UpsertAwait{ Mock::WebSessions(), authorization, endpoint, true, Mock::ForeignAppClient(string{mintedAt})} );
 		};
 		EXPECT_THROW( resume(id, "10.9.9.2", "10.9.9.1"), Exception ) << "a 3rd party answer for another address must not be accepted";
-		EXPECT_FALSE( Server::Sessions::Find(sessionId) ) << "a denied id must not be cached locally";
+		EXPECT_FALSE( Mock::WebSessions()->Find(sessionId) ) << "a denied id must not be cached locally";
 
 		let same = resume( id, "10.9.9.1", "10.9.9.1" );
 		ASSERT_TRUE( same ) << "the minting endpoint must still resume through the fallback";
 		EXPECT_EQ( sessionId, same->SessionId );
 		EXPECT_EQ( Jde::UserPK{7}, same->UserPK ) << "the accepted answer carries the 3rd party's user";
-		Server::Sessions::Remove( sessionId );
+		Mock::WebSessions()->Remove( sessionId );
 	}
 
 	//pre-auth-pass.md #4:  the gateway's copy lapsed, it asked the AppServer, and whatever the answer - live, expired or NotFound -
 	//the upsert slid the lapsed copy, user and all, a full timeout.  An expired answer is no session, and a lapsed copy is replaced.
 	TEST_F( SocketTests, ALapsedCopyIsNotRevived ){
-		using Server::SessionInfo; using Server::Sessions::UpsertAwait;
+		using Server::SessionInfo; using UpsertAwait = Server::Sessions::UpsertAwait;
 		const string endpoint{ "10.9.9.5" };
-		let resume = [&]( SessionPK id, sp<App::IApp> appServer ){ return BlockAwait<UpsertAwait,sp<SessionInfo>>( UpsertAwait{Ƒ("{:x}", id), endpoint, false, move(appServer)} ); };
+		let resume = [&]( SessionPK id, sp<ISessionAuthority> appServer ){ return BlockAwait<UpsertAwait,sp<SessionInfo>>( UpsertAwait{Mock::WebSessions(), Ƒ("{:x}", id), endpoint, false, move(appServer)} ); };
 		//UpdateExpiration trims lapsed sessions at most once per /http/timeout, 3 s here, and a trim would take the copy before the
 		//upsert sees it:  start just after one.
-		let live = Server::Sessions::Add( Jde::UserPK{9}, string{endpoint}, false );
+		let live = Mock::WebSessions()->Add( Jde::UserPK{9}, string{endpoint}, false );
 		optional<steady_clock::time_point> trimmed;
 		for( let deadline = steady_clock::now()+5s; !trimmed && steady_clock::now()<deadline; std::this_thread::sleep_for(100ms) ){
-			let marker = Server::Sessions::Add( Jde::UserPK{9}, string{endpoint}, false );
+			let marker = Mock::WebSessions()->Add( Jde::UserPK{9}, string{endpoint}, false );
 			marker->Expiration = steady_clock::now()-1min;
 			resume( live->SessionId, nullptr );
-			if( !Server::Sessions::Find(marker->SessionId) )
+			if( !Mock::WebSessions()->Find(marker->SessionId) )
 				trimmed = steady_clock::now();
-			Server::Sessions::Remove( marker->SessionId );
+			Mock::WebSessions()->Remove( marker->SessionId );
 		}
-		Server::Sessions::Remove( live->SessionId );
+		Mock::WebSessions()->Remove( live->SessionId );
 		ASSERT_TRUE( trimmed ) << "no trim in 5 s";
 		//the copy, user 9, lapsed;  the AppServer's answer for it;  then what the next request finds.
-		let ask = [&]( sp<App::IApp> appServer )->std::pair<sp<SessionInfo>,sp<SessionInfo>> {
-			let copy = Server::Sessions::Add( Jde::UserPK{9}, string{endpoint}, false );
+		let ask = [&]( sp<ISessionAuthority> appServer )->std::pair<sp<SessionInfo>,sp<SessionInfo>> {
+			let copy = Mock::WebSessions()->Add( Jde::UserPK{9}, string{endpoint}, false );
 			copy->Expiration = steady_clock::now()-1min;
 			let answered = resume( copy->SessionId, move(appServer) );
-			let held = Server::Sessions::Find( copy->SessionId );
-			Server::Sessions::Remove( copy->SessionId );
+			let held = Mock::WebSessions()->Find( copy->SessionId );
+			Mock::WebSessions()->Remove( copy->SessionId );
 			return { answered, held };
 		};
 		let expired = ask( Mock::ForeignAppClient(endpoint, Jde::UserPK{9}, -1min) );
@@ -241,6 +262,171 @@ namespace Jde::Web{
 		EXPECT_EQ( Jde::UserPK{0}, notFound.second->UserPK ) << "NotFound, and the lapsed copy came back";
 		ASSERT_TRUE( alive.first && alive.second );
 		EXPECT_EQ( alive.second, alive.first ) << "a live answer slid the lapsed copy instead of replacing it";
+	}
+
+	Ω resume( const sp<Server::Sessions>& sessions, SessionPK id, bool socket, sp<ISessionAuthority> appServer )ε->sp<Server::SessionInfo>{
+		using UpsertAwait = Server::Sessions::UpsertAwait;
+		return BlockAwait<UpsertAwait,sp<Server::SessionInfo>>( UpsertAwait{sessions, Ƒ("{:x}", id), "10.9.9.6", socket, move(appServer)} );
+	}
+	//web-review4 #8:  a caller's `Authorization: 0` was cached as an anonymous session, 0 also being what a socket with no session
+	//answered to SessionId(), so its logout closed every such socket.
+	TEST_F( SocketTests, ZeroIsNoSession ){
+		let sessions = Mock::WebSessions();
+		EXPECT_THROW( resume(sessions, 0, false, Mock::FailingAppClient(EHttpStatus::NotFound)), Exception );
+		EXPECT_FALSE( sessions->Find(0) );
+
+		optional<ssl::context> plain;
+		_clientSession = ms<Mock::ClientSocketSession>( Executor(), plain );
+		BlockAwait( _clientSession->RunSession(Host, Port) );//adopts no session.
+		EXPECT_EQ( "still here", (BlockAwait<ClientSocketAwait<string>,string>(_clientSession->Echo("still here"))) );
+		sessions->Remove( 0 );
+		EXPECT_EQ( "and now", (BlockAwait<ClientSocketAwait<string>,string>(_clientSession->Echo("and now"))) ) << "a logout naming no session closed a socket that had none";
+	}
+
+	//web-review4 #9:  a copy of another server's session was slid by each use and never asked about again, so one ended there - a
+	//logout, a purge - went on here for as long as it was used.
+	struct SessionCopyTests : SocketTests{
+	protected:
+		static constexpr SessionPK Id{ 0x7A20 };
+		static constexpr Jde::UserPK User{ 7 };
+		α SetUp()->void override{
+			SocketTests::SetUp();
+			_sessions->OnEnded( [this]( let& ids ){
+				lg _{ _endedMutex };
+				_ended.insert( _ended.end(), ids.begin(), ids.end() );
+			} );
+		}
+		α Ended()ι->vector<SessionPK>{ lg _{ _endedMutex }; return _ended; }
+		//a copy the server is due to be asked about.
+		α Copy( bool socket=false )ε->sp<Server::SessionInfo>{
+			_ttl = 10ms;//the next ask is due after half of it.
+			auto y = resume( _sessions, Id, socket, _server );
+			_ttl = 1h;
+			y->Expiration = steady_clock::now()+1h;
+			std::this_thread::sleep_for( 10ms );
+			return y;
+		}
+		const sp<Server::Sessions> _sessions{ ms<Server::Sessions>() };
+		atomic<uint> _asks{}; atomic<bool> _askedWithSocket{};
+		atomic<steady_clock::duration> _ttl{ 1h };
+		atomic<UserPK::Type> _user{ User.Value };
+		atomic<EHttpStatus> _refusal{ EHttpStatus::None };
+		const sp<ISessionAuthority> _server{ Mock::AppServer( [this]( SessionPK id, bool hasSocket ){
+			++_asks;
+			_askedWithSocket = hasSocket;
+			if( _refusal!=EHttpStatus::None )
+				throw Exception{ "refused", ExceptionArgs{_refusal.load()} };
+			return Server::ToProto( Server::SessionInfo{id, steady_clock::now()+_ttl.load(), Jde::UserPK{_user}, "10.9.9.6", hasSocket} );
+		} ) };
+	private:
+		vector<SessionPK> _ended; mutex _endedMutex;
+	};
+	TEST_F( SessionCopyTests, ALiveAnswerKeepsIt ){
+		let copy = Copy();
+		EXPECT_EQ( 1u, _asks );
+		EXPECT_EQ( copy, resume(_sessions, Id, false, _server) );
+		EXPECT_EQ( 2u, _asks ) << "due, and not asked";
+		EXPECT_EQ( copy, resume(_sessions, Id, false, _server) );
+		EXPECT_EQ( 2u, _asks ) << "asked on each request";
+		EXPECT_TRUE( Ended().empty() );
+	}
+	TEST_F( SessionCopyTests, OneEndedThereEndsHere ){
+		Copy();
+		_refusal = EHttpStatus::NotFound;
+		EXPECT_THROW( resume(_sessions, Id, false, _server), Exception ) << "the request that found out ran as its user";
+		EXPECT_FALSE( _sessions->Find(Id) );
+		EXPECT_EQ( vector<SessionPK>{Id}, Ended() );
+		let next = resume( _sessions, Id, false, _server );
+		ASSERT_TRUE( next );
+		EXPECT_FALSE( next->UserPK ) << "a dead id is nobody's";
+	}
+	TEST_F( SessionCopyTests, NotBeingAbleToAskKeepsIt ){
+		let copy = Copy();
+		_refusal = EHttpStatus::InternalServerError;
+		EXPECT_EQ( copy, resume(_sessions, Id, false, _server) ) << "an AppServer that is down signed its user out";
+		EXPECT_EQ( User, copy->UserPK );
+		EXPECT_EQ( 2u, _asks );
+		resume( _sessions, Id, false, _server );
+		EXPECT_EQ( 2u, _asks ) << "and is asked again on each request";
+	}
+	TEST_F( SessionCopyTests, AnotherUsersIsNotIt ){
+		Copy();
+		_user = 8;
+		EXPECT_THROW( resume(_sessions, Id, false, _server), Exception );
+		EXPECT_EQ( vector<SessionPK>{Id}, Ended() );
+		EXPECT_EQ( Jde::UserPK{8}, resume(_sessions, Id, false, _server)->UserPK );
+	}
+	//a socket's messages don't wait for the answer:  it ends the session, which closes the socket.
+	TEST_F( SessionCopyTests, ASocketsUseAsks ){
+		let copy = Copy( true );
+		EXPECT_TRUE( _sessions->Use(copy) );
+		EXPECT_TRUE( WaitUntil([&]{ return _asks==2; }, 5s) );
+		EXPECT_TRUE( _askedWithSocket );
+		_sessions->Remove( Id );
+		let other = Copy( true );
+		EXPECT_FALSE( _sessions->Use(copy) ) << "the id is another session's now";
+		_refusal = EHttpStatus::NotFound;
+		EXPECT_TRUE( _sessions->Use(other) );
+		EXPECT_TRUE( WaitUntil([&]{ return !_sessions->Find(Id); }, 5s) );
+		EXPECT_FALSE( _sessions->Use(other) );
+	}
+	//else the AppServer keeps the session of an idle page for /http/timeout, not /http/socketTimeout, and its lapse there ends it here.
+	TEST_F( SessionCopyTests, ASocketsFirstUseTellsTheServer ){
+		resume( _sessions, Id, false, _server );
+		EXPECT_FALSE( _askedWithSocket );
+		resume( _sessions, Id, true, _server );
+		EXPECT_EQ( 2u, _asks ) << "told a minute later, or never on an idle page";
+		EXPECT_TRUE( _askedWithSocket );
+	}
+
+	//web-review4 #10:  nothing on a socket's path read its session's expiration, so the socket went on as its user past it.
+	struct SocketLapseTests : SocketTests{
+	protected:
+		α SetUp()->void override{
+			SocketTests::SetUp();
+			createSession();
+			_session = Mock::WebSessions()->Find( _sessionId ); ASSERT_TRUE( _session );
+		}
+		α Closed()ι->bool{ return WaitUntil( []{ return _clientSession->OnCloseCount()>0; }, 5s ); }
+		//a push:  written by the server with nothing read.
+		α Push()ε->void{
+			for( let& socket : Mock::WebSessions()->Sockets() ){
+				if( socket->SessionId()==_sessionId )
+					std::dynamic_pointer_cast<Mock::ServerSocketSession>( socket )->SendAck( 1 );
+			}
+		}
+		sp<Server::SessionInfo> _session;
+	};
+	TEST_F( SocketLapseTests, ARequestClosesIt ){
+		_session->Expiration = steady_clock::now()-1s;
+		EXPECT_THROW( (BlockAwait<ClientSocketAwait<string>,string>(_clientSession->Echo("past it"))), Exception ) << "answered under a session that had lapsed";
+		EXPECT_TRUE( Closed() );
+		EXPECT_FALSE( Mock::WebSessions()->Find(_sessionId) );
+	}
+	TEST_F( SocketLapseTests, APushClosesIt ){
+		_session->Expiration = steady_clock::now()-1s;
+		Push();
+		EXPECT_TRUE( Closed() );
+		EXPECT_FALSE( Mock::WebSessions()->Find(_sessionId) );
+	}
+	TEST_F( SocketLapseTests, TheTrimClosesIt ){
+		_session->Expiration = steady_clock::now()-1s;
+		let other = Mock::WebSessions()->Add( Jde::UserPK{7}, "10.9.9.6", false );
+		EXPECT_TRUE( WaitUntil([&]{//a trim runs at most once per /http/timeout, 3 s here.
+			resume( Mock::WebSessions(), other->SessionId, false, nullptr );
+			return _clientSession->OnCloseCount()>0;
+		}, 6s) );
+		EXPECT_FALSE( Mock::WebSessions()->Find(_sessionId) );
+		Mock::WebSessions()->Remove( other->SessionId );
+	}
+	TEST_F( SocketLapseTests, TrafficSlidesIt ){
+		let soon = steady_clock::now()+5s;//of the 30 s a socket's session has here.
+		_session->Expiration = soon;
+		BlockAwait<ClientSocketAwait<string>,string>( _clientSession->Echo("a request") );
+		EXPECT_GT( _session->Expiration.load(), soon+10s );
+		_session->Expiration = soon;
+		Push();
+		EXPECT_GT( _session->Expiration.load(), soon+10s ) << "a page that only listens is in use";
 	}
 
 	flat_map<RequestId,string> _requests; flat_map<RequestId,string> _responses; flat_map<RequestId,string> _echoFailures; mutex _echoMutex;
@@ -344,7 +530,7 @@ namespace Jde::Web{
 		vector<Logging::Entry> logs;
 		for( uint i=0; i<100 && logs.empty(); ++i ){
 			logs = Logging::Find( [=](const Logging::Entry& m){
-				return m.Text().contains("exceeded the locally configured limit") && m.Arguments.size()==1 && Logging::ArgText(m.Arguments[0])==Ƒ( "[{:x}]Server::DoRead", sessionId );
+				return m.Text().contains("exceeded the locally configured limit") && m.Arguments.size()==1 && Logging::ArgText(m.Arguments[0])==Ƒ( "[{:x}]Server::OnClosed", sessionId );
 			});
 			if( logs.empty() )
 				std::this_thread::sleep_for( 10ms );
@@ -352,11 +538,10 @@ namespace Jde::Web{
 		EXPECT_FALSE( logs.empty() ) << "the server should have refused the message as too big";
 	}
 
-	//web-review3 #6: every read error other than websocket::error::closed routes through OnDisconnect (Streams.cpp DoRead) - beast's
-	//idle timeout, connection_reset, message_too_big.  The base was `{}`, so a session whose peer vanished without a close frame
-	//never reached OnClose: it stayed in _socketSessions, the SocketServerListener<->session sp cycle kept it alive, and the fd
-	//leaked until process stop.  AppServer's session overrode OnDisconnect, OpcGateway's GatewaySocketSession did not - the main
-	//gateway product.  Driven by the size cap because that is the one non-`closed` read error this harness can produce on demand.
+	//web-review3 #6: a read error other than websocket::error::closed - beast's idle timeout, connection_reset, message_too_big -
+	//ends in OnClose too.  It went to a hook whose base was `{}`, so a session whose peer vanished without a close frame stayed
+	//registered, the SocketServerListener<->session sp cycle kept it alive, and the fd leaked until process stop.  Driven by the
+	//size cap because that is the one non-`closed` read error a client session can produce on demand.
 	TEST_F( SocketTests, DisconnectClosesServerSession ){
 		let limit = Server::SocketMessageMax();//web-review3 #14 moved this off /http/bodyLimit; the point here is only that it is a non-`closed` read error.
 		ASSERT_TRUE( limit ) << "Web.Tests.jsonnet sets /http/socketMessageMax; without it there is no cap to exceed";
@@ -375,7 +560,7 @@ namespace Jde::Web{
 		EXPECT_TRUE( serverClosed() ) << "a read error other than a close frame must still reach OnClose - otherwise the session, its listener cycle and its fd leak";
 	}
 
-	//web-review3 #7: a failed websocket handshake left the session registered in _socketSessions, the SocketServerListener<->session
+	//web-review3 #7: a failed websocket handshake left the session registered, the SocketServerListener<->session
 	//sp cycle intact and the fd held - Run() builds all three before DoAccept, and OnAccept's error path only logged and returned.
 	//Unauthenticated: an upgrade without Sec-WebSocket-Key is enough, and a few thousand of them reach EMFILE.
 	TEST_F( SocketTests, FailedAcceptClosesSession ){
@@ -406,6 +591,23 @@ namespace Jde::Web{
 		EXPECT_TRUE( serverClosed() ) << "a failed accept must still reach OnClose - otherwise the session, its listener cycle and its fd leak";
 	}
 
+	//web-review4 #3: the erase was an argument of its TRACET, so it ran only where the tag logs at Trace, as this suite's loggers do.
+	TEST_F( SocketTests, CloseUnregistersSessionBelowTrace ){
+		constexpr ELogTags tags{ ELogTags::SocketServerRead };
+		struct Restore final{ ~Restore(){ for( auto logger : Logging::Loggers() ) logger->ClearLevel( tags ); } } restore;
+		for( auto logger : Logging::Loggers() )
+			logger->SetLevel( tags, ELogLevel::Information );
+		ASSERT_FALSE( Logging::ShouldLog(ELogLevel::Trace, tags) );
+
+		createSession();
+		let id = _clientSession->Id();
+		ASSERT_TRUE( Mock::WebSessions()->HasSocket(id) );
+		Close();
+		Wait();
+		_clientSession = nullptr;
+		EXPECT_TRUE( WaitUntil([id]{ return !Mock::WebSessions()->HasSocket(id); }, 5s) ) << "the closed session is still registered";
+	}
+
 	//A browser lets any site's page open a socket here and CORS covers no upgrade:  the Origin is all that tells it from this site's.
 	TEST_F( SocketTests, ForeignOriginUpgradeIsRefused ){
 		auto upgrade = []( string origin )->http::status{
@@ -431,40 +633,110 @@ namespace Jde::Web{
 	//ever removed it - RemoveCancelSignal existed with zero callers.  Without keep-alive each http request is a fresh accept, so a
 	//gateway serving a UI grew by several MB/day and Execution::Stop walked the lot at shutdown.
 	TEST_F( SocketTests, AcceptedConnectionReleasesCancelSignal ){
-		let before = Server::Internal::ConnectionCount();
+		let before = Server::Internal::ConnectionCount(Mock::Handler());
 		constexpr uint requests{ 5 };
-		for( uint i=0; i<requests; ++i )//each ping is its own accept: RunSession co_returns rather than handling keep-alive.
+		for( uint i=0; i<requests; ++i )//each ping is its own accept:  ClientHttpAwait keeps no connection.
 			BlockAwait<ClientHttpAwait,ClientHttpRes>( ClientHttpAwait{Host, "/ping", "", Port, {.Verb=http::verb::post}} );
 		//<=, not ==: connections from earlier tests may still be draining, so the count can legitimately fall.  Growth is the bug -
 		//before the fix this sat at before+5 and never came down.
-		for( uint i=0; i<200 && Server::Internal::ConnectionCount()>before; ++i )
+		for( uint i=0; i<200 && Server::Internal::ConnectionCount(Mock::Handler())>before; ++i )
 			std::this_thread::sleep_for( 10ms );
-		EXPECT_LE( Server::Internal::ConnectionCount(), before ) << Ƒ( "{} accepted connections retained their cancellation_signal", Server::Internal::ConnectionCount()-before );
+		EXPECT_LE( Server::Internal::ConnectionCount(Mock::Handler()), before ) << Ƒ( "{} accepted connections retained their cancellation_signal", Server::Internal::ConnectionCount(Mock::Handler())-before );
 	}
 
 	TEST_F( SocketTests, StartThrowsWhenPortIsHeld ){
 		auto handler = ms<Mock::RequestHandler>( Settings::AsObject("/http") );
-		//no Server::Stop on the failed handler: _socketSessions is process-global, so stopping it would tear down the fixture's
-		//live server too.
 		EXPECT_THROW( Server::Start(handler), Exception ) << "a listener that cannot bind must fail Start, not park it";
+	}
+
+	//A second server beside the fixture's, on a port the OS picks.
+	Ω startSecond( PortType& port, sp<ISessionAuthority> appServer=Mock::AppClient() )ε->sp<Server::IRequestHandler>{
+		{
+			net::io_context ioc;
+			tcp::acceptor probe{ ioc, tcp::endpoint{net::ip::make_address("127.0.0.1"), 0} };
+			port = probe.local_endpoint().port();
+		}
+		auto settings = Settings::AsObject( "/http" );
+		settings["port"] = port;
+		sp<Server::IRequestHandler> y = ms<Mock::RequestHandler>( settings, move(appServer) );
+		Server::Start( y );
+		return y;
+	}
+
+	//The sessions were the process's:  each listener answered for the others' (web-review4, architecture B).
+	TEST_F( SocketTests, ListenersKeepTheirOwnSessions ){
+		createSession();
+		PortType port{};
+		auto second = startSecond( port );
+		let session = second->WebSessions()->Add( Jde::UserPK{7}, "127.0.0.1", false );
+		EXPECT_FALSE( Mock::WebSessions()->Find(session->SessionId) );
+		EXPECT_FALSE( second->WebSessions()->Find(_sessionId) );
+		let ask = [&]( PortType to ){
+			return BlockAwait<ClientHttpAwait,ClientHttpRes>( ClientHttpAwait{Host, "/serverSettings", to, {.Authorization=Ƒ("{:x}", session->SessionId)}} ).Json().at("active").as_bool();
+		};
+		EXPECT_TRUE( ask(port) );
+		EXPECT_FALSE( ask(Port) ) << "the fixture's server took the second's session";
+
+		second->WebSessions()->SetGuest( Jde::UserPK{8} );
+		EXPECT_FALSE( Mock::WebSessions()->Guest() );
+		let id = _clientSession->Id();
+		EXPECT_FALSE( second->WebSessions()->HasSocket(id) );
+		Server::Stop( move(second) );
+		EXPECT_TRUE( Mock::WebSessions()->HasSocket(id) );
+		EXPECT_EQ( 0u, _clientSession->OnCloseCount() ) << "stopping the second server closed the fixture's socket";
+	}
+
+	//web-review4 #13:  a gateway whose AppServer didn't answer for a session id told the page 401, or that its session wasn't active,
+	//and the page signed out of a session the AppServer still had.
+	TEST_F( SocketTests, ASessionThatCannotBeAskedAboutIsNoRefusal ){
+		optional<EHttpStatus> fails{ EHttpStatus::InternalServerError };//written between requests.
+		let appServer = Mock::AppServer( [&fails]( SessionPK id, bool )->Web::FromServer::SessionInfo{
+			THROW_IFX( fails, Exception(SRCE_CUR, {ELogLevel::NoLog, ELogTags::Test, 0, *fails}, "socket to 10.0.0.9 is down") );
+			return Server::ToProto( Server::SessionInfo{id, steady_clock::now()+1h, Jde::UserPK{7}, "127.0.0.1", true} );
+		} );
+		PortType port{};
+		auto gateway = startSecond( port, appServer );
+		constexpr SessionPK id{ 0x7A13 };
+		const string header{ "7a13" };
+		let get = [port]( string target, string authorization )->std::pair<http::status,string>{
+			try{
+				let res = BlockAwait<ClientHttpAwait,ClientHttpRes>( ClientHttpAwait{Host, move(target), port, {.Authorization=move(authorization)}} );
+				return { http::status::ok, res.Body() };
+			}
+			catch( const Client::ClientHttpResException& e ){
+				return { e.Status(), e.Res().Body() };
+			}
+		};
+		for( let status : {EHttpStatus::InternalServerError, EHttpStatus::Unauthorized, EHttpStatus::ServiceUnavailable} ){
+			fails = status;
+			for( let target : {"/echo", "/graphql?query=echo%7Ba%7D", "/serverSettings"} ){
+				let [answered, body] = get( target, header );
+				EXPECT_EQ( http::status::service_unavailable, answered ) << target << ":  " << body;
+				EXPECT_FALSE( body.contains("10.0.0.9") ) << body;
+			}
+		}
+		EXPECT_FALSE( gateway->WebSessions()->Find(id) ) << "a session nobody answered for was kept";
+
+		fails = {};
+		EXPECT_EQ( http::status::ok, get("/echo", header).first );
+		EXPECT_TRUE( get("/serverSettings", header).second.contains(R"("active":true)") );
+		gateway->WebSessions()->Remove( id );
+		fails = EHttpStatus::NotFound;
+		EXPECT_TRUE( get("/serverSettings", header).second.contains(R"("active":false)") ) << "ended there is an answer";
+		EXPECT_EQ( http::status::unauthorized, get("/echo", "zzz").first );
+		EXPECT_TRUE( get("/serverSettings", "zzz").second.contains(R"("active":false)") );
+		Server::Stop( move(gateway) );
 	}
 
 	//Internal::Stop closes websockets itself:  a connection that has sent nothing has only its cancel to end it.
 	TEST_F( SocketTests, StopCancelsAnIdleConnection ){
 		net::io_context ioc;
 		PortType port{};
-		{
-			tcp::acceptor probe{ ioc, tcp::endpoint{net::ip::make_address("127.0.0.1"), 0} };
-			port = probe.local_endpoint().port();
-		}
-		auto settings = Settings::AsObject( "/http" );
-		settings["port"] = port;
-		sp<Server::IRequestHandler> handler = ms<Mock::RequestHandler>( settings );
-		Server::Start( handler );
-		let before = Server::Internal::ConnectionCount();
+		auto handler = startSecond( port );
+		let before = Server::Internal::ConnectionCount(*handler);
 		tcp::socket idle{ ioc };
 		idle.connect( tcp::endpoint{net::ip::make_address("127.0.0.1"), port} );
-		EXPECT_TRUE( WaitUntil([&]{ return Server::Internal::ConnectionCount()>before; }) ) << "the connection was never accepted";
+		EXPECT_TRUE( WaitUntil([&]{ return Server::Internal::ConnectionCount(*handler)>before; }) ) << "the connection was never accepted";
 		Server::Stop( move(handler) );
 		bool closed{};
 		std::array<char,1> buffer;
@@ -500,7 +772,7 @@ namespace Jde::Web{
 		std::this_thread::sleep_for( 1s );
 		auto logs = Logging::Find( [=](const Logging::Entry& m){
 			return m.Text().contains("The WebSocket stream was gracefully closed at both endpoints")
-				&& m.Arguments.size()==1 && Logging::ArgText(m.Arguments[0])==Ƒ( "[{:x}]Server::DoRead", sessionId );
+				&& m.Arguments.size()==1 && Logging::ArgText(m.Arguments[0])==Ƒ( "[{:x}]Server::OnClosed", sessionId );
 		});
 		ASSERT_TRUE( logs.size()>0 );
 		std::this_thread::sleep_for( 100ms );
@@ -513,11 +785,8 @@ namespace Jde::Web{
 		createSession();
 		Close();
 		Wait();
-		//BlockAwait rather than the Close()/Wait() pair above: the second close completes synchronously now (await_ready sees a
-		//closed/closing stream), and Wait()'s condition_variable has no predicate - Notify() would fire before it blocks and the
-		//lost wakeup would hang the test rather than the code.  Before this, Suspend went straight at a nulled _stream.
-		BlockAwait( _clientSession->Close(true, SRCE_CUR) );
-		_clientSession = nullptr;//TearDown's Close()/Wait() would hit the same lost wakeup.
+		Close();
+		Wait();
 	}
 
 	//web-refactor A1: the client shares the server's never-opened guard.  A close ahead of the websocket handshake has no stream to
@@ -528,6 +797,135 @@ namespace Jde::Web{
 		BlockAwait( _clientSession->Close(false, SRCE_CUR) );
 		EXPECT_EQ( _clientSession->OnCloseCount(), 1u );
 		_clientSession = nullptr;
+	}
+
+	enum class EConnect : uint8{ Waiting, Connected, Failed };
+	Ω connectTo( sp<Mock::ClientSocketSession> session, PortType port, sp<atomic<EConnect>> result )ι->VoidTask{
+		try{
+			co_await session->RunSession( "127.0.0.1", port );
+			*result = EConnect::Connected;
+		}
+		catch( runtime_error& ){
+			*result = EConnect::Failed;
+		}
+	}
+
+	//A listener driven by hand, on a port the OS picks.
+	struct RawListener final{
+		α Port()Ι->PortType{ return Acceptor.local_endpoint().port(); }
+		net::io_context Ioc;
+		tcp::acceptor Acceptor{ Ioc, tcp::endpoint{net::ip::make_address("127.0.0.1"), 0} };
+	};
+
+	//web-review4, architecture C:  a close that ran before or during the resolve left the connect's caller waiting for good.
+	TEST_F( SocketTests, CloseFailsAPendingConnect ){
+		RawListener listener;
+		let failed = []( const sp<atomic<EConnect>>& result ){ return WaitUntil( [&]{ return *result==EConnect::Failed; }, 5s ); };
+		let start = []{
+			optional<ssl::context> ctx;
+			return std::pair{ ms<Mock::ClientSocketSession>(Executor(), ctx), ms<atomic<EConnect>>(EConnect::Waiting) };
+		};
+		{
+			auto [session, result] = start();
+			BlockAwait( session->Close(false, SRCE_CUR) );
+			connectTo( session, listener.Port(), result );
+			EXPECT_TRUE( failed(result) ) << "connecting a closed session";
+		}
+		{
+			auto [session, result] = start();
+			connectTo( session, listener.Port(), result );
+			BlockAwait( session->Close(false, SRCE_CUR) );
+			EXPECT_TRUE( failed(result) ) << "closed as it connects";
+			EXPECT_EQ( 1u, session->OnCloseCount() );
+		}
+		listener.Acceptor.close();
+		RawListener silent;
+		auto [session, result] = start();
+		connectTo( session, silent.Port(), result );
+		auto socket = silent.Acceptor.accept();//and never answers the handshake.
+		BlockAwait( session->Close(false, SRCE_CUR) );
+		EXPECT_TRUE( failed(result) ) << "closed awaiting the handshake";
+		EXPECT_EQ( 1u, session->OnCloseCount() );
+	}
+
+	//web-review4 #15:  the reset's error went to the parked write, which only logged it, and the read's operation_aborted passed for a
+	//Close of our own:  no OnClose, and the session stayed connected in name.  Beast gives the error to whichever completes first, the
+	//write about one time in six, hence the rounds.
+	TEST_F( SocketTests, ResetMidWriteClosesClient ){
+		constexpr uint count{ 14 };//MB:  more than the socket buffers hold, and less than MaxWaiting.
+		for( uint round=0; round<20 && !HasFailure(); ++round ){
+			RawListener listener;
+			optional<ssl::context> ctx;
+			auto session = ms<Mock::ClientSocketSession>( Executor(), ctx );
+			auto result = ms<atomic<EConnect>>( EConnect::Waiting );
+			connectTo( session, listener.Port(), result );
+			websocket::stream<tcp::socket> server{ listener.Acceptor.accept() };
+			server.accept();
+			ASSERT_TRUE( WaitUntil([&]{ return *result==EConnect::Connected; }, 5s) );
+			_clientSession = session;
+			{
+				lg _{ _echoMutex };
+				_requests.clear(); _responses.clear(); _echoFailures.clear();
+			}
+			for( uint i=0; i<count; ++i )
+				EchoText( i, string(1024*1024, 'a') );
+			std::this_thread::sleep_for( 50ms );
+			ASSERT_EQ( 0u, session->OnCloseCount() );
+			server.next_layer().set_option( net::socket_base::linger{true, 0} );
+			server.next_layer().close();
+			EXPECT_TRUE( WaitUntil([&]{ return session->OnCloseCount()>0; }, 1s) ) << "the session outlived its socket, round " << round;//socketRequestTimeout, 2 s, would close it.
+			EXPECT_TRUE( WaitUntil([&]{ lg _{ _echoMutex }; return _echoFailures.size()==count; }, 1s) );
+			EXPECT_EQ( 1u, session->OnCloseCount() );
+		}
+	}
+
+	//A client of the fixture's server that reads nothing after the handshake.
+	struct DeafClient final{
+		DeafClient(){
+			auto& socket = Ws.next_layer();
+			socket.open( tcp::v4() );
+			socket.set_option( net::socket_base::receive_buffer_size{8192} );//before the connect, which settles the window.
+			net::connect( socket, tcp::resolver{Ioc}.resolve(tcp::v4(), Host, Ƒ("{}", Port)) );
+			Ws.handshake( Ƒ("{}:{}", Host, Port), "/" );
+			Ws.binary( true );
+			Proto::FromClientTransmission t;
+			t.add_messages()->set_echo( string(Server::SocketMessageMax()-64, 'a') );
+			_echo = t.SerializeAsString();
+		}
+		α Send()ι->beast::error_code{ beast::error_code ec; Ws.write( net::buffer(_echo), ec ); return ec; }
+		net::io_context Ioc;
+		websocket::stream<tcp::socket> Ws{ Ioc };
+	private:
+		string _echo;
+	};
+	Ω serverCloses()ι->uint{//SetUp cleared the log.
+		return Logging::Find( [](let& m){ return m.Arguments.size()==3 && Logging::ArgText(m.Arguments[2])=="ServerSocket::OnClose."; } ).size();
+	}
+
+	//web-review4 #2:  each frame of a peer that never reads left its answer in the write queue, without limit and with no sign-in.
+	TEST_F( SocketTests, PeerThatNeverReadsIsClosed ){
+		DeafClient client;
+		beast::error_code ec;
+		uint sent{};
+		for( ; !ec && sent<10'000; ++sent )
+			ec = client.Send();
+		EXPECT_TRUE( ec ) << sent << " answers are queued";
+		EXPECT_TRUE( WaitUntil([]{ return Mock::WebSessions()->Sockets().empty(); }, 5s) );
+		EXPECT_EQ( 1u, serverCloses() );
+	}
+
+	//The write had the reset's error and closed the session, and so did the read's operation_aborted:  OnClose ran twice.
+	TEST_F( SocketTests, ResetMidWriteClosesServerOnce ){
+		DeafClient client;
+		for( uint i=0; i<600; ++i )//10 MB:  more than the socket buffers hold, and less than MaxWaiting.
+			ASSERT_FALSE( client.Send() );
+		std::this_thread::sleep_for( 200ms );
+		ASSERT_EQ( 0u, serverCloses() );
+		client.Ws.next_layer().set_option( net::socket_base::linger{true, 0} );
+		client.Ws.next_layer().close();
+		EXPECT_TRUE( WaitUntil([]{ return Mock::WebSessions()->Sockets().empty(); }, 5s) );
+		std::this_thread::sleep_for( 100ms );
+		EXPECT_EQ( 1u, serverCloses() );
 	}
 
 	//app-review2 #2: the server closing first must run the *whole* client teardown, not just drain _tasks.  Beast auto-replies
@@ -548,7 +946,7 @@ namespace Jde::Web{
 	TEST_F( SocketTests, RemoveClosesSocketSession ){
 		createSession();
 		ASSERT_EQ( 0u, _clientSession->OnCloseCount() );
-		EXPECT_TRUE( Server::Sessions::Remove(_sessionId) ) << "login() minted the session, so it is there to remove";
+		EXPECT_TRUE( Mock::WebSessions()->Remove(_sessionId) ) << "login() minted the session, so it is there to remove";
 		for( uint i=0; i<100 && !_clientSession->OnCloseCount(); ++i )
 			std::this_thread::sleep_for( 10ms );
 		EXPECT_EQ( 1u, _clientSession->OnCloseCount() ) << "revocation must close the socket bound to the session, not just drop the map entry";
@@ -562,8 +960,107 @@ namespace Jde::Web{
 		createSession();
 		Close();//client-initiated: OnClose drains _tasks and nulls _stream.
 		Wait();
-		//extra parens: the comma in BlockAwait<A,B> would otherwise split the macro's argument list.
-		EXPECT_THROW( (BlockAwait<ClientSocketAwait<string>,string>( _clientSession->Echo("after close") )), Exception ) << "a request on a closed session must fail, not park its caller forever";
+		try{
+			BlockAwait<ClientSocketAwait<string>,string>( _clientSession->Echo("after close") );
+			ADD_FAILURE() << "a request on a closed session must fail, not park its caller forever";
+		}
+		catch( const Exception& e ){
+			EXPECT_EQ( EHttpStatus::ServiceUnavailable, e.HttpStatus() ) << "a login's caller reads that nothing answered it, not that it was refused";
+		}
+	}
+
+	//An answer whose request has already failed finds no task.
+	TEST_F( SocketTests, AnAnswerNobodyAwaitsIsDropped ){
+		createSession();
+		Proto::FromClientTransmission t;
+		auto request = t.add_messages();
+		request->set_request_id( _clientSession->NextRequestId() );
+		request->set_echo( "unawaited" );
+		_clientSession->Write( move(t) );
+		EXPECT_EQ( "awaited", (BlockAwait<ClientSocketAwait<string>,string>( _clientSession->Echo("awaited") )) );
+	}
+
+	//web-review4 #14:  one thread's write on the closed session fails every request pending, another thread's just registered among
+	//them, and that one's caller unwound and freed the awaitable its thread was still sending from.
+	Ω failedEcho( sp<Mock::ClientSocketSession> session, std::atomic<uint>& failures )ι->ClientSocketAwait<string>::Task{
+		try{
+			co_await session->Echo( "after close" );
+		}
+		catch( Exception& ){
+			++failures;
+		}
+	}
+	TEST_F( SocketTests, RequestsOnAClosedSessionFromManyThreads ){
+		createSession();
+		Close();
+		Wait();
+		constexpr uint count{ 500 };
+		std::atomic<uint> failures{};
+		vector<std::jthread> threads;
+		for( uint i=0; i<4; ++i )
+			threads.emplace_back( [&]{
+				for( uint j=0; j<count; ++j )
+					failedEcho( _clientSession, failures );
+			} );
+		threads.clear();
+		EXPECT_TRUE( WaitUntil([&]{ return failures==4*count; }) ) << failures;
+	}
+
+	//The close fails the first request, whose caller makes another there and then:  the socket's end was past failing that one, and it
+	//waited out socketRequestTimeout, 2 s here.
+	Ω echoOnClose( sp<Mock::ClientSocketSession> session )ι->ClientSocketAwait<string>::Task{
+		try{
+			co_await session->CloseServerSide();
+		}
+		catch( Exception& )
+		{}
+		try{
+			co_await session->Echo( "as it closes" );
+		}
+		catch( Exception& e ){
+			_exception = e.Move();
+		}
+		Notify();
+	}
+	TEST_F( SocketTests, ARequestMadeAsTheSocketCloses ){
+		createSession();
+		let start = steady_clock::now();
+		echoOnClose( _clientSession );
+		Wait();
+		EXPECT_LT( steady_clock::now()-start, 1s );
+		EXPECT_TRUE( _exception );
+		_exception = nullptr;
+	}
+
+	Ω queryClient( sp<Server::IWebsocketSession> session, optional<jvalue>& y )ι->TAwait<jvalue>::Task{
+		try{
+			y = co_await session->QueryClient( QL::ParseQuery("status{ memory }", {}, {}), Jde::UserPK{1} );
+		}
+		catch( Exception& e ){
+			_exception = e.Move();
+		}
+		Notify();
+	}
+	TEST_F( SocketTests, AQueryAnsweredAsItIsSent ){
+		createSession();
+		optional<jvalue> y;
+		queryClient( Mock::WebSessions()->Sockets().at(0), y );
+		Wait();
+		EXPECT_EQ( y, optional<jvalue>{"answered"} );
+	}
+	TEST_F( SocketTests, AQueryOnAClosedSocketFails ){
+		createSession();
+		let session = Mock::WebSessions()->Sockets().at( 0 );
+		Close();
+		Wait();
+		ASSERT_TRUE( WaitUntil([&]{ return !session->IsOpen(); }) );
+		optional<jvalue> y;
+		let start = steady_clock::now();
+		queryClient( session, y );
+		Wait();
+		EXPECT_LT( steady_clock::now()-start, 1s ) << "waited out the query's 10 s";
+		EXPECT_TRUE( _exception );
+		_exception = nullptr;
 	}
 
 	α BadTransmissionClientCall()ι->ClientSocketAwait<string>::Task{

@@ -21,7 +21,7 @@ namespace Jde::App::Client{
 		α Connect( SessionPK sessionId, SRCE )ι->await<Proto::FromServer::ConnectionInfo>;
 		α Jwt( SRCE )ι->await<Web::Jwt>;
 		α Login( Web::Jwt&& jwt, SRCE )ι->await<Web::FromServer::SessionInfo>;
-		α SessionInfo( SessionPK creds, SRCE )ι->await<Web::FromServer::SessionInfo>;
+		α SessionInfo( SessionPK creds, bool hasSocket, SRCE )ι->await<Web::FromServer::SessionInfo>;
 		α Query( string&& q, jobject variables, bool returnRaw, SRCE )ι->await<jvalue> override;
 		α Subscribe( string&& query, jobject variables, sp<QL::IListener> listener, SRCE )ε->await<jarray> override;
 		α Unsubscribe( vector<QL::SubscriptionId>&& ids, SRCE )ι->void override;
@@ -41,7 +41,7 @@ namespace Jde::App::Client{
 			return { build(requestId), requestId, shared_from_this(), sl };
 		}
 		α ListenersFor( QL::SubscriptionId id )Ι->flat_set<sp<QL::IListener>>;
-		α ClientQuery( Proto::FromServer::ClientQuery proto, Jde::UserPK executer, RequestId requestId )ι->TAwait<jvalue>::Task;
+		α ClientQuery( Proto::FromServer::ClientQuery proto, Jde::UserPK executer, RequestId requestId )ι->Web::SessionTask;
 		α Execute( string&& bytes, optional<Jde::UserPK> userPK, RequestId clientRequestId, uint8 depth )ι->void;
 		α WriteException( runtime_error&&, RequestId requestId )ι->void;
 		α WriteException( string&& e, RequestId requestId )ι->void;

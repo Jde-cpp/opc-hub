@@ -42,8 +42,8 @@ namespace Jde::Opc::Gateway{
 			_request.LogRead( Ƒ("(opc: {}, user: {})", *domain, *user) );
 			THROW_IFX( !_request.SessionInfo, RestException(EHttpStatus::Unauthorized, SRCE_CUR, move(_request), "No session.") ); // no use case
 			let sessionInfo = co_await PasswordAwait{ move(*user), move(password), move(*domain), endpoint, false, _request.SessionInfo->SessionId };
-			if( sessionInfo ){
-				_request.SessionInfo->SessionId = sessionInfo->session_id();
+			if( auto session = sessionInfo ? WebSessions()->Find(sessionInfo->session_id()) : nullptr; session ){//in place of the login page's own, which stays under its id.
+				_request.SessionInfo = move( session );
 				_request.SessionInfo->IsInitialRequest = true;
 			}
 			Resume( move(_request) );
@@ -52,19 +52,20 @@ namespace Jde::Opc::Gateway{
 			ResumeExp( move(e) );
 		}
 		catch( runtime_error& e ){
-			ResumeExp( RestException{EHttpStatus::Unauthorized, move(e), move(_request)} );
+			auto p = Exception::From( move(e) );
+			p->SetHttpStatus( CredentialStatus(*p) );
+			ResumeExp( move(*p) );
 		}
 	}
 	α HttpRequestAwait::Logout()ι->TAwait<jvalue>::Task{
-		Gateway::Logout( _request.SessionId() );
-		Sessions::Remove( _request.SessionId() );
+		WebSessions()->Remove( _request.SessionId() );
 		try{
 			auto appClient = AppClient();
 			co_await *( appClient->QLServer()->Query(Ƒ("purgeSession(id:\"{:x}\")", _request.SessionId()), {}, appClient->UserPK()) );
 			Resume( move(_request) );
 		}
 		catch( runtime_error& e ){
-			ResumeExp( RestException{EHttpStatus::InternalServerError, move(e), move(_request)} );
+			ResumeExp( move(e) );
 		}
 	}
 
@@ -78,23 +79,5 @@ namespace Jde::Opc::Gateway{
 			let target = string{ _request.Target() };
 			ResumeExp( RestException{ EHttpStatus::NotFound, SRCE_CUR, move(_request), "Unknown target '{}'", target } );
 		}
-	}
-
-	α HttpRequestAwait::await_resume()ε->HttpTaskResult{
-		if( auto e = Promise() ? Promise()->MoveExp() : nullptr; e ){
-			auto rest = dynamic_cast<RestException*>( e.get() );
-			if( rest )
-				rest->Throw();
-			else{
-				auto ua = dynamic_cast<UAClientException*>( e.get() );
-				if( ua )
-					ua->ThrowRest( move(*ua), move(_request) );
-				else
-					throw RestException{ EHttpStatus::InternalServerError, move(*e), move(_request) };
-			}
-		}
-		return _readyResult
-			? HttpTaskResult{ move(*_readyResult), move(_request) }
-			: Promise()->Value() ? move( *Promise()->Value() ) : HttpTaskResult{ jobject{}, move(_request) };
 	}
 }

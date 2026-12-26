@@ -1,10 +1,9 @@
 #include <jde/web/server/IWebsocketSession.h>
-#include <jde/fwk/log/log.h>
+#include <jde/fwk/process/execution.h>
 #include <jde/fwk/proto/Common.pb.h>
 #include <jde/ql/ql.h>
 #include <jde/ql/LocalSubscriptions.h>
-#include "ServerImpl.h"
-#include <jde/web/server/SubscribeLog.h>
+#include "Streams.h"
 
 #define let const auto
 
@@ -16,18 +15,19 @@ namespace Jde::Web::Server{
 		sp<IWebsocketSession> _session;
 	};
 
-	IWebsocketSession::IWebsocketSession( sp<IRestStream>&& stream, beast::flat_buffer&& buffer, TRequestType request, tcp::endpoint&& userEndpoint, uint32 connectionIndex )ι:
+	IWebsocketSession::IWebsocketSession( sp<ISocketStream>&& stream, TRequestType request, tcp::endpoint&& userEndpoint, uint32 connectionIndex )ι:
 		_userEndpoint{ userEndpoint },
 		_id{ connectionIndex },
-		_stream{ stream->CreateSocketStream(move(buffer)) },
+		_stream{ move(stream) },
 		_initialRequest{ move(request) }
 	{}
 
-	α IWebsocketSession::Run()ι->void{
+	α IWebsocketSession::Run( const sp<Sessions>& sessions )ι->void{
+		_registration.emplace( sessions, shared_from_this() );
 		auto stream = StreamPtr();
 		if( !stream )
 			return;//closed before we started.
-		net::dispatch( stream->Strand(), [self=shared_from_this(), stream]()mutable{//_listener & _initialRequest are strand-confined; Internal::Stop can Close concurrently right after RunSocketSession emplaces us.
+		net::dispatch( stream->Strand(), [self=shared_from_this(), stream]()mutable{//_listener & _initialRequest are strand-confined; Internal::Stop can Close concurrently right after we are registered.
 			if( !self->StreamPtr() )
 				return;//Close ran first - OnClose already stopped the listener; setting one now would leak the session in a sp cycle.
 			self->LogRead( "Run", 0 );
@@ -44,21 +44,28 @@ namespace Jde::Web::Server{
 			return;
 		}
 		SendAck( Id() );
-		DoRead();
-	}
-
-	α IWebsocketSession::DoRead()ι->void{
 		if( auto stream = StreamPtr(); stream )
-			stream->DoRead( shared_from_this() );
+			stream->Read( shared_from_this() );
 	}
 
+	α IWebsocketSession::UseSession()ι->bool{
+		let session = Session();
+		let live = !session || WebSessions()->Use( session );
+		if( !live )
+			Close();
+		return live;
+	}
 	α IWebsocketSession::Write( string&& m )ι->void{
-		if( auto stream = StreamPtr(); stream )
+		if( auto stream = StreamPtr(); stream && UseSession() )
 			stream->Write( move(m), shared_from_this() );
 	}
 	α IWebsocketSession::Dispatch( function<void()>&& f )ι->void{
 		if( auto stream = StreamPtr(); stream )
-			net::dispatch( stream->Strand(), move(f) );
+			net::post( stream->Strand(), move(f) );
+	}
+	α IWebsocketSession::Strand()ι->optional<executor_type>{
+		auto stream = StreamPtr();
+		return stream ? stream->Strand() : optional<executor_type>{};
 	}
 
 	//Takes the text formatted, not a format and its args:  the caller's Ƒ keeps `{:x}`-style specs out of the entry's own text (a
@@ -115,9 +122,11 @@ namespace Jde::Web::Server{
 
 	α IWebsocketSession::OnClose()ι->void{
 		LogRead( "ServerSocket::OnClose.", 0 );
-		Internal::RemoveSocketSession( Id() );
-		if( auto log = Logging::FindLogger<SubscribeLog>(); log )
-			log->Unsubscribe( Id() );
+		UnsubscribeLogs();
+		{//ahead of the queries' end, so one registered after it is failed by Send.
+			lg _{ _mutex };
+			_stream = nullptr;
+		}
 		if( _listener ){
 			QL::Subscriptions::StopListen( _listener );
 			_listener = nullptr;
@@ -134,10 +143,11 @@ namespace Jde::Web::Server{
 		}
 		for( auto h : pending )
 			failPending( h, Exception{SRCE_CUR, {ELogTags::SocketServerWrite}, "[{}]Socket closed with the query still pending.", Ƒ("{:x}", Id())} );
-		lg _{ _streamMutex };
-		_stream = nullptr;
 	}
 
+	α IWebsocketSession::SubscribeLogs( vector<QL::Subscription>&&, Jde::UserPK )ε->void{
+		throw Exception{ SRCE_CUR, {ELogTags::SocketServerRead, 0, EHttpStatus::BadRequest}, "A subscription of logs is the application server's to serve." };
+	}
 	α IWebsocketSession::AddSubscription( string&& query, jobject vars, RequestId requestId, Jde::UserPK executer, SL sl )ε->flat_set<QL::SubscriptionId>{
 		auto subs = QL::ParseSubscriptions( move(query), move(vars), Schemas(), sl );
 		flat_set<QL::SubscriptionId> subscriptionIds;//client ids.
@@ -152,12 +162,13 @@ namespace Jde::Web::Server{
 			sub = isLog ? subs.erase( sub ) : next( sub );
 		}
 		if( !logSubs.empty() )
-			Logging::GetLogger<SubscribeLog>().Add( shared_from_this(), move(logSubs), executer );
+			SubscribeLogs( move(logSubs), executer );
 		if( _listener )
 			QL::Subscriptions::Listen( _listener, move(subs), executer, sl );//gated: the ungated overload is for in-process registration.
 		return subscriptionIds;
 	}
 	α IWebsocketSession::RemoveSubscription( vector<QL::SubscriptionId>&& ids, RequestId requestId, SL /*sl*/ )ι->void{
+		UnsubscribeLogs( ids );
 		try{
 			QL::Subscriptions::StopListen( _listener, move(ids) );
 		}
@@ -165,25 +176,7 @@ namespace Jde::Web::Server{
 			WriteException( move(e), requestId );
 		}
 	}
-	α IWebsocketSession::Query( Proto::Query&& query, RequestId requestId, function<string(string&&, RequestId)>&& toProtoQuery )ι->QL::QLAwait<jvalue>::Task{
-		let _ = shared_from_this();
-		try{
-			LogRead( Ƒ("GraphQL{}: {}", query.return_raw() ? "*" : "", query.text()), requestId );
-			auto j = co_await QL::QLAwait<jvalue>( move(*query.mutable_text()), parse(move(*query.mutable_variables())).as_object(), UserPK(), LocalQL(), query.return_raw() );
-			auto y = serialize( move(j) );
-			LogWrite( Ƒ("GraphQL: {}", y.substr(0,100)), requestId );
-			Write( toProtoQuery(move(y), requestId) );
-		}
-		catch( runtime_error& e ){
-			WriteException( move(e), requestId );
-		}
-	}
-
-	α IWebsocketSession::AddTimeout( RequestId requestId, QueryClientAwait::Handle h, Duration timeout, SL sl )ι->VoidTask{
-		//S3: the frame outlives the request.  QueryClientAwait keeps the session alive only until it resumes its caller, so once
-		//QueryClientResults has done that the last reference can drop while this coroutine's resumption is still queued - and it
-		//touches _pendingQueriesMutex below.  Hold a reference in the frame.
-		let self = shared_from_this();
+	α IWebsocketSession::AddTimeout( RequestId requestId, QueryClientAwait::Handle h, Duration timeout, SL sl )ι->SessionTask{
 		DurationTimer timer{ timeout, sl };
 		{
 			lg l{ _pendingQueriesMutex };
@@ -196,10 +189,13 @@ namespace Jde::Web::Server{
 		else if( !pending )
 			CRITICALT( ELogTags::SocketServerRead, "[{}]No pending query", hex(requestId) );
 	}
-	α IWebsocketSession::QueryClient( QL::TableQL&& query, Jde::UserPK executer, QueryClientAwait::Handle h, SL sl )ι->void{
-		let requestId = NextRequestId();
-		AddTimeout( requestId, h, 10s, sl );
-		SendQueryClient( move(query), executer, requestId );
+	α IWebsocketSession::Send( sp<IWebsocketSession> session, QL::TableQL query, Jde::UserPK executer, QueryClientAwait::Handle h, SL sl )ι->void{
+		let requestId = session->NextRequestId();
+		session->AddTimeout( requestId, h, 10s, sl );
+		if( session->IsOpen() )
+			session->SendQueryClient( move(query), executer, requestId );
+		else//posted:  we're in the caller's await_suspend.
+			Post( [session, requestId]{ session->ResumeQueryException( requestId, Exception{SRCE_CUR, {ELogTags::SocketServerWrite}, "[{}]Socket closed ahead of the query.", Ƒ("{:x}", session->Id())} ); } );
 	}
 	α IWebsocketSession::QueryClientResults( string&& queryResult, RequestId requestId )ι->void{
 		LogRead( Ƒ("QueryClientResults: {}", queryResult.substr(0,100)), requestId );
@@ -224,10 +220,5 @@ namespace Jde::Web::Server{
 		if( *pending )
 			failPending( *pending, move(e) );
 		return true;
-	}
-	α IWebsocketSession::SetSessionId( SessionPK sessionId )ι->void{
-		if( !_sessionInfo )
-			_sessionInfo = ms<SessionInfo>();
-		_sessionInfo->SessionId = sessionId;
 	}
 }

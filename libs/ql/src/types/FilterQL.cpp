@@ -107,10 +107,9 @@ namespace Jde::QL{
 	//libs/ql/src/CMakeLists.txt - the shallow-but-wide ones.  Either way the abort arrives as an exception, in ~1ms.
 	//The bound is per match call, so the first abort poisons the whole pattern: one filter is tested against every log
 	//entry, and a 10k-entry burst would otherwise pay the full budget 10k times over.
-	//Deliberately silent.  Match runs under SubscribeLog::Write's shared_lock and every log macro re-enters that same
-	//logger, so a WARN here would take a recursive shared_lock on a shared_mutex - UB, and a deadlock against any queued
-	//writer.  A poisoned pattern reads as "matches nothing", the same as one that failed to compile - and that case *is*
-	//warned about, in makePattern, which runs off this path.
+	//Deliberately silent.  Match runs in SubscribeLog::Write, on whatever thread logged, maybe one holding a lock, so a WARN here
+	//would be another line logged there.  A poisoned pattern reads as "matches nothing", the same as one that failed to
+	//compile - and that case *is* warned about, in makePattern, which runs off this path.
 	α Pattern::Match( str value )Ι->bool{
 		if( !Regex )
 			return globMatch( value, Text );

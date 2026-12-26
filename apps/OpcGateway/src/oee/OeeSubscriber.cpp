@@ -102,8 +102,7 @@ namespace Jde::Opc::Gateway{
 			WriteException( move(e), requestId );
 		}
 	}
-	α GatewaySocketSession::OeeSubscribing( sp<OeeSubscriber> subscriber )ι->VoidTask{
-		auto self = SharedFromThis();//keep alive
+	α GatewaySocketSession::OeeSubscribing( sp<OeeSubscriber> subscriber )ι->Web::SessionTask{
 		let requestId = subscriber->Request();
 		try{
 			let status = co_await subscriber->Join();

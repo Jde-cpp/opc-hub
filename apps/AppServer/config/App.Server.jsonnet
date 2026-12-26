@@ -23,6 +23,7 @@ function( sync=false )
 		trustedProxies:: [],
 		maxLogLength: 255,
 		bodyLimit: 10000,
+		ioTimeout:: "PT30S",//how long a peer may take over its TLS handshake, to send a request, and to take the next part of its response.  What answers the request may take longer.
 		accessControl:{
 			allowOrigin: "sameHost",
 			allowMethods: "GET, POST, OPTIONS",
@@ -33,22 +34,20 @@ function( sync=false )
 		},
 		ssl:{
 			certificate:{
-				path:: "{ApplicationDataFolder}/ssl/certs/AppServer.http.pem",
+				path:: "$(ProgramData)/Jde-Cpp/$(PRODUCT_NAME)/ssl/certs/AppServer.pem",
 				subjectAltName: "DNS:localhost,IP:127.0.0.1",
 				company:: "Jde-Cpp",
 				country: "US",
 				commonName: "AppServer"
 			},
 			privateKey:{
-				path:: "{ApplicationDataFolder}/ssl/private/AppServer.http.pem",
+				path:: "$(ProgramData)/Jde-Cpp/$(PRODUCT_NAME)/ssl/private/AppServer.pem",
 				passcode: "$(JDE_PASSCODE)"
 			},
 			publicKey:{
-				path:: "{ApplicationDataFolder}/ssl/public/AppServer.http.pem"
+				path:: "$(ProgramData)/Jde-Cpp/$(PRODUCT_NAME)/ssl/public/AppServer.pem"
 			},
-			dh:{
-				path:: "{ApplicationDataFolder}/ssl/dh.pem"
-			},
+			dh:: "$(ProgramData)/Jde-Cpp/$(PRODUCT_NAME)/ssl/dh.pem",
 		},
 	},
 	access:{

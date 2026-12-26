@@ -21,7 +21,7 @@ namespace Jde::App::Tests{
 		static const vector<sp<DB::AppSchema>> noSchemas;
 		return QL::MutationQL{ move(command), jobject{}, ms<jobject>(), optional<QL::TableQL>{}, true, noSchemas, true };
 	}
-	Ω anonymous()ι->QL::Creds{ return QL::Creds{ UserPK{} }; } //what Sessions::CreateSession hands a request with no Authorization header.
+	Ω anonymous()ι->QL::Creds{ return QL::Creds{ UserPK{} }; } //what Sessions::UpsertAwait hands a request with no Authorization header.
 	Ω user()ι->QL::Creds{ return QL::Creds{ UserPK{7} }; }
 
 	//the UI's own logs shape, as an anonymous GET /graphql would arrive, to a process with no logs resource (a standalone gateway) -

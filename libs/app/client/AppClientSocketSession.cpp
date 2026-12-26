@@ -130,10 +130,10 @@ namespace Client{
 			e.SetLevel( ELogLevel::Error );
 		}
 	}
-	α AppClientSocketSession::SessionInfo( SessionPK sessionId, SL sl )ι->await<Web::FromServer::SessionInfo>{
-		return Request<Web::FromServer::SessionInfo>( ELogLevel::Trace, ELogTags::SocketClientWrite, sl, [&]( RequestId id ){ return FromClient::Session( sessionId, id ); }, "[{}]SessionInfo." );//not the id itself: it is the bearer credential.
+	α AppClientSocketSession::SessionInfo( SessionPK sessionId, bool hasSocket, SL sl )ι->await<Web::FromServer::SessionInfo>{
+		return Request<Web::FromServer::SessionInfo>( ELogLevel::Trace, ELogTags::SocketClientWrite, sl, [&]( RequestId id ){ return FromClient::Session( sessionId, hasSocket, id ); }, "[{}]SessionInfo." );//not the id itself: it is the bearer credential.
 	}
-	α AppClientSocketSession::ClientQuery( Proto::FromServer::ClientQuery proto, Jde::UserPK executer, RequestId requestId )ι->TAwait<jvalue>::Task{
+	α AppClientSocketSession::ClientQuery( Proto::FromServer::ClientQuery proto, Jde::UserPK executer, RequestId requestId )ι->Web::SessionTask{
 		DBG( "[{}.{}]ClientQuery: executer='{}', size='{}'.", hex(Id()), hex(requestId), executer.Value, proto.query().substr(0, Web::MaxLogLength()) );
 		try{
 			auto vars = proto.variables().empty() ? jobject{} : parse( proto.variables() ).as_object();
@@ -242,9 +242,18 @@ namespace Client{
 				break;
 			case kSessionInfo:{
 				auto& res = *m->mutable_session_info();
-				DBG( "[{}]SessionInfo: expiration: '{}', session_id: '{}', user_pk: '{}', user_endpoint: '{}'.", hex(Id()), ToIsoString(Protobuf::ToTimePoint(res.expiration())), hex(res.session_id()), res.user_pk(), res.user_endpoint() );
+				DBG( "[{}]SessionInfo: expires in: {}ms, session_id: '{}', user_pk: '{}', user_endpoint: '{}'.", hex(Id()), res.expires_in_ms(), hex(res.session_id()), res.user_pk(), res.user_endpoint() );
 				resume( move(hAny), move(res) );
 				}break;
+			case kSessionsEnded:{
+				if( depth ){//the AppServer's word alone:  a forwarded one would let any client end another's session.
+					WriteException( Exception{SRCE_CUR, {ELogLevel::Critical, ELogTags::Access}, "[{}]A forwarded message may not end sessions.", hex(Id())}, requestId );
+					break;
+				}
+				let& ids = m->sessions_ended().session_ids();
+				DBG( "[{}]SessionsEnded: {}.", hex(Id()), ids.size() );
+				_appClient->OnSessionsEnded( {ids.begin(), ids.end()} );
+				break;}
 			case kQueryResult:
 				DBG( "[{}.{}]query: '{}'.", hex(Id()), hex(requestId), m->query_result().substr(0, Web::MaxLogLength()) );
 				resumeJValue( move(hAny), move(*m->mutable_query_result()) );
@@ -264,7 +273,7 @@ namespace Client{
 					Subscriptions::Remember( _appClient.get(), move(request.Query), move(request.Variables), request.Listener, ids );
 					return true;
 				}) ){ //request not found.
-					Fail( move(task), Exception{"SubscriptionAck: '{}' not found.", requestId}, requestId );
+					Fail( move(task), Exception{SRCE_CUR, {}, "SubscriptionAck: '{}' not found.", requestId}, requestId );
 				}
 				else{ //found the request.
 					jarray y;

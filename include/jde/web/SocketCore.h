@@ -7,11 +7,13 @@
 #include "usings.h"
 
 namespace Jde::Web{
-	constexpr auto CloseTimeout{ 5s };//how long Close waits for a pending write & the close handshake before tearing down the transport.
+	constexpr auto CloseTimeout{ 5s };//how long an ending waits for what is outstanding - a write, the close handshake - before tearing down the transport.
+	constexpr uint MaxWaiting{ 16*1024*1024 };//bytes queued behind the write in flight, past which the peer isn't reading and the stream is ended.
 
-	//The half of a websocket stream that is the same on both sides: the strand-confined write queue and the close state machine.
-	//The server's SocketStream<> and the client's ClientSocketStream<> are accept vs. connect/handshake adapters over it, and own their reads.
-	//TWs: websocket::stream<>.  TSession: what a queued frame and a close keep alive; handed back through the two hooks.
+	//The half of a websocket stream that is the same on both sides:  the read loop, the write queue and the close state machine, all on
+	//one strand.  The server's SocketStream<> and the client's ClientSocketStream<> are accept vs. connect/handshake adapters over it.
+	//However a stream ends - Close, a read's error, a write's, the deadline, a peer that won't read - it ends in one OnClosed.
+	//TWs: websocket::stream<>.  TSession: what a read, a queued frame and a close keep alive; handed back through the two hooks.
 	template<class TWs, class TSession>
 	struct SocketCore: std::enable_shared_from_this<SocketCore<TWs,TSession>>{
 		using StrandType = net::strand<net::io_context::executor_type>;
@@ -21,20 +23,29 @@ namespace Jde::Web{
 	protected:
 		//Every completion below is bound to strand, so wsArgs may put the stream on it (client) or on some other executor (server: moved from an http stream built on the accept executor).
 		template<class... TArgs> SocketCore( StrandType strand, TArgs&&... wsArgs )ι:_strand{ move(strand) }, _ws{ FWD(wsArgs)... }{}
+		α Opened( beast::error_code ec )ι->bool;//strand.  The websocket handshake's result;  false: closed meanwhile, which OnClosed tells the session.
+		α Read( sp<TSession> session )ι->void;//any thread; once, after Opened.  Reads until the stream ends.
 		α Write( string&& buffer, sp<TSession> session )ι->void;//any thread.
 		α Close( sp<TSession> session, websocket::close_code code=websocket::close_code::normal )ι->void;//any thread; idempotent.
-		//strand.  The end of every close, exactly once.  ec: async_close's result; beast::error::timeout when the deadline closed
-		//the transport before a close handshake could start; empty when the stream never opened.
-		β OnClosed( sp<TSession> session, beast::error_code ec )ι->void=0;
-		//strand.  The queue carries on (or finishes a pending close) afterwards; an implementation may Close.
-		β OnWriteError( sp<TSession> session, beast::error_code ec )ι->void=0;
+		//strand.  One message, valid until the return.
+		β OnRead( const sp<TSession>& session, std::span<uint8_t> message )ι->void=0;
+		//strand.  The end of every stream that opened or was closed, exactly once, with no read or write of it outstanding.  reason:  the
+		//read's or write's error, websocket::error::closed where the peer closed it;  after our own Close async_close's result, empty when
+		//the stream never opened;  beast::error::timeout past the deadline;  no_buffer_space past MaxWaiting.
+		β OnClosed( sp<TSession> session, beast::error_code reason )ι->void=0;
 
 		StrandType _strand;//serializes every op on _ws: the ioc is multithreaded and beast streams aren't thread-safe, so Close (shutdown thread) would otherwise race read/write handlers.
 		TWs _ws;
-		bool _open{};//strand-confined. Handshake completed - async_close is only valid on an open stream.
+		beast::flat_buffer _buffer;//strand-confined.  The message being read.
 	private:
-		α DoWrite()ι->void;//strand. Starts the queue head; its completion starts the next.
-		α DoClose()ι->void;//strand. The single OnClosed path - runs once, and only with no write outstanding.
+		//All strand.
+		α DoRead( sp<TSession> session )ι->void;
+		α DoWrite()ι->void;//Starts the queue head; its completion starts the next.
+		α Fail( sp<TSession> session, beast::error_code ec )ι->void;//ends the stream without a close handshake.
+		α DoClose()ι->void;//The next step of an ending, if what is outstanding allows one:  run when one starts and by every completion after that.
+		α StartDeadline()ι->void;
+		α CloseTransport()ι->void{ _transportClosed = true; beast::get_lowest_layer( _ws ).close(); }//what is outstanding completes with an error.
+		α SetReason( beast::error_code ec )ι->void{ if( !_reason || _reason==net::error::operation_aborted ) _reason = ec; }//beast gives the error to one of a read and a write, and operation_aborted to the other.
 
 		//#9: a strand-confined write queue, where a CoLock used to be.  The lock was held from before async_write until its
 		//completion handler, and a *contended* Lock() resumes its waiter through CoLock::Clear's Post() - the raw io_context -
@@ -43,88 +54,155 @@ namespace Jde::Web{
 		//strand: everything below is touched only from a handler on _strand, so there is no lock to contend and no hop back.
 		struct WriteItem{
 			WriteItem( string&& buffer, sp<TSession>&& session )ι:Buffer{ move(buffer) }, Session{ move(session) }{}
+			α Size()Ι->uint{ return sizeof(WriteItem)+Buffer.size(); }
 			string Buffer;
 			sp<TSession> Session;//keeps a queued frame's session alive, as the old completion-handler capture did.
 		};
 		std::deque<WriteItem> _writeQueue;//strand-confined.  deque, not vector: async_write holds a reference into front() while later frames are appended behind it.
+		uint _waiting{};//strand-confined.  Size of the queue behind its head:  a frame of any size goes when none waits.
+		bool _open{};//strand-confined. Handshake completed - async_close is only valid on an open stream.
+		bool _reading{};//strand-confined. An async_read is outstanding.
 		bool _writing{};//strand-confined. An async_write is outstanding - beast forbids a second write-type op (async_close included) until it completes.  This is what the CoLock expressed.
-		sp<TSession> _closeSession;//strand-confined. Held from Close until OnClosed - a close that has to wait out a write still needs the session afterwards.  Also the once-only token for DoClose.
+		bool _shaking{};//strand-confined. An async_close is outstanding.
+		bool _transportClosed{};//strand-confined. No close handshake is possible, and what is outstanding is about to complete.
+		bool _closed{};//strand-confined. OnClosed has run.
+		sp<TSession> _closeSession;//strand-confined. Held from the start of an ending until OnClosed, which may have to wait out a write.
 		websocket::close_code _closeCode{ websocket::close_code::normal };//strand-confined. Parked until the close actually starts.
-		sp<net::steady_timer> _closeDeadline;//strand-confined.
-		bool _transportClosed{};//strand-confined. Close deadline fired - lowest layer closed, no close handshake possible.
-		std::atomic_flag _closing;//Close initiated - makes Close idempotent & drops later reads/writes.  Atomic, not strand-confined: set by Close on the caller's thread and read off-strand through IsClosing().
+		beast::error_code _reason;//strand-confined. OnClosed's.
+		optional<net::steady_timer> _closeDeadline;//strand-confined.
+		std::atomic_flag _closing;//An ending has started - makes Close idempotent & drops later reads/writes.  Atomic, not strand-confined: set by Close on the caller's thread and read off-strand through IsClosing().
 	};
 
 #define $ template<class TWs, class TSession> auto SocketCore<TWs,TSession>
-	$::Write( string&& buffer, sp<TSession> session )ι->void{
-		net::dispatch( _strand, [this, self=this->shared_from_this(), buffer=move(buffer), session=move(session)]()mutable{//self keeps the stream alive across the hop - OnClose can drop the session's ref while we're queued.
-			if( _closing.test() )
-				return;//a close frame is itself a write-type op, so nothing may be initiated once Close has started.
-			_writeQueue.emplace_back( move(buffer), move(session) );
-			if( !_writing )
-				DoWrite();//else the in-flight write's completion picks this up.
+	$::Opened( beast::error_code ec )ι->bool{
+		_open = !ec;
+		return !IsClosing();
+	}
+
+	$::Read( sp<TSession> session )ι->void{
+		net::dispatch( _strand, [this, self=this->shared_from_this(), session=move(session)]()mutable{//self keeps the stream alive across the hop - OnClose can drop the session's ref while we're queued.
+			if( !IsClosing() )
+				DoRead( move(session) );
 		});
 	}
 
-	//strand.  One outstanding async_write at a time - the queue is what serializes them, and its completion drives the next.
+	$::DoRead( sp<TSession> session )ι->void{
+		_reading = true;
+		_ws.async_read( _buffer, net::bind_executor(_strand, [this, self=this->shared_from_this(), session=move(session)]( beast::error_code ec, uint )mutable{
+			_reading = false;
+			if( ec && !_shaking && !_transportClosed )//else we ended the read, and the reason is known or async_close's result.
+				Fail( move(session), ec );
+			else if( IsClosing() )
+				DoClose();//the message, if there is one, is dropped.
+			else{
+				OnRead( session, {(uint8_t*)_buffer.data().data(), _buffer.size()} );
+				_buffer.clear();
+				if( !IsClosing() )
+					DoRead( move(session) );
+			}
+		}) );
+	}
+
+	$::Write( string&& buffer, sp<TSession> session )ι->void{
+		net::dispatch( _strand, [this, self=this->shared_from_this(), item=WriteItem{move(buffer), move(session)}]()mutable{
+			if( IsClosing() )
+				return;//a close frame is itself a write-type op, so nothing may be initiated once Close has started.
+			if( !_writing ){
+				_writeQueue.push_back( move(item) );
+				DoWrite();
+			}
+			else if( _waiting && _waiting+item.Size()>MaxWaiting )//no close frame:  it would wait behind the same peer.
+				Fail( move(item.Session), net::error::no_buffer_space );
+			else{//the in-flight write's completion picks this up.
+				_waiting += item.Size();
+				_writeQueue.push_back( move(item) );
+			}
+		});
+	}
+
+	//One outstanding async_write at a time - the queue is what serializes them, and its completion drives the next.
 	$::DoWrite()ι->void{
 		_writing = true;
-		_ws.async_write( net::buffer(_writeQueue.front().Buffer), net::bind_executor(_strand, [this, self=this->shared_from_this()]( beast::error_code ec, uint bytes )mutable{
-			const auto expected = _writeQueue.front().Buffer.size();
+		_ws.async_write( net::buffer(_writeQueue.front().Buffer), net::bind_executor(_strand, [this, self=this->shared_from_this()]( beast::error_code ec, uint )mutable{
 			auto session = move( _writeQueue.front().Session );
 			_writeQueue.pop_front();
 			_writing = false;
-			if( ec || expected!=bytes )
-				OnWriteError( move(session), ec );
-			if( _closeSession )//Close arrived while this write was outstanding and left the finish to us.
+			if( ec )
+				Fail( move(session), ec );
+			else if( IsClosing() )
 				DoClose();
-			else if( !_writeQueue.empty() && !_closing.test() )//closing without a parked session: Close's hop is still queued behind us and finishes itself.
+			else if( !_writeQueue.empty() ){
+				_waiting -= _writeQueue.front().Size();
 				DoWrite();
+			}
 		}) );
 	}
 
 	$::Close( sp<TSession> session, websocket::close_code code )ι->void{
 		if( _closing.test_and_set() )
 			return;//already closing - a second async_close would overlap the first (write-type op).
-		net::dispatch( _strand, [this, self=this->shared_from_this(), session=move(session), code]()mutable{//self keeps the stream alive across the hop, and until the deadline resolves either way.
-			_closeSession = move( session );
+		net::dispatch( _strand, [this, self=this->shared_from_this(), session=move(session), code]()mutable{
+			if( _closed )
+				return;//a read or a write failed ahead of this hop.
 			_closeCode = code;
-			//A close frame is a write: a peer that stopped reading (TCP backpressure) would stall it - or the write it is queued
-			//behind - indefinitely, so OnClosed never fires: the server wedges shutdown at the executor drain and the client
-			//(#13) hangs IClientSocketSession::Shutdown's BlockAwait.  On deadline, close the transport; the aborted op
-			//completes on the strand and DoClose finishes without a handshake.
-			if( _open ){
-				_closeDeadline = ms<net::steady_timer>( _strand, CloseTimeout );
-				_closeDeadline->async_wait( net::bind_executor(_strand, [this, self]( beast::error_code ec ){
-					if( ec )
-						return;//cancelled - close completed in time.
-					_transportClosed = true;
-					beast::get_lowest_layer( _ws ).close();
-				}) );
-			}
-			if( !_writing )
-				DoClose();//else the write's completion runs it - async_close must not overlap a pending write.
+			if( !_closeSession )
+				_closeSession = move( session );
+			DoClose();
 		});
 	}
 
-	//strand.  Every ending funnels here - Close(), and a failed write.  _closeSession is the once-only token: OnClosed runs exactly once.
+	$::Fail( sp<TSession> session, beast::error_code ec )ι->void{
+		_closing.test_and_set();
+		SetReason( ec );
+		if( !_closeSession )
+			_closeSession = move( session );
+		if( ec==net::error::operation_aborted && _reading )
+			StartDeadline();//the read has the reason, and may still be answering the peer's close frame.
+		else
+			CloseTransport();
+		DoClose();
+	}
+
 	$::DoClose()ι->void{
-		auto session = move( _closeSession );
-		if( !session )
+		if( !_closeSession )
+			return;//Close's hop is queued behind us, or OnClosed has run.
+		//A close frame is a write: a peer that stopped reading (TCP backpressure) would stall it - or the write it is queued
+		//behind - indefinitely, so OnClosed never fires: the server wedges shutdown at the executor drain and the client
+		//(#13) hangs IClientSocketSession::Shutdown's BlockAwait.
+		if( _open && !_transportClosed )
+			StartDeadline();
+		if( _writing || _shaking )
 			return;
 		_writeQueue.clear();//nothing queued can go out now - drop the frames, and the session refs they hold, here rather than at destruction.
-		if( !_open || _transportClosed ){//handshake never completed, or the deadline already tore the transport down: async_close is invalid either way.
-			if( !_transportClosed )
-				beast::get_lowest_layer( _ws ).close();//abort the pending accept/connect at the transport; its completion eats the error.
-			if( _closeDeadline )
-				_closeDeadline->cancel();
-			OnClosed( move(session), _transportClosed ? beast::error::timeout : beast::error_code{} );
+		if( _open && !_transportClosed && !_reason ){
+			_shaking = true;
+			_ws.async_close( _closeCode, net::bind_executor(_strand, [this, self=this->shared_from_this()]( beast::error_code ec )mutable{
+				_shaking = false;
+				SetReason( ec );
+				CloseTransport();
+				DoClose();
+			}) );
 			return;
 		}
-		_ws.async_close( _closeCode, net::bind_executor(_strand, [this, self=this->shared_from_this(), session=move(session)]( beast::error_code ec )mutable{
-			if( _closeDeadline )
-				_closeDeadline->cancel();//completed in time - stand the deadline down before it tears the transport out from under a finished close.
-			OnClosed( move(session), ec );
+		if( !_open )
+			CloseTransport();//aborts the pending accept/connect;  Opened answers its completion.
+		if( _reading )
+			return;
+		if( _closeDeadline )
+			_closeDeadline->cancel();
+		_closed = true;
+		OnClosed( move(_closeSession), _reason );
+	}
+
+	$::StartDeadline()ι->void{
+		if( _closeDeadline )
+			return;
+		_closeDeadline.emplace( _strand, CloseTimeout );
+		_closeDeadline->async_wait( net::bind_executor(_strand, [this, self=this->shared_from_this()]( beast::error_code ec ){
+			if( ec || _closed )
+				return;//ended in time.
+			SetReason( beast::error::timeout );
+			CloseTransport();//DoClose finishes when the aborted op completes.
 		}) );
 	}
 #undef $

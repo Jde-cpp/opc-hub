@@ -60,6 +60,8 @@ namespace Jde{
 		Ω From( runtime_error&& e )ι->up<Exception>;//a caught runtime_error with its type:  a Jde one moved, any other wrapped.
 
 		Exception( string value, ExceptionArgs args={}, SRCE )ι;
+		//A bare number is a format's argument, whose constructor takes the source location first:  here it was the code, and the message kept its {}.
+		template<std::convertible_to<uint32> T> requires( !std::same_as<T,EHttpStatus> ) Exception( string value, T code, SRCE )=delete;
 		$ Exception( SL sl, ExceptionArgs args, std::exception&& inner, Logging::Format<Args...> m="", Args&&... sargs )ι;
 		$ Exception( SL sl, ExceptionArgs args, Logging::Format<Args...> m, Args&&... sargs )ι;
 

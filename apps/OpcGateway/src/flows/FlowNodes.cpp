@@ -3,7 +3,6 @@
 #include <jde/fwk/settings.h>
 #include <jde/fwk/str.h>
 #include <jde/web/client/http/ClientHttpAwait.h>
-#include <jde/web/client/http/ClientHttpResException.h>
 #include <jde/calendar/client/Calendars.h>
 #include <jde/opc/uatypes/DateTime.h>
 #include <jde/flows/Allow.h>
@@ -935,27 +934,9 @@ namespace Jde::Opc::Gateway{
 	};
 
 	//`http request`.
-	struct HttpSend final{ string Host; string Target; PortType Port; bool Ssl; http::verb Verb; string Body; string ContentType; };
+	struct HttpSend final{ Web::Client::Url Url; http::verb Verb{ http::verb::get }; string Body; string ContentType; };
 	constexpr std::array<sv,2> _outputs{ "text", "json" };
 	Ω allowed( sv host )ι->bool{ return Flows::HostAllowed( host, Settings::FindStringArray("/gateway/flows/http/allow") ); }
-	//A url as its request is sent:  http or https, the host without an IPv6 literal's brackets, the scheme's port without one.
-	//One with a user is refused:  the host the list is asked about is the whole of what the request connects to.
-	Ω parseUrl( sv url )ε->HttpSend{
-		let parts = Str::ParseUrl( url );
-		let scheme = Str::ToLower( string{parts.Scheme} );
-		THROW_IF( scheme!="http" && scheme!="https", "'{}' is not an http or https url.", url );
-		HttpSend y{ .Host=string{parts.Host}, .Target=parts.Path.empty() ? string{"/"} : string{parts.Path}, .Port=PortType(scheme=="https" ? 443 : 80), .Ssl=scheme=="https", .Verb=http::verb::get, .Body={}, .ContentType={} };
-		if( y.Host.size()>1 && y.Host.front()=='[' && y.Host.back()==']' )
-			y.Host = y.Host.substr( 1, y.Host.size()-2 );
-		THROW_IF( y.Host.empty(), "'{}' names no host.", url );
-		THROW_IF( y.Host.contains('@'), "'{}' carries a user, which a flow's request does not send.", url );
-		if( parts.Port.size() ){
-			let port = Str::TryTo<PortType>( string{parts.Port} );
-			THROW_IF( !port, "'{}' has a port that is not one.", url );
-			y.Port = *port;
-		}
-		return y;
-	}
 	Ω verb( sv method )ε->http::verb{
 		let y = http::string_to_verb( Str::ToUpper(string{method}) );
 		THROW_IF( y==http::verb::unknown, "'{}' is not an http method.", method );
@@ -968,22 +949,22 @@ namespace Jde::Opc::Gateway{
 			_captured{ captured },
 			_self{ ms<Tether<HttpOut>>(*this) }{
 			if( let url = Prop::FindText(def.Props, "url") )
-				_url = parseUrl( *url );
+				_url = Web::Client::Url{ *url };
 			if( let method = Prop::FindText(def.Props, "method") )
 				_verb = verb( *method );
 		}
 		~HttpOut(){ _self->Cut(); }
 		α Stop()ι->void override{ _self->Cut(); }
 		α OnStrand( absl::AnyInvocable<void()> f )ι->void{ Post( std::move(f) ); }
-		α Url()Ι->const optional<HttpSend>&{ return _url; }
+		α Url()Ι->const optional<Web::Client::Url>&{ return _url; }
 		//The props' url, method and content type, else the message's `url` and `method`, with its payload the body of a
 		//method that has one.  The host is checked here, at the send, whatever a deploy saw.  MaxRequests are out at once:
 		//the rest wait here, the oldest dropped past the flow's queue.  A replay's sends none:  the request is its capture.
 		α Receive( Message& m )ε->void override{
 			let named = Json::FindSV( m.Json, "url" );
 			THROW_IF( !_url && !named, "The node has no `url`, and the message none." );
-			auto send = _url ? *_url : parseUrl( *named );
-			THROW_IF( !allowed(send.Host), "'{}' is not a host /gateway/flows/http/allow lets a flow reach.", send.Host );
+			HttpSend send{ .Url=_url ? *_url : Web::Client::Url{*named}, .Body={}, .ContentType={} };
+			THROW_IF( !allowed(send.Url.Origin.Host), "'{}' is not a host /gateway/flows/http/allow lets a flow reach.", send.Url.Origin.Host );
 			let method = Json::FindSV( m.Json, "method" );
 			send.Verb = _verb ? *_verb : method ? verb( *method ) : http::verb::get;
 			if( send.Verb!=http::verb::get && send.Verb!=http::verb::head && send.Verb!=http::verb::delete_ ){
@@ -992,8 +973,7 @@ namespace Jde::Opc::Gateway{
 				send.ContentType = _contentType ? *_contentType : payload.is_string() ? "text/plain" : "application/json";
 			}
 			if( _captured ){
-				let port = send.Port==(send.Ssl ? 443 : 80) ? string{} : Ƒ( ":{}", send.Port );
-				jobject request{ {"method", http::to_string(send.Verb)}, {"url", Ƒ("{}://{}{}{}", send.Ssl ? "https" : "http", send.Host.contains(':') ? Ƒ("[{}]", send.Host) : send.Host, port, send.Target)} };
+				jobject request{ {"method", http::to_string(send.Verb)}, {"url", send.Url.ToString()} };
 				if( send.ContentType.size() ){
 					request["contentType"] = send.ContentType;
 					request["body"] = send.Body;
@@ -1033,43 +1013,17 @@ namespace Jde::Opc::Gateway{
 				Requesting( _self, move(m), move(send), _json );
 			}
 		}
-		//The request, and each redirect it is answered with, to a host the list allows:  the await follows none itself, so
-		//every hop is checked as the first was.  One to a host outside the list ends the request with the redirect as its answer.
+		//The request, and each redirect it is answered with, to a host the list allows:  every hop is checked as the first was.
+		//One to a host outside the list ends the request with the redirect as its answer.
 		Ω Requesting( sp<Tether<HttpOut>> node, Message m, HttpSend send, bool json )ι->VoidTask{
 			using Web::Client::ClientHttpAwait; using Web::Client::HttpAwaitArgs;
 			string error;
 			try{
-				Web::Client::ClientHttpRes res;
-				for( uint hop=0;; ++hop ){
-					try{
-						res = co_await Any( ClientHttpAwait{send.Host, send.Target, send.Body, send.Port, HttpAwaitArgs{.ContentType=send.ContentType, .Verb=send.Verb, .IsSsl=send.Ssl, .AllowRedirects=false}} );
-					}
-					catch( const Web::Client::ClientHttpResException& e ){
-						if( !e.Res().IsRedirect() )
-							throw;
-						res = e.Res();
-					}
-					if( !res.IsRedirect() )
-						break;
-					let status = (uint)res.Status();
-					let location = res[http::field::location];
-					THROW_IF( hop>=FlowNodes::MaxRedirects, "({}) It was redirected {} times, the last to '{}'.", status, hop+1, location );
-					auto [host, to, port, ssl] = res.RedirectVariables();
-					if( host.size() ){
-						if( host.size()>1 && host.front()=='[' && host.back()==']' )
-							host = host.substr( 1, host.size()-2 );
-						THROW_IF( !allowed(host), "({}) It was redirected to '{}', whose host /gateway/flows/http/allow does not let a flow reach.", status, location );
-						send.Host = move( host );
-						send.Port = port;
-						send.Ssl = ssl;
-					}
-					send.Target = move( to );
-					if( status<307 && send.Verb!=http::verb::get && send.Verb!=http::verb::head ){//as a browser follows a 301, 302 or 303.
-						send.Verb = http::verb::get;
-						send.Body.clear();
-						send.ContentType.clear();
-					}
-				}
+				let& server = send.Url.Origin;
+				auto onRedirect = []( const Web::Client::ClientHttpRes& res, const Web::Client::Url& to ){
+					THROW_IF( !allowed(to.Origin.Host), "({}) It was redirected to '{}', whose host /gateway/flows/http/allow does not let a flow reach.", (uint)res.Status(), res[http::field::location] );
+				};
+				let res = co_await Any( ClientHttpAwait{server.Host, send.Url.Target, move(send.Body), server.Port, HttpAwaitArgs{.ContentType=move(send.ContentType), .Verb=send.Verb, .IsSsl=server.IsSsl, .Redirects=FlowNodes::MaxRedirects, .OnRedirect=onRedirect}} );
 				m.Json["statusCode"] = (uint)res.Status();
 				jobject headers;
 				for( let& field : res.Headers() )
@@ -1082,7 +1036,7 @@ namespace Jde::Opc::Gateway{
 			}
 			node->Post( [m=move(m), error=move(error)]( HttpOut& out )mutable{ out.Answered( move(m), move(error) ); } );
 		}
-		optional<HttpSend> _url;
+		optional<Web::Client::Url> _url;
 		optional<http::verb> _verb;
 		const optional<string> _contentType;
 		const bool _json;
@@ -1480,7 +1434,7 @@ namespace Jde::Opc::Gateway{
 		case ENodeType::HttpRequest:{
 			HttpOut out{ node };
 			if( let& url = out.Url(); url )
-				THROW_IF( !allowed(url->Host), "`url`'s host '{}' is not one /gateway/flows/http/allow lets a flow reach.", url->Host );
+				THROW_IF( !allowed(url->Origin.Host), "`url`'s host '{}' is not one /gateway/flows/http/allow lets a flow reach.", url->Origin.Host );
 			break;
 		}
 		default:

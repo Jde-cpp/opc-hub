@@ -12,10 +12,10 @@
 #include <jde/ql/QLAwait.h>
 #include <jde/access/AccessListener.h>
 #include <jde/app/server/ql/AppServerQL.h>
-#include <jde/web/server/Sessions.h>
 #include <jde/opc/server/UAConfig.h>
 #include <jde/opc/server/UATrust.h>
 #include "../src/ql/OpcQL.h"
+#include "../src/web/WebServer.h"
 #include "helpers.h"
 #define let const auto
 
@@ -334,8 +334,8 @@ namespace Jde::Opc::Server::Tests{
 
 	//#255:  the instance page's Web Sessions tab, as InstanceSessionsAwait forwards it - raw, over the socket.
 	TEST_F( AccessTests, SessionsQueryFromTheAppServer ){
-		let session = Web::Server::Sessions::Add( Jde::UserPK{1}, "10.255.0.5", false );
-		absl::Cleanup remove{ [&]{ Web::Server::Sessions::Remove( session->SessionId ); } };
+		let session = Server::WebSessions()->Add( Jde::UserPK{1}, "10.255.0.5", false );
+		absl::Cleanup remove{ [&]{ Server::WebSessions()->Remove( session->SessionId ); } };
 		auto q = QL::Parse( "sessions{ endpoint }", {}, {}, true );
 		let y = BlockAwait( move(*_app->ClientQuery(move(q), _app->UserPK())) );
 		ASSERT_TRUE( y.is_array() ) << serialize( y );
@@ -343,8 +343,8 @@ namespace Jde::Opc::Server::Tests{
 	}
 	//and this server's own ql answers no sessions query:  opcAuthorize holds no `sessions` resource, so a gate here would pass anyone.
 	TEST_F( AccessTests, SessionsAreNotThisServersQuery ){
-		let session = Web::Server::Sessions::Add( Jde::UserPK{1}, "10.255.0.14", false );
-		absl::Cleanup remove{ [&]{ Web::Server::Sessions::Remove( session->SessionId ); } };
+		let session = Server::WebSessions()->Add( Jde::UserPK{1}, "10.255.0.14", false );
+		absl::Cleanup remove{ [&]{ Server::WebSessions()->Remove( session->SessionId ); } };
 		EXPECT_THROW( (BlockAwait<QL::QLAwait<jvalue>,jvalue>(QL::QLAwait<jvalue>{"sessions{ endpoint }", {}, Jde::UserPK{}, Server::QLPtr()})), std::exception );
 	}
 

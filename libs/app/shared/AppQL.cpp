@@ -14,8 +14,8 @@ namespace Jde::App{
 		QL::Declare( query, "status", "Json", "This process:  { memory startTime uptimeSeconds timeZone }, and an app's own.  A signed-in caller" );
 		QL::Declare( query, "logSetting", "Json", "The running log levels by sink, { text binary appServer tags }.  Read on logs" );
 		QL::Declare( query, "logs", "Json", "The log's lines, { entries strings }.  A filter is a value, a list of them, or its operators:  { gt, lt }.  Read on logs", {
-			{"time", "Json", "{ gt, lt } bounds the files read"}, {"level", "Json"}, {"tags", "Json"}, {"text", "Json", "The line's template"}, {"message", "Json", "The line as written"},
-			{"args", "Json", "Any one of the line's arguments"}, {"line", "Json"}, {"appId", "Json"}, {"appInstanceId", "Json"}, {"templateId", "Json"},
+			{"time", "Json", "{ gt, lt } bounds the files read"}, {"level", "Json", "Its name or number"}, {"tags", "Json", "Any one of them, by name or number"}, {"text", "Json", "The line's template"}, {"message", "Json", "The line as written"},
+			{"args", "Json", "Any one of the line's arguments"}, {"line", "Json"}, {"appId", "Json", "0 for the process's own lines"}, {"appInstanceId", "Json", "As appId"}, {"templateId", "Json"},
 			{"limit", "UInt"}, {"offset", "UInt"}, {"skip", "UInt"}, {"orderBy", "Json"}
 		} );
 		QL::Declare( QL::ERootType::Mutation, "updateLogSetting", "Json", "Sets this process's log levels, and has the app server keep them unless `persist` is false.  Update on logs", {

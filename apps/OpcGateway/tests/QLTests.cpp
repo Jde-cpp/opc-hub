@@ -6,6 +6,7 @@
 #include "utils/helpers.h"
 #include <jde/fwk/str.h>
 #include <jde/web/client/proto/Web.FromServer.pb.h>
+#include <jde/tests/Capture.h>
 #include <jde/tests/HttpTest.h>
 #include "../src/GatewayAppClient.h"
 #include "../src/auth/OpcServerSession.h"
@@ -21,19 +22,20 @@
 
 namespace Jde::Opc::Gateway::Tests{
 	using Web::Client::ClientHttpResException;
+	using Web::Client::ClientSocketAwait;
 	constexpr ELogTags _tags{ ELogTags::Test };
 
 	//A real web session, not a fabricated id:  SessionCounts sweeps out entries whose session Web::Server no longer knows, so a
 	//seeded credential only survives to be counted if there is a live session behind it.
 	Ω addSession( string token )ι->SessionPK{
-		auto session = Web::Server::Sessions::Add( AppClient()->UserPK(), string{"127.0.0.1"}, false );
+		auto session = Gateway::WebSessions()->Add( AppClient()->UserPK(), string{"127.0.0.1"}, false );
 		Credential cred{ move(token) }; cred.SetUserPK( AppClient()->UserPK() );
 		AddSession( session->SessionId, OpcServerSlug, move(cred) );
 		return session->SessionId;
 	}
 	Ω removeSession( SessionPK sessionId )ι->void{
 		Logout( sessionId );
-		Web::Server::Sessions::Remove( sessionId );
+		Gateway::WebSessions()->Remove( sessionId );
 	}
 
 	//What a test may set on a client that production sets only from its own callbacks - UAClient befriends it.
@@ -307,7 +309,7 @@ namespace Jde::Opc::Gateway::Tests{
 
 	//A session that ends without a /logout - a timeout, a purge, a browser that never came back - must stop being counted.
 	//Nothing but that logout ever removed an entry, so opcSessions reported every session that had touched the slug since
-	//startup, an ever-climbing number that opcConnections (drained by the idle ttl) never matched.
+	//startup, an ever-climbing number that opcConnections (drained by the idle ttl) never matched.  Sessions::OnEnded tells it now.
 	TEST_F( QLTests, deadSessionsAreNotCounted ){
 		let count = []ι->uint32 {
 			uint32 y{};
@@ -320,9 +322,9 @@ namespace Jde::Opc::Gateway::Tests{
 		let before = count();
 		let sessionId = addSession( "deadSessionTestToken" );
 		EXPECT_EQ( count(), before+1 );
-		Web::Server::Sessions::Remove( sessionId ); //the session ends;  nothing tells the gateway.
+		Gateway::WebSessions()->Remove( sessionId );
 		EXPECT_EQ( count(), before );
-		EXPECT_FALSE( GetCredential(sessionId, OpcServerSlug) ) << "the swept entry takes its cached credential with it.";
+		EXPECT_FALSE( GetCredential(sessionId, OpcServerSlug) ) << "the session takes its cached credential with it.";
 	}
 
 	TEST_F( QLTests, serverConnectionSessions ){
@@ -970,5 +972,35 @@ namespace Jde::Opc::Gateway::Tests{
 			ADD_FAILURE() << "a closed socket's failure read as the gateway's answer: " << e.what();
 		}
 		catch( const std::exception& ){}
+	}
+
+	//Nothing awaits its answer, which finds the socket gone.
+	Ω unanswered( sp<GatewayClientSocket> socket, string query, jobject vars )ι->ClientSocketAwait<jvalue>::Task{
+		try{
+			co_await socket->Query( move(query), move(vars), true );
+		}
+		catch( const std::exception& ){}
+	}
+	//web-review4 #38:  a query whose socket closes under it answers a session that nothing but the query holds.
+	TEST_F( QLTests, socketClosedMidQuery ){
+		const string slug{ "qlTestsClosedMidQuery" };
+		absl::Cleanup removed = [&]{ fs::remove( UAClient::CryptoSettings(slug).Certificate.Path ); };
+		const Logging::Capture closes{ ELogTags::SocketServerRead, ELogLevel::Trace };
+		const Logging::Capture answers{ ELogTags::Exception, ELogLevel::Debug };
+		boost::asio::io_context ctx;
+		boost::asio::ip::tcp::acceptor silent{ ctx, {boost::asio::ip::make_address("127.0.0.1"), 0} };//answers no HEL, so the query is out until its requestTimeout.
+		silent.non_blocking( true );
+		boost::asio::ip::tcp::socket peer{ ctx };
+
+		auto session = GatewayClientSocket::Open( "localhost", GatewayPort(), AppClient()->SessionId() );
+		let id = Ƒ( "{:x}", session->Id() );
+		unanswered( session, "testConnection( opc: $opc, url: $url, requestTimeout: $requestTimeout ){ applicationUri }", {{"opc", slug}, {"url", Ƒ("opc.tcp://127.0.0.1:{}", silent.local_endpoint().port())}, {"requestTimeout", 2000}} );
+		ASSERT_TRUE( WaitUntil([&]{ boost::system::error_code ec; silent.accept( peer, ec ); return !ec; }) ) << "the query's connect reached the listener";
+		BlockAwait( session->Close(false, SRCE_CUR) );
+		let closed = Ƒ( "[{}.0]ServerSocket::OnClose.", id );
+		ASSERT_TRUE( WaitUntil([&]{ return !closes.Find(closed).empty(); }) );
+		let answered = [&]{ return !answers.Find( [&](const Logging::Entry& e){ let m = e.Message(); return m.starts_with(Ƒ("[{}.", id)) && m.contains("did not complete the connection"); } ).empty(); };
+		EXPECT_FALSE( answered() ) << "the query is still out";
+		EXPECT_TRUE( WaitUntil(answered) ) << "the query ended on the session it started on";
 	}
 }

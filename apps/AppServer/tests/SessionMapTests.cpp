@@ -2,6 +2,7 @@
 #include <jde/app/server/WebServer.h>
 #include "helpers.h"
 #include "../src/ServerSocketSession.h"
+#include "../src/ql/AppInstanceMAwait.h"
 #define let const auto
 
 //the _sessions registry in WebServer.cpp: FindApp targeting, FindConnection/FindApplications lookups, and the
@@ -39,6 +40,16 @@ namespace Jde::App::Server::Tests{
 		EXPECT_EQ( instances[0].instance_name(), "find-1" );
 		EXPECT_EQ( instances[0].pid(), 4242u );
 		EXPECT_TRUE( Server::FindApplications("Tests.NoSuchApp").empty() );
+	}
+
+	//403, not a 401, on which a page drops its session.
+	TEST_F( SessionMapTests, AnotherHostsInstanceIsNotStopped ){
+		auto client = Connect();
+		let pks = RegisterInstance( *client, "Tests.StopRemote", "stop-1", "stop-host", 0 );
+		const QL::MutationQL stop{ "stopApplicationInstance", {{"id", pks.Connection}}, ms<jobject>(), nullopt, true, {}, true };//built here:  a request's is refused as it is parsed, no table having the name.
+		auto await = Server::AppInstanceMutation( stop, SRCE_CUR );
+		ASSERT_TRUE( await );
+		EXPECT_EQ( Status([&]{ BlockAwait<TAwait<jvalue>,jvalue>(move(*await)); }), EHttpStatus::Forbidden );
 	}
 
 	TEST_F( SessionMapTests, FindAppTargetsInstance ){
@@ -120,21 +131,85 @@ namespace Jde::App::Server::Tests{
 	//OpcServer's UAAccess renewal, the gateway's lookup) slides it, so an OPC session whose browser reaches the AppServer
 	//through nothing but the gateway outlives /http/socketTimeout.  An unregistered socket gets a read only - it has not
 	//proven possession of the id - and an expired session is not revived.
-	Ω sessionInfo( RawClientSession& session, SessionPK id )->optional<FromServerMessage>{
-		let requestId = Send( session, [id](auto& m){ m.set_session_info( id ); } );
+	Ω sessionInfo( RawClientSession& session, SessionPK id, bool hasSocket=false )->optional<FromServerMessage>{
+		let requestId = Send( session, [=](auto& m){
+			auto& ask = *m.mutable_session_info();
+			ask.set_session_id( id );
+			ask.set_has_socket( hasSocket );
+		});
 		return session.WaitFor( [requestId](const FromServerMessage& m){ return m.request_id()==requestId && (m.value_case()==FromServerMessage::kSessionInfo || m.value_case()==FromServerMessage::kException); } );
 	}
 
 	TEST_F( SessionMapTests, SessionInfoSlidesForRegisteredInstance ){
 		let id = MintSession();//socket-backed: NewExpiration is /http/socketTimeout, a day.
-		auto info = Web::Server::Sessions::Find( id ); ASSERT_TRUE( info );
+		auto info = App::Server::WebSessions()->Find( id ); ASSERT_TRUE( info );
 		info->Expiration = steady_clock::now()+std::chrono::minutes{1};//about to lapse.
 		auto client = Connect();
 		RegisterInstance( *client, "Tests.SessionSlide", "slide-1", "slide-host", 0 );
 		auto reply = sessionInfo( *client, id );
 		ASSERT_TRUE( reply );
 		ASSERT_EQ( reply->value_case(), FromServerMessage::kSessionInfo );
-		EXPECT_GT( info->Expiration, steady_clock::now()+std::chrono::hours{1} );
+		EXPECT_GT( info->Expiration.load(), steady_clock::now()+std::chrono::hours{1} );
+	}
+
+	//A page whose one socket is a gateway's:  signed in over rest, its session here had /http/timeout, and lapsed under an idle page.
+	TEST_F( SessionMapTests, SessionInfoTakesTheAskersSocket ){
+		let session = App::Server::WebSessions()->Add( Jde::UserPK{1}, string{Host}, false );
+		absl::Cleanup remove{ [&]{ App::Server::WebSessions()->Remove( session->SessionId ); } };
+		auto client = Connect();
+		RegisterInstance( *client, "Tests.SessionSlide", "slide-3", "slide-host", 0 );
+		let ttl = [&]( bool hasSocket ){
+			auto reply = sessionInfo( *client, session->SessionId, hasSocket );
+			return reply ? std::chrono::milliseconds{ reply->session_info().expires_in_ms() } : std::chrono::milliseconds{};
+		};
+		let rest = ttl( false );
+		EXPECT_GT( rest, 0ms ) << "the time left, not a time by this machine's clock";
+		EXPECT_LE( rest, Web::Server::Sessions::RestSessionTimeout() );
+		EXPECT_GT( ttl(true), Web::Server::Sessions::RestSessionTimeout() );
+	}
+
+	//web-review4 #9:  a session ended here - logged out, purged, lapsed - is told to every registered instance, whose copy would go on.
+	TEST_F( SessionMapTests, AnEndedSessionIsToldToTheInstances ){
+		auto instance = Connect(); auto page = Connect();
+		RegisterInstance( *instance, "Tests.SessionsEnded", "ended-1", "ended-host", 0 );
+		let told = []( RawClientSession& client, SessionPK id, std::chrono::seconds timeout ){
+			return client.WaitFor( [id](const FromServerMessage& m){
+				let& ids = m.sessions_ended().session_ids();
+				return m.value_case()==FromServerMessage::kSessionsEnded && std::find( ids.begin(), ids.end(), id )!=ids.end();
+			}, timeout ).has_value();
+		};
+		let removed = MintSession();
+		App::Server::WebSessions()->Remove( removed );
+		EXPECT_TRUE( told(*instance, removed, std::chrono::seconds{10}) );
+		EXPECT_FALSE( told(*page, removed, std::chrono::seconds{0}) ) << "a session id told to a socket that has registered nothing";
+
+		let lapsed = MintSession();
+		App::Server::WebSessions()->Find( lapsed )->Expiration = steady_clock::now()-std::chrono::minutes{1};
+		EXPECT_FALSE( App::Server::WebSessions()->Extend(lapsed) );
+		EXPECT_TRUE( told(*instance, lapsed, std::chrono::seconds{10}) );
+	}
+
+	//Its session is its socket's:  an instance that has nothing to say for /http/socketTimeout isn't dropped for it.
+	TEST_F( SessionMapTests, AnInstancesSessionDoesNotLapse ){
+		let id = MintSession();
+		auto client = Connect();
+		let requestId = Send( *client, [id](auto& m){
+			auto& instance = *m.mutable_instance();
+			instance.set_application( "Tests.SessionHeld" );
+			instance.set_instance_name( "session-held" );
+			instance.set_host( "session-held-host" );
+			instance.set_pid( 1234 );
+			instance.set_session_id( id );
+		});
+		AwaitInstance( *client, requestId, "session-held" );
+		auto session = App::Server::WebSessions()->Find( id ); ASSERT_TRUE( session );
+		session->Expiration = steady_clock::now()-std::chrono::minutes{1};
+		let user = MintSession();
+		absl::Cleanup remove{ [user]{ App::Server::WebSessions()->Remove( user ); } };
+		auto reply = sessionInfo( *client, user );
+		ASSERT_TRUE( reply ) << "closed";
+		EXPECT_EQ( reply->value_case(), FromServerMessage::kSessionInfo );
+		EXPECT_GT( session->Expiration.load(), steady_clock::now() );
 	}
 
 	//An unregistered socket is refused, not answered: answered to anyone, kSessionInfo was an existence-and-owner oracle over the
@@ -142,21 +217,21 @@ namespace Jde::App::Server::Tests{
 	//#8, reversed for the demo - reviews-issue/demo-0.4-preauth.md).  The reply is the same NotFound a real miss gives.
 	TEST_F( SessionMapTests, SessionInfoRefusedForUnregisteredSocket ){
 		let id = MintSession();
-		auto info = Web::Server::Sessions::Find( id ); ASSERT_TRUE( info );
+		auto info = App::Server::WebSessions()->Find( id ); ASSERT_TRUE( info );
 		let soon = steady_clock::now()+std::chrono::minutes{1};
 		info->Expiration = soon;
 		auto client = Connect();//no kInstance - a browser, or anything else that has not registered.
 		auto reply = sessionInfo( *client, id );
 		ASSERT_TRUE( reply );
 		EXPECT_EQ( reply->value_case(), FromServerMessage::kException );
-		EXPECT_EQ( info->Expiration, soon ) << "neither slid nor read";
+		EXPECT_EQ( info->Expiration.load(), soon ) << "neither slid nor read";
 	}
 
 	//A registration speaks for an application and unlocks the server-to-server arms, so it needs a signed-in principal - not the
 	//anonymous (UserPK 0) or guest session /serverSettings hands any visitor (appserver-review3 #4/#5, reversed for the demo).
 	TEST_F( SessionMapTests, InstanceRefusedForAnonymousSession ){
 		let id = MintSession( Jde::UserPK{0} );
-		absl::Cleanup remove{ [id]{ Web::Server::Sessions::Remove( id ); } };
+		absl::Cleanup remove{ [id]{ App::Server::WebSessions()->Remove( id ); } };
 		auto client = Connect();
 		let requestId = Send( *client, [id](auto& m){
 			auto& instance = *m.mutable_instance();
@@ -186,29 +261,29 @@ namespace Jde::App::Server::Tests{
 			instance.set_session_id( id );
 		});
 		AwaitInstance( *client, requestId, "session-end" );
-		ASSERT_TRUE( Web::Server::Sessions::Find(id) );
+		ASSERT_TRUE( App::Server::WebSessions()->Find(id) );
 		BlockAwait( client->Close(true, SRCE_CUR) );
-		EXPECT_TRUE( WaitUntil([id]{ return !Web::Server::Sessions::Find(id); }) );
+		EXPECT_TRUE( WaitUntil([id]{ return !App::Server::WebSessions()->Find(id); }) );
 	}
 
 	//A browser's session (kSessionId) outlives its socket - a reload reconnects on it.
 	TEST_F( SessionMapTests, ABrowsersSessionOutlivesItsSocket ){
 		let id = MintSession();
-		absl::Cleanup remove{ [id]{ Web::Server::Sessions::Remove( id ); } };
+		absl::Cleanup remove{ [id]{ App::Server::WebSessions()->Remove( id ); } };
 		auto client = Connect();
 		let requestId = Send( *client, [id](auto& m){ m.set_session_id( id ); } );
 		ASSERT_TRUE( client->WaitFor([requestId](const FromServerMessage& m){ return m.request_id()==requestId && m.value_case()==FromServerMessage::VALUE_NOT_SET; }) ) << "no Complete for the kSessionId";
 		BlockAwait( client->Close(true, SRCE_CUR) );
 		std::this_thread::sleep_for( std::chrono::milliseconds{250} );//give a wrongful removal time to land.
-		EXPECT_TRUE( Web::Server::Sessions::Find(id) );
+		EXPECT_TRUE( App::Server::WebSessions()->Find(id) );
 	}
 
 	//pre-auth-pass.md #4:  an expired session not yet trimmed was answered as found, with its past expiration, and a split gateway
 	//took it as live.  It is NotFound, as a trimmed one is.
 	TEST_F( SessionMapTests, SessionInfoDoesNotReviveExpired ){
 		let id = MintSession();
-		absl::Cleanup remove{ [id]{ Web::Server::Sessions::Remove( id ); } };
-		auto info = Web::Server::Sessions::Find( id ); ASSERT_TRUE( info );
+		absl::Cleanup remove{ [id]{ App::Server::WebSessions()->Remove( id ); } };
+		auto info = App::Server::WebSessions()->Find( id ); ASSERT_TRUE( info );
 		let past = steady_clock::now()-std::chrono::minutes{1};
 		info->Expiration = past;
 		auto client = Connect();
@@ -217,6 +292,6 @@ namespace Jde::App::Server::Tests{
 		ASSERT_TRUE( reply );
 		ASSERT_EQ( reply->value_case(), FromServerMessage::kException ) << "answered as found";
 		EXPECT_EQ( reply->exception().status_code(), underlying(EHttpStatus::NotFound) );
-		EXPECT_EQ( info->Expiration, past );
+		EXPECT_EQ( info->Expiration.load(), past );
 	}
 }

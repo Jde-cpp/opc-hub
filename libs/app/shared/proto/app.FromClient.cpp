@@ -65,9 +65,11 @@ namespace Jde::App{
 			*m.mutable_jwt() = move(jwt.Payload());
 		} );
 	}
-	α FromClient::Session( SessionPK sessionId, RequestId requestId )ι->PFromClient::Transmission{
+	α FromClient::Session( SessionPK sessionId, bool hasSocket, RequestId requestId )ι->PFromClient::Transmission{
 		return setMessage( requestId, [&](auto& m){
-			m.set_session_info( sessionId );
+			auto& ask = *m.mutable_session_info();
+			ask.set_session_id( sessionId );
+			ask.set_has_socket( hasSocket );
 		});
 	}
 

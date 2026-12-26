@@ -163,8 +163,7 @@ namespace Jde::Opc::Gateway{
 			WriteException( move(e), requestId );
 		}
 	}
-	α GatewaySocketSession::HistSubscribing( sp<HistSubscriber> subscriber, FromServer::HistSubscribeAck ack, uint limit )ι->VoidTask{
-		auto self = SharedFromThis();//keep alive
+	α GatewaySocketSession::HistSubscribing( sp<HistSubscriber> subscriber, FromServer::HistSubscribeAck ack, uint limit )ι->Web::SessionTask{
 		let requestId = subscriber->Request();
 		try{
 			if( subscriber->HasMembers() )//the registration and its snapshot on the executor:  the group's locks, and the files the snapshot opens under them, aren't the socket strand's to wait on.

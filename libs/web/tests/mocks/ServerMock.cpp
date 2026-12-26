@@ -1,7 +1,7 @@
 #include "ServerMock.h"
 #include <jde/web/client/ClientSsl.h>
 #include "jde/fwk.h"
-#include <jde/app/IApp.h>
+#include <jde/web/Jwt.h>
 #include <jde/web/server/Server.h>
 #include <jde/web/server/Web.FromServer.h>
 #include <jde/fwk/process/execution.h>
@@ -15,58 +15,61 @@
 namespace Jde::Web{
 	optional<std::jthread> _webThread;
 
-	struct TestAppClient : App::IApp{
+	//Signs in the user a token's name gives the pk of.
+	struct TestAppClient : ISessionAuthority{
 		α IsLocal()Ι->bool override{ return true; }
-		α GraphQL( string&&, UserPK, bool, SL )ι->up<TAwait<jvalue>>{ return {}; }
-		α Login( Web::Jwt&&, SL )ε->up<TAwait<Web::FromServer::SessionInfo>> override{ throw Exception{"noImpl"}; }
-		α ClientQuery( QL::RequestQL&&, UserPK, SL )ε->up<TAwait<jvalue>> override{ ASSERT(false); return {}; }
-		α PublicKey()Ι->const Crypto::PublicKey& override{ return _publicKey; }
-
-		α QueryArray( string&&, jobject, bool, SL=SRCE_CUR )ε->up<TAwait<jarray>> override{ return {}; }
-		α QueryObject( string&&, jobject, bool, SL=SRCE_CUR )ε->up<TAwait<jobject>> override{ return {}; }
-		α QueryValue( string&&, jobject, bool, SL=SRCE_CUR )ε->up<TAwait<jvalue>> override{ return {}; }
-	private:
-		Crypto::PublicKey _publicKey;
+		α Login( Jwt&& jwt, SL sl )ε->up<TAwait<Web::FromServer::SessionInfo>> override{
+			return mu<CompletedAwait<Web::FromServer::SessionInfo>>( [name=move(jwt.UserName)]{
+				let pk = Str::TryTo<UserPK::Type>( name );
+				THROW_IF( !pk, "No user '{}'.", name );
+				Web::FromServer::SessionInfo y;
+				y.set_user_pk( *pk );
+				return y;
+			}, sl );
+		}
+		α SessionInfoAwait( SessionPK, bool, SL )ε->up<TAwait<Web::FromServer::SessionInfo>> override{ return {}; }
 	};
-	sp<App::IApp> _appClient = ms<TestAppClient>();
-	α Mock::AppClient()ι->sp<App::IApp>{ return _appClient; }
+	sp<ISessionAuthority> _appClient = ms<TestAppClient>();
+	α Mock::AppClient()ι->sp<ISessionAuthority>{ return _appClient; }
 
 	//Answers off the caller's stack:  Resume() runs the awaiting coroutine to completion and destroys this awaitable along with the
 	//frame that owns it, so it can't be called from inside Suspend() - post it and let Suspend() return first.
 	struct SessionInfoStubAwait final : TAwait<Web::FromServer::SessionInfo>{
-		SessionInfoStubAwait( Web::FromServer::SessionInfo&& info, SL sl )ι:TAwait<Web::FromServer::SessionInfo>{sl}, _info{move(info)}{}
-		α Suspend()ι->void override{ Post( [this]{ Resume( move(_info) ); } ); }
-	private:
-		Web::FromServer::SessionInfo _info;
-	};
-	struct ForeignAppClientImpl final : TestAppClient{
-		ForeignAppClientImpl( string userEndpoint, UserPK userPK, steady_clock::duration expiresIn )ι:_userEndpoint{move(userEndpoint)}, _userPK{userPK}, _expiresIn{expiresIn}{}
-		α IsLocal()Ι->bool override{ return false; }
-		α SessionInfoAwait( SessionPK sessionId, SL sl )ι->up<TAwait<Web::FromServer::SessionInfo>> override{
-			Server::SessionInfo info{ sessionId, steady_clock::now()+_expiresIn, _userPK, _userEndpoint, true };
-			return mu<SessionInfoStubAwait>( Server::ToProto(info), sl );
+		SessionInfoStubAwait( function<Web::FromServer::SessionInfo()> answer, SL sl )ι:TAwait<Web::FromServer::SessionInfo>{sl}, _answer{move(answer)}{}
+		α Suspend()ι->void override{
+			Post( [this]{
+				optional<Web::FromServer::SessionInfo> info; up<Exception> e;
+				try{
+					info = _answer();
+				}
+				catch( Exception& x ){
+					e = x.Move();
+				}
+				if( info )
+					Resume( move(*info) );
+				else
+					ResumeExp( move(*e) );
+			} );
 		}
 	private:
-		string _userEndpoint; UserPK _userPK; steady_clock::duration _expiresIn;
+		function<Web::FromServer::SessionInfo()> _answer;
 	};
-	α Mock::ForeignAppClient( string userEndpoint, UserPK userPK, steady_clock::duration expiresIn )ι->sp<App::IApp>{ return ms<ForeignAppClientImpl>( move(userEndpoint), userPK, expiresIn ); }
-
-	//#10: resumes with an exception carrying a chosen http status - the gateway's only way to tell a negative answer from a
-	//transport failure.  Posted for the same reason as SessionInfoStubAwait: ResumeExp destroys this awaitable with the frame.
-	struct SessionInfoFailAwait final : TAwait<Web::FromServer::SessionInfo>{
-		SessionInfoFailAwait( EHttpStatus status, SL sl )ι:TAwait<Web::FromServer::SessionInfo>{sl}, _status{status}{}
-		α Suspend()ι->void override{ Post( [this]{ ResumeExp( Exception{"SessionInfoAwait stub failure", ExceptionArgs{_status}, _sl} ); } ); }
-	private:
-		EHttpStatus _status;
-	};
-	struct FailingAppClientImpl final : TestAppClient{
-		FailingAppClientImpl( EHttpStatus status )ι:_status{status}{}
+	struct AppServerStub final : TestAppClient{
+		AppServerStub( Mock::SessionAnswer answer )ι:_answer{move(answer)}{}
 		α IsLocal()Ι->bool override{ return false; }
-		α SessionInfoAwait( SessionPK, SL sl )ι->up<TAwait<Web::FromServer::SessionInfo>> override{ return mu<SessionInfoFailAwait>( _status, sl ); }
+		α SessionInfoAwait( SessionPK sessionId, bool hasSocket, SL sl )ι->up<TAwait<Web::FromServer::SessionInfo>> override{
+			return mu<SessionInfoStubAwait>( [sessionId, hasSocket, answer=_answer]{ return answer(sessionId, hasSocket); }, sl );
+		}
 	private:
-		EHttpStatus _status;
+		Mock::SessionAnswer _answer;
 	};
-	α Mock::FailingAppClient( EHttpStatus status )ι->sp<App::IApp>{ return ms<FailingAppClientImpl>( status ); }
+	α Mock::AppServer( SessionAnswer answer )ι->sp<ISessionAuthority>{ return ms<AppServerStub>( move(answer) ); }
+	α Mock::ForeignAppClient( string userEndpoint, UserPK userPK, steady_clock::duration expiresIn )ι->sp<ISessionAuthority>{
+		return AppServer( [=]( SessionPK sessionId, bool ){ return Server::ToProto( Server::SessionInfo{sessionId, steady_clock::now()+expiresIn, userPK, userEndpoint, true} ); } );
+	}
+	α Mock::FailingAppClient( EHttpStatus status )ι->sp<ISessionAuthority>{
+		return AppServer( [status]( SessionPK, bool )->Web::FromServer::SessionInfo{ throw Exception{ "SessionInfoAwait stub failure", ExceptionArgs{status} }; } );
+	}
 
 	//#248: /graphql end to end with no database.  `echo` is a system table, so the parser resolves no view for it, and the query
 	//`echo` and the mutation `createEcho` answer with what reached them - the parse, the variables and the response shape are
@@ -108,6 +111,9 @@ namespace Jde::Web{
 		_requestHandler = ms<RequestHandler>( move(settings) );
 		Server::Start( _requestHandler );//generates the self-signed cert if needed and self-anchors it (C1) - in-process clients trust the mock with no incantation here.
 	}
+
+	α Mock::Handler()ι->Server::IRequestHandler&{ return *_requestHandler; }
+	α Mock::WebSessions()ι->const sp<Server::Sessions>&{ return _requestHandler->WebSessions(); }
 
 	α Mock::Stop()ι->void{
 		Server::Stop( _requestHandler );

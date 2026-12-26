@@ -16,6 +16,13 @@ namespace Jde::Tests{
 		[[noreturn]] α Throw()->void override{ throw move(*this); }
 	};
 
+	//`Exception{"… {}", n}` took n for the code, and the message kept its {}.  A code is braced, and a status needs none.
+	static_assert( !std::is_constructible_v<Exception, const char*, uint32> );
+	static_assert( !std::is_constructible_v<Exception, const char*, int> );
+	static_assert( std::is_constructible_v<Exception, const char*, ExceptionArgs> );
+	static_assert( std::is_constructible_v<Exception, const char*, EHttpStatus> );
+	static_assert( std::is_constructible_v<Exception, const char*, ELogLevel> );
+
 	//A spec is applied when the argument is stored, as a log line's is, so what() and the logged entry read as fmt prints
 	//them.  The template is stored with a plain {}, which is what its id names.
 	TEST( ExceptionTests, WhatAppliesASpec ){

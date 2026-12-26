@@ -10,13 +10,13 @@ namespace Jde::Web{
 	α Mock::LastSocketEndpoint()ι->string{ lg _{ _lastSocketMutex }; return _lastSocketEndpoint; }
 }
 namespace Jde::Web::Mock{
-	ServerSocketSession::ServerSocketSession( sp<IRestStream> stream, beast::flat_buffer&& buffer, TRequestType&& request, tcp::endpoint&& userEndpoint, uint32 connectionIndex )ι:
-		base{ move(stream), move(buffer), move(request), move(userEndpoint), connectionIndex }
+	ServerSocketSession::ServerSocketSession( sp<ISocketStream> stream, TRequestType&& request, tcp::endpoint&& userEndpoint, uint32 connectionIndex )ι:
+		base{ move(stream), move(request), move(userEndpoint), connectionIndex }
 	{}
 
-	α ServerSocketSession::OnConnect( SessionPK sessionId, RequestId requestId )ι->Server::Sessions::UpsertAwait::Task{
+	α ServerSocketSession::OnConnect( SessionPK sessionId, RequestId requestId )ι->SessionTask{
 		try{
-			auto info = co_await Server::Sessions::UpsertAwait{ Ƒ("{:x}", sessionId), _userEndpoint.address().to_string(), true, AppClient(), true };
+			auto info = co_await Server::Sessions::UpsertAwait{ WebSessions(), Ƒ("{:x}", sessionId), _userEndpoint.address().to_string(), true, AppClient(), true };
 			base::SetSessionInfo( info );//as the real sessions do (GatewaySocketSession::SetSessionId, ServerSocketSession::SetSessionId) - without it SessionId() is 0 and nothing bound to the socket knows which session it runs under.
 			Proto::FromServerTransmission t;
 			auto m = t.add_messages();
@@ -38,6 +38,12 @@ namespace Jde::Web::Mock{
 		auto m = t.add_messages();
 		m->set_exception( e.what() );
 		Write( move(t) );
+	}
+
+	//Answered ahead of the write, as a quick peer can, which ends the awaitable that asked.
+	α ServerSocketSession::SendQueryClient( QL::TableQL&& query, Jde::UserPK, RequestId requestId )ε->void{
+		QueryClientResults( "\"answered\"", requestId );
+		LogWrite( Ƒ("QueryClient: {}", query.ToString()), requestId );
 	}
 
 	α ServerSocketSession::SendAck( uint32 id )ι->void{
@@ -76,11 +82,11 @@ namespace Jde::Web::Mock{
 			}
 		}
 	}
-	α RequestHandler::WebsocketSession( sp<IRestStream>&& stream, beast::flat_buffer&& buffer, TRequestType req, tcp::endpoint userEndpoint, uint32 connectionIndex )ι->sp<IWebsocketSession>{
+	α RequestHandler::WebsocketSession( sp<ISocketStream>&& stream, TRequestType req, tcp::endpoint userEndpoint, uint32 connectionIndex )ι->sp<IWebsocketSession>{
 		{
 			lg _{ _lastSocketMutex };
 			_lastSocketEndpoint = userEndpoint.address().to_string();
 		}
-		return ms<ServerSocketSession>( move(stream), move(buffer), move(req), move(userEndpoint), connectionIndex );
+		return ms<ServerSocketSession>( move(stream), move(req), move(userEndpoint), connectionIndex );
 	};
 }

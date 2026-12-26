@@ -2,7 +2,6 @@
 #include <jde/web/server/StaticSite.h>
 #include <jde/app/server/HttpRequestAwait.h>
 #include <jde/app/server/WebServer.h>
-#include "../../OpcGateway/src/auth/OpcServerSession.h"
 #define let const auto
 
 namespace Jde::Opc::Hub{
@@ -31,7 +30,7 @@ namespace Jde::Opc::Hub{
 				base::Suspend();
 		}
 		catch( runtime_error& e ){
-			ResumeExp( RestException{EHttpStatus::InternalServerError, move(e), move(_request)} );
+			ResumeExp( move(e) );
 		}
 	}
 	α HttpRequestAwait::Suspend()ι->void{
@@ -43,10 +42,8 @@ namespace Jde::Opc::Hub{
 			else
 				ResumeExp( RestException{EHttpStatus::Unauthorized, SRCE_CUR, move(_request), "Missing or invalid Authorization header"} );
 		}
-		else if( _request.IsPost("/logout") ){
-			Gateway::Logout( _request.SessionId() );//the OPC credentials cached for the session.
+		else if( _request.IsPost("/logout") )
 			App::Server::Routes::Logout( move(_request), _h );
-		}
 		else if( _request.IsGet() && Web::Server::Site() )
 			ServeSite();//the page and its files, then the 404
 		else

@@ -1,6 +1,7 @@
 ﻿#include <execution>
 #include <absl/cleanup/cleanup.h>
 #include <jde/fwk/co/BlockAwait.h>
+#include <jde/web/client/ClientSsl.h>
 #include <jde/web/client/http/ClientHttpAwait.h>
 #include <jde/web/client/http/ClientHttpResException.h>
 #include <jde/web/Jwt.h>
@@ -8,9 +9,8 @@
 #include <jde/fwk/utils/Stopwatch.h>
 #include <jde/fwk/str.h>
 #include <jde/fwk/process/execution.h>
-#include <jde/app/proto/app.FromServer.h>
-#include <jde/app/proto/common.h>
-#include <jde/access/AccessException.h>
+#include <jde/db/DBException.h>
+#include <jde/ql/Batch.h>
 #include <jde/web/server/Server.h>
 #include <jde/tests/Capture.h>
 #include <jde/tests/HttpTest.h>
@@ -86,15 +86,33 @@ namespace Jde::Web{
 	using Web::Client::ClientHttpRes;
 	using Web::Client::ClientHttpResException;
 
-	//access-review3 #29's mirror:  IRequestHandler::UserName has the same fallback, taken when no authorizer is registered.
-	TEST_F( WebTests, UserNameFallbackPrintsThePk ){
-		EXPECT_EQ( "4242", _requestHandler->UserName(UserPK{4242}) );
-	}
-
 	TEST_F( WebTests, IsSsl ){
 		auto await = ClientHttpAwait{ Host, "/ping", Port, {.ContentType="text/ping", .Verb=http::verb::post} };
 		let res = BlockAwait<ClientHttpAwait,ClientHttpRes>( move(await) );
 		ASSERT_TRUE( res[http::field::server].contains("SSL") );
+	}
+
+	//What a client whose newest version is `newest`, 0 for the library's own, agrees with the server:  none where it is refused.
+	Ω tlsVersion( int newest )ε->optional<string>{
+		net::io_context ioc;
+		ssl::context ctx{ ssl::context::tls_client };
+		::SSL_CTX_set_security_level( ctx.native_handle(), 0 );//above it, OpenSSL offers nothing before 1.2.
+		::SSL_CTX_set_max_proto_version( ctx.native_handle(), newest );
+		beast::ssl_stream<tcp::socket> stream{ ioc, ctx };
+		net::connect( stream.next_layer(), tcp::resolver{ioc}.resolve(Host, std::to_string(Port)) );
+		beast::error_code ec;
+		stream.handshake( ssl::stream_base::client, ec );
+		return ec ? nullopt : optional<string>{ ::SSL_get_version(stream.native_handle()) };
+	}
+	TEST_F( WebTests, TlsIsTheNewestBothHaveAndNoneBelow12 ){
+		EXPECT_EQ( tlsVersion(0), "TLSv1.3" );
+		EXPECT_EQ( tlsVersion(TLS1_2_VERSION), "TLSv1.2" );
+		EXPECT_FALSE( tlsVersion(TLS1_1_VERSION) );
+		//a peer's own floor may be what refused 1.1.
+		EXPECT_EQ( ::SSL_CTX_get_min_proto_version(Mock::Handler().Context().native_handle()), TLS1_2_VERSION );
+		auto client = Client::Ssl::MakeContext();
+		EXPECT_EQ( ::SSL_CTX_get_min_proto_version(client.native_handle()), TLS1_2_VERSION );
+		EXPECT_EQ( ::SSL_CTX_get_max_proto_version(client.native_handle()), 0 );
 	}
 
 	//#247: a third party's live host, so offline it fails - run it with --gtest_also_run_disabled_tests.
@@ -280,13 +298,6 @@ namespace Jde::Web{
 		std::this_thread::sleep_for( std::chrono::seconds{delay}+500ms );
 		//TODO rest stream write succeeds even though stream is shutdown.
 	}
-	//web-refactor A10.2: GET /serverSettings answers from the same lookup (ServerSetting) as QL's setting(target:…).
-	TEST_F( WebTests, ServerSettings ){
-		let j = BlockAwait<ClientHttpAwait,ClientHttpRes>( ClientHttpAwait{Host, "/serverSettings", Port} ).Json();
-		EXPECT_EQ( Json::AsString(j, "restSessionTimeout"), Chrono::ToString<steady_clock::duration>(Server::Sessions::RestSessionTimeout()) );
-		EXPECT_TRUE( j.contains("connectionId") ) << serialize(j);
-		EXPECT_FALSE( j.at("active").as_bool() ) << "no Authorization, so no session to be active";
-	}
 	//#483:  a call with no header, a page's first, is minted its session and told it, as every route tells one (HttpRequest::Response),
 	//so the page keeps it and `active` says whose it is - the guest's where one is set, else nobody's.  It used to mint none, the
 	//answer carrying none back:  each page load left an orphan.  A Bearer header is a sign-in, /login's, and still mints none.
@@ -295,20 +306,20 @@ namespace Jde::Web{
 		let nobody = ask();
 		let nobodyId = HttpTest::Minted( nobody );
 		ASSERT_TRUE( nobodyId ) << "the answer names no session";
-		absl::Cleanup removeNobody{ [&]{ Server::Sessions::Remove( *nobodyId ); } };
+		absl::Cleanup removeNobody{ [&]{ Mock::WebSessions()->Remove( *nobodyId ); } };
 		EXPECT_FALSE( nobody.Json().at("active").as_bool() ) << "nobody's";
-		ASSERT_TRUE( Server::Sessions::Find(*nobodyId) );
-		EXPECT_FALSE( Server::Sessions::Find(*nobodyId)->UserPK );
+		ASSERT_TRUE( Mock::WebSessions()->Find(*nobodyId) );
+		EXPECT_FALSE( Mock::WebSessions()->Find(*nobodyId)->UserPK );
 
-		Server::Sessions::SetGuest( Jde::UserPK{7} );
-		absl::Cleanup unset{ []{ Server::Sessions::SetGuest( {} ); } };
+		Mock::WebSessions()->SetGuest( Jde::UserPK{7} );
+		absl::Cleanup unset{ []{ Mock::WebSessions()->SetGuest( {} ); } };
 		let guest = ask();
 		let guestId = HttpTest::Minted( guest );
 		ASSERT_TRUE( guestId );
-		absl::Cleanup removeGuest{ [&]{ Server::Sessions::Remove( *guestId ); } };
+		absl::Cleanup removeGuest{ [&]{ Mock::WebSessions()->Remove( *guestId ); } };
 		EXPECT_TRUE( guest.Json().at("active").as_bool() ) << "the guest's";
-		ASSERT_TRUE( Server::Sessions::Find(*guestId) );
-		EXPECT_EQ( Server::Sessions::Find(*guestId)->UserPK.Value, 7u );
+		ASSERT_TRUE( Mock::WebSessions()->Find(*guestId) );
+		EXPECT_EQ( Mock::WebSessions()->Find(*guestId)->UserPK.Value, 7u );
 		let named = ask( Ƒ("{:x}", *guestId) );
 		EXPECT_TRUE( named.Json().at("active").as_bool() ) << "the session named, as a page's later load names it";
 		EXPECT_EQ( HttpTest::Minted(named), guestId ) << "its own, as every answer carries its session";
@@ -324,7 +335,7 @@ namespace Jde::Web{
 	TEST_F( WebTests, TrustedProxies ){
 		Logging::Capture warnings{ ELogLevel::Warning };
 		auto warned = [&]( sv text ){ return warnings.Find( [=]( const Logging::Entry& e ){ return e.Text().contains(text); } ).size(); };
-		auto trust = []( jvalue proxies ){ Settings::Set( "/http/trustedProxies", move(proxies) ); Server::ReadTrustedProxies(); };
+		auto trust = []( jvalue proxies ){ Settings::Set( "/http/trustedProxies", move(proxies) ); Server::ReadTrustedProxies( Mock::Handler() ); };
 		auto ask = []( sv target, vector<string> forwardedFor, string authorization={} ){
 			http::request<http::string_body> req{ http::verb::get, target, 11 };
 			for( let& line : forwardedFor )
@@ -334,10 +345,10 @@ namespace Jde::Web{
 			return RawConnection{}.Exchange( move(req) );
 		};
 		vector<SessionPK> sessions;
-		absl::Cleanup remove{ [&]{ for( let id : sessions ) Server::Sessions::Remove( id ); } };
+		absl::Cleanup remove{ [&]{ for( let id : sessions ) Mock::WebSessions()->Remove( id ); } };
 		auto minted = [&]( vector<string> forwardedFor )->string{//the address the server minted a caller's session for
 			let id = Str::TryTo<SessionPK,16>( string{ask("/Authorization", move(forwardedFor))[http::field::authorization]} );
-			let session = id ? Server::Sessions::Find( *id ) : nullptr;
+			let session = id ? Mock::WebSessions()->Find( *id ) : nullptr;
 			if( !session )
 				return {};
 			sessions.push_back( *id );
@@ -409,8 +420,8 @@ namespace Jde::Web{
 		let res = BlockAwait<ClientHttpAwait,ClientHttpRes>( ClientHttpAwait{Host, "/serverSettings", Port} );
 		EXPECT_EQ( "close", res[http::field::connection] );
 	}
-	//#248: the same, pinned on one connection.  RunSession's own loop answers OPTIONS and /ping and reads on; a request it hands to
-	//a handler takes the socket with it, so the read after that response finds the end of the stream rather than a hang.
+	//#248: the same, pinned on one connection.  It reads on after OPTIONS and /ping, and closes after what a handler answered, so the
+	//read after that response finds the end of the stream rather than a hang.
 	TEST_F( WebTests, KeepAlive ){
 		RawConnection connection;
 		let request = []( http::verb verb, sv target ){ return http::request<http::string_body>{ verb, target, 11 }; };
@@ -489,6 +500,7 @@ namespace Jde::Web{
 		try{
 			auto await = ClientHttpAwait{ Host, "/BadTarget", Port };
 			let res = BlockAwait<ClientHttpAwait,ClientHttpRes>( move(await) );
+			FAIL() << "expected not_found, got " << (uint32)res.Status();
 		}
 		catch( const ClientHttpResException& e ){
 			ASSERT_EQ( http::status::not_found, e.Status() );
@@ -720,7 +732,7 @@ namespace Jde::Web{
 
 		//a different host's page is refused, not just left without the header:  the browser blocks only the answer, and a
 		//text/plain post asks no preflight, so the request itself had run.
-		let sessions = Server::Sessions::Get().size();
+		let sessions = Mock::WebSessions()->Get().size();
 		try{
 			BlockAwait<ClientHttpAwait,ClientHttpRes>( ClientHttpAwait{Host, "/echo?cors", "{}", Port, {.Origin="https://evil.example.com", .ContentType="text/plain"}} );
 			FAIL() << "expected forbidden";
@@ -730,7 +742,7 @@ namespace Jde::Web{
 			EXPECT_EQ( "", e.Res()[http::field::access_control_allow_origin] );
 			EXPECT_EQ( "Origin", e.Res()[http::field::vary] ) << "the refusal is origin-specific too, so it still varies";
 		}
-		EXPECT_EQ( sessions, Server::Sessions::Get().size() ) << "refused before a session is minted or a route runs";
+		EXPECT_EQ( sessions, Mock::WebSessions()->Get().size() ) << "refused before a session is minted or a route runs";
 
 		//no Origin at all is not a cross-origin request; nothing to reflect, and it must not fall back to "*".
 		let none = BlockAwait<ClientHttpAwait,ClientHttpRes>( ClientHttpAwait{Host, "/echo?cors", Port} );
@@ -792,65 +804,68 @@ namespace Jde::Web{
 		EXPECT_EQ( Clock::from_time_t(now+3600), expiring.Expires() ) << "an explicit exp is still authoritative";
 	}
 
-	//#15: the response body picks up the wrapped exception's ClientDetail, so every funnel surfaces a proc-raised
-	//message without repeating the policy - and #5 stays honoured: the statement is not part of that detail.
-	TEST( RestExceptionTests, AppDetailReachesBody ){
+	//Answer's policy, by what a client is told:  status, body and Jde-Error.
+	Ω answer( runtime_error&& e, optional<EHttpStatus> as={} )ι->http::response<http::string_body>{
+		Mock::RequestHandler handler{ {} };
+		return Server::Answer( move(e), Server::HttpRequest{Server::TRequestType{}, tcp::endpoint{}, false, 0}, "Query failed.", handler, as ).Response();
+	}
+	//#15: a proc-raised message reaches the client, and - #5 - the statement does not.
+	TEST( AnswerTests, AClientDetailIsTold ){
 		DB::Sql sql; sql.Text = "exec access_user_insert_key ?,?";
-		DB::DBException inner{ DB::EDbError::App, move(sql), "Slug 'x' already exists.", {0}, SRCE_CUR };
-		Server::RestException e{ EHttpStatus::Unauthorized, move(inner), Server::HttpRequest{Server::TRequestType{}, tcp::endpoint{}, false, 0}, "Could not get sessionInfo." };
-
-		let body = e.Response().body();
-		EXPECT_TRUE( body.contains("Could not get sessionInfo.") ) << body;
-		EXPECT_TRUE( body.contains("Slug 'x' already exists.") ) << body;
-		EXPECT_FALSE( body.contains("access_user_insert_key") ) << body; //#5: the statement is not client text.
+		let res = answer( DB::DBException{DB::EDbError::App, move(sql), "Slug 'x' already exists.", {0}, SRCE_CUR} );
+		EXPECT_EQ( http::status::bad_request, res.result() );
+		EXPECT_EQ( "Query failed.  (app) Slug 'x' already exists.", res.body() );
 	}
-
-	//engine errors name our schema, so only the proc-raised class is surfaced.
-	TEST( RestExceptionTests, NonAppDetailWithheld ){
-		DB::DBException inner{ DB::EDbError::Duplicate, DB::Sql{}, "UNIQUE constraint failed: access_identities.slug", {ELogLevel::NoLog, {}, 2067}, SRCE_CUR };
-		Server::RestException e{ EHttpStatus::Unauthorized, move(inner), Server::HttpRequest{Server::TRequestType{}, tcp::endpoint{}, false, 0}, "Could not get sessionInfo." };
-
-		let body = e.Response().body();
-		EXPECT_EQ( body, "Could not get sessionInfo." ) << body;
+	//web-review4 #5:  a duplicate was sliced, so it answered 500, and its what(), the statement, was the body.
+	TEST( AnswerTests, ADatabaseErrorKeepsItsStatusAndNotItsWords ){
+		for( let [error,status] : vector<std::pair<DB::EDbError,http::status>>{
+			{DB::EDbError::Duplicate, http::status::conflict}, {DB::EDbError::ForeignKey, http::status::conflict}, {DB::EDbError::NotNull, http::status::bad_request},
+			{DB::EDbError::Permission, http::status::forbidden}, {DB::EDbError::Connection, http::status::service_unavailable}, {DB::EDbError::Timeout, http::status::gateway_timeout},
+			{DB::EDbError::Syntax, http::status::internal_server_error}
+		} ){
+			let res = answer( DB::DBException{error, DB::Sql{}, "UNIQUE constraint failed: access_identities.slug", {ELogLevel::NoLog, {}, 2067}, SRCE_CUR} );
+			EXPECT_EQ( status, res.result() ) << DB::ToString( error );
+			EXPECT_EQ( "Query failed.", res.body() ) << DB::ToString( error );
+		}
 	}
+	TEST( AnswerTests, WordsThrownWithAStatusAreTheClients ){
+		let said = answer( Exception{SRCE_CUR, {ELogLevel::NoLog, ELogTags::Test, 0, EHttpStatus::Conflict}, "'{}' is taken.", "x"} );
+		EXPECT_EQ( http::status::conflict, said.result() );
+		EXPECT_EQ( "'x' is taken.", said.body() );
 
-	//the DB classification and http status have to survive the AppServer round trip - the type itself cannot; ServerImpl answers with the reconstructed exception's EHttpStatus().
-	TEST( AppExceptionProtoTests, DbErrorSurvivesRoundTrip ){
-		DB::DBException source{ DB::EDbError::App, DB::Sql{}, "Slug 'x' already exists.", {ELogLevel::NoLog, {}, 0}, SRCE_CUR };
-		let t = App::FromServer::Exception( source, RequestId{1} );
-		auto e = App::ProtoUtils::ToException( Jde::Proto::Exception{t.messages(0).exception()} );
-
-		let p = dynamic_cast<DB::DBException*>( e.get() );
-		ASSERT_NE( nullptr, p ) << "flattened to a plain Exception - the ClientDetail policy would miss it";
-		EXPECT_EQ( DB::EDbError::App, p->Error );
-		EXPECT_EQ( 400u, p->HttpStatus() ); //App: a proc rejected the request - the client's fault.
-		EXPECT_TRUE( string{p->what()}.contains("already exists") ) << p->what();
+		let unsaid = answer( Exception{SRCE_CUR, ELogLevel::NoLog, "/etc/key.pem not readable"} );
+		EXPECT_EQ( http::status::internal_server_error, unsaid.result() );
+		EXPECT_EQ( "Query failed.", unsaid.body() );
+		let foreign = answer( runtime_error{"not ours"} );
+		EXPECT_EQ( http::status::internal_server_error, foreign.result() );
+		EXPECT_EQ( "Query failed.", foreign.body() );
+		let imposed = answer( Exception{SRCE_CUR, ELogLevel::NoLog, "Token of 'x' expired."}, EHttpStatus::Unauthorized );
+		EXPECT_EQ( http::status::unauthorized, imposed.result() );
+		EXPECT_EQ( "Query failed.", imposed.body() ) << "a status the caller gives doesn't make the words the client's";
 	}
-
-	TEST( AppExceptionProtoTests, NonDbStaysPlain ){
-		Exception source{ "not a db error", {ELogLevel::NoLog} };
-		let t = App::FromServer::Exception( source, RequestId{1} );
-		auto e = App::ProtoUtils::ToException( Jde::Proto::Exception{t.messages(0).exception()} );
-		EXPECT_EQ( nullptr, dynamic_cast<DB::DBException*>(e.get()) );
-		EXPECT_EQ( 500u, e->HttpStatus() );
+	//Its writes may stand, which the body says and Jde-Error marks, whichever status the commit failed with.
+	TEST( AnswerTests, AFailedCommitIsMarked ){
+		for( let error : {DB::EDbError::Connection, DB::EDbError::None} ){
+			let res = answer( QL::CommitException{DB::DBException{error, DB::Sql{}, "Lost connection", {ELogLevel::NoLog}, SRCE_CUR}, SRCE_CUR} );
+			EXPECT_EQ( "commit", res[Server::ErrorHeader] );
+			EXPECT_TRUE( res.body().contains("isn't known whether they are written") ) << res.body();
+			EXPECT_FALSE( res.body().contains("Lost connection") ) << res.body();
+		}
+		EXPECT_EQ( "answered", answer(Exception{SRCE_CUR, ELogLevel::NoLog, "no commit"})[Server::ErrorHeader] );
 	}
-
-	//the concrete type (AccessException) has no counterpart in the reconstruction - the stored status is all that keeps a 403 a 403.
-	//access-review3 #17:  a denial is Forbidden, not Unauthorized - the client's 401 policy is "the credential is stale" and logged
-	//a merely-unprivileged user out.  Only the unknown-executer case still says 401, and says so explicitly.
-	TEST( AppExceptionProtoTests, StatusSurvivesRoundTrip ){
-		Access::AccessException source{ SRCE_CUR, UserPK{1}, ELogLevel::Trace, "denied" };
-		source.SetLevel( ELogLevel::NoLog );
-		EXPECT_EQ( EHttpStatus::Forbidden, source.HttpStatus() );
-		let t = App::FromServer::Exception( source, RequestId{1} );
-		EXPECT_EQ( 403u, t.messages(0).exception().status_code() );
-
-		auto e = App::ProtoUtils::ToException( Jde::Proto::Exception{t.messages(0).exception()} );
-		EXPECT_EQ( nullptr, dynamic_cast<Access::AccessException*>(e.get()) );
-		EXPECT_EQ( 403u, e->HttpStatus() );
-
-		Access::AccessException unknown{ SRCE_CUR, UserPK{0}, ELogLevel::NoLog, EHttpStatus::Unauthorized, "User not found." };
-		EXPECT_EQ( 401u, App::FromServer::Exception( unknown, RequestId{2} ).messages(0).exception().status_code() );
+	TEST( AnswerTests, AnAnswerIsItself ){
+		let res = answer( Server::RestException{EHttpStatus::NotFound, SRCE_CUR, Server::HttpRequest{Server::TRequestType{}, tcp::endpoint{}, false, 0}, "Unknown target '{}'", "/x"}, EHttpStatus::BadRequest );
+		EXPECT_EQ( http::status::not_found, res.result() );
+		EXPECT_EQ( "Unknown target '/x'", res.body() );
+	}
+	//web-review4 #13:  a page drops its session on a 401, so one that could not be checked isn't one.
+	TEST( AnswerTests, OnlyARefusedCredentialIsUnauthorized ){
+		let status = []( EHttpStatus own ){ return Server::CredentialStatus( Exception{SRCE_CUR, {ELogLevel::NoLog, ELogTags::Test, 0, own}, "x"} ); };
+		for( let own : {EHttpStatus::None, EHttpStatus::BadRequest, EHttpStatus::NotFound, EHttpStatus::Conflict, EHttpStatus::InternalServerError} )
+			EXPECT_EQ( EHttpStatus::Unauthorized, status(own) ) << (uint)own;
+		for( let own : {EHttpStatus::BadGateway, EHttpStatus::ServiceUnavailable, EHttpStatus::GatewayTimeout} )
+			EXPECT_EQ( own, status(own) );
+		EXPECT_EQ( EHttpStatus::Unauthorized, Server::CredentialStatus(runtime_error{"x"}) );
 	}
 
 	//the mark that tells an answer of this server's from a proxy's page, and that a page of another origin may read.
@@ -871,13 +886,13 @@ namespace Jde::Web{
 		EXPECT_EQ( response(EHttpStatus::Found).count(Server::ErrorHeader), 0u ) << "a redirect is no error";
 	}
 
-	//status decided at run time, e.g. off the wire - RestException<TStatus> bakes it into the type.
-	TEST( RestExceptionTests, RuntimeStatus ){
-		Exception inner{ "boom", {ELogLevel::NoLog} };
-		inner.SetHttpStatus( EHttpStatus::Conflict );
-		Server::RestException e{ inner.HttpStatus(), move(inner), Server::HttpRequest{Server::TRequestType{}, tcp::endpoint{}, false, 0}, "Query failed." };
-		EXPECT_EQ( EHttpStatus::Conflict, e.HttpStatus() );
-		EXPECT_EQ( EHttpStatus::Conflict, static_cast<Exception&>(e).HttpStatus() ); //the catch(Exception&) funnel reads the same status.
-		EXPECT_EQ( EHttpStatus::Conflict, (EHttpStatus)e.Response().result() );
+#ifndef _WIN32
+	//Last:  it stops the executor, which Windows doesn't export.  A request made after that waited for good.
+	TEST( ExecutorDownTests, ARequestIsRefused ){
+		Execution::Stop( false );
+		ClientHttpAwait await{ Host, "/ping", Port };
+		ASSERT_TRUE( await.await_ready() );
+		EXPECT_THROW( BlockAwait(move(await)), Exception );
 	}
+#endif
 }

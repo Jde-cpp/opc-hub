@@ -19,7 +19,7 @@ namespace Jde::Web::Mock{
 	α ClientSocketSession::SetSessionId( str strSessionId, RequestId /*requestId*/ )->Server::Sessions::UpsertAwait::Task{
 		//LogRead( Ƒ("sessionId: '{}'", strSessionId), requestId );
 		try{
-			auto sessionInfo = co_await Server::Sessions::UpsertAwait( strSessionId, "127.0.0.1", true, AppClient() );
+			auto sessionInfo = co_await Server::Sessions::UpsertAwait( Mock::WebSessions(), strSessionId, "127.0.0.1", true, AppClient() );
 			base::SetInfo( Server::ToProto(*sessionInfo) );
 			//Write( FromServer::CompleteTrans(requestId) );
 		}
@@ -28,6 +28,10 @@ namespace Jde::Web::Mock{
 		}
 	}
 
+	template<class T> Ω resume( PendingTask&& task, T result )ι->void{
+		if( auto h = std::any_cast<typename ClientSocketAwait<T>::Handle>(&task.Handle); h )
+			h->promise().Resume( move(result), *h );
+	}
 
 	α ClientSocketSession::OnRead( Proto::FromServerTransmission&& transmission )ι->void{
 		auto size = transmission.messages_size();
@@ -39,16 +43,13 @@ namespace Jde::Web::Mock{
 			case kAck:
 				OnAck( m->ack() );
 				break;
-			case kSessionId:{
-				auto h = std::any_cast<ClientSocketAwait<SessionPK>::Handle>( IClientSocketSession::PopTask(requestId).Handle );
+			case kSessionId:
 				SetSessionId(Ƒ("{:x}", m->session_id()), requestId );
-				h.promise().Resume( m->session_id(), h );
-				break;}
-			case kEchoText:{
-				auto h = std::any_cast<ClientSocketAwait<string>::Handle>( IClientSocketSession::PopTask(requestId).Handle );
-				h.promise().SetValue( move(*m->mutable_echo_text()) );
-				h.resume();
-				break;}
+				resume<SessionPK>( PopTask(requestId), m->session_id() );
+				break;
+			case kEchoText:
+				resume( PopTask(requestId), move(*m->mutable_echo_text()) );
+				break;
 			case kException:{
 				if( auto task = requestId ? PopTask( requestId ) : PendingTask{}; task.Fail )
 					task.Fail( Exception{move(*m->mutable_exception())} );

@@ -23,7 +23,7 @@ namespace Jde::App::FromServer{
 		case kConnectionInfo: case kException: case kJwt: case kQueryResult: case kSessionInfo: case kSubscriptionAck:
 			return true;
 		case kAck: case kClientQuery: case kExecute: case kExecuteAnonymous: case kExecuteResponse:
-		case kSubscription: case kTraces: case VALUE_NOT_SET:
+		case kSessionsEnded: case kSubscription: case kTraces: case VALUE_NOT_SET:
 			return false;
 		}
 		return false;
@@ -134,6 +134,11 @@ namespace Jde::App{
 	α FromServer::Session( Web::FromServer::SessionInfo&& session, RequestId requestId )->Proto::FromServer::Transmission{
 		return setMessage( requestId, [&](auto& m){
 			*m.mutable_session_info() = move( session );
+		});
+	}
+	α FromServer::SessionsEnded( const flat_set<SessionPK>& sessionIds )ι->Proto::FromServer::Transmission{
+		return setMessage( 0, [&](auto& m){
+			m.mutable_sessions_ended()->mutable_session_ids()->Add( sessionIds.begin(), sessionIds.end() );
 		});
 	}
 }

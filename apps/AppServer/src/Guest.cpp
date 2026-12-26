@@ -3,8 +3,8 @@
 #include <jde/ql/QLAwait.h>
 #include <jde/access/AccessListener.h>
 #include <jde/access/Authorize.h>
-#include <jde/web/server/Sessions.h>
 #include <jde/app/server/LocalClient.h>
+#include <jde/app/server/WebServer.h>
 
 #define let const auto
 namespace Jde::App::Server{
@@ -14,11 +14,11 @@ namespace Jde::App::Server{
 
 	Ω setGuest( UserPK userPK )ι->void{
 		_userPK = userPK.Value;
-		Web::Server::Sessions::SetGuest( userPK );
+		WebSessions()->SetGuest( userPK );
 		INFO( "[{}]Sessions with no sign-in are user '{}'s.", userPK.Value, _slug );
 	}
 	Ω clearGuest( UserPK userPK, sv what, sv until )ι->void{
-		Web::Server::Sessions::SetGuest( {} );
+		WebSessions()->SetGuest( {} );
 		WARN( "[{}]The guest user '{}' was {} - sessions with no sign-in are anonymous until {}.", userPK.Value, _slug, what, until );
 	}
 
@@ -32,7 +32,7 @@ namespace Jde::App::Server{
 		if( id && !Json::FindTimePoint(*row, "deleted") )
 			setGuest( UserPK{*id} );
 		else{
-			Web::Server::Sessions::SetGuest( {} );
+			WebSessions()->SetGuest( {} );
 			WARN( "/access/guest '{}' names {} - sessions with no sign-in are anonymous until {}.", _slug, id ? "a deleted user" : "no user", id ? "it is restored" : "one is created" );
 		}
 	}
@@ -54,7 +54,7 @@ namespace Jde::App::Server{
 			else if( event==Deleted || event==Purged ){
 				if( !known )
 					return;
-				if( Web::Server::Sessions::Guest() )
+				if( WebSessions()->Guest() )
 					clearGuest( userPK, event==Deleted ? "deleted" : "purged", event==Deleted ? "it is restored" : "one of that slug is created" );
 				if( event==Purged )
 					_userPK = 0;
@@ -65,7 +65,7 @@ namespace Jde::App::Server{
 						setGuest( userPK );
 					else{//as Resolve has it:  known, so its restore by id is matched, but no guest.
 						_userPK = userPK.Value;
-						Web::Server::Sessions::SetGuest( {} );
+						WebSessions()->SetGuest( {} );
 						WARN( "[{}]A deleted user was renamed '{}', the guest's slug - sessions with no sign-in are anonymous until it is restored.", userPK.Value, _slug );
 					}
 				}

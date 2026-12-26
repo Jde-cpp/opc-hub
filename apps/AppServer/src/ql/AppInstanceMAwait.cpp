@@ -23,7 +23,7 @@ namespace Jde::App::Server{
 				//advertises this AppServer's host (computed the same way the client advertises it, so it is symmetric).
 				let thisHost = Settings::FindString("/http/host").value_or( Process::HostName() );
 				if( instance.host()!=thisHost ){
-					ResumeExp( Exception{_sl, {ELogTags::SocketServerRead, EHttpStatus::Unauthorized}, "Cannot stop instance on remote host '{}' (this host is '{}'); forward a stop over its socket instead.", instance.host(), thisHost} );
+					ResumeExp( Exception{_sl, {ELogTags::SocketServerRead, 0, EHttpStatus::Forbidden}, "Cannot stop instance on remote host '{}' (this host is '{}'); forward a stop over its socket instead.", instance.host(), thisHost} );
 					return;
 				}
 				pid = instance.pid();

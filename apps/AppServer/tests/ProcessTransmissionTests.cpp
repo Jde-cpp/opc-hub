@@ -198,10 +198,10 @@ namespace Jde::App::Server::Tests{
 	//pre-auth-pass.md #5:  a session of its own was enough to stop the count, and every visitor holds one - the guest's, or with no
 	//guest set an anonymous one.  Adopted first, it let the socket guess on.
 	TEST_F( ProcessTransmissionTests, AVisitorsSessionStillCounts ){
-		let guest = Web::Server::Sessions::Add( Jde::UserPK{1}, string{Host}, true );
+		let guest = App::Server::WebSessions()->Add( Jde::UserPK{1}, string{Host}, true );
 		guest->IsGuest = true;
 		let anonymous = MintSession( Jde::UserPK{0} );
-		absl::Cleanup remove{ [&]{ Web::Server::Sessions::Remove( guest->SessionId ); Web::Server::Sessions::Remove( anonymous ); } };
+		absl::Cleanup remove{ [&]{ App::Server::WebSessions()->Remove( guest->SessionId ); App::Server::WebSessions()->Remove( anonymous ); } };
 		for( let own : {guest->SessionId, anonymous} ){
 			auto socket = Connect();
 			let adopt = Send( *socket, [own](auto& m){ m.set_session_id( own ); } );

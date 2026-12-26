@@ -274,26 +274,32 @@ namespace Jde::Opc::Gateway::Tests{
 					WARNT( ELogTags::SocketClientRead, "Failed to process incoming exception '{}'.", e.what() );
 				break;}
 			case kQuery:{
-				auto h = std::any_cast<await<jvalue>::Handle>( IClientSocketSession::PopTask(requestId).Handle );
+				auto task = IClientSocketSession::PopTask( requestId );
+				auto h = std::any_cast<await<jvalue>::Handle>( &task.Handle );
+				if( !h )
+					break;
 				try{
-					h.promise().Resume( parse(move(*m->mutable_query())), h );
+					(*h).promise().Resume( parse(move(*m->mutable_query())), *h );
 				}
 				catch( runtime_error& e ){
-					h.promise().ResumeExp( move(e), h );
+					(*h).promise().ResumeExp( move(e), *h );
 				}
 				break;}
 			case kSubscriptionAck:{
 				auto& result = *m->mutable_subscription_ack();
-				auto h = std::any_cast<await<FromServer::SubscriptionAck>::Handle>( IClientSocketSession::PopTask(requestId).Handle );
-				if( let sc = onSubscriptionAck(requestId, result); sc )
-					h.promise().ResumeExp( UAException{sc}, h );
-				else
-					h.promise().Resume( move(result), h );
+				let sc = onSubscriptionAck( requestId, result );
+				auto task = IClientSocketSession::PopTask( requestId );
+				auto h = std::any_cast<await<FromServer::SubscriptionAck>::Handle>( &task.Handle );
+				if( h && sc )
+					(*h).promise().ResumeExp( UAException{sc}, *h );
+				else if( h )
+					(*h).promise().Resume( move(result), *h );
 				break;}
 			case kUnsubscribeAck:{
 				onUnsubscribeAck( requestId );
-				auto h = std::any_cast<await<FromServer::UnsubscribeAck>::Handle>( IClientSocketSession::PopTask(requestId).Handle );
-				h.promise().Resume( move(*m->mutable_unsubscribe_ack()), h );
+				auto task = IClientSocketSession::PopTask( requestId );
+				if( auto h = std::any_cast<await<FromServer::UnsubscribeAck>::Handle>(&task.Handle); h )
+					(*h).promise().Resume( move(*m->mutable_unsubscribe_ack()), *h );
 				break;}
 			case kHistSubscribeAck:{
 				auto task = IClientSocketSession::PopTask( requestId );

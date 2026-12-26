@@ -11,9 +11,9 @@ namespace Jde::App{
 	using Log::Proto::LogEntryFile;
 	using Protobuf::ToGuid;
 
-	ArchiveQuery::ArchiveQuery( const QL::Filter& q, vector<FileEntry>&& entries, flat_set<ProgInstPK> hidden )ε:
+	ArchiveQuery::ArchiveQuery( const LogFilter& filter, vector<FileEntry>&& entries, flat_set<ProgInstPK> hidden )ε:
 		_hidden{ move(hidden) }{
-		Append( q, move(entries) );
+		Append( filter, move(entries) );
 	}
 
 	α ArchiveQuery::EntrySize()Ι->uint{
@@ -42,65 +42,34 @@ namespace Jde::App{
 			return move( *typed );
 		return Strings.Find( EStringKind::Arg, arg.string_id() );
 	}
-	α ArchiveQuery::Message( const LogEntryFile& entry )Ι->string{
-		vector<string> args;
+	α ArchiveQuery::Args( const LogEntryFile& entry )Ι->vector<string>{
+		vector<string> y;
 		for( let& arg : entry.args() )
-			args.emplace_back( ArgText(arg) );
-		let fmt = Strings.Find( EStringKind::Template, entry.template_id() );
-		return Str::TryFormat( fmt, args );
+			y.emplace_back( ArgText(arg) );
+		return y;
+	}
+	α ArchiveQuery::Message( const LogEntryFile& entry )Ι->string{
+		return Str::TryFormat( Strings.Find(EStringKind::Template, entry.template_id()), Args(entry) );
 	}
 
-	α ArchiveQuery::Test( const QL::Filter& filter, TimePoint time, const LogEntryFile& entry )Ι->bool{
-		if( !filter.Test( "time", time )
-			|| !filter.TestF<string>( "text", [&](){return Strings.Find(EStringKind::Template, entry.template_id());} )
-			|| !filter.Test( "level", (uint8)entry.level() )
-			|| !filter.TestOr( "tags", entry.tags() )
-			|| !filter.Test( "line", entry.line() )
-			|| !filter.Test( "appId", entry.app_pk() )//L3: filterable as well as readable - one app's lines out of the AppServer's merged history.
-			|| !filter.Test( "appInstanceId", entry.app_instance_pk() )
-			|| !filter.TestF<uuid>( "templateId", [&](){return ToGuid(entry.template_id());} )
-			|| !filter.TestF<string>( "message", [&](){return Message(entry);} ) )
-			return false;
-		if( !filter.ColumnFilters.contains("args") )
-			return true;
-		//Any argument, not every one.  ANDing meant `args:"timeout"` rejected every entry that also had an unrelated
-		//argument, and an entry with *no* arguments passed outright.  any_of fails an empty list; TestF still ANDs the
-		//operators on the column, so `args:{gt:"a", lt:"z"}` asks for one argument satisfying both.
-		return std::any_of( entry.args().begin(), entry.args().end(), [&](let& arg){ return filter.TestF<string>("args", [&](){return ArgText(arg);}); } );
-	}
-	α ArchiveQuery::Test( const QL::TableQL& q, TimePoint time, const LogEntryFile& entry )Ε->bool{
-		let& filter = q.Filter();
-		bool valid = filter.Empty() || Test( filter, time, entry );
+	struct ArchiveQuery::Line final : LogLine{
+		Line( const ArchiveQuery& query, TimePoint time, const LogEntryFile& entry )ι:
+			LogLine{ time, (ELogLevel)entry.level(), (ELogTags)entry.tags(), entry.line(), {entry.user_pk()}, (ProgramPK)entry.app_pk(), (ProgInstPK)entry.app_instance_pk() },
+			_query{ query }, _entry{ entry }{}
+		α TemplateId()Ι->uuid override{ return ToGuid( _entry.template_id() ); }
+		α Text()Ι->string override{ return _query.Strings.Find( EStringKind::Template, _entry.template_id() ); }
+		α Message()Ι->string override{ return _query.Message( _entry ); }
+		α Args()Ι->vector<string> override{ return _query.Args( _entry ); }
+		α FileId()Ι->uuid override{ return ToGuid( _entry.file_id() ); }
+		α File()Ι->string override{ return _query.Strings.Find( EStringKind::File, _entry.file_id() ); }
+		α FunctionId()Ι->uuid override{ return ToGuid( _entry.function_id() ); }
+		α Function()Ι->string override{ return _query.Strings.Find( EStringKind::Function, _entry.function_id() ); }
+	private:
+		const ArchiveQuery& _query;
+		const LogEntryFile& _entry;
+	};
 
-		if( valid ){
-			auto testFileFunction = [&]( const auto& filter, EStringKind kind, sv id )ι->bool {
-				if( auto valid = filter.template TestF<string>("id", [&](){return to_string(ToGuid(id));}); !valid )
-					return false;
-				if( auto valid = filter.template TestF<string>("name", [&](){return Strings.Find(kind, id);}); !valid )
-					return false;
-				return true;
-			};
-			for( auto& sub : q.Tables ){
-				if( sub.JsonName=="user" ){
-					if( valid = sub.Filter().Test("id", entry.user_pk()); !valid )
-						break;
-				}
-				else if( valid = sub.JsonName=="file" ? testFileFunction(sub.Filter(), EStringKind::File, entry.file_id()) : true; !valid )
-					break;
-				else if( valid = sub.JsonName=="function" ? testFileFunction(sub.Filter(), EStringKind::Function, entry.function_id()) : true; !valid )
-					break;
-			}
-		}
-		return valid;
-	}
-
-	α ArchiveQuery::Append( const QL::Filter& filter, vector<FileEntry>&& entries )ε->void{
-		Fold( move(entries), [&]( TimePoint time, const LogEntryFile& entry ){ return Test( filter, time, entry ); } );
-	}
-	α ArchiveQuery::Append( const QL::TableQL& q, vector<FileEntry>&& entries )ε->void{
-		Fold( move(entries), [&]( TimePoint time, const LogEntryFile& entry ){ return Test( q, time, entry ); } );
-	}
-	α ArchiveQuery::Fold( vector<FileEntry>&& entries, const std::function<bool( TimePoint, const LogEntryFile& )>& test )ε->void{
+	α ArchiveQuery::Append( const LogFilter& filter, vector<FileEntry>&& entries )ε->void{
 		vector<LogEntryFile> logEntries;
 		flat_map<uuid, string> strings;
 		for( auto& fe : entries ){
@@ -114,7 +83,7 @@ namespace Jde::App{
 			}
 		}
 		//Collect in a pass of its own, before any Test: the filter resolves "text", "message" and "args" through these very
-		//maps (Test/Message below), so populating them per surviving entry meant the first entry was compared against an
+		//maps (Line above), so populating them per surviving entry meant the first entry was compared against an
 		//empty map - and every one after it, since none ever survived.  Any text/message/args filter silently dropped the
 		//whole daily file.
 		//Copied, not moved:  an id is its text's md5, so one string can be several kinds - an exception's what() is its own
@@ -128,7 +97,7 @@ namespace Jde::App{
 		}
 		for( auto& entry : logEntries ){
 			let time = Protobuf::ToTimePoint( entry.time() );
-			if( Visible(entry) && test(time, entry) )
+			if( Visible(entry) && filter.Test(Line{*this, time, entry}) )
 				Entries[time].emplace_back( move(entry) );
 		}
 	}
