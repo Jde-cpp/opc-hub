@@ -45,7 +45,7 @@ namespace Jde::App::Server{
 			req.LogRead();
 			let authorization = req.Header( "Authorization" );
 			THROW_IFX( authorization.empty() || !authorization.starts_with("Bearer "), RestException(EHttpStatus::Unauthorized,SRCE_CUR, move(req), "Missing or invalid Authorization header") );
-			jobject j{ {"expiration", ToIsoString<seconds>(req.SessionInfo->Expiration)} };
+			jobject j{ {"expiration", ToIsoString<seconds>(req.SessionInfo->Expiration.load())} };
 			req.SessionInfo->IsInitialRequest = true;  //expecting sessionId to be set.
 			h.promise().SetValue( {move(j), move(req)} );
 		}
@@ -62,7 +62,7 @@ namespace Jde::App::Server{
 			//removing that ended nothing while the answer said it had - the page's OPC sign-out sent no header, and the signed-in
 			//session lived on (reviews/install-issues.md #54).  That session still goes, but the answer is false.
 			let named = !req.Header( "Authorization" ).empty();
-			let removed = Sessions::Remove( req.SessionInfo->SessionId );
+			let removed = WebSessions()->Remove( req.SessionInfo->SessionId );
 			jobject j{ {"removed", named && removed} };
 			h.promise().SetValue( {move(j), move(req)} );
 		}
@@ -86,16 +86,5 @@ namespace Jde::App::Server{
 			auto target = _request.Target();
 			ResumeExp( RestException{EHttpStatus::NotFound, SRCE_CUR, move(_request), "Unknown target '{}'", move(target)} );
 		}
-	}
-
-	α HttpRequestAwait::await_resume()ε->HttpTaskResult{
-		if( auto e = Promise() ? Promise()->MoveExp() : nullptr; e ){
-			if( auto rest = dynamic_cast<RestException*>(e.get()); rest )
-				rest->Throw();
-			throw RestException{ e->HttpStatus(), move(*e), move(_request) };
-		}
-		return _readyResult
-			? HttpTaskResult{ move(*_readyResult), move(_request) }
-			: Promise()->Value() ? move( *Promise()->Value() ) : HttpTaskResult{ {}, move(_request) };
 	}
 }

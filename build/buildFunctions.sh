@@ -18,7 +18,7 @@ function absoluteFile() (
 )
 #Shared by compile/buildProject.  The cache is authoritative for the source dir; deriving it from $buildRoot's
 #basename breaks whenever the build dir and the checkout are named differently.  Only add_subdirectory() dirs get
-#a build dir - nested source dirs (libs/ql/ops, libs/web/server/auth) don't, so walk up to the nearest Makefile;
+#a build dir - nested source dirs (libs/ql/ops, apps/AppServer/src/auth) don't, so walk up to the nearest Makefile;
 #buildRelativePath supplies the src->lib/exe rename first.  Echoes "<repoSourceDir> <buildDir> <relativeFile>"
 #on success, the failure reason on non-zero return.
 function makefileDirForFile() (

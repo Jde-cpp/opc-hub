@@ -26,6 +26,7 @@ namespace Jde::App::FromServer{
 	α LogSubscription( ProgramPK appPK, ProgInstPK instancePK, const Logging::Entry& e, const QL::Subscription& sub )ι->Proto::FromServer::Transmission;
 	α QueryClient( string&& query, sp<jobject> variables, Jde::UserPK executer, bool raw, RequestId requestId )ι->Proto::FromServer::Transmission;
 	α Session( Web::FromServer::SessionInfo&& session, RequestId requestId )->Proto::FromServer::Transmission;
+	α SessionsEnded( const flat_set<SessionPK>& sessionIds )ι->Proto::FromServer::Transmission;
 	α SubscriptionAck( flat_set<QL::SubscriptionId>&& subscriptionIds, RequestId requestId )ι->Proto::FromServer::Transmission;
 	α Subscription( string&& s, RequestId requestId )ι->Proto::FromServer::Transmission;
 }

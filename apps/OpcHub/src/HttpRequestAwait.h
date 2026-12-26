@@ -5,8 +5,8 @@ namespace Jde::Opc::Hub{
 	using namespace Jde::Web::Server;
 	//The two apps' REST routes from one listener - one explicit table rather than one await falling through to the other on 404:
 	//an IHttpRequestAwait owns its request and reports a miss by moving it into a RestException, so chaining would mean a second
-	//coroutine recovering the request from the exception.  Derives from the gateway's for its routes and await_resume's
-	//UAClientException arm; the AppServer's routes come from App::Server::Routes.
+	//coroutine recovering the request from the exception.  Derives from the gateway's for its routes; the AppServer's
+	//come from App::Server::Routes.
 	//  GET  /GoogleAuthClientId, /opcGateways, /opcServers   (app)      GET /ErrorCodes  (gateway)
 	//  POST /login: `Authorization: Bearer <jwt>` is the app's (the session was minted by Server::HandleRequest); a JSON body
 	//               with `opc` is the gateway's OPC user/password login; neither is 401 as the AppServer answers.

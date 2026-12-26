@@ -7,6 +7,8 @@
 
 namespace Jde::Opc{
 	sp<Server::RequestHandler> _requestHandler;
+	static const sp<Web::Server::Sessions> _webSessions = ms<Web::Server::Sessions>();
+	α Server::WebSessions()ι->const sp<Web::Server::Sessions>&{ return _webSessions; }
 	α Server::StartWebServer( jobject&& settings )ε->void{
 		_requestHandler = ms<RequestHandler>( move(settings), AppClient() );
 		Web::Server::Start( _requestHandler );

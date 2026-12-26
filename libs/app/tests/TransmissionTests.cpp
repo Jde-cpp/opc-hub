@@ -67,9 +67,10 @@ namespace Jde::App::Tests{
 	}
 
 	TEST( FromClientTests, SessionAndJwtAreBareRequests ){
-		let session = FromClient::Session( 12, 13 );
+		let session = FromClient::Session( 12, true, 13 );
 		ASSERT_EQ( session.messages(0).value_case(), CMessage::kSessionInfo );
-		EXPECT_EQ( session.messages(0).session_info(), 12u );
+		EXPECT_EQ( session.messages(0).session_info().session_id(), 12u );
+		EXPECT_TRUE( session.messages(0).session_info().has_socket() );
 		EXPECT_EQ( session.messages(0).request_id(), 13u );
 
 		let jwt = FromClient::Jwt( 14 );
@@ -238,7 +239,7 @@ namespace Jde::App::Tests{
 		using enum SMessage::ValueCase;
 		for( let kind : {kConnectionInfo, kException, kJwt, kQueryResult, kSessionInfo, kSubscriptionAck} )
 			EXPECT_TRUE( FromServer::IsResponse(kind) ) << "value_case " << (int)kind << " answers a client request";
-		for( let kind : {kAck, kClientQuery, kExecute, kExecuteAnonymous, kExecuteResponse, kSubscription, kTraces, VALUE_NOT_SET} )
+		for( let kind : {kAck, kClientQuery, kExecute, kExecuteAnonymous, kExecuteResponse, kSessionsEnded, kSubscription, kTraces, VALUE_NOT_SET} )
 			EXPECT_FALSE( FromServer::IsResponse(kind) ) << "value_case " << (int)kind << " is a server push - popping a task for it drops an unrelated await";
 	}
 

@@ -107,19 +107,19 @@ namespace Jde::App::Server::Tests{
 	}
 
 	TEST_F( HttpRoutingTests, LogoutRemovesSession ){
-		let sessionId = Web::Server::Sessions::Add( Jde::UserPK{1}, string{Host}, false )->SessionId;
+		let sessionId = App::Server::WebSessions()->Add( Jde::UserPK{1}, string{Host}, false )->SessionId;
 		let res = Post( Port(), "/logout", "{}", Ƒ("{:x}", sessionId) );
 		EXPECT_TRUE( Json::AsBool(res.Json(), "removed") );
-		EXPECT_FALSE( Web::Server::Sessions::Find(sessionId) );
+		EXPECT_FALSE( App::Server::WebSessions()->Find(sessionId) );
 		EXPECT_EQ( FailureStatus([&]{ Post(Port(), "/logout", "{}", Ƒ("{:x}", sessionId)); }), http::status::unauthorized );//the removed id is no longer a credential.
 	}
 
 	//install-issues #54:  a logout with no Authorization names no session, so it answers false and a signed-in session lives on.
 	TEST_F( HttpRoutingTests, LogoutWithoutAuthorizationRemovesNothing ){
-		let sessionId = Web::Server::Sessions::Add( Jde::UserPK{1}, string{Host}, false )->SessionId;
+		let sessionId = App::Server::WebSessions()->Add( Jde::UserPK{1}, string{Host}, false )->SessionId;
 		EXPECT_FALSE( Json::AsBool(Post(Port(), "/logout", "{}").Json(), "removed") ) << "a logout naming no session reported one removed";
-		EXPECT_TRUE( Web::Server::Sessions::Find(sessionId) );
-		Web::Server::Sessions::Remove( sessionId );
+		EXPECT_TRUE( App::Server::WebSessions()->Find(sessionId) );
+		App::Server::WebSessions()->Remove( sessionId );
 	}
 
 	TEST_F( HttpRoutingTests, UnknownTarget ){
@@ -161,6 +161,28 @@ namespace Jde::App::Server::Tests{
 
 	TEST_F( HttpRoutingTests, GraphQLRequiresQuery ){
 		EXPECT_EQ( FailureStatus([&]{ Post(Port(), "/graphql", "{}"); }), http::status::bad_request );
+	}
+
+	//web-review4 #5 and #23:  a duplicate answered 500 with the insert's text, and a denial said whose it was with no reason.
+	TEST_F( HttpRoutingTests, GraphQLSaysWhatRefusedIt ){
+		constexpr sv slug{ "http-duplicate" };
+		let user = User( slug );
+		let refusal = []( string query, SessionPK session )->std::pair<http::status,string>{
+			try{
+				Post( Port(), "/graphql", serialize(jobject{{"query", move(query)}}), session ? Ƒ("{:x}", session) : string{} );
+				return { http::status::ok, {} };
+			}
+			catch( const ClientHttpResException& e ){
+				return { e.Status(), e.Res().Body() };
+			}
+		};
+		let session = App::Server::WebSessions()->Add( user, string{Host}, false )->SessionId;
+		let duplicate = refusal( Ƒ("mutation createUser( slug:\"{0}\", name:\"{0}\" ){{ id }}", slug), session );
+		EXPECT_EQ( http::status::conflict, duplicate.first );
+		EXPECT_EQ( "Query failed.", duplicate.second );
+		let denial = refusal( Ƒ("mutation createIdentity( name:\"{0}\", slug:\"{0}\" ){{ id }}", slug), 0 );
+		EXPECT_EQ( http::status::unauthorized, denial.first );
+		EXPECT_EQ( "[0]User not found.", denial.second );
 	}
 
 	//GHSA-g354-grf2-r8vh: the advisory's own vector - an anonymous post of a write on a table that defines rights.  identities

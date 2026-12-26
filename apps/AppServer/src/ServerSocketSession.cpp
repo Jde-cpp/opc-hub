@@ -6,16 +6,18 @@
 #include <jde/app/proto/common.h>
 #include <jde/app/server/LocalClient.h>
 #include <jde/app/server/WebServer.h>
+#include <jde/app/server/awaits/AddSessionAwait.h>
+#include "awaits/ForwardExecutionAwait.h"
+#include "SubscribeLog.h"
 #define let const auto
 
 namespace Jde::App::Server{
 	constexpr uint8 _maxExecuteDepth{ 4 };//how many times a kExecute payload may nest another Transmission.
 	constexpr uint8 _maxFailedAdoptions{ 5 };//consecutive failed session-id adoptions on an unauthenticated socket before it's dropped.
-	ServerSocketSession::ServerSocketSession( sp<IRestStream> stream, beast::flat_buffer&& buffer, TRequestType&& request, tcp::endpoint&& userEndpoint, uint32 connectionIndex )ι:
-		base{ move(stream), move(buffer), move(request), move(userEndpoint), connectionIndex }
+	ServerSocketSession::ServerSocketSession( sp<ISocketStream> stream, TRequestType&& request, tcp::endpoint&& userEndpoint, uint32 connectionIndex )ι:
+		base{ move(stream), move(request), move(userEndpoint), connectionIndex }
 	{}
-	α ServerSocketSession::AddInstance( Proto::FromClient::Instance instance, RequestId requestId )ι->TAwait<sp<Web::Server::SessionInfo>>::Task{
-		let _ = shared_from_this();
+	α ServerSocketSession::AddInstance( Proto::FromClient::Instance instance, RequestId requestId )ι->Web::SessionTask{
 		try{
 			auto info = co_await Adopt( instance.session_id() );
 			//A registration speaks for an application and becomes its admin oracle, evicts a prior registration of the same
@@ -31,6 +33,7 @@ namespace Jde::App::Server{
 			Authorizer()->Test( AppSchema()->Name, "registration", Access::ERights::Create, info->UserPK );
 			SetSessionInfo( info );
 			_instanceSessionId = info->SessionId;
+			info->Held = true;
 			let claim = Server::ClaimInstance( Id(), instance );//held to the end of this block, past the publish below
 			let schema = App::RegistrationSchema( instance.application(), instance.instance_name(), instance.auth_resource(), UserPK() );
 			let [appPK,instancePK,connectionPK] = App::AddConnection( instance.application(), instance.instance_name(), instance.host(), instance.pid(), schema, false );
@@ -38,8 +41,8 @@ namespace Jde::App::Server{
 			//this executor thread over a MySQL query co_spawned onto the same pool.  With executor.threads:2, two instances
 			//re-registering in the same instant (every AppServer bounce with two apps alive) parked both threads with their
 			//queries queued behind them - neither registration completed and the OpcServer died on its startup timeout
-			//(emulator-review W1).  Any(): this coroutine's own await type is the session's, and the pairing rule allows no other.
-			co_await Any( App::ReloadHosts() );
+			//(emulator-review W1).
+			co_await App::ReloadHosts();
 			INFOT( ELogTags::SocketServerRead, "[{}.{}]Adding application app:{}@{}:{} pid:{}, instancePK:{}, connectionPK:{}, sessionId: {}, endpoint: '{}'", hex(Id()), hex(requestId), instance.application(), instance.host(), instance.web_port(), instance.pid(), hex(instancePK), hex(connectionPK), hex(instance.session_id()), _userEndpoint.address().to_string() );
 			Server::RemoveExisting( instance.host(), instance.web_port() );
 			optional<bool> authResult;
@@ -67,8 +70,7 @@ namespace Jde::App::Server{
 			WriteFailedAdoption( move(e), requestId );
 		}
 	}
-	α ServerSocketSession::AddSession( Proto::FromClient::AddSession m, RequestId requestId, SL sl )ι->AddSessionAwait::Task{
-		let _ = shared_from_this();
+	α ServerSocketSession::AddSession( Proto::FromClient::AddSession m, RequestId requestId, SL sl )ι->Web::SessionTask{
 		try{
 			LogRead( Ƒ("AddSession user: '{}', endpoint: '{}', provider: {}, is_socket: {}", m.domain()+"/"+m.login_name(), m.user_endpoint(), m.provider_pk(), m.is_socket()), requestId );
 			Authorizer()->Test( AppSchema()->Name, "registration", Access::ERights::Create, UserPK() );//again at each mint:  a registration outlives a grant taken away after it.
@@ -92,11 +94,11 @@ namespace Jde::App::Server{
 		}
 	}
 
-	α ServerSocketSession::ForwardExecution( Proto::FromClient::ForwardExecution&& m, bool anonymous, RequestId requestId, SL sl )ι->ForwardExecutionAwait::Task{
+	α ServerSocketSession::ForwardExecution( Proto::FromClient::ForwardExecution&& m, bool anonymous, RequestId requestId, SL sl )ι->Web::SessionTask{
 		sv functionSuffix = anonymous ? "Anonymous" : "";
 		LogRead( Ƒ("ForwardExecution{} appPK: {}, appInstancePK: {:x}, size: {:10L}", functionSuffix, m.app_pk(), m.app_instance_pk(), m.execution_transmission().size()), requestId );
 		try{
-			THROW_IF( !SessionId(), "A forwarded execution requires an authenticated session." );
+			THROW_IF( !Session(), "A forwarded execution requires an authenticated session." );
 			//Anonymous means "forward with no creds" - pass UserPK{0} so ExecuteRequest emits kExecuteAnonymous; otherwise the target runs under the caller's identity.  Mirrors the kExecuteAnonymous path.
 			string result = co_await ForwardExecutionAwait{ anonymous ? Jde::UserPK{0} : UserPK(), move(m), SharedFromThis(), sl };
 			LogWrite( Ƒ("ForwardExecution{} size: {:10L}", functionSuffix, result.size()), requestId );
@@ -106,12 +108,12 @@ namespace Jde::App::Server{
 			WriteException( move(e), requestId );
 		}
 	}
-	α ServerSocketSession::GraphQL( string&& query, jobject vars, bool returnRaw, RequestId requestId, optional<Jde::UserPK> executer )ι->QL::QLAwait<jvalue>::Task{
-		let _ = shared_from_this();
+	α ServerSocketSession::GraphQL( string&& query, jobject vars, bool returnRaw, RequestId requestId, optional<Jde::UserPK> executer )ι->Web::SessionTask{
 		try{
 			LogRead( Ƒ("GraphQL{}: {}", returnRaw ? "*" : "", query), requestId );
 			auto ql = QL::Parse( move(query), move(vars), Server::Schemas(), returnRaw );
-			let guest = executer && Session() && Session()->IsGuest && executer->Value==Session()->UserPK.Value;//the socket's own guest session's
+			let session = Session();
+			let guest = executer && session && session->IsGuest && executer->Value==session->UserPK.Value;//the socket's own guest session's
 			auto j = co_await QL::QLAwait( move(ql), QL::Creds{executer.value_or(Jde::UserPK{0}), guest}, LocalQL() );//run as the on-behalf-of user threaded through ProcessTransmission (a forwarded request carries the end-user's pk), not the sending session's identity.
 			auto y = serialize( move(j) );
 			LogWrite( Ƒ("GraphQL: {}", y.substr(0,100)), requestId );
@@ -149,10 +151,11 @@ namespace Jde::App::Server{
 		Write( FromServer::Ack(id) );
 	}
 
-	α ServerSocketSession::SessionInfo( SessionPK sessionId, RequestId requestId )ι->void{
+	α ServerSocketSession::SessionInfo( const Proto::FromClient::SessionRequest& ask, RequestId requestId )ι->void{
+		let sessionId = ask.session_id();
 		LogRead( Ƒ("SessionInfo={}", hex(sessionId)), requestId );
 		//A registered app instance asks about a session because a user is acting through it - the OpcServer's UAAccess
-		//renewal when its expiry snapshot lapses, the gateway's lookup when its local copy has - so the ask slides the
+		//renewal when its expiry snapshot lapses, the gateway's once a minute for a copy in use (Sessions::Ask) - so the ask slides the
 		//session (Sessions::Extend).  That is what keeps an OPC session alive whose browser reaches this server through
 		//nothing but the gateway:  sessions used to slide only on requests received here, so such a session expired after
 		///http/socketTimeout, the renewal then got NotFound, and the subscription was denied (web-review2 "S2 remainder";
@@ -165,15 +168,18 @@ namespace Jde::App::Server{
 			WriteException( Exception{Ƒ("[{}] Session not found.", hex(sessionId)), ExceptionArgs{EHttpStatus::NotFound}}, requestId );
 			return;
 		}
-		auto info = Web::Server::Sessions::Extend( sessionId );
+		auto info = WebSessions()->Extend( sessionId, ask.has_socket() );
 		if( info ){
 			LogWrite( Ƒ("SessionInfo userPK: {}, endpoint: {}, hasSocket: {}", info->UserPK.Value, info->UserEndpoint, info->HasSocket), requestId );
 			Write( FromServer::Session(Web::Server::ToProto(*info), requestId) );
 		}else//NotFound, not the default 500 - the status is the only thing that survives the wire to tell a caller "no such session" from "could not ask", and the gateway caches an anonymous user for the first but must not for the second.
 			WriteException( Exception{Ƒ("[{}] Session not found.", hex(sessionId)), ExceptionArgs{EHttpStatus::NotFound}}, requestId );
 	}
-	α ServerSocketSession::SetSessionId( SessionPK sessionId, RequestId requestId )->Web::Server::Sessions::UpsertAwait::Task{
-		let _ = shared_from_this();
+	α ServerSocketSession::WriteSessionsEnded( const flat_set<SessionPK>& sessionIds )ι->void{
+		LogWrite( Ƒ("SessionsEnded: {}", sessionIds.size()), 0 );
+		Write( FromServer::SessionsEnded(sessionIds) );
+	}
+	α ServerSocketSession::SetSessionId( SessionPK sessionId, RequestId requestId )ι->Web::SessionTask{
 		try{
 			LogRead( Ƒ("SetSessionId={:x}", sessionId), requestId );
 			SetSessionInfo( co_await Adopt(sessionId) );
@@ -184,13 +190,14 @@ namespace Jde::App::Server{
 		}
 	}
 	α ServerSocketSession::Adopt( SessionPK sessionId, SL sl )ι->Web::Server::Sessions::UpsertAwait{
-		return Web::Server::Sessions::UpsertAwait{ Ƒ("{:x}", sessionId), _userEndpoint.address().to_string(), true, nullptr, true, sl };
+		return Web::Server::Sessions::UpsertAwait{ WebSessions(), Ƒ("{:x}", sessionId), _userEndpoint.address().to_string(), true, nullptr, true, sl };
 	}
 	α ServerSocketSession::WriteFailedAdoption( runtime_error&& e, RequestId requestId )ι->void{
 		WriteException( move(e), requestId );
 		//Signed in as AddInstance has it, not merely holding a session:  a visitor adopts its own guest or anonymous one first, and
 		//then guessed unthrottled at any session minted for its address (reviews-issue/pre-auth-pass.md #5).
-		let signedIn = InstancePK() || ( Session() && Session()->UserPK && !Session()->IsGuest );
+		let session = Session();
+		let signedIn = InstancePK() || ( session && session->UserPK && !session->IsGuest );
 		if( signedIn || ++_failedAdoptions<_maxFailedAdoptions )//a legitimate client adopts once, so only a visitor's guessing accumulates.
 			return;
 		WARNT( ELogTags::SocketServerRead, "[{}]Closing socket after {} failed session-id adoptions.", hex(Id()), _failedAdoptions );
@@ -235,29 +242,26 @@ namespace Jde::App::Server{
 		ProcessTransmission( move(t), UserPK() ? optional<Jde::UserPK>{UserPK()} : nullopt, nullopt, 0 );
 	}
 
-	α ServerSocketSession::GetJwt( Jde::RequestId requestId )ι->TAwait<jobject>::Task{
-		let _ = shared_from_this();
+	α ServerSocketSession::GetJwt( Jde::RequestId requestId )ι->Web::SessionTask{
 		try{
-			THROW_IF( !Session(), "Not logged in to system." );
-			THROW_IF( Session()->IsGuest, "A guest session gets no jwt." );//every visitor holds one (reviews-issue/pre-auth-pass.md #2).
-			jobject vars{ {"id", UserPK().Value} };
+			let session = Session();
+			THROW_IF( !session, "Not logged in to system." );
+			THROW_IF( session->IsGuest, "A guest session gets no jwt." );//every visitor holds one (reviews-issue/pre-auth-pass.md #2).
+			jobject vars{ {"id", session->UserPK.Value} };
 			let user = co_await QL::QLAwait<jobject>( "user(id:$id, deleted:null){name slug}", move(vars), {UserPK::System}, QLPtr() );
-			let info = Web::Server::Sessions::Find( SessionId() );
-			THROW_IF( !info, "Session not found." );
-			let expiration = Chrono::ToClock<Clock,steady_clock>( info->Expiration );
-			Write( FromServer::Jwt(MintJwt(UserPK(), string{user.at("name").as_string()}, string{user.at("slug").as_string()}, _userEndpoint.address().to_string(), SessionId(), expiration, {}), requestId) );
+			let expiration = Chrono::ToClock<Clock,steady_clock>( session->Expiration.load() );
+			Write( FromServer::Jwt(MintJwt(session->UserPK, string{user.at("name").as_string()}, string{user.at("slug").as_string()}, _userEndpoint.address().to_string(), session->SessionId, expiration, {}), requestId) );
 		}
 		catch( runtime_error& e ){
 			WriteException( move(e), requestId );
 		}
 	}
-	//kJwt is a *delegated* validation, not an adoption: JwtLoginAwait::Execute relays a browser's token over the
-	//gateway's own registered app socket to ask who it belongs to.  So the answer is echoed back and nothing is installed
+	//kJwt is a *delegated* validation, not an adoption: a gateway's Sessions::UpsertAwait relays a browser's token over its
+	//own registered app socket to ask who it belongs to.  So the answer is echoed back and nothing is installed
 	//here - binding it would silently re-identify a registered server-side socket as whichever user logged in last.
-	α ServerSocketSession::Login( string&& jwt, RequestId requestId )ι->TAwait<sp<Web::Server::SessionInfo>>::Task{
-		let _ = shared_from_this();
+	α ServerSocketSession::Login( string&& jwt, RequestId requestId )ι->Web::SessionTask{
 		try{
-			let session = co_await Sessions::UpsertAwait( "Bearer " + move(jwt), _userEndpoint.address().to_string(), true, Server::AppClient() );
+			let session = co_await Sessions::UpsertAwait( WebSessions(), "Bearer " + move(jwt), _userEndpoint.address().to_string(), true, Server::AppClient() );
 			session->MintedBy = UserPK();//a Bearer upsert always mints, and the id has gone to no one yet - as AddSession.
 			Write( FromServer::Session(Web::Server::ToProto(*session), requestId) );
 		}
@@ -344,7 +348,7 @@ namespace Jde::App::Server{
 					if( m.request_type()==Proto::FromClient::ERequestType::Jwt )
 						GetJwt( requestId );
 					else
-						WriteException( Exception{"RequestType: '{}' not implemented.", (uint32)m.request_type()}, requestId );
+						WriteException( Exception{SRCE_CUR, {}, "RequestType: '{}' not implemented.", (uint32)m.request_type()}, requestId );
 					break;
 				case kSessionId:
 					if( !m.session_id() )
@@ -388,8 +392,6 @@ namespace Jde::App::Server{
 		Write( FromServer::QueryClient(move(q), move(query.Variables), executer, query.ReturnRaw, requestId) );
 	}
 	α ServerSocketSession::OnClose()ι->void{
-		if( !IsOpen() )
-			return;
 		LogRead( "OnClose", 0 );
 		Server::OnSessionDisconnect( SharedFromThis() );
 		base::OnClose();
@@ -397,7 +399,14 @@ namespace Jde::App::Server{
 		//so nothing holds it once the socket is gone.  Left in the map, each restart of an instance listed another session for
 		//a day.  After base::OnClose, which unlists this socket - Remove closes the sockets still bound to the id.
 		if( _instanceSessionId )
-			Web::Server::Sessions::Remove( _instanceSessionId );
+			WebSessions()->Remove( *_instanceSessionId );
+	}
+	α ServerSocketSession::SubscribeLogs( vector<QL::Subscription>&& subs, Jde::UserPK executer )ε->void{
+		Logging::GetLogger<SubscribeLog>().Add( shared_from_this(), move(subs), executer );
+	}
+	α ServerSocketSession::UnsubscribeLogs( const vector<QL::SubscriptionId>& ids )ι->void{
+		if( auto log = Logging::FindLogger<SubscribeLog>(); log )
+			log->Unsubscribe( Id(), ids );
 	}
 
 	α ServerSocketSession::WriteComplete( RequestId requestId )ι->void{

@@ -8,4 +8,4 @@
 
 #include <jde/fwk.h>
 #include <jde/fwk/settings.h>
-#include <jde/app/proto/App.FromServer.pb.h>
+#include <jde/web/client/proto/Web.FromServer.pb.h>

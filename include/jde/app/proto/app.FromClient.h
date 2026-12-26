@@ -17,7 +17,7 @@ namespace Jde::App::FromClient{
 	//M10: authResource is the schema this instance asks to be the admin authorizer for - the AppServer's kInstance arm registers it
 	//against IAdminAcl, and that block was dead because nothing ever set the field.  Empty for an app that authorizes nothing.
 	α Instance( str application, str instanceName, SessionPK sessionId, RequestId requestId, str authResource )ι->PFromClient::Transmission;
-	α Session( SessionPK sessionId, RequestId requestId )ι->PFromClient::Transmission;
+	α Session( SessionPK sessionId, bool hasSocket, RequestId requestId )ι->PFromClient::Transmission;
 	α Subscription( string&& query, jobject variables, RequestId requestId )ι->PFromClient::Transmission;
 	α Unsubscription( const vector<QL::SubscriptionId>& ids, RequestId requestId )ι->PFromClient::Transmission;
 	α LogBatch( Log::Proto::ClientBatch&& batch )ι->PFromClient::Transmission;

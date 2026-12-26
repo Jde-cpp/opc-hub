@@ -3,11 +3,13 @@
 #include <jde/fwk/str.h>
 #define let const auto
 
-namespace Jde::Web::Server{
+namespace Jde::Web{
+namespace Server{
 	constexpr ELogTags _tags{ ELogTags::Server | ELogTags::Http };
 
 	StaticSite::StaticSite( fs::path root )ι: _root{ move(root) }{
-		let ok = fs::is_directory( _root );//two ifs: the log macros expand to an if of their own and cannot precede an else.
+		std::error_code ec;
+		let ok = fs::is_directory( _root, ec );//two ifs: the log macros expand to an if of their own and cannot precede an else.
 		if( ok )
 			INFO( "Serving the site from '{}'.", _root.string() );
 		if( !ok )
@@ -45,8 +47,14 @@ namespace Jde::Web::Server{
 		return stem.size()>9 && stem[stem.size()-9]=='-' && std::all_of( stem.end()-8, stem.end(), [](char c){ return std::isalnum((unsigned char)c)!=0 || c=='_' || c=='-'; } );
 	}
 
+	//A name too long, or a directory we can't search, is no file:  the throwing overload's what() is the path, and the caller's 500 sent it.
+	Ω isFile( const fs::path& file )ι->bool{
+		std::error_code ec;
+		return fs::is_regular_file( file, ec );
+	}
+
 	α StaticSite::Resolve( sv target )Ε->optional<File>{
-		if( target.empty() || target.front()!='/' || target.find('\\')!=sv::npos )
+		if( !target.starts_with('/') || target.starts_with("//") || target.contains('\\') )//"//etc/passwd" would leave a rooted path below, which operator/ takes in place of the root.
 			return nullopt;
 		for( let& segment : Str::Split(target.substr(1), '/') ){//dots (.. above all), dotfiles, and a drive colon - "C:" would make fs::path::operator/ replace the root.
 			if( segment.empty() || segment.front()=='.' || segment.find(':')!=sv::npos )
@@ -54,24 +62,24 @@ namespace Jde::Web::Server{
 		}
 		let relative = fs::path{ string{target.substr(1)} };
 		auto file = relative.empty() ? _root/"index.html" : _root/relative;
+		auto rootNormal = _root.lexically_normal().string();//belt and braces on the checks above: the file has to sit under the root, before the disk is asked of it.
+		if( !rootNormal.ends_with(fs::path::preferred_separator) )
+			rootNormal += fs::path::preferred_separator;
+		if( !file.lexically_normal().string().starts_with(rootNormal) )
+			return nullopt;
 		bool page = relative.empty();
-		if( !page && !fs::is_regular_file(file) ){
+		if( !page && !isFile(file) ){
 			if( servedExtension(relative) )//a missing asset (js/css/png…) is a 404, not the page - the browser would otherwise cache html as a script.
 				return nullopt;
 			file = _root/"index.html";//a route of the page - dotted segment and all - routed client-side (#4, #23)
 			page = true;
 		}
-		if( !fs::is_regular_file(file) )
-			return nullopt;
-		auto rootNormal = _root.lexically_normal().string();//belt and braces on the segment checks above: the file has to sit under the root.
-		if( !rootNormal.ends_with(fs::path::preferred_separator) )
-			rootNormal += fs::path::preferred_separator;
-		if( !file.lexically_normal().string().starts_with(rootNormal) )
+		if( !isFile(file) )
 			return nullopt;
 		return File{ IO::Load(file), string{ContentType(file)}, page || !hashed(file) ? "no-cache" : "public, max-age=31536000, immutable" };
 	}
-
-	auto Site()ι->StaticSite*{
+}
+	α Server::Site()ι->StaticSite*{
 		static const up<StaticSite> site = []{ let dir = Settings::FindPath( "/http/site" ); return dir ? mu<StaticSite>(*dir) : up<StaticSite>{}; }();
 		return site.get();
 	}

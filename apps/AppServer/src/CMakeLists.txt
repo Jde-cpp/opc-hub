@@ -16,7 +16,7 @@ target_sources( ${targetName} PRIVATE ${sources} ${headers} )
 dbDriverDependencies( ${targetName} Jde.DB.Sqlite.AppServer ) #config/args/sqlite + the 'Debug - sqlite' launch config load these
 linkConfigFile( "${jdeRoot}/libs/db/config/common-meta.libsonnet" "${jdeRoot}/apps/AppServer/config/common-meta.libsonnet" ) #here, not in an exe:  the AppServer's, the hub's, the OPC suites' and the superbuild all configure this dir.
 
-target_link_libraries( ${targetName} Jde.Access Jde.Web.Server Jde.App.Shared Jde.CalendarLib ) #the calendar tables' validation (CalendarMAwait) on the QL's mutation ladder.
+target_link_libraries( ${targetName} Jde.Access Jde.App.Web Jde.CalendarLib ) #the calendar tables' validation (CalendarMAwait) on the QL's mutation ladder.
 
 target_precompile_headers( ${targetName} PRIVATE
 	<jde/fwk.h>

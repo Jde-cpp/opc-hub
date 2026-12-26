@@ -3,13 +3,6 @@ include( ${CMAKE_CURRENT_LIST_DIR}/../../../build/functions.cmake )
 project( Jde.Web.Client VERSION ${JDE_VERSION} LANGUAGES CXX )
 include( ${jdeRoot}/build/dependencies.cmake )
 
-if( WIN32 )
-	set( ZLIB_ROOT ${CMAKE_INSTALL_PREFIX}/zlib )
-	find_package( OpenSSL REQUIRED )
-endif()
-find_package( ZLIB REQUIRED )
-include_directories( ${ZLIB_INCLUDE_DIRS} )
-
 set( targetName Jde.Web.Client )
 add_library( ${targetName} )
 compileOptions( ${targetName} )
@@ -20,7 +13,7 @@ file( GLOB headers CONFIGURE_DEPENDS *.h ${includeDir}/*.h ${includeDir}/http/*.
 file( GLOB protos CONFIGURE_DEPENDS proto/*.proto )
 target_sources( ${targetName} PRIVATE ${sources} ${headers} ${protos} )
 
-target_link_libraries( ${targetName} PUBLIC ZLIB::ZLIB Boost::json OpenSSL::SSL fmt::fmt )
+target_link_libraries( ${targetName} PUBLIC Jde.Web.Shared )
 target_link_libraries( ${targetName} PUBLIC protobuf::libprotobuf ) #its PROTOBUF_USE_DLLS:  without it Web.FromServer.pb.cc defines protobuf's inlines that protobufd.dll exports.
 
 target_precompile_headers(${targetName}

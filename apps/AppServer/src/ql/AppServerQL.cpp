@@ -3,12 +3,12 @@
 #include <jde/access/Authorize.h>
 #include <jde/access/server/accessServer.h>
 #include <jde/app/log/LogQLAwait.h>
-#include <jde/app/IApp.h>
+#include <jde/app/web/SessionGraphQL.h>
+#include <jde/app/web/SettingQL.h>
 #include <jde/calendar/server/CalendarMAwait.h>
 #include <jde/calendar/server/OccurrencesQLAwait.h>
-#include <jde/web/server/SessionGraphQL.h>
-#include <jde/web/server/SettingQL.h>
 #include <jde/app/server/LocalClient.h>
+#include <jde/app/server/WebServer.h>
 #include <jde/app/server/appStartup.h>
 #include "AppInstanceMAwait.h"
 #include "ConnectionQLAwait.h"
@@ -26,7 +26,7 @@ namespace Jde::App{
 	}
 	α Server::SetQL( sp<QL::LocalQL> ql )ι->void{ _ql = move(ql); }
 
-	Ω sessionGraphQL()ι->Web::Server::SessionGraphQL{ return { Server::AppClient(), Server::Authorizer(), Server::AppSchema()->Name }; }
+	Ω sessionGraphQL()ι->SessionGraphQL{ return { Server::WebSessions(), Server::AppClient(), Server::Authorizer(), Server::AppSchema()->Name }; }
 	//The registry, `connections`, declares no right, so any known user reads it, and where the install has a guest that is every
 	//visitor (docs/demo/spec.md *Guests*).  What a route finds its instance by stays so, as /opcGateways answers discovery
 	//(types/rest/json.h):  the row's id, the instance's and its names, and `deleted:null`, the live rows.  The rest is the
@@ -57,12 +57,12 @@ namespace Jde::App{
 		if( ConnectionQLAwait::IsApplicable(q) )
 			return mu<ConnectionQLAwait>( move(q), move(creds), sl );
 		if( q.JsonName.starts_with("setting") )
-			return Web::Server::SettingQL( move(q), AppClient(), sl );
+			return SettingQL( move(q), AppClient(), sl );
 		if( InstanceTagLevelAwait::IsApplicable(q) )
 			return mu<InstanceTagLevelAwait>( move(q), creds.UserPK(), sl );
 		if( InstanceSessionsAwait::IsApplicable(q) )
 			return mu<InstanceSessionsAwait>( move(q), creds.UserPK(), sl );
-		if( Web::Server::SessionGraphQL::IsApplicable(q) )//this process's own map - the hub's too, which asks only this.
+		if( SessionGraphQL::IsApplicable(q) )//this process's own map - the hub's too, which asks only this.
 			return sessionGraphQL().Select( q, creds.UserPK(), sl );
 		return nullptr;
 	}
@@ -75,7 +75,7 @@ namespace Jde::App{
 			return await;
 		if( InstanceTagLevelMAwait::IsApplicable(m) )
 			return mu<InstanceTagLevelMAwait>( move(m), creds.UserPK(), sl );
-		if( Web::Server::SessionGraphQL::IsPurge(m) )//a stand-alone gateway's logout, as its own account.
+		if( SessionGraphQL::IsPurge(m) )//a stand-alone gateway's logout, as its own account.
 			return sessionGraphQL().Purge( m, creds.UserPK(), sl );
 		return nullptr;
 	}

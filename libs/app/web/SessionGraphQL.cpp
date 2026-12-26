@@ -1,4 +1,4 @@
-#include <jde/web/server/SessionGraphQL.h>
+#include <jde/app/web/SessionGraphQL.h>
 #include <jde/access/Authorize.h>
 #include <jde/fwk/io/protobuf.h>
 #include <jde/fwk/io/json.h>
@@ -8,18 +8,18 @@
 #include <jde/ql/types/TableQL.h>
 #include <jde/web/server/Sessions.h>
 #include <jde/app/IApp.h>
-#include "ServerImpl.h"
 
 #define let const auto
 
-namespace Jde::Web::Server{
+namespace Jde::App{
 	constexpr ELogTags _tags{ ELogTags::Sessions };
 	struct SessionGraphQLAwait final: TAwait<jvalue>{
-		SessionGraphQLAwait( const QL::TableQL& query, UserPK userPK, sp<App::IApp> appClient, sp<Access::Authorize> authorizer, string schema, bool forwarded, SRCE )ι:
-			TAwait<jvalue>{ sl }, _appClient{ move(appClient) }, _authorizer{ move(authorizer) }, _schema{ move(schema) }, _forwarded{ forwarded }, Query{ query }, UserPK{ userPK }{}
+		SessionGraphQLAwait( const QL::TableQL& query, UserPK userPK, sp<Web::Server::Sessions> webSessions, sp<IApp> appClient, sp<Access::Authorize> authorizer, string schema, bool forwarded, SRCE )ι:
+			TAwait<jvalue>{ sl }, _webSessions{ move(webSessions) }, _appClient{ move(appClient) }, _authorizer{ move(authorizer) }, _schema{ move(schema) }, _forwarded{ forwarded }, Query{ query }, UserPK{ userPK }{}
 		α Suspend()ι->void override{ Select(); }
 		α Select()ι->TAwait<jvalue>::Task;
-		sp<App::IApp> _appClient;
+		sp<Web::Server::Sessions> _webSessions;
+		sp<IApp> _appClient;
 		sp<Access::Authorize> _authorizer;
 		string _schema;
 		bool _forwarded;
@@ -29,15 +29,15 @@ namespace Jde::Web::Server{
 
 	α SessionGraphQLAwait::Select()ι->TAwait<jvalue>::Task{
 		try{
-			if( Query.Args.contains("instanceId") )//only the AppServer's sessions( instanceId ) forwards (InstanceSessionsAwait);  this map is the process's own.
+			if( Query.Args.contains("instanceId") )//only the AppServer's sessions( instanceId ) forwards (InstanceSessionsAwait);  these are the listener's own.
 				co_return ResumeExp( Exception(_sl, {_tags, 0, EHttpStatus::BadRequest}, "{}( instanceId ) - only the application server's sessions( instanceId ) lists another instance's.", Query.JsonName) );
 			let sessionString = Json::FindString( Query.Args, "id" );
 			let sessionId = sessionString ? Str::TryTo<SessionPK,16>( *sessionString ) : nullopt;
 			if( sessionString && !sessionId )
 				co_return ResumeExp( Exception(_sl, {_tags}, "Could not parse sessionid: '{}'", *sessionString) );
-			vector<sp<Server::SessionInfo>> sessions;
+			vector<sp<Web::Server::SessionInfo>> sessions;
 			if( sessionId ){
-				if( auto p = Sessions::Find(*sessionId); p )
+				if( auto p = _webSessions->Find(*sessionId); p )
 					sessions.push_back( p );
 			}
 			//The listing, and another's session, take Read on the app schema's `sessions`.  A signed-in caller's own session is
@@ -50,8 +50,8 @@ namespace Jde::Web::Server{
 				_authorizer->Test( _schema, "sessions", Access::ERights::Read, UserPK, _sl );
 			}
 			if( !sessionString ){
-				sessions = Sessions::Get();//after the gate:  a refused caller copies no map.
-				std::erase_if( sessions, [now=steady_clock::now()]( let& s ){ return s->Expiration<now; } );//dead, but UpdateExpiration trims the map only lazily - at most once a RestSessionTimeout.
+				sessions = _webSessions->Get();//after the gate:  a refused caller copies no map.
+				std::erase_if( sessions, []( let& s ){ return !s->IsLive(); } );//dead, but UpdateExpiration trims the map only lazily - at most once a RestSessionTimeout.
 			}
 			if( sessions.empty() )
 				co_return Resume( Query.DefaultResult() );//[] for the listing, {} for one - the shape the caller indexes.
@@ -96,9 +96,9 @@ namespace Jde::Web::Server{
 				if( Query.FindColumn("endpoint") )
 					j["endpoint"] = session->UserEndpoint;
 				if( Query.FindColumn("lastUpdate") )
-					j["lastUpdate"] = ToIsoString( session->LastServerUpdate );
+					j["lastUpdate"] = ToIsoString( session->LastServerUpdate.load() );
 				if( Query.FindColumn("expiration") )
-					j["expiration"] = ToIsoString( session->Expiration );
+					j["expiration"] = ToIsoString( session->Expiration.load() );
 				if( array )
 					array->emplace_back( move(j) );
 				else{
@@ -121,11 +121,11 @@ namespace Jde::Web::Server{
 	α SessionGraphQL::IsPurge( const QL::MutationQL& m )ι->bool{ return m.Type==QL::EMutationQL::Purge && m.JsonTableName=="session"; }//purgeSession(id:…).  Not TableName():  no view, so no DBTable to name it.
 
 	α SessionGraphQL::Select( const QL::TableQL& query, UserPK userPK, SL sl )ι->up<TAwait<jvalue>>{
-		return mu<SessionGraphQLAwait>( query, userPK, _appClient, _authorizer, _schema, _forwarded, sl );
+		return mu<SessionGraphQLAwait>( query, userPK, _sessions, _appClient, _authorizer, _schema, _forwarded, sl );
 	}
 
 	α SessionGraphQL::Purge( const QL::MutationQL& m, UserPK executer, SL sl )ι->up<TAwait<jvalue>>{
-		return mu<CompletedAwait<jvalue>>( [m, executer, authorizer=_authorizer, schema=_schema, sl]()->jvalue{
+		return mu<CompletedAwait<jvalue>>( [m, executer, sessions=_sessions, authorizer=_authorizer, schema=_schema, sl]()->jvalue{
 			//A signed-in caller may end their own session, and one they signed its user in to:  a stand-alone gateway logs a user out
 			//by purging the session it began for them (AddSession, Login - MintedBy) as its own identity (HttpRequestAwait::Logout),
 			//so its sign-out needs no grant (364-sessions-resource review #2).  Anyone else's takes Administer on `sessions`.  Not the
@@ -134,11 +134,11 @@ namespace Jde::Web::Server{
 			THROW_IF( !authorizer, "No authorizer - refusing to purge session." );
 			let id = m.FindPtr( "id" );
 			let sessionId = id ? Str::TryTo<SessionPK,16>( Json::AsString(*id) ) : nullopt;
-			let session = sessionId ? Sessions::Find( *sessionId ) : sp<SessionInfo>{};
+			let session = sessionId ? sessions->Find( *sessionId ) : sp<Web::Server::SessionInfo>{};
 			let theirs = session && executer.Value && !session->IsGuest && (session->UserPK.Value==executer.Value || session->MintedBy.Value==executer.Value);
 			if( !theirs )
 				authorizer->Test( schema, "sessions", Access::ERights::Administer, executer, sl );
-			let rows = session && Sessions::Remove( session->SessionId ) ? 1 : 0;
+			let rows = session && sessions->Remove( session->SessionId ) ? 1 : 0;
 			return jobject{ {"complete", true}, {"rowCount", rows} };
 		}, sl );
 	}

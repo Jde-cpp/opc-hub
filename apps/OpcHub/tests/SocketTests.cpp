@@ -1,6 +1,5 @@
 #include <jde/fwk/co/BlockAwait.h>
 #include <jde/fwk/process/execution.h>
-#include <jde/web/server/Sessions.h>
 #include "../../AppServer/tests/helpers.h"
 #include "../../OpcGateway/tests/utils/GatewayClientSocket.h"
 #include "../../OpcGateway/tests/utils/helpers.h"
@@ -17,7 +16,7 @@ namespace Jde::Opc::Hub::Tests{
 	using Gateway::Tests::GatewayPort;
 
 	TEST( SocketTests, SessionRevokeClosesBothListeners ){
-		let sessionId = Web::Server::Sessions::Add( Jde::UserPK{1}, "127.0.0.1", true )->SessionId;
+		let sessionId = App::Server::WebSessions()->Add( Jde::UserPK{1}, "127.0.0.1", true )->SessionId;
 		auto app = ms<RawClientSession>( Executor() );
 		BlockAwait( app->RunSession("127.0.0.1", AppPort()) );
 		auto gateway = GatewayClientSocket::Open( "127.0.0.1", GatewayPort(), sessionId );
@@ -27,7 +26,7 @@ namespace Jde::Opc::Hub::Tests{
 		let value = BlockAwait<Web::Client::ClientSocketAwait<jvalue>,jvalue>( gateway->Query("status{ memory }", {}, true) );
 		EXPECT_TRUE( value.as_object().contains("memory") ) << serialize( value );
 
-		EXPECT_TRUE( Web::Server::Sessions::Remove(sessionId) );
+		EXPECT_TRUE( App::Server::WebSessions()->Remove(sessionId) );
 		EXPECT_TRUE( app->WaitForClose() ) << "the app-protocol socket was not closed by the revoke.";
 		auto queryAgain = [&]{ return BlockAwait<Web::Client::ClientSocketAwait<jvalue>,jvalue>( gateway->Query("status{ memory }", {}, true) ); };
 		EXPECT_ANY_THROW( queryAgain() ) << "the gateway-protocol socket was not closed by the revoke.";
@@ -36,7 +35,7 @@ namespace Jde::Opc::Hub::Tests{
 	//A historian subscription is a message of the gateway socket (GatewaySocketSession::HistSubscribe), so the hub's /opc answers
 	//one as the gateway's historian does:  a group the hub doesn't host is refused by it, over the one listener (#225).
 	TEST( SocketTests, HistSubscribeReachesTheHistorian ){
-		let sessionId = Web::Server::Sessions::Add( Jde::UserPK{1}, "127.0.0.1", true )->SessionId;
+		let sessionId = App::Server::WebSessions()->Add( Jde::UserPK{1}, "127.0.0.1", true )->SessionId;
 		auto gateway = GatewayClientSocket::Open( "127.0.0.1", GatewayPort(), sessionId );
 		const vector<ExNodeId> nodes{ ExNodeId{jvalue{jobject{{"nsu", "urn:jde:pumps"}, {"i", 6054}}}} };
 		try{
@@ -46,7 +45,7 @@ namespace Jde::Opc::Hub::Tests{
 		catch( const Gateway::Tests::GatewayErrorResponse& e ){
 			EXPECT_NE( string{e.what()}.find("isn't one this gateway historizes"), string::npos ) << e.what();
 		}
-		EXPECT_TRUE( Web::Server::Sessions::Remove(sessionId) );
+		EXPECT_TRUE( App::Server::WebSessions()->Remove(sessionId) );
 		auto unsubscribe = [&]{ return BlockAwait<Web::Client::ClientSocketAwait<bool>,bool>( gateway->HistUnsubscribe(1) ); };
 		EXPECT_ANY_THROW( unsubscribe() ) << "the revoke closed the socket";
 	}

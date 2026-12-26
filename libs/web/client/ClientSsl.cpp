@@ -3,10 +3,12 @@
 #include <boost/asio/ssl/host_name_verification.hpp>
 #include <openssl/ssl.h>
 #include <jde/fwk/crypto/TrustStore.h>
+#include <jde/web/Tls.h>
 
 #define let const auto
 
-namespace Jde::Web::Client::Ssl{
+namespace Jde::Web::Client{
+namespace Ssl{
 	constexpr ELogTags _tags{ ELogTags::Http | ELogTags::Client };
 
 	static absl::Mutex _mutex;
@@ -20,11 +22,6 @@ namespace Jde::Web::Client::Ssl{
 	//Contexts a rebuild replaced.  The SSL objects of live streams hold their SSL_CTX either way, but keeping the wrappers
 	//costs nothing and leaves no question of freeing one under a handshake.
 	static vector<up<ssl::context>> _retired ABSL_GUARDED_BY(_mutex);
-
-	α VerifyPeer()ι->bool{
-		static const bool y = Settings::FindBool( "/web/client/ssl/verifyPeer" ).value_or( true );
-		return y;
-	}
 
 	Ω load( ssl::context& ctx, const fs::path& pem, vector<fs::path>* missing )ι->void{
 		beast::error_code ec;
@@ -44,7 +41,7 @@ namespace Jde::Web::Client::Ssl{
 
 	//`missing` collects the configured anchors that were not on disk (see _missing).
 	ABSL_SHARED_LOCKS_REQUIRED(_mutex) Ω make( vector<fs::path>* missing=nullptr )ι->ssl::context{
-		ssl::context ctx{ ssl::context::tlsv12_client };
+		auto ctx = TlsContext( ssl::context::tls_client );
 		if( !VerifyPeer() ){
 			WARNT( _tags, "/web/client/ssl/verifyPeer is false - server certificates are not checked, so any peer can impersonate any host." );
 			ctx.set_verify_mode( ssl::verify_none );
@@ -69,13 +66,18 @@ namespace Jde::Web::Client::Ssl{
 		ctx.set_verify_mode( ssl::verify_peer );
 		return ctx;
 	}
+}
+	α Ssl::VerifyPeer()ι->bool{
+		static const bool y = Settings::FindBool( "/web/client/ssl/verifyPeer" ).value_or( true );
+		return y;
+	}
 
-	α MakeContext()ι->ssl::context{
+	α Ssl::MakeContext()ι->ssl::context{
 		rl _{ _mutex };
 		return make();
 	}
 
-	α Context()ι->ssl::context&{
+	α Ssl::Context()ι->ssl::context&{
 		ul _{ _mutex };
 		if( _shared && _missing.size() ){
 			std::error_code ec;
@@ -91,7 +93,7 @@ namespace Jde::Web::Client::Ssl{
 		return *_shared;
 	}
 
-	α AddTrustAnchor( fs::path pem )ι->void{
+	α Ssl::AddTrustAnchor( fs::path pem )ι->void{
 		ul _{ _mutex };
 		_anchors.emplace_back( move(pem) );
 		//the shared context may already be built - a pooled session can have connected before this anchor was known, which is
@@ -102,7 +104,7 @@ namespace Jde::Web::Client::Ssl{
 			load( *_shared, _anchors.back(), &_missing );
 	}
 
-	α SetVerifyHost( beast::ssl_stream<beast::tcp_stream>& stream, str host )ι->void{
+	α Ssl::SetVerifyHost( beast::ssl_stream<beast::tcp_stream>& stream, str host )ι->void{
 		if( !VerifyPeer() )
 			return;
 		beast::error_code ec;

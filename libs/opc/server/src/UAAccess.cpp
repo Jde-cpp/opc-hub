@@ -48,13 +48,14 @@ namespace Jde::Opc::Server::UAAccess{
 		return *static_cast<AccessControlContext*>( (ac ? ac : &UA_Server_getConfig(server)->accessControl)->context );
 	}
 
+	Ω expiration( const Web::FromServer::SessionInfo& info )ι->TimePoint{ return Clock::now()+std::chrono::milliseconds{ info.expires_in_ms() }; }
 	Ω renew( sp<App::Client::IAppClient> appClient, sp<Renewals> renewals, SessionPK sessionId )ι->TAwait<Web::FromServer::SessionInfo>::Task{
 		try{
 			//Same call ActivateSession made, against the same authority - this is a re-read of the session, not a new one.
 			if( auto await = appClient->SessionInfoAwait(sessionId); await ){
 				let info = co_await *await;
 				std::scoped_lock _{ renewals->Mutex };
-				renewals->Answers.insert_or_assign( sessionId, Protobuf::ToTimePoint(info.expiration()) );
+				renewals->Answers.insert_or_assign( sessionId, expiration(info) );
 			}
 		}
 		catch( runtime_error& e ){
@@ -245,7 +246,7 @@ namespace Jde::Opc::Server::UAAccess{
 			let sessionId = Str::TryTo<SessionPK,16>( ToSV(token.tokenData) );//attacker-chosen plaintext on the None endpoint.
 			THROW_IFX( !sessionId, UAException{UA_STATUSCODE_BADIDENTITYTOKENINVALID} );
 			let sessionInfo = BlockAwait<TAwait<Web::FromServer::SessionInfo>, Web::FromServer::SessionInfo>( move(*context.AppClient->SessionInfoAwait(*sessionId)) );
-			return mu<SessionContext>( sessionInfo.user_endpoint(), Protobuf::ToTimePoint(sessionInfo.expiration()), (SessionPK)sessionInfo.session_id(), UserPK{sessionInfo.user_pk()} );
+			return mu<SessionContext>( sessionInfo.user_endpoint(), expiration(sessionInfo), (SessionPK)sessionInfo.session_id(), UserPK{sessionInfo.user_pk()} );
 		}
 		Web::Jwt jwt{ ToSV(token.tokenData) };
 		context.AppClient->Verify( jwt );

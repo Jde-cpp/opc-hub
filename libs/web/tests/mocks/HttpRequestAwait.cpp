@@ -11,23 +11,17 @@
 #define let const auto
 
 namespace Jde::Web{
-	Ω certificateLogin( const Mock::HttpRequest& req )ι->jobject{
-		try{
-			req.LogRead();
-			Web::Jwt jwt{ Json::AsString(req.Body(), "jwt") };
-			if( std::abs(time(nullptr)-jwt.Iat)>60*10 )
-				THROW( "Invalid iat.  Expected ~'{}', found '{}'.", time(nullptr), jwt.Iat );
+	Ω certificateLogin( const Mock::HttpRequest& req )ε->jobject{
+		req.LogRead();
+		Web::Jwt jwt{ Json::AsString(req.Body(), "jwt") };
+		if( std::abs(time(nullptr)-jwt.Iat)>60*10 )
+			THROW( "Invalid iat.  Expected ~'{}', found '{}'.", time(nullptr), jwt.Iat );
 
-			Crypto::Verify( jwt.PublicKey, jwt.HeaderBodyEncoded, jwt.Signature );
-			req.SessionInfo->UserPK = {42};
-			jobject j{ {"expiration", ToIsoString(req.SessionInfo->Expiration)} };
-			req.SessionInfo->IsInitialRequest = true;  //expecting sessionId to be set.
-			return j;
-		}
-		catch( const runtime_error& ){
-			ASSERT(false);
-			return {};
-		}
+		Crypto::Verify( jwt.PublicKey, jwt.HeaderBodyEncoded, jwt.Signature );
+		req.SessionInfo->UserPK = {42};
+		jobject j{ {"expiration", ToIsoString(req.SessionInfo->Expiration.load())} };
+		req.SessionInfo->IsInitialRequest = true;  //expecting sessionId to be set.
+		return j;
 	}
 
 	Ω echoResult( const flat_map<string,string>& params )ι->jobject{
@@ -75,12 +69,9 @@ namespace Jde::Web::Mock{
 			result = jobject{ {"userAgent", _request.Header("user-agent")} };
 		else if( _request.IsGet("/timeout") ){
 			jobject j;
-			let expiration = Chrono::ToClock<Clock,steady_clock>( _request.SessionInfo->Expiration );
+			let expiration = Chrono::ToClock<Clock,steady_clock>( _request.SessionInfo->Expiration.load() );
 			j["value"] = ToIsoString( expiration );
 			result = j;
-		}
-		else if( _request.IsPost("/login") ){
-			result = certificateLogin( _request );
 		}
 		if( result ){
 			_result = HttpTaskResult{ move(*result), move(_request) };
@@ -98,7 +89,18 @@ namespace Jde::Web::Mock{
 		return _result.has_value();
 	}
 	α HttpRequestAwait::Suspend()ι->void{
-		if( _request.IsPost("/echoBody") ){//#248: the body as the handler receives it - after the server's DecodeBody.  here, not in the noexcept await_ready, so a body that won't parse is a 400 rather than std::terminate.
+		if( _request.IsPost("/login") ){
+			optional<jobject> session;
+			try{
+				session = certificateLogin( _request );
+			}
+			catch( const runtime_error& e ){
+				ResumeExp( RestException{EHttpStatus::Unauthorized, SRCE_CUR, move(_request), "Login refused:  {}", e.what()} );
+			}
+			if( session )
+				Resume( HttpTaskResult{move(*session), move(_request)} );
+		}
+		else if( _request.IsPost("/echoBody") ){//#248: the body as the handler receives it - after the server's DecodeBody.  here, not in the noexcept await_ready, so a body that won't parse is a 400 rather than std::terminate.
 			optional<jobject> echo;
 			try{
 				echo = jobject{ {"body", _request.Body()}, {"contentEncoding", _request.Header("content-encoding")} };

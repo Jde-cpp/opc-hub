@@ -14,7 +14,7 @@ namespace Jde::Opc::Gateway{
 	using namespace Jde::Web::Client;
 	struct GatewaySocketSession final: TWebsocketSession<FromServer::Transmission,FromClient::Transmission>, IDataChange{
 		using base = TWebsocketSession<FromServer::Transmission,FromClient::Transmission>;
-		GatewaySocketSession( sp<IRestStream> stream, beast::flat_buffer&& buffer, TRequestType&& request, tcp::endpoint&& userEndpoint, uint32 connectionIndex )ι;
+		GatewaySocketSession( sp<ISocketStream> stream, TRequestType&& request, tcp::endpoint&& userEndpoint, uint32 connectionIndex )ι;
 		α OnRead( FromClient::Transmission&& transmission )ι->void override;
 		α SendDataChange( const ServerCnnctnNK& opcNK, const NodeId& node, const Value& value, const ITypes* types )ι->void override;
 		α SendEvent( const ServerCnnctnNK& opcNK, const NodeId& node, const vector<const UA_Variant*>& fields, const ITypes* types )ι->void override;//the EventValues push (spec *Events*).
@@ -24,7 +24,7 @@ namespace Jde::Opc::Gateway{
 		α ItemModified( const ServerCnnctnNK& opcNK, const NodeId& node, const MonitoredItemModifyResult& result, const optional<AskReverted>& reverted )ι->void override;//the MonitoredItemModified push, and a refused ask put back.
 		α ConnectionRestored( const ServerCnnctnNK& opcNK, const flat_set<NodeId>& nodes )ι->void override;//the EventsRestored push, for those of the nodes this session holds event items on.
 		α to_string()Ι->string override{ return Ƒ( "{:x}", Id() ); }
-		α UserPK()Ι->Jde::UserPK override{ return Session() ? Session()->UserPK : Jde::UserPK{}; }
+		α UserPK()Ι->Jde::UserPK override{ auto p = Session(); return p ? p->UserPK : Jde::UserPK{}; }
 		α WriteException( runtime_error&& e, Jde::RequestId requestId, SRCE )ι->void override;
 		//A historian subscription's page or push, written on the strand unless it has ended by then:  HistUnsubscribe ends it
 		//there before writing its completion, so nothing of it follows that.
@@ -47,7 +47,7 @@ namespace Jde::Opc::Gateway{
 		//map and the client told under its id, unless a FlowUnsubscribe or the close ended it first.
 		α FlowEnded( sp<FlowSubscriber> subscriber, EHttpStatus status, string what )ι->void;
 	private:
-		α CreateSubscription( sp<UAClient> client, flat_map<NodeId,MonitoringParameters> asked, flat_map<NodeId,optional<MonitoringParameters>> prior, RequestId requestId )ι->VoidAwait::Task;
+		α CreateSubscription( sp<UAClient> client, flat_map<NodeId,MonitoringParameters> asked, flat_map<NodeId,optional<MonitoringParameters>> prior, RequestId requestId )ι->Web::SessionTask;
 		//The asks a Subscribe kept for nodes its create refused, put back to what each had before, or gone with nothing before -
 		//unless a later Subscribe has asked the node since (418-watch-items #9).
 		α Unstore( const ServerCnnctnNK& slug, const flat_set<NodeId>& refused, const flat_map<NodeId,MonitoringParameters>& asked, const flat_map<NodeId,optional<MonitoringParameters>>& prior )ι->void;
@@ -55,27 +55,27 @@ namespace Jde::Opc::Gateway{
 		α OnClose()ι->void override;
 		α ProcessTransmission( FromClient::Transmission&& transmission )ι->void;
 		α SendQueryClient( QL::TableQL&&, Jde::UserPK, Jde::RequestId )ε->void override{ throw Exception{ "NoImpl" }; }
-		α SetSessionId( str sessionId, RequestId requestId )->Sessions::UpsertAwait::Task;
+		α SetSessionId( str sessionId, RequestId requestId )ι->Web::SessionTask;
 		α SharedFromThis()ι->sp<GatewaySocketSession>{ return std::dynamic_pointer_cast<GatewaySocketSession>(shared_from_this()); }
 
-		α GraphQL( Jde::Proto::Query&& q, uint requestId )ι->TAwait<jvalue>::Task;
+		α GraphQL( Jde::Proto::Query&& q, uint requestId )ι->Web::SessionTask;
 		//A Subscribe's, or a SubscribeEvents' (spec *Events*), whose one node asks an event item - MonitoringParameters::IsEvent - and gets
 		//no first read, an object having no Value.  By value:  a coroutine keeps a reference parameter as one, and the transmission it
 		//names is gone once the connect suspends.
-		α Subscribe( ServerCnnctnNK opcId, flat_map<NodeId,MonitoringParameters> asked, uint32 requestId )ι->TAwait<sp<UAClient>>::Task;
+		α Subscribe( ServerCnnctnNK opcId, flat_map<NodeId,MonitoringParameters> asked, uint32 requestId )ι->Web::SessionTask;
 		α Unsubscribe( ServerCnnctnNK&& opcId, flat_set<NodeId> nodes, uint32 requestId )ι->void;//an Unsubscribe's nodes, or an UnsubscribeEvents' one.
 		//A historian subscription (spec *Subscriptions*), defined in hist/HistSubscriber.cpp:  the group's Read gate, the ack
 		//with each node's status, the snapshot's pages, then every record as it is stored, until HistUnsubscribe or the close.
 		α HistSubscribe( FromClient::HistSubscribe&& request, Jde::RequestId requestId )ι->void;
 		//Registers the subscription and takes its snapshot on the executor, writes the ack and the snapshot's pages, `limit`
 		//values a page, then lets the pushes through.
-		α HistSubscribing( sp<HistSubscriber> subscriber, FromServer::HistSubscribeAck ack, uint limit )ι->VoidTask;
+		α HistSubscribing( sp<HistSubscriber> subscriber, FromServer::HistSubscribeAck ack, uint limit )ι->Web::SessionTask;
 		α HistUnsubscribe( Jde::RequestId subscription, Jde::RequestId requestId )ι->void;
 		α RemoveHist( Jde::RequestId subscription, const HistSubscriber* only=nullptr )ι->sp<HistSubscriber>;//out of the map, ended:  if `only`, just when it is the one there.
 		//A live OEE subscription (oee spec *Live*), defined in oee/OeeSubscriber.cpp:  the reads' gate, the ack with the machine's
 		//status now, then an OeeStatus as the machine's feed pushes one, until OeeUnsubscribe, the close or the feed's end.
 		α OeeSubscribe( FromClient::OeeSubscribe&& request, Jde::RequestId requestId )ι->void;
-		α OeeSubscribing( sp<OeeSubscriber> subscriber )ι->VoidTask;//joins the feed, which reads the shift's rows for its first, writes the ack, then lets the pushes through.
+		α OeeSubscribing( sp<OeeSubscriber> subscriber )ι->Web::SessionTask;//joins the feed, which reads the shift's rows for its first, writes the ack, then lets the pushes through.
 		α OeeUnsubscribe( Jde::RequestId subscription, Jde::RequestId requestId )ι->void;
 		α RemoveOee( Jde::RequestId subscription, const OeeSubscriber* only=nullptr )ι->sp<OeeSubscriber>;
 		//A flow subscription (flows spec *Live*), defined in flows/FlowSubscriber.cpp:  Read on the flow, which must be running, the

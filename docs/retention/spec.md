@@ -97,7 +97,7 @@ Since each night compares rather than remembers, a missed night, a changed setti
 - A day left with no entries is removed.
 - A shutdown gives the day up between one read or write and the next, and the next sweep does it.
 
-**Zip.** `archive.binpb` becomes `archive.binpb.gz` beside it, by temp file and rename, and then the plain file goes. Any gzip tool opens it. Jde.App.Shared already links zlib, through the web client whose [`Gzip.h`](../../include/jde/web/Gzip.h) has the one-shot read and the two streams.
+**Zip.** `archive.binpb` becomes `archive.binpb.gz` beside it, by temp file and rename, and then the plain file goes. Any gzip tool opens it. Jde.App.Shared already links zlib, through the web libraries' shared one, whose [`Gzip.h`](../../include/jde/web/Gzip.h) has the one-shot read and the two streams.
 
 - If a crash leaves both, the plain file is the true one and the other is made again.
 - It goes a window at a time, and each window is read as records before the plain file goes, so a damaged day stays plain.

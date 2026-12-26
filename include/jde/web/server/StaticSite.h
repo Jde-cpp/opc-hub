@@ -10,8 +10,8 @@ namespace Jde::Web::Server{
 		struct File{ string Body; string ContentType; string CacheControl; };
 		StaticSite( fs::path root )ι;
 		//the file for a GET target (decoded, no query) - nullopt for a miss, which is the caller's 404.  Never escapes the root:
-		//a segment that is dots, a dotfile, a backslash or a drive colon is refused before any path is built, and the joined
-		//path is checked against the root once normalized.
+		//a leading "//" and a segment that is dots, a dotfile, a backslash or a drive colon are refused before any path is built,
+		//and the joined path is checked against the root, once normalized, before the disk is asked of it.
 		α Resolve( sv target )Ε->optional<File>;
 		α Root()Ι->const fs::path&{ return _root; }
 		Ω ContentType( const fs::path& file )ι->sv;

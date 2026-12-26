@@ -40,6 +40,22 @@ namespace Jde::App::Tests{
 		ASSERT_FALSE( a->IsAccessConfigured() );//was a static optional:  configured by any client meant configured for all.
 		ASSERT_THROW( a->ReloadAccess(), std::exception );
 	}
+	//web-review4 #13:  with no socket to it the AppServer refuses nothing, which a gateway answering a page's request tells by the status.
+	TEST( IAppClientTests, NoConnectionIsUnavailable ){
+		using Web::FromServer::SessionInfo;
+		auto client = ms<BareAppClient>();
+		let status = []( up<TAwait<SessionInfo>> ask ){
+			try{
+				BlockAwait( *ask );
+				return EHttpStatus::None;
+			}
+			catch( const Exception& e ){
+				return e.HttpStatus();
+			}
+		};
+		EXPECT_EQ( EHttpStatus::ServiceUnavailable, status(client->SessionInfoAwait(7)) );
+		EXPECT_EQ( EHttpStatus::ServiceUnavailable, status(client->Login(Web::Jwt{{}, {0}, "x", "x"})) );
+	}
 	//access-review4 #30:  the certificate was re-issued at a start alone, so a process up for its year would log in with an expired
 	//one, which the AppServer refuses.  Nothing listens on the port:  what is asked is what the attempt leaves on disk.
 	TEST( IAppClientTests, ALoginReissuesAnExpiredCertificate ){

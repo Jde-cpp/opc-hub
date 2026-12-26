@@ -6,5 +6,6 @@
 namespace Jde::Opc::Server{
 	struct OpcServerAppClient final : App::Client::IAppClient{
 		α ClientQuery( QL::RequestQL&& q, Jde::UserPK executer, SRCE )ε->up<TAwait<jvalue>> override;
+		α OnSessionsEnded( const flat_set<SessionPK>& sessionIds )ι->void override;
 	};
 }

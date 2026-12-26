@@ -3,6 +3,7 @@
 #include <jde/fwk/co/Await.h>
 #include <jde/fwk/co/BlockAwait.h>
 #include <jde/fwk/crypto/PublicKey.h>
+#include <jde/web/ISessionAuthority.h>
 #include <jde/web/Jwt.h>
 #include <jde/app/usings.h>
 #include <jde/app/log/ProtoLog.h>
@@ -12,17 +13,13 @@
 namespace Jde::QL{ struct RequestQL; }
 namespace Jde::App{
 	α InstanceName()ι->string;//settings "/instanceName", else Debug/Release - the name the AppServer registers a process under, its own included.
-	struct IApp{
-		virtual ~IApp()=default;//msvc warning
-
+	struct IApp : Web::ISessionAuthority{
 		α InstancePK()Ι->ProgInstPK{ return _instancePK; }
-		β IsLocal()Ι->bool{ return false; }
 		α ConnectionPK()Ι->App::ConnectionPK{ return _connectionPK; }
 		β PublicKey()Ι->const Crypto::PublicKey& = 0;
 		α SetAppPKs( ProgInstPK instPK, App::ConnectionPK pk )ι->void{ _instancePK = instPK; _connectionPK = pk; }
-		β SessionInfoAwait( SessionPK, SL=SRCE_CUR )ε->up<TAwait<Web::FromServer::SessionInfo>>{ return {}; }//a local app's:  unreachable, as Sessions::UpsertAwait answers IsLocal from the shared map.
+		α SessionInfoAwait( SessionPK, bool /*hasSocket*/=false, SL=SRCE_CUR )ε->up<TAwait<Web::FromServer::SessionInfo>> override{ return {}; }//a local app's:  unreachable, as Sessions::UpsertAwait asks no local app.
 		α Verify( const Web::Jwt& jwt )Ε->void;
-		β Login( Web::Jwt&& jwt, SRCE )ε->up<TAwait<Web::FromServer::SessionInfo>> = 0;//up<TAwait>, as SessionInfoAwait: the socket and the in-process implementations differ in type.
 		β ClientQuery( QL::RequestQL&& q, UserPK executer, SRCE )ε->up<TAwait<jvalue>>; //AppServer->[Gateway]|[OpcServer]:  `status` alone, unless an app serves more.
 		Ω Status()ι->jobject{
 			return jobject{

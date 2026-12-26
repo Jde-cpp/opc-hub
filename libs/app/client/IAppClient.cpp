@@ -66,11 +66,11 @@ namespace Jde::App::Client{
 	Ω sessionRequest( sp<AppClientSocketSession> session, auto&& request, SL sl )ι->up<TAwait<Web::FromServer::SessionInfo>>{
 		using Info = Web::FromServer::SessionInfo;
 		if( !session || Process::ShuttingDown() )
-			return mu<ExceptionAwait<Info>>( mu<Exception>(Exception{sl, ELogLevel::Debug, "No connection to the AppServer."}), sl );//built in place: through mu the literal would not be a format string.
+			return mu<ExceptionAwait<Info>>( mu<Exception>(Exception{sl, ExceptionArgs{EHttpStatus::ServiceUnavailable}, "No connection to the AppServer."}), sl );//built in place: through mu the literal would not be a format string.
 		return mu<TaskAdapter<Info>>( request(*session), sl );
 	}
-	α IAppClient::SessionInfoAwait( SessionPK sessionPK, SL sl )ι->up<TAwait<Web::FromServer::SessionInfo>>{
-		return sessionRequest( LoadSession(), [&](AppClientSocketSession& s){ return s.SessionInfo(sessionPK, sl); }, sl );
+	α IAppClient::SessionInfoAwait( SessionPK sessionPK, bool hasSocket, SL sl )ι->up<TAwait<Web::FromServer::SessionInfo>>{
+		return sessionRequest( LoadSession(), [&](AppClientSocketSession& s){ return s.SessionInfo(sessionPK, hasSocket, sl); }, sl );
 	}
 
 	α IAppClient::AddSession( str domain, str loginName, Access::ProviderPK providerPK, str userEndPoint, bool isSocket, SL sl )ε->up<TAwait<Web::FromServer::SessionInfo>>{

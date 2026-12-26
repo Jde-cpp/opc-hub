@@ -1,25 +1,17 @@
 ﻿#include "ServerImpl.h"
-#include <boost/asio/experimental/parallel_group.hpp>
+#include <absl/synchronization/notification.h>
 #include <jde/fwk/crypto/issue.h>
 #include <jde/fwk/io/file.h>
 #include <jde/fwk/process/execution.h>
-#include "jde/db/DBException.h"
 #include <jde/ql/ql.h>
-#include <jde/ql/Batch.h>
 #include <jde/ql/QLAwait.h>
-#include <jde/access/AccessException.h>
 #include <jde/web/client/ClientSsl.h>
 #include <jde/web/server/IHttpRequestAwait.h>
 #include <jde/web/server/IWebsocketSession.h>
-#include <jde/web/server/RestException.h>
-#include <jde/web/server/SettingQL.h>
 #define let const auto
 
 namespace Jde::Web{
 namespace Server{
-	Τ Ω doEof( T& stream )ι->net::awaitable<void, executor_type>{ beast::error_code ec; stream.socket().shutdown( tcp::socket::shutdown_send, ec ); co_return; }
-	Τ Ω doEof( beast::ssl_stream<T>& stream )ι->net::awaitable<void, executor_type>{ co_await stream.async_shutdown(); }
-
 	Ω plain( const net::ip::address& a )ι->net::ip::address{//a dual-stack listener reads 127.0.0.1 as ::ffff:127.0.0.1
 		return a.is_v6() && a.to_v6().is_v4_mapped() ? net::ip::address{ net::ip::make_address_v4(net::ip::v4_mapped, a.to_v6()) } : a;
 	}
@@ -30,9 +22,22 @@ namespace Server{
 			ec = net::error::invalid_argument;
 		return y;
 	}
-	absl::Mutex _proxiesMutex;
-	vector<net::ip::address> _proxies ABSL_GUARDED_BY(_proxiesMutex);//each plain:  /http/trustedProxies, as ReadTrustedProxies read it.
-	std::atomic_flag _unlistedFrontWarned;
+	struct Connection;
+	struct Listener final{
+		Listener( executor_type strand, Duration ioTimeout )ι: Strand{ move(strand) }, IoTimeout{ ioTimeout }{ ReadTrustedProxies(); }
+		Ω Of( IRequestHandler& handler )ι->sp<Listener>&{ return handler._listener; }
+		α ReadTrustedProxies()ι->void;
+		α UserEndpoint( const tcp::endpoint& peer, const TRequestType& request )ι->tcp::endpoint;
+
+		sp<net::cancellation_signal> Signal{ ms<net::cancellation_signal>() };
+		executor_type Strand;
+		const Duration IoTimeout;
+		concurrent_flat_map<const Connection*, wp<Connection>> Connections;
+	private:
+		absl::Mutex _proxiesMutex;
+		vector<net::ip::address> _proxies ABSL_GUARDED_BY(_proxiesMutex);//each plain:  /http/trustedProxies, as ReadTrustedProxies read it.
+		std::atomic_flag _unlistedFrontWarned;
+	};
 
 	//The caller a trusted front's X-Forwarded-For names, read from its end past each address that is a listed front too, a front
 	//before the front:  the first that is not, whatever the caller wrote ahead of it, or the first of a header of fronts alone.  An
@@ -63,7 +68,7 @@ namespace Server{
 	//the list is the caller itself and the header its own claim, so it is not read;  no header, or none that parses, keeps the peer.
 	//The front's connection has a port, the caller's is not known.  A loopback peer forwarding with no front listed is a front the
 	//settings miss, so every caller would be the front:  a Warning, once.
-	Ω userEndpoint( const tcp::endpoint& peer, const TRequestType& request )ι->tcp::endpoint{
+	α Listener::UserEndpoint( const tcp::endpoint& peer, const TRequestType& request )ι->tcp::endpoint{
 		auto [line, end] = request.equal_range( "X-Forwarded-For" );
 		if( line==end )
 			return peer;
@@ -81,120 +86,41 @@ namespace Server{
 		return caller ? tcp::endpoint{ *caller, 0 } : peer;
 	}
 
+	using Response = http::response<http::string_body>;
+
+	//One accepted connection, from its first byte to its close or its upgrade to a websocket.  Its coroutine, on a strand of its own,
+	//holds the stream, reads each request, awaits its answer and writes it, each step under a deadline of its own.
+	struct Connection final{
+		Connection( executor_type strand, tcp::endpoint peer, sp<IRequestHandler> handler, sp<Listener> listener )ι:
+			Strand{ move(strand) }, _handler{ move(handler) }, _index{ Internal::NextConnectionIndex() }, _listener{ move(listener) }, _peer{ move(peer) }
+		{}
+		α Run( StreamType stream )ε->net::awaitable<void, executor_type>;
+		//On Strand.  One that owes no answer is cancelled;  one that does ends once the answer is written, and keeps `owed` until then.
+		α Stop( sp<void> owed )ι->void;
+
+		const executor_type Strand;
+		net::cancellation_signal Signal;//emitted on Strand alone:  it has no lock of its own.
+	private:
+		Ŧ Serve( T& stream, beast::flat_buffer& buffer )ε->net::awaitable<void, executor_type>;
+		Ŧ Write( T& stream, Response&& res )ε->net::awaitable<beast::error_code, executor_type>;
+		Ŧ Close( T& stream )ε->net::awaitable<void, executor_type>;
+
+		bool _answering{};//from a request's last byte to its answer's.
+		const sp<IRequestHandler> _handler;//what a request awaits may outlast Server::Stop.
+		const uint32 _index;
+		const sp<Listener> _listener;
+		sp<void> _owed;
+		const tcp::endpoint _peer;
+		bool _stopping{};
+	};
+
 	//A request or an upgrade from another site's page (OriginAllowed):  403 and the connection closed, nothing run and no session minted.
-	Ω forbidOrigin( HttpRequest&& req )ι->http::message_generator{
+	Ω forbidOrigin( HttpRequest&& req )ι->Response{
 		auto origin = req.Header( "origin" );
-		auto res = RestException{ EHttpStatus::Forbidden, SRCE_CUR, move(req), "Origin '{}' is not allowed.", move(origin) }.Response();
-		res.keep_alive( false );
-		return res;
+		return RestException{ EHttpStatus::Forbidden, SRCE_CUR, move(req), "Origin '{}' is not allowed.", move(origin) }.Response();
 	}
 
-	Τ Ω runSession( T& stream, beast::flat_buffer& buffer, tcp::endpoint peer, bool isSsl, uint32 connectionIndex, IRequestHandler* reqHandler )ι->net::awaitable<void, executor_type>{
-		optional<http::request_parser<http::string_body>> parser;// a new parser must be used for every message so we use an optional to reconstruct it every time.
-		parser.emplace();
-		parser->body_limit( BodyLimit() );
-		auto [ec, bytes_transferred] = co_await http::async_read( stream, buffer, *parser );
-		if( ec == http::error::end_of_stream )
-			co_await doEof( stream );
-		if( ec ){
-			CodeException{ ec, ELogTags::HttpServerRead, ErrorSeverity(ec, EErrorRole::HttpServerRead) };
-			co_return;
-		}
-
-		// this can be while ((co_await net::this_coro::cancellation_state).cancelled() == net::cancellation_type::none) on most compilers
-		for( auto cs = co_await net::this_coro::cancellation_state; cs.cancelled() == net::cancellation_type::none; cs = co_await net::this_coro::cancellation_state ){
-			let allowed = OriginAllowed( parser->get() );
-			if( allowed && websocket::is_upgrade(parser->get()) ){
-				beast::get_lowest_layer(stream).expires_never();// Disable the timeout. The websocket::stream uses its own timeout settings.
-				auto user = userEndpoint( peer, parser->get() );
-				Internal::RunSocketSession( reqHandler->WebsocketSession(ms<RestStream<T>>(move(stream)), move(buffer), parser->release(), move(user), connectionIndex), reqHandler );
-				co_return;
-			}
-			auto user = userEndpoint( peer, parser->get() );
-			HttpRequest req{ parser->release(), move(user), isSsl, connectionIndex };
-			optional<http::message_generator> res;
-			if( !allowed )
-				res = forbidOrigin( move(req) );
-			else if( req.Method() == http::verb::options )
-				res = SendOptions( move(req) );
-			else if( req.IsPost("/ping") ){
-				auto pingRes{ req.Response<http::empty_body>() };
-				pingRes.set( "summary", Jde::format("SSL={}", isSsl) );
-				pingRes.prepare_payload();
-				res = move(pingRes);
-			}
-			else if( req.IsGet("/serverSettings") ){
-				SendServerSettings( move(req), ms<RestStream<T>>(move(stream)), reqHandler->AppServer() );
-				co_return;
-			}
-			if( !res ){
-				HandleRequest( move(req), ms<RestStream<T>>(move(stream)), reqHandler );
-				co_return;//the socket is the RestStream's now, and it answers Connection: close - no keep-alive (web-refactor B3).
-			}
-			if( res && !res->keep_alive() ){
-				auto [ec, sz] = co_await beast::async_write( stream, move(*res) );
-				if( ec )
-					CodeException{ ec, ELogTags::HttpServerWrite, ELogLevel::Debug };
-				co_return;
-			}
-			parser.reset();// we must use a new parser for every async_read
-			parser.emplace();
-			parser->body_limit( BodyLimit() );//the keep-alive parser is rebuilt per message, so it needs the same cap.
-			http::message_generator msg{ move(*res) };
-			auto [_, ec_r, sz_r, ec_w, sz_w ] = co_await net::experimental::make_parallel_group(
-				http::async_read( stream, buffer, *parser, net::deferred ),
-				beast::async_write( stream, move(msg), net::deferred ) ).async_wait( net::experimental::wait_for_all(), net::as_tuple(net::use_awaitable_t<executor_type>{}) );
-			if (ec_r){
-				CodeException{ ec_r, ELogTags::HttpServerRead, ELogLevel::Trace };
-				co_return;
-			}
-			if (ec_w){
-				CodeException{ ec_w, ELogTags::HttpServerWrite, ELogLevel::Trace };
-				co_return;
-			}
-		}
-	}
-
-	Ω detectSession( StreamType stream, tcp::endpoint peer, Server::IRequestHandler* handler )ι->net::awaitable<void, executor_type>{
-		beast::flat_buffer buffer;
-		stream.expires_after( std::chrono::seconds(30) );// Set the timeout.
-		auto [ec, isSsl] = co_await beast::async_detect_ssl( stream, buffer );// on_run
-		if( ec ){
-			CodeException{ ec, ELogTags::Server | ELogTags::Http, ELogLevel::Debug };
-			co_return;
-		}
-		let index = Internal::NextConnectionIndex();
-		if( isSsl ){
-			beast::ssl_stream<StreamType> ssl_stream{ move(stream), handler->Context() };
-			auto [ec, bytes_used] = co_await ssl_stream.async_handshake( ssl::stream_base::server, buffer.data() );
-			if( ec ){
-				CodeException{ ec, ELogTags::Server | ELogTags::Http, ELogLevel::Warning };
-				co_return;
-			}
-
-			buffer.consume( bytes_used );
-			co_await runSession( ssl_stream, buffer, move(peer), true, index, handler );
-		}
-		else
-			co_await runSession( stream, buffer, move(peer), false, index, handler );
-	}
-
-	Ω send( HttpRequest&& req, sp<IRestStream> stream, jvalue j, sv contentType={}, SRCE )ι->void{
-		auto res = req.Response( move(j), sl );
-		if( contentType.size() )
-			res.set( http::field::content_type, contentType );
-		stream->AsyncWrite( move(res) );
-	}
-
-	Ω send( RestException&& e, sp<IRestStream> stream, sv contentType={} )ι->void{
-		auto res = e.Response();
-		if( contentType.size() )
-			res.set( http::field::content_type, contentType );
-		stream->AsyncWrite( move(res) );
-	}
-
-	Ω graphQL( HttpRequest req, sp<IRestStream> stream, IRequestHandler* reqHandler )->QL::QLAwait<>::Task{
-		constexpr sv contentType = "application/graphql-response+json";
+	Ω graphQL( HttpRequest req, IRequestHandler& handler, Response& y )ι->AnyVoidTask{
 		try{
 			let returnRaw = req.Params().contains( "raw" );
 			auto [query, vars] = req.GraphQLQuery();
@@ -202,67 +128,230 @@ namespace Server{
 			req.LogRead( query, ELogLevel::Trace );
 			optional<QL::RequestQL> q;
 			try{
-				q = QL::Parse( move(query), move(vars), reqHandler->Schemas(), returnRaw );
+				q = QL::Parse( move(query), move(vars), handler.Schemas(), returnRaw );
 			}
 			catch( runtime_error& e ){
 				DBGT( ELogTags::HttpServerRead, "parsing failed: {}", e.what() );
-				co_return send( RestException{EHttpStatus::BadRequest, move(e), move(req), "Query parsing failed."}, move(stream), contentType );
+				y = Answer( move(e), move(req), "Query parsing failed.", handler, EHttpStatus::BadRequest ).Response();
+				co_return;
 			}
 			THROW_IFX( q->IsMutation() && !req.IsPost(), RestException(EHttpStatus::BadRequest, SRCE_CUR, move(req), "Mutations must use post.") );//a GET must not have side effects.
 			if( Logging::ShouldLog(ELogLevel::Debug, ELogTags::HttpServerRead) ){
 				req.LogRead( q->ToString(), ELogLevel::Debug );
 			}
 
-			auto result = co_await QL::QLAwait{ move(*q), {req.SessionInfo}, reqHandler->QLServer() };
-			jobject y{ {"data", move(result)} };
-			send( move(req), move(stream), move(y), contentType );
-		}
-		catch( RestException& e ){
-			send( move(e), move(stream), contentType );
-			co_return;
-		}
-		catch( Access::AccessException& e ){
-			send( RestException{e.HttpStatus(), move(e), move(req), "[{}]{}", reqHandler->UserName(e.Executer), e.what()}, move(stream), contentType ); //the exception owns its status - 403 for a denial, 401 only for an unknown executer (access-review3 #17).
-		}
-		catch( QL::CommitException& e ){
-			req.ResponseHeaders.emplace( ErrorHeader, "commit" );
-			send( RestException{move(e), move(req)}, move(stream), contentType );
-		}
-		catch( Exception& e ){
-			if( !empty(e.Tags & ELogTags::Parsing) )
-				send( RestException{EHttpStatus::BadRequest, move(e), move(req), "Query parsing failed."}, move(stream), contentType );
-			else if( e.HttpStatus()!=EHttpStatus::InternalServerError && e.ClientDetail().empty() )//its what() is the client's message.
-				send( RestException{move(e), move(req)}, move(stream), contentType );
-			else//wrapped, not sliced:  a ClientDetail means what() carries internals - a DBException's names the statement - and the
-				//status may be the subclass's own (#520 review #8).  Braced-init sequences left-to-right: the status reads before move(e) - do not switch to parens.
-				send( RestException{e.HttpStatus(), move(e), move(req), "Query failed."}, move(stream), contentType );
-			co_return;
+			QL::QLAwait ql{ move(*q), {req.SessionInfo}, handler.QLServer() };
+			auto result = co_await Any( ql );
+			y = req.Response( jobject{ {"data", move(result)} } );
 		}
 		catch( runtime_error& e ){
-			send( RestException{EHttpStatus::InternalServerError, SRCE_CUR, move(req), "Query failed: {}", e.what()}, move(stream), contentType );
-			co_return;
+			let known = dynamic_cast<const Exception*>( &e );
+			let parsing = known && !empty( known->Tags & ELogTags::Parsing );//json, or a value in it, that doesn't parse is the request's.
+			y = Answer( move(e), move(req), parsing ? "Query parsing failed." : "Query failed.", handler, parsing ? optional{EHttpStatus::BadRequest} : nullopt ).Response();
 		}
 	}
 
-	Ω handleCustomRequest( HttpRequest req, sp<IRestStream> stream, IRequestHandler* reqHandler )ι->IHttpRequestAwait::Task{
-		//keep the await in the coroutine frame instead of a temporary: it took ownership of req, and the catch blocks below need
+	Ω customRequest( HttpRequest req, IRequestHandler& handler, Response& y )ι->AnyVoidTask{
+		//keep the await in the coroutine frame instead of a temporary: it took ownership of req, and the catch below needs
 		//the request back to build the error response - a moved-from one loses the session-id authorization header & version.
-		auto requestAwait = reqHandler->HandleRequest( move(req) );
+		auto requestAwait = handler.HandleRequest( move(req) );
 		try{
-			HttpTaskResult result = co_await *requestAwait;
-			THROW_IF( !result.Request, "Request not set." );
+			HttpTaskResult result = co_await Any( *requestAwait );
+			THROW_IFX( !result.Request, Exception(SRCE_CUR, ELogLevel::Critical, "Request not set.") );
+			let sl = result.Source.value_or( SRCE_CUR );
 			if( result.Body )//a file of the site (StaticSite), sent as is - the resolver's headers ride on the request's ResponseHeaders.
-				stream->AsyncWrite( result.Request->Response(move(*result.Body), result.ContentType, result.Source.value_or(SRCE_CUR)) );
+				y = result.Request->Response( move(*result.Body), result.ContentType, sl );
 			else
-				send( move(*result.Request), move(stream), move(result.Json), {}, result.Source.value_or(SRCE_CUR) );
+				y = result.Request->Response( move(result.Json), sl );
 		}
-		catch( RestException& e ){
-			send( move(e), move(stream) );
+		catch( runtime_error& e ){
+			y = Answer( move(e), move(requestAwait->Request()), "Request failed.", handler ).Response();
+		}
+	}
+
+	Ω serverSettings( HttpRequest req, IRequestHandler& handler, Response& y )ι->AnyVoidTask{
+		auto j = handler.ServerSettings();
+		try{
+			sp<SessionInfo> session;
+			//a session id, or none:  a call with no header, a page's first, is minted its session and told it, as every route tells one
+			//(HttpRequest::Response), so the page keeps it and `active` says whose it is - the guest's where one is set (#483), else
+			//nobody's.  It used to mint none, the answer carrying none back:  one orphan per page load.  A Bearer header is a sign-in,
+			///login's, and mints none here.
+			if( let authorization = req.Header("authorization"); !authorization.starts_with("Bearer ") ){
+				Sessions::UpsertAwait upsert{ handler.WebSessions(), authorization, req.UserEndpoint.address().to_string(), false, handler.Authority(), false };
+				session = co_await Any( upsert );
+				req.SessionInfo = session;
+			}
+			j["active"] = ( bool )session && session->UserPK;
 		}
 		catch( Exception& e ){
-			if( e.HttpStatus()>=500 )//a relayed 401/409 is the caller's fault - only server faults escalate.
-				e.SetLevel( ELogLevel::Critical );
-			send( RestException{e.HttpStatus(), move(e), move(requestAwait->Request()), "Error handling request."}, move(stream) );
+			if( let status = CredentialStatus(e); status!=EHttpStatus::Unauthorized ){//not known to have ended:  the page drops a session that isn't active.
+				y = Answer( move(e), move(req), "Could not get sessionInfo.", handler, status ).Response();
+				co_return;
+			}
+			j["active"] = false;
+			e.SetLevel( ELogLevel::Trace );
+		}
+		y = req.Response( move(j) );
+		y.set( http::field::content_type, "application/json" );
+	}
+
+	Ω handle( HttpRequest req, IRequestHandler& handler, Response& y )ι->AnyVoidTask{
+		if( req.IsGet("/serverSettings") ){
+			co_await serverSettings( move(req), handler, y );
+			co_return;
+		}
+		try{
+			req.DecodeBody();
+		}
+		catch( runtime_error& e ){
+			y = Answer( move(e), move(req), "Could not read the body.", handler ).Response();
+			co_return;
+		}
+		try{
+			Sessions::UpsertAwait upsert{ handler.WebSessions(), req.Header("authorization"), req.UserEndpoint.address().to_string(), false, handler.Authority() };
+			req.SessionInfo = co_await Any( upsert );
+		}
+		catch( runtime_error& e ){
+			let status = CredentialStatus( e );
+			y = Answer( move(e), move(req), "Could not get sessionInfo.", handler, status ).Response();
+			co_return;
+		}
+		if( req.IsGet("/graphql") || req.IsPost("/graphql") ){
+			co_await graphQL( move(req), handler, y );
+			y.set( http::field::content_type, "application/graphql-response+json" );
+		}
+		else
+			co_await customRequest( move(req), handler, y );
+	}
+	//`handle` for the connection's coroutine, asio's:  `answered` is its completion, posted to its strand.
+	Ω answer( auto answered, HttpRequest req, sp<IRequestHandler> handler )ι->VoidTask{
+		Response y{ http::status::internal_server_error, 11 };
+		try{
+			co_await handle( move(req), *handler, y );
+		}
+		catch( const Exception& ){//no runtime_error, which `handle` answers.
+			y = { http::status::internal_server_error, 11 };
+			y.prepare_payload();
+		}
+		auto strand = net::get_associated_executor( answered );
+		net::post( strand, [answered=move(answered), y=move(y)]()mutable{ move(answered)( move(y) ); } );
+	}
+
+	α Connection::Stop( sp<void> owed )ι->void{
+		_stopping = true;
+		if( _answering )
+			_owed = move( owed );
+		else
+			Signal.emit( net::cancellation_type::all );
+	}
+
+	α Connection::Run( StreamType stream )ε->net::awaitable<void, executor_type>{
+		beast::flat_buffer buffer;
+		stream.expires_after( _listener->IoTimeout );
+		auto [ec, isSsl] = co_await beast::async_detect_ssl( stream, buffer );
+		if( ec )
+			CodeException{ ec, ELogTags::Server | ELogTags::Http, ELogLevel::Debug };
+		else if( !isSsl )
+			co_await Serve( stream, buffer );
+		else{
+			beast::ssl_stream<StreamType> sslStream{ move(stream), _handler->Context() };
+			beast::get_lowest_layer( sslStream ).expires_after( _listener->IoTimeout );
+			auto [ec, bytes_used] = co_await sslStream.async_handshake( ssl::stream_base::server, buffer.data() );
+			if( ec ){
+				CodeException{ ec, ELogTags::Server | ELogTags::Http, ELogLevel::Warning };
+				co_return;
+			}
+			buffer.consume( bytes_used );
+			co_await Serve( sslStream, buffer );
+		}
+	}
+
+	Ŧ Connection::Serve( T& stream, beast::flat_buffer& buffer )ε->net::awaitable<void, executor_type>{
+		constexpr bool isSsl = !std::is_same_v<T,StreamType>;
+		for( bool first{true}, keepAlive{true}; keepAlive && !_stopping; first=false ){
+			http::request_parser<http::string_body> parser;
+			parser.body_limit( BodyLimit() );
+			beast::get_lowest_layer( stream ).expires_after( _listener->IoTimeout );
+			auto [ec, _] = co_await http::async_read( stream, buffer, parser );
+			if( ec ){
+				CodeException{ ec, ELogTags::HttpServerRead, first || parser.got_some() ? ErrorSeverity(ec, EErrorRole::HttpServerRead) : ELogLevel::Trace };
+				if( ec!=http::error::end_of_stream )
+					co_return;
+				break;
+			}
+
+			let allowed = OriginAllowed( parser.get() );
+			let upgrade = websocket::is_upgrade( parser.get() );
+			auto user = _listener->UserEndpoint( _peer, parser.get() );
+			if( allowed && upgrade ){
+				beast::get_lowest_layer( stream ).expires_never();//the websocket::stream uses its own timeout settings.
+				if( auto session = _handler->WebsocketSession(ms<SocketStream<websocket::stream<T>>>(move(stream), move(buffer)), parser.release(), move(user), _index); session )
+					session->Run( _handler->WebSessions() );
+				else
+					WARNT( ELogTags::Socket | ELogTags::Server, "Request handler declined the websocket upgrade;  connection closed." );
+				co_return;
+			}
+
+			_answering = true;
+			HttpRequest req{ parser.release(), move(user), isSsl, _index };
+			let options = req.Method()==http::verb::options;
+			keepAlive = allowed && (options || req.IsPost("/ping"));//no request a handler answers keeps the connection (web-refactor B3).
+			Response res;
+			if( !allowed )
+				res = forbidOrigin( move(req) );
+			else if( options )
+				res = SendOptions( move(req) );
+			else if( keepAlive ){
+				res = req.Response<http::string_body>();
+				res.set( "summary", Ƒ("SSL={}", isSsl) );
+				res.prepare_payload();
+			}
+			else{
+				res = co_await net::async_initiate<const net::use_awaitable_t<executor_type>, void(Response)>( []( auto answered, HttpRequest req, sp<IRequestHandler> handler ){
+					answer( move(answered), move(req), move(handler) );
+				}, net::use_awaitable_t<executor_type>{}, move(req), _handler );
+			}
+			keepAlive = keepAlive && res.keep_alive() && !_stopping;
+			res.keep_alive( keepAlive );//else a browser would reuse a connection that is already closing.
+			ec = co_await Write( stream, move(res) );
+			_answering = false;
+			_owed = nullptr;
+			if( ec ){
+				CodeException{ ec, ELogTags::HttpServerWrite, ErrorSeverity(ec, EErrorRole::HttpServerWrite) };
+				co_return;
+			}
+		}
+		co_await Close( stream );
+	}
+
+	//The deadline is for each part of it to go out, not the whole:  a long download ends only where its peer has stopped reading.
+	Ŧ Connection::Write( T& stream, Response&& res )ε->net::awaitable<beast::error_code, executor_type>{
+		http::message_generator message{ move(res) };
+		beast::error_code ec;
+		while( !message.is_done() ){
+			let buffers = message.prepare( ec );
+			if( ec )
+				break;
+			beast::get_lowest_layer( stream ).expires_after( _listener->IoTimeout );
+			uint sent;
+			std::tie( ec, sent ) = co_await stream.async_write_some( buffers );
+			if( ec )
+				break;
+			message.consume( sent );
+		}
+		co_return ec;
+	}
+
+	Ŧ Connection::Close( T& stream )ε->net::awaitable<void, executor_type>{
+		beast::error_code ec;
+		if constexpr( std::is_same_v<T,StreamType> )
+			stream.socket().shutdown( tcp::socket::shutdown_send, ec );
+		else{
+			beast::get_lowest_layer( stream ).expires_after( 5s );//a peer that never answers the close_notify must not hold the socket.
+			std::tie( ec ) = co_await stream.async_shutdown();
+			if( ec )
+				TRACET( ELogTags::HttpServerWrite, "shutdown: {}", ec.message() );
 		}
 	}
 
@@ -328,19 +417,9 @@ namespace Server{
 		ctx.use_tmp_dh( net::buffer(dh.data(), dh.size()) );
 	}
 
-	//A signal may only be emitted from the strand its coroutine runs on:  it has no lock of its own.
-	struct Connection{ sp<net::cancellation_signal> Signal; executor_type Strand; };
-	struct Listener final{
-		Listener( executor_type strand )ι: Strand{ move(strand) }{}
-		sp<net::cancellation_signal> Signal{ ms<net::cancellation_signal>() };
-		executor_type Strand;
-		concurrent_flat_map<const net::cancellation_signal*, Connection> Connections;
-	};
-	concurrent_flat_map<const IRequestHandler*, sp<Listener>> _listeners;
-	α Internal::ConnectionCount()ι->uint{
-		uint count{};
-		_listeners.cvisit_all( [&count]( let& entry ){ count += entry.second->Connections.size(); } );
-		return count;
+	α Internal::ConnectionCount( IRequestHandler& handler )ι->uint{
+		let& listener = Listener::Of( handler );
+		return listener ? listener->Connections.size() : 0;
 	}
 
 	constexpr auto _acceptBackoff{ std::chrono::milliseconds{100} };// short enough that recovery is prompt, long enough that a wedged accept loop is not a busy wait.
@@ -348,7 +427,6 @@ namespace Server{
 		typename tcp::acceptor::rebind_executor<executor_with_default>::other acceptor{ co_await net::this_coro::executor };
 		if( !initListener(acceptor, endpoint) ){
 			DBGT( ELogTags::App, "!initListener" );
-			_listeners.erase( handler.get() );
 			handler->FailStart( Ƒ("could not listen on {}:{}", endpoint.address().to_string(), endpoint.port()) );//this co_return is before handler->Start(), so without it Internal::Start parks in BlockTillStarted forever.
 			co_return;
 		}
@@ -371,21 +449,20 @@ namespace Server{
 			else{
 				if( (co_await net::this_coro::cancellation_state).cancelled()!=net::cancellation_type::none )
 					break;//Stop has already cancelled the connections, so nothing would end this one.
-				let exec = sock.get_executor();
 				beast::error_code endpointEc;
 				auto peer = sock.remote_endpoint( endpointEc );
 				if( endpointEc ){
 					CodeException{ endpointEc, ELogTags::Server | ELogTags::Http, ELogLevel::Debug };
 					continue;
 				}
-				auto cancelSignal = ms<net::cancellation_signal>();
-				listener->Connections.emplace( cancelSignal.get(), Connection{cancelSignal, executor_type{exec}} );
+				auto connection = ms<Connection>( executor_type{sock.get_executor()}, move(peer), handler, listener );
+				listener->Connections.emplace( connection.get(), connection );
 				net::co_spawn(
-					exec,
-					detectSession( StreamType(move(sock)), move(peer), handler.get() ),
-					net::bind_cancellation_slot( cancelSignal->slot(),
-					[listener, cancelSignal]( std::exception_ptr e ){
-						listener->Connections.erase( cancelSignal.get() );
+					connection->Strand,
+					connection->Run( StreamType(move(sock)) ),
+					net::bind_cancellation_slot( connection->Signal.slot(),
+					[listener, connection]( std::exception_ptr e ){//holds the connection while its coroutine runs.
+						listener->Connections.erase( connection.get() );
 						//Do NOT rethrow: net::detached's handler has an empty body (asio/impl/detached.hpp), so it discards this.
 						//Rethrowing would only reach the executor's catch-all, as an unexplained handler failure.  Log instead:
 						//it keeps what detached silently dropped visible without changing who unwinds.
@@ -399,10 +476,64 @@ namespace Server{
 		}
 	}
 
+	α Internal::Start( sp<IRequestHandler> handler )ε->void{
+		loadServerCertificate( handler->Context(), handler->Settings().Crypto() );
+		//the server is its own root: anchor the (possibly just-generated) cert for THIS process's web clients, so every
+		//embedder gets trust plus register-before-first-client-context ordering by construction - each embedding test
+		//main used to repeat the AddTrustAnchor incantation, and a forgotten one surfaced as an opaque TLS failure.
+		//Benign in production: the anchor names a cert whose private key this process already holds.
+		Client::Ssl::AddTrustAnchor( handler->Settings().Crypto().Certificate.Path );
+
+		let port = handler->Settings().Port();
+		let addressString = handler->Settings().Address();
+		let address = tcp::endpoint{ net::ip::make_address(addressString), port };
+		auto listener = ms<Listener>( net::make_strand(*Executor()), handler->Settings().IoTimeout() );
+		net::co_spawn(
+			listener->Strand,
+			listen( address, handler, listener ),
+			net::bind_cancellation_slot( listener->Signal->slot(), [listener]( std::exception_ptr ){} )
+		);
+		handler->BlockTillStarted();//until listen() has bound the port;  throws if it could not.
+		Listener::Of( *handler ) = listener;//not before:  one that could not listen leaves the handler none.
+		INFOT( ELogTags::App, "Web Server started:  {}:{}.", address.address().to_string(), address.port() );
+	}
+
+	α Internal::NextConnectionIndex()ι->uint32{
+		static atomic<uint32> _connectionIndex{};
+		return _connectionIndex.fetch_add( 1, std::memory_order_relaxed );
+	}
+	constexpr Duration _stopTimeout{ 5s };//well under /shutdown/timeout, the whole shutdown's.
+	α Internal::Stop( sp<IRequestHandler>&& handler, bool terminate, SL sl )ι->void{
+		if( auto listener = std::exchange(Listener::Of(*handler), nullptr); listener ){
+			//The requests being answered are let finish, for a time:  the shutdowns that follow this one take what they use.
+			let answered = ms<absl::Notification>();
+			sp<void> owed{ nullptr, [answered]( void* ){ answered->Notify(); } };//gone once each connection has been told, and has written the answer it owes.
+			net::post( listener->Strand, [listener, owed=move(owed)]{//on the accept loop's strand, so every connection it has registered is here to tell.
+				listener->Signal->emit( net::cancellation_type::all );
+				listener->Connections.visit_all( [&owed]( auto& entry ){
+					if( auto connection = entry.second.lock(); connection ){
+						let strand = connection->Strand;
+						net::post( strand, [connection=move(connection), owed]{ connection->Stop( owed ); } );
+					}
+				} );
+			} );
+			if( !answered->WaitForNotificationWithTimeout(absl::FromChrono(_stopTimeout)) )
+				WARNT( ELogTags::App | ELogTags::Shutdown, "Web Server stopped with a request still unanswered after {}.", Chrono::ToString(_stopTimeout) );
+		}
+		handler->Stop( terminate, sl );
+		//Close each session: a pending async_read holds the session (and io_context work count)
+		//alive, so a peer that never disconnects (e.g. an abandoned client socket) would keep ioc->run() from returning and
+		//wedge shutdown at the executor join. Close hops to the stream's strand, so calling it from this (shutdown) thread
+		//while io threads run the sessions' handlers is safe; async_close completes the read, and the close closure keeps the
+		//session alive until then.
+		for( auto& socket : handler->WebSessions()->Sockets() )
+			socket->Close();
+	}
+}
 	//A second copy of a running product found its port taken only here, in Start - after its whole startup had run against the
 	//first's database:  the hub's ended every live app connection and registered itself (reviews/install-issues.md #56).  The same
 	//open, option and bind as the listener, on a throwaway acceptor, released before Start binds for real.
-	α ThrowIfPortTaken( str addressString, PortType port, SL sl )ε->void{
+	α Server::ThrowIfPortTaken( str addressString, PortType port, SL sl )ε->void{
 		net::io_context ioc;
 		tcp::acceptor acceptor{ ioc };
 		beast::error_code ec;
@@ -418,88 +549,11 @@ namespace Server{
 		if( ec )
 			throw Exception{ sl, ELogLevel::Error, "Cannot listen on {}:{} - {}.  Is another copy running?", addressString, port, ec.message() };
 	}
-
-	α Internal::Start( sp<IRequestHandler> handler )ε->void{
-		loadServerCertificate( handler->Context(), handler->Settings().Crypto() );
-		//the server is its own root: anchor the (possibly just-generated) cert for THIS process's web clients, so every
-		//embedder gets trust plus register-before-first-client-context ordering by construction - each embedding test
-		//main used to repeat the AddTrustAnchor incantation, and a forgotten one surfaced as an opaque TLS failure.
-		//Benign in production: the anchor names a cert whose private key this process already holds.
-		Client::Ssl::AddTrustAnchor( handler->Settings().Crypto().Certificate.Path );
-
-		ReadTrustedProxies();
-		let port = handler->Settings().Port();
-		let addressString = handler->Settings().Address();
-		let address = tcp::endpoint{ net::ip::make_address(addressString), port };
-		auto listener = ms<Listener>( net::make_strand(*Executor()) );
-		_listeners.emplace( handler.get(), listener );
-		net::co_spawn(
-			listener->Strand,
-			listen( address, handler, listener ),
-			net::bind_cancellation_slot( listener->Signal->slot(), [listener]( std::exception_ptr ){} )
-		);
-		handler->BlockTillStarted(); // wait for boost to end.
-		INFOT( ELogTags::App, "Web Server started:  {}:{}.", address.address().to_string(), address.port() );
+	α Server::ReadTrustedProxies( IRequestHandler& handler )ι->void{
+		if( let& listener = Listener::Of(handler); listener )
+			listener->ReadTrustedProxies();
 	}
-
-	//One map for every listener in the process (OpcHub runs two, Jde.Opc.Tests three): the id comes from NextConnectionIndex,
-	//not a per-handler counter, or the second listener's sockets collided with the first's and emplace silently dropped them -
-	//Sessions::Remove and Stop then never reached them.  The handler is kept so Stop closes only its own listener's sockets.
-	struct SocketEntry{ const IRequestHandler* Handler; sp<IWebsocketSession> Session; };
-	concurrent_flat_map<SocketId, SocketEntry> _socketSessions;
-	α Internal::NextConnectionIndex()ι->uint32{
-		static atomic<uint32> _connectionIndex{};
-		return _connectionIndex.fetch_add( 1, std::memory_order_relaxed );
-	}
-	α Internal::Stop( sp<IRequestHandler>&& handler, bool terminate, SL sl )ι->void{
-		sp<Listener> listener;
-		_listeners.erase_if( handler.get(), [&listener]( let& entry ){ listener = entry.second; return true; } );
-		if( listener )//on the accept loop's strand, so every connection it has registered is here to cancel.
-			net::post( listener->Strand, [listener]{
-				listener->Signal->emit( net::cancellation_type::all );
-				listener->Connections.visit_all( []( auto& entry ){
-					net::post( entry.second.Strand, [signal=entry.second.Signal]{ signal->emit( net::cancellation_type::all ); } );
-				} );
-			} );
-		handler->Stop( terminate, sl );
-		//Close each session, don't just drop the refs: a pending async_read holds the session (and io_context work count)
-		//alive, so a peer that never disconnects (e.g. an abandoned client socket) would keep ioc->run() from returning and
-		//wedge shutdown at the executor join. Close hops to the stream's strand, so calling it from this (shutdown) thread
-		//while io threads run the sessions' handlers is safe; async_close completes the read; the close closure keeps the
-		//session alive until then, and OnClose erases it from _socketSessions.
-		let mine = [h=handler.get()]( auto& idEntry ){ return idEntry.second.Handler==h; };
-		_socketSessions.visit_all( [&mine]( auto& idEntry ){ if( mine(idEntry) ) idEntry.second.Session->Close(); } );
-		_socketSessions.erase_if( mine );//server sessions hold beast streams tied to the io_context; drop them here (still in the shutdown-function phase, io_context alive) so they don't outlive it and UAF at static destruction.
-	}
-
-	α Internal::RunSocketSession( sp<IWebsocketSession>&& session, const IRequestHandler* handler )ι->void{
-		if( !session ){
-			WARNT( ELogTags::Socket | ELogTags::Server, "Request handler declined the websocket upgrade;  connection closed." );
-			return;
-		}
-		let id = session->Id();
-		_socketSessions.emplace( id, SocketEntry{handler, session} );
-		session->Run();
-	}
-
-	α Internal::RemoveSocketSession( SocketId id )ι->void{
-		TRACET( ELogTags::SocketServerRead, "erased socket: {:x}", _socketSessions.erase(id) );
-	}
-
-	//#5: revoking a session has to reach the sockets running under it - Sessions::Remove only drops the _sessions entry, and each
-	//IWebsocketSession holds its own sp<SessionInfo>.
-	α Internal::CloseSocketSessions( SessionPK sessionId )ι->uint{
-		vector<sp<IWebsocketSession>> sessions;
-		_socketSessions.cvisit_all( [sessionId, &sessions]( auto& idEntry ){
-			if( idEntry.second.Session->SessionId()==sessionId )
-				sessions.push_back( idEntry.second.Session );
-		} );
-		for( auto& session : sessions )//outside the visit: Close net::dispatch'es, so it runs inline when the caller is already on the stream's strand, and its OnClose erases from _socketSessions - which would deadlock under the visit.
-			session->Close();
-		return sessions.size();
-	}
-}
-	α Server::ReadTrustedProxies()ι->void{
+	α Server::Listener::ReadTrustedProxies()ι->void{
 		vector<net::ip::address> proxies;
 		if( let setting = Json::FindValue(Settings::Value(), "/http/trustedProxies"); setting && !setting->is_null() && !setting->is_array() )
 			WARNT( ELogTags::App, "/http/trustedProxies is {}, not a list of addresses - ignored.  X-Forwarded-For is read only from a peer at a listed address.", serialize(*setting) );
@@ -515,26 +569,6 @@ namespace Server{
 		_proxies = move( proxies );
 		_unlistedFrontWarned.clear();
 	}
-	α Server::HandleRequest( HttpRequest req, sp<IRestStream> stream, IRequestHandler* reqHandler )ι->TAwait<sp<SessionInfo>>::Task{
-		try{
-			req.DecodeBody();
-		}
-		catch( Exception& e ){
-			send( RestException{move(e), move(req)}, move(stream) );//keeps DecodeBody's status and message.
-			co_return;
-		}
-		try{
-			req.SessionInfo = co_await Sessions::UpsertAwait( req.Header("authorization"), req.UserEndpoint.address().to_string(), false, reqHandler->AppServer() );
-		}
-		catch( runtime_error& e ){
-			send( RestException{ EHttpStatus::Unauthorized, move(e), move(req), "Could not get sessionInfo."}, move(stream) );
-			co_return;
-		}
-		if( req.IsGet("/graphql") || req.IsPost("/graphql") )
-			graphQL( move(req), stream, reqHandler );
-		else
-			handleCustomRequest( move(req), move(stream), reqHandler );
-	}
 
 	Ω allowMethods()ι->str{
 		static const string y = Settings::FindString( "/http/accessControl/allowMethods" ).value_or( "GET, POST, OPTIONS" );
@@ -544,36 +578,13 @@ namespace Server{
 		static const string y = Settings::FindString( "/http/accessControl/allowHeaders" ).value_or( "Content-Type, Authorization, Content-Encoding" );//Content-Encoding is not CORS-safelisted, and SendOptions advertises gzip bodies.
 		return y;
 	}
-	α Server::SendOptions( const HttpRequest&& req )ι->http::message_generator{
-		auto res = req.Response<http::empty_body>( http::status::no_content );
+	α Server::SendOptions( const HttpRequest&& req )ι->http::response<http::string_body>{
+		auto res = req.Response<http::string_body>( http::status::no_content );
 		res.set( http::field::access_control_allow_methods, allowMethods() );
-		res.set( http::field::accept_encoding, "gzip" );//request bodies - HandleRequest inflates them.
+		res.set( http::field::accept_encoding, "gzip" );//request bodies - DecodeBody inflates them.
 		res.set( http::field::access_control_allow_headers, allowHeaders() );
 		res.set( http::field::access_control_expose_headers, "Authorization" );
 		res.set( http::field::access_control_max_age, "7200" ); //2 hours chrome max
 		return res;
-	}
-	α Server::SendServerSettings( HttpRequest req, sp<IRestStream> stream, sp<App::IApp> appClient )ι->Sessions::UpsertAwait::Task{
-		jobject j;
-		j["restSessionTimeout"] = ServerSetting( "restSessionTimeout", *appClient );
-		j["connectionId"] = ServerSetting( "serverConnection", *appClient );
-		try{
-			sp<SessionInfo> session;
-			//a session id, or none:  a call with no header, a page's first, is minted its session and told it, as every route tells one
-			//(HttpRequest::Response), so the page keeps it and `active` says whose it is - the guest's where one is set (#483), else
-			//nobody's.  It used to mint none, the answer carrying none back:  one orphan per page load.  A Bearer header is a sign-in,
-			///login's, and mints none here.
-			if( let authorization = req.Header("authorization"); !authorization.starts_with("Bearer ") ){
-				session = co_await Sessions::UpsertAwait( authorization, req.UserEndpoint.address().to_string(), false, appClient, false );
-				req.SessionInfo = session;
-			}
-			j["active"] = ( bool )session && session->UserPK;
-		}
-		catch( Exception& e ){
-			j["active"] = false;
-			e.SetLevel( ELogLevel::Trace );
-		}
-
-		send( move(req), move(stream), j, "application/json" );
 	}
 }

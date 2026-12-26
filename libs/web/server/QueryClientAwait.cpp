@@ -3,6 +3,6 @@
 
 namespace Jde::Web::Server{
 	α QueryClientAwait::Suspend()ι->void{
-		_session->QueryClient( move(_query), _executer, _h );
+		IWebsocketSession::Send( _session, move(_query), _executer, _h, _sl );
 	}
 }

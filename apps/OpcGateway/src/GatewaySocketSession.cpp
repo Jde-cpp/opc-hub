@@ -18,13 +18,11 @@
 #define let const auto
 
 namespace Jde::Opc::Gateway{
-	GatewaySocketSession::GatewaySocketSession( sp<IRestStream> stream, beast::flat_buffer&& buffer, TRequestType&& request, tcp::endpoint&& userEndpoint, uint32 connectionIndex )ι:
-		base{ move(stream), move(buffer), move(request), move(userEndpoint), connectionIndex }
+	GatewaySocketSession::GatewaySocketSession( sp<ISocketStream> stream, TRequestType&& request, tcp::endpoint&& userEndpoint, uint32 connectionIndex )ι:
+		base{ move(stream), move(request), move(userEndpoint), connectionIndex }
 	{}
 
 	α GatewaySocketSession::OnClose()ι->void{
-		if( !IsOpen() )
-			return;
 		LogRead( "OnClose", 0 );
 		UAClient::Unsubscribe( SharedFromThis() );
 		flat_map<Jde::RequestId,sp<HistSubscriber>> histSubscriptions;
@@ -104,10 +102,10 @@ namespace Jde::Opc::Gateway{
 		}
 	}
 
-	α GatewaySocketSession::SetSessionId( str strSessionId, RequestId requestId )->Sessions::UpsertAwait::Task{
+	α GatewaySocketSession::SetSessionId( str strSessionId, RequestId requestId )ι->Web::SessionTask{
 		LogRead( Ƒ("sessionId: '{}'", strSessionId), requestId );
 		try{
-			let sessionInfo = co_await Sessions::UpsertAwait( strSessionId, _userEndpoint.address().to_string(), true, AppClient() );
+			let sessionInfo = co_await Sessions::UpsertAwait( WebSessions(), strSessionId, _userEndpoint.address().to_string(), true, AppClient() );
 			base::SetSessionInfo( move(sessionInfo) );
 			WriteComplete( requestId );
 		}
@@ -116,15 +114,15 @@ namespace Jde::Opc::Gateway{
 		}
 	}
 
-	α GatewaySocketSession::Subscribe( ServerCnnctnNK opcId, flat_map<NodeId,MonitoringParameters> asked, uint32 requestId )ι->TAwait<sp<UAClient>>::Task{
+	α GatewaySocketSession::Subscribe( ServerCnnctnNK opcId, flat_map<NodeId,MonitoringParameters> asked, uint32 requestId )ι->Web::SessionTask{
 		try{
-			auto self = SharedFromThis(); //keep alive
-			LogRead( Ƒ("({:x})Subscribe: opcId: '{}', nodeCount: {}", base::SessionId(), opcId, asked.size()), requestId );
-			if( !Session() ){//a client can send kSubscribe with no preceding kSessionId; *Session() would be a null deref.
+			LogRead( Ƒ("({:x})Subscribe: opcId: '{}', nodeCount: {}", base::SessionId().value_or(0), opcId, asked.size()), requestId );
+			let session = Session();
+			if( !session ){//a client can send kSubscribe with no preceding kSessionId.
 				WriteException( Exception{"Send sessionId before subscribing."}, requestId );
 				co_return;
 			}
-			auto client = co_await ConnectAwait( string{opcId}, *Session() );
+			auto client = co_await ConnectAwait( string{opcId}, *session );
 			if( !client ){
 				WriteException( Ƒ("Client not found: opcId: '{}'", move(opcId)), requestId, SRCE_CUR );
 				co_return;
@@ -146,17 +144,15 @@ namespace Jde::Opc::Gateway{
 		}
 	}
 
-	//One frame:  its own type is SubscribeAwait's, and the create and the first read go through Any().
-	α GatewaySocketSession::CreateSubscription( sp<UAClient> client, flat_map<NodeId,MonitoringParameters> asked, flat_map<NodeId,optional<MonitoringParameters>> prior, RequestId requestId )ι->VoidAwait::Task{
-		auto self = SharedFromThis(); //keep alive
+	α GatewaySocketSession::CreateSubscription( sp<UAClient> client, flat_map<NodeId,MonitoringParameters> asked, flat_map<NodeId,optional<MonitoringParameters>> prior, RequestId requestId )ι->Web::SessionTask{
 		flat_set<NodeId> nodes;
 		for( let& [node,_] : asked )
 			nodes.emplace( node );
 		bool acked{};
 		try{
 			co_await SubscribeAwait{ client };
-			DataChangeAwait create{ nodes, self, client };
-			auto ack = co_await Any( create );
+			DataChangeAwait create{ nodes, SharedFromThis(), client };
+			auto ack = co_await create;
 			acked = true;
 			flat_set<NodeId> refused;
 			for( let& result : ack.results() ){
@@ -173,7 +169,7 @@ namespace Jde::Opc::Gateway{
 			if( variables.empty() )
 				co_return;
 			ReadValueAwait read{ move(variables), client, UA_TIMESTAMPSTORETURN_BOTH };//the first push:  its timestamps as a data change's
-			auto values = co_await Any( read );
+			auto values = co_await read;
 			Write( FromServer::ReadValuesTrans(client->Slug(), move(values), requestId, client->Types().get()) );
 		}
 		catch( runtime_error& e ){
@@ -201,7 +197,7 @@ namespace Jde::Opc::Gateway{
 		}
 	}
 
-	α GatewaySocketSession::GraphQL( Jde::Proto::Query&& proto, uint requestId )ι->TAwait<jvalue>::Task{
+	α GatewaySocketSession::GraphQL( Jde::Proto::Query&& proto, uint requestId )ι->Web::SessionTask{
 		jobject vars;
 		try{
 			if( auto p = proto.mutable_variables(); p->size() )
@@ -352,7 +348,7 @@ namespace Jde::Opc::Gateway{
 				break;
 			default:
 				LogRead( Ƒ("Unknown message type '{}'", underlying(m.Value_case())), requestId, ELogLevel::Critical );
-				WriteException( Exception("({})Message not implemented.", m.Value_case()), requestId );
+				WriteException( Exception{SRCE_CUR, {}, "({})Message not implemented.", underlying(m.Value_case())}, requestId );
 			}
 		}
 	}

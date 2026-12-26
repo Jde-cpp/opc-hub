@@ -31,7 +31,7 @@ namespace Jde::Opc::Gateway::Tests{
 	//an anonymous one - being signed in is no longer a way past the resource - so this test says what unenforced means, and
 	//EnforcedConnectionResourceRefusesAnUngrantedSession below says what enforced does.
 	TEST_F( BrowseTests, AnonymousWebSessionNotRefusedWhenUnenforced ){
-		let sessionId = Web::Server::Sessions::Add( Jde::UserPK{}, "localhost", false )->SessionId;
+		let sessionId = Gateway::WebSessions()->Add( Jde::UserPK{}, "localhost", false )->SessionId;
 		try{
 			BlockAwait<TAwait<sp<UAClient>>,sp<UAClient>>( ConnectAwait{ string{OpcServerSlug}, sessionId, Jde::UserPK{} } );
 		}
@@ -54,7 +54,7 @@ namespace Jde::Opc::Gateway::Tests{
 		absl::Cleanup _ = []{ try{ EnforceResource("gateway", "serverConnections", false); }catch( const std::exception& ){} };
 
 		constexpr Jde::UserPK ungranted{ (Jde::UserPK::Type)0x39'0000 };//no acl, no role, no group names it
-		let sessionId = Web::Server::Sessions::Add( ungranted, "localhost", false )->SessionId;
+		let sessionId = Gateway::WebSessions()->Add( ungranted, "localhost", false )->SessionId;
 		auto cred = SessionCredential( ungranted );
 		ASSERT_NE( cred.Type(), ETokenType::Anonymous ) << "the probe must be authenticated or it tests the wrong branch";
 		AddSession( sessionId, OpcServerSlug, move(cred) );

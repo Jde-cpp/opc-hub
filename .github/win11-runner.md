@@ -193,6 +193,7 @@ those they skip. The workflow's Preflight step fails with the names of any missi
   objects failed on `jde/app/proto/Log.pb.h` not found (reached via `IApp.h` → `ProtoLog.h`), and
   the workflow's serial `-j 1` fallback finished the build. The missing edge,
   `add_dependencies( Jde.Web.Server Jde.App.Shared )` in
-  [`libs/web/server/CMakeLists.txt`](../libs/web/server/CMakeLists.txt), was added the same day.
+  [`libs/web/server/CMakeLists.txt`](../libs/web/server/CMakeLists.txt), was added the same day, and went on
+  2026-12-26, when the library stopped including the app's headers.
   The fallback stays as a canary: if its warning fires again, a new consumer is missing its edge.
   The older in-source share-lock race (`"…: Invalid argument"`) is gone with the move.

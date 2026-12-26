@@ -59,6 +59,7 @@ function( sync=false )
 		trustedProxies:: app.http.trustedProxies, //a front before this listener, whose X-Forwarded-For names the caller - App.Server.jsonnet.
 		maxLogLength: app.http.maxLogLength,
 		bodyLimit: app.http.bodyLimit,
+		ioTimeout:: app.http.ioTimeout,
 		accessControl: app.http.accessControl,
 		//the Web UI's Google login: an args file may name the site's own OAuth client id (args/install does - setup/README.md "First login"); otherwise the AppServer's.
 		clientSettings: app.http.clientSettings + ( if std.objectHas(args, 'googleAuthClientId') then { googleAuthClientId: args.googleAuthClientId } else {} ),

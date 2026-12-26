@@ -8,11 +8,10 @@
 #include <jde/access/AccessListener.h>
 #include <jde/calendar/server/CalendarMAwait.h>
 #include <jde/calendar/server/OccurrencesQLAwait.h>
-#include <jde/web/server/SettingQL.h>
-#include <jde/web/server/SubscribeLog.h>
 #include <jde/app/server/WebServer.h>
 #include <jde/app/server/LocalClient.h>
 #include "Guest.h"
+#include "SubscribeLog.h"
 
 #define let const auto
 namespace Jde{
@@ -139,7 +138,7 @@ namespace Jde::App::Server{
 	//A `logs` subscription needs Read on app/logs;  its forwarded lines are then tested, on SubscribeLog's delivery thread,
 	//against a snapshot of the instances hidden from the subscriber.  Rights changed since, and an instance registering with a
 	//resource schema since (held back), apply from the next subscription.
-	Ω logGate( ProgInstPK self )ι->Web::Server::SubscribeLog::Gate{
+	Ω logGate( ProgInstPK self )ι->SubscribeLog::Gate{
 		return [self]( UserPK executer )->function<bool( ProgInstPK )>{
 			Authorizer()->Test( _appSchema->Name, "logs", Access::ERights::Read, executer );
 			return [self, visibility=logVisibility( executer )]( ProgInstPK instancePK ) {
@@ -201,7 +200,7 @@ namespace Jde::App::Server{
 		configureDS( options );
 		let instanceName = App::InstanceName();
 		let pks = AddConnection( Process::AppName(), instanceName, Process::HostName(), Process::ProcessId() );
-		Logging::Add<Web::Server::SubscribeLog>( "subscribe", pks.Program, pks.Instance, logGate(pks.Instance) );
+		Logging::Add<SubscribeLog>( "subscribe", pks.Program, pks.Instance, logGate(pks.Instance) );
 		SetAppPKs( pks );
 
 		QL::SetSystemTables( {"adminCheck", "apps", "connections", "logSetting", "session", "sessions", string{Calendar::Server::OccurrencesQLAwait::Command}} );//session(s):  SessionGraphQL (Server::CustomQuery) and InstanceSessionsAwait, over no view;  calendarOccurrences:  OccurrencesQLAwait, over none either.

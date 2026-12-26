@@ -2,7 +2,6 @@
 #include <jde/fwk/co/BlockAwait.h>
 #include <jde/ql/ql.h>
 #include <jde/ql/IQL.h>
-#include <jde/web/server/Sessions.h>
 #include <jde/app/server/LocalClient.h>
 #include "../../OpcGateway/src/GatewayAppClient.h"
 #include "helpers.h"
@@ -42,6 +41,19 @@ namespace Jde::Opc::Hub::Tests{
 		EXPECT_EQ( client->InstancePK(), appServer->InstancePK() );
 		EXPECT_EQ( client->ConnectionPK(), appServer->ConnectionPK() );
 		EXPECT_TRUE( client->PublicKey()==appServer->PublicKey() );
+	}
+
+	//A Bearer header at the gateway's routes is judged in-process, as the AppServer's own login does, not by a relay over a socket the
+	//hub hasn't got.
+	TEST_F( HubClientTests, ALoginIsJudgedHere ){
+		auto jwt = App::Server::MintJwt( {Jde::UserPK::System}, "hub", "hub", "127.0.0.1", 0, Clock::now()+1h, {} );
+		try{
+			BlockAwait<TAwait<SessionInfo>,SessionInfo>( move(*Gateway::AppClient()->Login(move(jwt))) );
+			FAIL() << "a token the hub signed was a login";
+		}
+		catch( const Exception& e ){
+			EXPECT_TRUE( string{e.what()}.contains("this server signed") ) << e.what();
+		}
 	}
 
 	//The hub's own certificate is a user, found as an OPC server's certificate login finds one (UAAccess):  the collector presents it.
@@ -84,11 +96,11 @@ namespace Jde::Opc::Hub::Tests{
 		let info = BlockAwait<TAwait<SessionInfo>,SessionInfo>( move(*await) );
 		EXPECT_NE( info.session_id(), 0u );
 		EXPECT_NE( info.user_pk(), 0u );
-		auto session = Web::Server::Sessions::Find( info.session_id() );
+		auto session = App::Server::WebSessions()->Find( info.session_id() );
 		ASSERT_TRUE( session );
 		EXPECT_EQ( session->UserPK.Value, info.user_pk() );
 		EXPECT_EQ( session->UserEndpoint, Host );
-		Web::Server::Sessions::Remove( info.session_id() );
+		App::Server::WebSessions()->Remove( info.session_id() );
 		PurgeProvider( providerPK );
 	}
 }

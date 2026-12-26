@@ -17,9 +17,8 @@ if( WIN32 )
 	target_compile_definitions( ${targetName} PRIVATE NOMINMAX )
 endif()
 
-#Jde.Web.Client for its gzip streams (jde/web/Gzip.h), which hist.zip reads and writes:  link-only, so its PUBLIC pc.h,
-#beast and asio, stays out of this library's PCH and its consumers'.
-target_link_libraries( ${targetName} Jde.Opc open62541::open62541 fmt::fmt protobuf::libprotobuf $<LINK_ONLY:Jde.Web.Client> )
+#Jde.Web.Shared for its gzip streams (jde/web/Gzip.h), which hist.zip reads and writes.
+target_link_libraries( ${targetName} Jde.Opc open62541::open62541 fmt::fmt protobuf::libprotobuf Jde.Web.Shared )
 target_precompile_headers( ${targetName} PRIVATE pc.h )
 
 #Out-of-source, as libs/opc does.  The generated Hist.Records.pb.h includes Opc.Common.pb.h and Jde.IO.Records.pb.h by bare

@@ -22,8 +22,8 @@ namespace Jde::App::Server::Tests{
 	};
 
 	TEST_F( WebSessionTests, ListsTheLiveSessions ){
-		let session = Web::Server::Sessions::Add( Jde::UserPK{1}, "10.255.0.1", false );
-		absl::Cleanup remove{ [&]{ Web::Server::Sessions::Remove( session->SessionId ); } };
+		let session = App::Server::WebSessions()->Add( Jde::UserPK{1}, "10.255.0.1", false );
+		absl::Cleanup remove{ [&]{ App::Server::WebSessions()->Remove( session->SessionId ); } };
 		let y = RunQL( "sessions{ loginName domain endpoint lastUpdate expiration }" );//loginName/domain:  the users lookup, which read the raw answer as a wrapped one until #255.
 		ASSERT_TRUE( y.is_array() ) << serialize( y );
 		EXPECT_TRUE( Endpoints(y).contains("10.255.0.1") ) << serialize( y );
@@ -33,11 +33,19 @@ namespace Jde::App::Server::Tests{
 		}
 	}
 
+	//web-refactor A10.2:  GET /serverSettings answers from the lookup (ServerSetting) that QL's setting(target:…) does.
+	TEST_F( WebSessionTests, ServerSettings ){
+		let j = HttpTest::Get( Port(), "/serverSettings" ).Json();
+		EXPECT_EQ( Json::AsString(j, "restSessionTimeout"), Chrono::ToString<steady_clock::duration>(Web::Server::Sessions::RestSessionTimeout()) );
+		EXPECT_EQ( Json::AsNumber<ConnectionPK>(j, "connectionId"), AppClient()->ConnectionPK() );
+		EXPECT_FALSE( Json::AsBool(j, "active") ) << "no Authorization, so no session to be active";
+	}
+
 	//an expired session stays in the map until UpdateExpiration's lazy trim, up to a RestSessionTimeout later - it is not listed.
 	TEST_F( WebSessionTests, ExpiredSessionsAreNotListed ){
-		let live = Web::Server::Sessions::Add( Jde::UserPK{1}, "10.255.0.20", false );
-		let expired = Web::Server::Sessions::Add( Jde::UserPK{1}, "10.255.0.21", false );
-		absl::Cleanup remove{ [&]{ Web::Server::Sessions::Remove( live->SessionId ); Web::Server::Sessions::Remove( expired->SessionId ); } };
+		let live = App::Server::WebSessions()->Add( Jde::UserPK{1}, "10.255.0.20", false );
+		let expired = App::Server::WebSessions()->Add( Jde::UserPK{1}, "10.255.0.21", false );
+		absl::Cleanup remove{ [&]{ App::Server::WebSessions()->Remove( live->SessionId ); App::Server::WebSessions()->Remove( expired->SessionId ); } };
 		expired->Expiration = steady_clock::now()-1min;
 		let y = RunQL( "sessions{ endpoint }" );
 		ASSERT_TRUE( y.is_array() ) << serialize( y );
@@ -48,9 +56,9 @@ namespace Jde::App::Server::Tests{
 	//#255 review #7:  the users lookup asks for the signed-in users only;  one it does not name answers loginName:null, so the tab
 	//can tell it from an anonymous session, which carries no loginName at all.
 	TEST_F( WebSessionTests, AnUnnamedUserIsNotAnonymous ){
-		let anonymous = Web::Server::Sessions::Add( Jde::UserPK{}, "10.255.0.10", false );
-		let unnamed = Web::Server::Sessions::Add( Jde::UserPK{999'999}, "10.255.0.11", false );//no such user
-		absl::Cleanup remove{ [&]{ Web::Server::Sessions::Remove( anonymous->SessionId ); Web::Server::Sessions::Remove( unnamed->SessionId ); } };
+		let anonymous = App::Server::WebSessions()->Add( Jde::UserPK{}, "10.255.0.10", false );
+		let unnamed = App::Server::WebSessions()->Add( Jde::UserPK{999'999}, "10.255.0.11", false );//no such user
+		absl::Cleanup remove{ [&]{ App::Server::WebSessions()->Remove( anonymous->SessionId ); App::Server::WebSessions()->Remove( unnamed->SessionId ); } };
 		let y = RunQL( "sessions{ loginName endpoint }" );
 		ASSERT_TRUE( y.is_array() ) << serialize( y );
 		let row = [&]( sv endpoint )->const jobject* {
@@ -69,8 +77,8 @@ namespace Jde::App::Server::Tests{
 
 	//the spa confirms its sign-in with session( id:<its own> ):  a signed-in user's own session needs no grant.
 	TEST_F( WebSessionTests, OwnSessionById ){
-		let session = Web::Server::Sessions::Add( Jde::UserPK{1}, "10.255.0.2", false );
-		absl::Cleanup remove{ [&]{ Web::Server::Sessions::Remove( session->SessionId ); } };
+		let session = App::Server::WebSessions()->Add( Jde::UserPK{1}, "10.255.0.2", false );
+		absl::Cleanup remove{ [&]{ App::Server::WebSessions()->Remove( session->SessionId ); } };
 		let y = RunQL( Ƒ("session( id:\"{:x}\" ){{ endpoint }}", session->SessionId), {}, Jde::UserPK{1} );
 		EXPECT_EQ( Json::AsString(y.as_object(), "endpoint"), "10.255.0.2" ) << serialize( y );
 	}
@@ -79,8 +87,8 @@ namespace Jde::App::Server::Tests{
 	TEST_F( WebSessionTests, OwnInstanceAnswersLocally ){
 		let instanceId = Server::AppClient()->InstancePK();
 		ASSERT_TRUE( instanceId ) << "AppStartup registers this process; without its pk there is nothing to ask";
-		let session = Web::Server::Sessions::Add( Jde::UserPK{1}, "10.255.0.3", false );
-		absl::Cleanup remove{ [&]{ Web::Server::Sessions::Remove( session->SessionId ); } };
+		let session = App::Server::WebSessions()->Add( Jde::UserPK{1}, "10.255.0.3", false );
+		absl::Cleanup remove{ [&]{ App::Server::WebSessions()->Remove( session->SessionId ); } };
 		let y = RunQL( Ƒ("sessions( instanceId:{} ){{ endpoint }}", instanceId) );
 		ASSERT_TRUE( y.is_array() ) << serialize( y );
 		EXPECT_TRUE( Endpoints(y).contains("10.255.0.3") ) << serialize( y );
@@ -102,10 +110,10 @@ namespace Jde::App::Server::Tests{
 	//a gateway's logout purges the session here (HttpRequestAwait::Logout).  It never reached SessionGraphQL's PurgeBefore hook:
 	//MutationAwait refused a purge of a table with no view first, so the AppServer's session outlived the logout.
 	TEST_F( WebSessionTests, PurgeRemovesTheSession ){
-		let session = Web::Server::Sessions::Add( Jde::UserPK{1}, "10.255.0.12", false );
-		absl::Cleanup remove{ [&]{ Web::Server::Sessions::Remove( session->SessionId ); } };
+		let session = App::Server::WebSessions()->Add( Jde::UserPK{1}, "10.255.0.12", false );
+		absl::Cleanup remove{ [&]{ App::Server::WebSessions()->Remove( session->SessionId ); } };
 		let y = RunQL( Ƒ("purgeSession( id:\"{:x}\" )", session->SessionId) );
-		EXPECT_FALSE( Web::Server::Sessions::Find(session->SessionId) ) << serialize( y );
+		EXPECT_FALSE( App::Server::WebSessions()->Find(session->SessionId) ) << serialize( y );
 	}
 
 	//364-sessions-resource review #2:  a session a socket asks for on its user's behalf - a stand-alone gateway's AddSession - records
@@ -123,8 +131,8 @@ namespace Jde::App::Server::Tests{
 		});
 		let reply = client->WaitFor( [requestId](const FromServerMessage& m){ return m.request_id()==requestId && m.value_case()==FromServerMessage::kSessionInfo; } );
 		ASSERT_TRUE( reply ) << "no SessionInfo for the AddSession";
-		let session = Web::Server::Sessions::Find( reply->session_info().session_id() );
-		absl::Cleanup remove{ [&]{ if( session ) Web::Server::Sessions::Remove( session->SessionId ); } };
+		let session = App::Server::WebSessions()->Find( reply->session_info().session_id() );
+		absl::Cleanup remove{ [&]{ if( session ) App::Server::WebSessions()->Remove( session->SessionId ); } };
 		ASSERT_TRUE( session );
 		EXPECT_NE( session->UserPK.Value, gateway.Value ) << "the session is its user's";
 		EXPECT_EQ( session->MintedBy.Value, gateway.Value ) << "and the socket's account began it";
@@ -139,8 +147,8 @@ namespace Jde::App::Server::Tests{
 
 	//#255 review #4:  the singular was not InstanceSessionsAwait's, so the hook answered from this process's map with the instanceId ignored.
 	TEST_F( WebSessionTests, OneSessionTakesNoInstance ){
-		let session = Web::Server::Sessions::Add( Jde::UserPK{1}, "10.255.0.9", false );
-		absl::Cleanup remove{ [&]{ Web::Server::Sessions::Remove( session->SessionId ); } };
+		let session = App::Server::WebSessions()->Add( Jde::UserPK{1}, "10.255.0.9", false );
+		absl::Cleanup remove{ [&]{ App::Server::WebSessions()->Remove( session->SessionId ); } };
 		let instanceId = Server::AppClient()->InstancePK();
 		EXPECT_EQ( Status([&]{ RunQL(Ƒ("session( instanceId:{}, id:\"{:x}\" ){{ endpoint }}", instanceId, session->SessionId)); }), EHttpStatus::BadRequest );
 	}
@@ -193,8 +201,8 @@ namespace Jde::App::Server::Tests{
 	};
 
 	TEST_F( WebSessionGateTests, TheListingTakesRead ){
-		let session = Web::Server::Sessions::Add( _stranger, "10.255.0.6", false );
-		absl::Cleanup remove{ [&]{ Web::Server::Sessions::Remove( session->SessionId ); } };
+		let session = App::Server::WebSessions()->Add( _stranger, "10.255.0.6", false );
+		absl::Cleanup remove{ [&]{ App::Server::WebSessions()->Remove( session->SessionId ); } };
 		constexpr sv listing{ "sessions{ endpoint }" };
 		EXPECT_EQ( Status([&]{ RunQL(string{listing}, {}, _stranger); }), EHttpStatus::Forbidden ) << "a session of their own does not open the listing";
 		EXPECT_EQ( Status([&]{ RunQL(string{listing}, {}, {}); }), EHttpStatus::Unauthorized );
@@ -211,9 +219,9 @@ namespace Jde::App::Server::Tests{
 	}
 
 	TEST_F( WebSessionGateTests, OnlyTheirOwnSessionIsExempt ){
-		let own = Web::Server::Sessions::Add( _stranger, "10.255.0.7", false );
-		let other = Web::Server::Sessions::Add( _admin, "10.255.0.8", false );
-		absl::Cleanup remove{ [&]{ Web::Server::Sessions::Remove( own->SessionId ); Web::Server::Sessions::Remove( other->SessionId ); } };
+		let own = App::Server::WebSessions()->Add( _stranger, "10.255.0.7", false );
+		let other = App::Server::WebSessions()->Add( _admin, "10.255.0.8", false );
+		absl::Cleanup remove{ [&]{ App::Server::WebSessions()->Remove( own->SessionId ); App::Server::WebSessions()->Remove( other->SessionId ); } };
 		let byId = []( SessionPK id ){ return Ƒ( "session( id:\"{:x}\" ){{ endpoint }}", id ); };
 		jvalue y;
 		EXPECT_EQ( Status([&]{ y = RunQL(byId(own->SessionId), {}, _stranger); }), EHttpStatus::None );
@@ -225,29 +233,29 @@ namespace Jde::App::Server::Tests{
 	}
 
 	TEST_F( WebSessionGateTests, ThePurgeTakesAdminister ){
-		let session = Web::Server::Sessions::Add( _admin, "10.255.0.13", false );
-		absl::Cleanup remove{ [&]{ Web::Server::Sessions::Remove( session->SessionId ); } };
+		let session = App::Server::WebSessions()->Add( _admin, "10.255.0.13", false );
+		absl::Cleanup remove{ [&]{ App::Server::WebSessions()->Remove( session->SessionId ); } };
 		let purge = Ƒ( "purgeSession( id:\"{:x}\" )", session->SessionId );
 		EXPECT_EQ( Status([&]{ RunQL(purge, {}, _stranger); }), EHttpStatus::Forbidden );
 		EXPECT_EQ( Status([&]{ RunQL(purge, {}, _reader); }), EHttpStatus::Forbidden ) << "Read lists, it does not purge";
-		EXPECT_TRUE( Web::Server::Sessions::Find(session->SessionId) );
+		EXPECT_TRUE( App::Server::WebSessions()->Find(session->SessionId) );
 		EXPECT_EQ( Status([&]{ RunQL(purge, {}, _admin); }), EHttpStatus::None );
-		EXPECT_FALSE( Web::Server::Sessions::Find(session->SessionId) );
+		EXPECT_FALSE( App::Server::WebSessions()->Find(session->SessionId) );
 	}
 
 	//364-sessions-resource review #2:  ending your own session, or one you signed its user in to - a stand-alone gateway's sign-out -
 	//needs no grant.  Anyone else's still takes Administer.
 	TEST_F( WebSessionGateTests, TheirOwnAndTheOnesTheyMintedNeedNoGrant ){
-		let own = Web::Server::Sessions::Add( _stranger, "10.255.0.17", false );
-		let minted = Web::Server::Sessions::Add( _admin, "10.255.0.18", false, _stranger );//as AddSession records the gateway's account
-		absl::Cleanup remove{ [&]{ Web::Server::Sessions::Remove( own->SessionId ); Web::Server::Sessions::Remove( minted->SessionId ); } };
+		let own = App::Server::WebSessions()->Add( _stranger, "10.255.0.17", false );
+		let minted = App::Server::WebSessions()->Add( _admin, "10.255.0.18", false, _stranger );//as AddSession records the gateway's account
+		absl::Cleanup remove{ [&]{ App::Server::WebSessions()->Remove( own->SessionId ); App::Server::WebSessions()->Remove( minted->SessionId ); } };
 		let purge = []( SessionPK id ){ return Ƒ( "purgeSession( id:\"{:x}\" )", id ); };
 		EXPECT_EQ( Status([&]{ RunQL(purge(minted->SessionId), {}, _reader); }), EHttpStatus::Forbidden ) << "neither theirs nor begun by them";
 		EXPECT_EQ( Status([&]{ RunQL(purge(own->SessionId), {}, {}); }), EHttpStatus::Unauthorized ) << "the exemption is a signed-in caller's";
 		EXPECT_EQ( Status([&]{ RunQL(purge(own->SessionId), {}, _stranger); }), EHttpStatus::None );
-		EXPECT_FALSE( Web::Server::Sessions::Find(own->SessionId) );
+		EXPECT_FALSE( App::Server::WebSessions()->Find(own->SessionId) );
 		EXPECT_EQ( Status([&]{ RunQL(purge(minted->SessionId), {}, _stranger); }), EHttpStatus::None ) << "the account that signed its user in";
-		EXPECT_FALSE( Web::Server::Sessions::Find(minted->SessionId) );
+		EXPECT_FALSE( App::Server::WebSessions()->Find(minted->SessionId) );
 		EXPECT_EQ( Status([&]{ RunQL(purge(0xdeadbeef), {}, _stranger); }), EHttpStatus::Forbidden ) << "nobody's, refused as the listing refuses it";
 	}
 
@@ -257,8 +265,8 @@ namespace Jde::App::Server::Tests{
 		RunQL( Ƒ("createResource( schemaName:\"{}\", name:\"sessions\", slug:\"sessions\", allowed:{} ){{ id }}", OtherSchema, underlying(Access::ERights::Read | Access::ERights::Administer)) );
 		Enforce( string{OtherSchema}, true );
 		absl::Cleanup purge{ []{ PurgeOthers(); } };
-		let session = Web::Server::Sessions::Add( _stranger, "10.255.0.15", false );
-		absl::Cleanup remove{ [&]{ Web::Server::Sessions::Remove( session->SessionId ); } };
+		let session = App::Server::WebSessions()->Add( _stranger, "10.255.0.15", false );
+		absl::Cleanup remove{ [&]{ App::Server::WebSessions()->Remove( session->SessionId ); } };
 		constexpr sv listing{ "sessions{ endpoint }" };
 		EXPECT_EQ( Status([&]{ RunQL(string{listing}, {}, _reader); }), EHttpStatus::None ) << "the reader's grant is on app's, and app's answers";
 
@@ -277,7 +285,7 @@ namespace Jde::App::Server::Tests{
 			for( let& r : Json::AsArray(RunQL(Ƒ("users( slug:\"{}\" ){{ id }}", Slug()))) )//deleted or not
 				RunQL( Ƒ("purgeUser( id:{} )", Id(r)) );
 		}
-		Ω GuestPK()->Jde::UserPK{ return Web::Server::Sessions::Guest(); }
+		Ω GuestPK()->Jde::UserPK{ return App::Server::WebSessions()->Guest(); }
 		//the session a request with no Authorization is minted, from the answer's header.
 		using HttpTest::Minted;
 		Ω Minted( string target="/opcGateways" )->SessionPK{
@@ -285,7 +293,7 @@ namespace Jde::App::Server::Tests{
 			THROW_IF( !id, "The answer named no session." );
 			return *id;
 		}
-		Ω UserOf( SessionPK id )->Jde::UserPK{ let session = Web::Server::Sessions::Find( id ); return session ? session->UserPK : Jde::UserPK{ Jde::UserPK::System }; }
+		Ω UserOf( SessionPK id )->Jde::UserPK{ let session = App::Server::WebSessions()->Find( id ); return session ? session->UserPK : Jde::UserPK{ Jde::UserPK::System }; }
 		//Read on app/sessions for the guest:  the permission's id, for Revoke.
 		Ω GrantSessionsRead( str schema )->uint{
 			let grant = RunQL( Ƒ("createAcl( identity:{{ id:{} }}, permissionRight:{{ allowed:{}, denied:0, resource:{{ schemaName:\"{}\", slug:\"sessions\" }} }} ){{ permissionRight{{id}} }}", _user.Value, underlying(Access::ERights::Read), schema) );
@@ -309,10 +317,10 @@ namespace Jde::App::Server::Tests{
 	//unset - as shipped - a session minted with no sign-in is nobody's, and a write on a rights table is refused as
 	//HttpRoutingTests.AnonymousMutationOnARightsTableIsRefused has it.
 	TEST_F( WebGuestTests, UnsetTheSessionIsNobodys ){
-		Web::Server::Sessions::SetGuest( {} );
-		absl::Cleanup restore{ []{ Web::Server::Sessions::SetGuest( _user ); } };
+		App::Server::WebSessions()->SetGuest( {} );
+		absl::Cleanup restore{ []{ App::Server::WebSessions()->SetGuest( _user ); } };
 		let id = Minted();
-		absl::Cleanup remove{ [id]{ Web::Server::Sessions::Remove( id ); } };
+		absl::Cleanup remove{ [id]{ App::Server::WebSessions()->Remove( id ); } };
 		EXPECT_FALSE( UserOf(id) );
 		let body = serialize( jobject{{"query", "mutation createIdentity( name:\"guest-unset\", slug:\"guest-unset\" ){ id }"}} );
 		EXPECT_EQ( FailureStatus([&]{ Post(Port(), "/graphql", body, Ƒ("{:x}", id)); }), http::status::unauthorized );
@@ -324,14 +332,14 @@ namespace Jde::App::Server::Tests{
 	//shows Guest from its first load.
 	TEST_F( WebGuestTests, SetTheSessionIsTheGuests ){
 		let id = Minted();
-		absl::Cleanup remove{ [id]{ Web::Server::Sessions::Remove( id ); } };
+		absl::Cleanup remove{ [id]{ App::Server::WebSessions()->Remove( id ); } };
 		EXPECT_EQ( UserOf(id).Value, _user.Value );
 		EXPECT_TRUE( Json::AsBool(Get(Port(), "/serverSettings", Ƒ("{:x}", id)).Json(), "active") );
 
 		let first = Get( Port(), "/serverSettings" );
 		let firstId = Minted( first );
 		ASSERT_TRUE( firstId ) << "a page's first call was told no session";
-		absl::Cleanup removeFirst{ [&]{ Web::Server::Sessions::Remove( *firstId ); } };
+		absl::Cleanup removeFirst{ [&]{ App::Server::WebSessions()->Remove( *firstId ); } };
 		EXPECT_EQ( UserOf(*firstId).Value, _user.Value );
 		EXPECT_TRUE( Json::AsBool(first.Json(), "active") );
 
@@ -352,7 +360,7 @@ namespace Jde::App::Server::Tests{
 		WebSessionGateTests::Enforce( schema, true );
 		absl::Cleanup restore{ [&]{ WebSessionGateTests::Enforce( schema, wasEnforced ); } };
 		let id = Minted();
-		absl::Cleanup remove{ [id]{ Web::Server::Sessions::Remove( id ); } };
+		absl::Cleanup remove{ [id]{ App::Server::WebSessions()->Remove( id ); } };
 		let authorization = Ƒ( "{:x}", id );
 		let listing = serialize( jobject{{"query", "sessions{ endpoint }"}} );
 		EXPECT_EQ( FailureStatus([&]{ Post(Port(), "/graphql", listing, authorization); }), http::status::forbidden ) << "a user with no grant";
@@ -372,7 +380,7 @@ namespace Jde::App::Server::Tests{
 		let res = Post( Port(), "/login", "{}", "Bearer "+jwt.Payload() );
 		let id = Minted( res );
 		ASSERT_TRUE( id ) << "the login named no session";
-		absl::Cleanup remove{ [&]{ Web::Server::Sessions::Remove( *id ); } };
+		absl::Cleanup remove{ [&]{ App::Server::WebSessions()->Remove( *id ); } };
 		let user = UserOf( *id );
 		EXPECT_TRUE( user && user.Value!=Jde::UserPK::System );
 		EXPECT_NE( user.Value, _user.Value ) << "the guest";
@@ -382,7 +390,7 @@ namespace Jde::App::Server::Tests{
 	//user enrolled under that key - the hub's collector, enrolled from the same certificate.  This server's own here.
 	TEST_F( WebGuestTests, AGuestSessionGetsNoJwt ){
 		let id = Minted();
-		absl::Cleanup remove{ [id]{ Web::Server::Sessions::Remove( id ); } };
+		absl::Cleanup remove{ [id]{ App::Server::WebSessions()->Remove( id ); } };
 		ASSERT_EQ( UserOf(id).Value, _user.Value );
 		auto client = Connect();
 		absl::Cleanup close{ [&]{ BlockAwait( client->Close(true, SRCE_CUR) ); } };
@@ -402,7 +410,7 @@ namespace Jde::App::Server::Tests{
 		Web::Jwt enroll{ {}, {0}, info.CommonName, info.CommonName, 0, {}, TimePoint::min(), "WebGuestTests", ssl.PrivateKey, move(certificate) };
 		let enrolled = Minted( Post(Port(), "/login", "{}", "Bearer "+enroll.Payload()) );
 		ASSERT_TRUE( enrolled ) << "a user under the server's key, as the hub's collector is";
-		absl::Cleanup remove{ [&]{ Web::Server::Sessions::Remove( *enrolled ); } };
+		absl::Cleanup remove{ [&]{ App::Server::WebSessions()->Remove( *enrolled ); } };
 		let token = MintJwt( _user, "guest", Slug(), string{Host}, 0, Clock::now()+std::chrono::hours{1}, {} );
 		EXPECT_EQ( FailureStatus([&]{ Post(Port(), "/login", "{}", "Bearer "+token.Payload()); }), http::status::unauthorized ) << "logged in as the key's user";
 	}
@@ -418,7 +426,7 @@ namespace Jde::App::Server::Tests{
 		let permission = GrantSessionsRead( schema );
 		absl::Cleanup revoke{ [&]{ Revoke( permission ); } };
 		let before = Minted();
-		absl::Cleanup removeBefore{ [before]{ Web::Server::Sessions::Remove( before ); } };
+		absl::Cleanup removeBefore{ [before]{ App::Server::WebSessions()->Remove( before ); } };
 		let listing = serialize( jobject{{"query", "sessions{ endpoint }"}} );
 		let authorization = Ƒ( "{:x}", before );
 		EXPECT_FALSE( FailureStatus([&]{ Post(Port(), "/graphql", listing, authorization); }) ) << "the guest's grant";
@@ -434,7 +442,7 @@ namespace Jde::App::Server::Tests{
 		EXPECT_TRUE( Warned(warnings, "names a deleted user") );
 		EXPECT_FALSE( GuestPK() );
 		let after = Minted();
-		absl::Cleanup removeAfter{ [after]{ Web::Server::Sessions::Remove( after ); } };
+		absl::Cleanup removeAfter{ [after]{ App::Server::WebSessions()->Remove( after ); } };
 		EXPECT_FALSE( UserOf(after) );
 		RunQL( Ƒ("restoreUser( id:{} )", _user.Value) );
 		std::move( restore ).Cancel();
@@ -449,14 +457,14 @@ namespace Jde::App::Server::Tests{
 		WebSessionGateTests::Enforce( schema, true );
 		absl::Cleanup restore{ [&]{ WebSessionGateTests::Enforce( schema, wasEnforced ); } };
 		let visitor = Minted(), other = Minted();
-		absl::Cleanup remove{ [=]{ Web::Server::Sessions::Remove( visitor ); Web::Server::Sessions::Remove( other ); } };
+		absl::Cleanup remove{ [=]{ App::Server::WebSessions()->Remove( visitor ); App::Server::WebSessions()->Remove( other ); } };
 		ASSERT_EQ( UserOf(other).Value, UserOf(visitor).Value ) << "both the guest's";
 		let authorization = Ƒ( "{:x}", visitor );
 		let read = serialize( jobject{{"query", Ƒ("session( id:\"{:x}\" ){{ endpoint }}", other)}} );
 		EXPECT_EQ( FailureStatus([&]{ Post(Port(), "/graphql", read, authorization); }), http::status::forbidden ) << "another visitor's address";
 		let purge = serialize( jobject{{"query", Ƒ("mutation purgeSession( id:\"{:x}\" )", other)}} );
 		EXPECT_EQ( FailureStatus([&]{ Post(Port(), "/graphql", purge, authorization); }), http::status::forbidden ) << "another visitor signed out";
-		EXPECT_TRUE( Web::Server::Sessions::Find(other) );
+		EXPECT_TRUE( App::Server::WebSessions()->Find(other) );
 	}
 
 	//483-demo-guest-sessions review #7:  a deleted user renamed to the guest's slug is no guest - known, so its restore by id makes it one.
@@ -487,14 +495,14 @@ namespace Jde::App::Server::Tests{
 		Guest::Resolve();//the start's read
 		EXPECT_TRUE( Warned(warnings, "names no user") );
 		let anonymous = Minted();
-		absl::Cleanup removeAnonymous{ [anonymous]{ Web::Server::Sessions::Remove( anonymous ); } };
+		absl::Cleanup removeAnonymous{ [anonymous]{ App::Server::WebSessions()->Remove( anonymous ); } };
 		EXPECT_FALSE( UserOf(anonymous) );
 		_user = User( Slug() );//the seed's createUser
 		EXPECT_EQ( GuestPK().Value, _user.Value );
 		let guest = Minted();
-		absl::Cleanup removeGuest{ [guest]{ Web::Server::Sessions::Remove( guest ); } };
+		absl::Cleanup removeGuest{ [guest]{ App::Server::WebSessions()->Remove( guest ); } };
 		EXPECT_EQ( UserOf(guest).Value, _user.Value );
-		Web::Server::Sessions::SetGuest( {} );
+		App::Server::WebSessions()->SetGuest( {} );
 		Guest::Resolve();//the next start's read, the user there
 		EXPECT_EQ( GuestPK().Value, _user.Value ) << "the start's read found no live user";
 	}

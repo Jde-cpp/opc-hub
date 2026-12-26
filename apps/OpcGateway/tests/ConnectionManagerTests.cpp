@@ -1,6 +1,7 @@
 #include <open62541/client_config_default.h>
 #include <jde/fwk/co/BlockAwait.h>
 #include <jde/tests/Capture.h>
+#include <jde/tests/HttpTest.h>
 #include <jde/tests/WaitUntil.h>
 #include "utils/ClientFixture.h"
 #include "utils/Subscribing.h"
@@ -169,6 +170,19 @@ namespace Jde::Opc::Gateway::Tests{
 		EXPECT_EQ( _exception->Code(), UA_STATUSCODE_BADCONNECTIONCLOSED ) << _exception->what();
 		EXPECT_EQ( _exception->HttpStatus(), EHttpStatus::BadGateway ) << _exception->what();
 		EXPECT_EQ( listener.Accepted(), 1u );
+	}
+
+	//A user's login to a server that is away was the 401 a wrong password gets.
+	TEST_F( ConnectionManagerTests, ALoginToAServerThatIsAwayIsNoRefusal ){
+		GetConnection( Slug, Url(Port), "" );
+		try{
+			HttpTest::Post( GatewayPort(), "/login", serialize(jobject{{"opc", Slug}, {"user", "user1"}, {"password", "0123456789ABCD"}}) );
+			ADD_FAILURE() << "logged in to nothing";
+		}
+		catch( const Web::Client::ClientHttpResException& e ){
+			EXPECT_EQ( e.Status(), boost::beast::http::status::bad_gateway ) << e.Res().Body();
+			EXPECT_TRUE( e.Res().Body().contains("BadConnectionRejected") ) << e.Res().Body();
+		}
 	}
 
 	//A server gone under a subscription:  every connection the client opened - the one it had, and the reconnect open62541 tries

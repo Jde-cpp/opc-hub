@@ -16,7 +16,7 @@ namespace Jde::App::Tests{
 	//Only the query hand-off is reachable from here;  every other IApp member is a hard error if the mutation ever calls it.
 	struct AppStub final : IApp{
 		α PublicKey()Ι->const Crypto::PublicKey& override{ static const Crypto::PublicKey y; return y; }
-		α SessionInfoAwait( SessionPK, SL )ε->up<TAwait<Web::FromServer::SessionInfo>> override{ throw Exception{"AppStub::SessionInfoAwait"}; }
+		α SessionInfoAwait( SessionPK, bool, SL )ε->up<TAwait<Web::FromServer::SessionInfo>> override{ throw Exception{"AppStub::SessionInfoAwait"}; }
 		α Login( Web::Jwt&&, SL )ε->up<TAwait<Web::FromServer::SessionInfo>> override{ throw Exception{"AppStub::Login"}; }
 		α ClientQuery( QL::RequestQL&&, UserPK, SL )ε->up<TAwait<jvalue>> override{ throw Exception{"AppStub::ClientQuery"}; }
 

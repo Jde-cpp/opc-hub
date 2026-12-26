@@ -29,10 +29,12 @@ function projectName() (
 	elif [[ $absoluteFile == *"db/tests"* ]]; then project="Jde.DB.Tests";
 	elif [[ $absoluteFile == *"db/src"* ]]; then project="Jde.DB";
 	elif [[ $absoluteFile == *"libs/ql"* ]]; then project="Jde.QL";
+	elif [[ $absoluteFile == *"web/shared"* ]]; then project="Jde.Web.Shared";
 	elif [[ $absoluteFile == *"web/client"* ]]; then project="Jde.Web.Client";
 	elif [[ $absoluteFile == *"web/server"* ]]; then project="Jde.Web.Server";
 	elif [[ $absoluteFile == *"web/tests"* ]]; then project="Jde.Web.Tests";
 	elif [[ $absoluteFile == *"app/shared"* ]]; then project="Jde.App.Shared";
+	elif [[ $absoluteFile == *"app/web"* ]]; then project="Jde.App.Web";
 	elif [[ $absoluteFile == *"app/client"* ]]; then project="Jde.App.Client";
 	elif [[ $absoluteFile == *"opc/shared/src"* ]]; then project="Jde.Opc";
 	elif [[ $absoluteFile == *"opc/server/src"* ]]; then project="Jde.Opc.UAServer";
@@ -97,12 +99,12 @@ function buildProject() (
 	toBashDir $2 file; #/c/Users/duffyj/source/repos/jde/opc-hub/libs/web/server/Server.cpp
 	file=$(realpath "$file");
 	repoSourceDir=$(repoSourceDirFor "$buildRoot") || { echo "buildProject: $repoSourceDir"; return 1; };
-	buildRelativePath=`buildRelativePath $repoSourceDir $file`; #libs/web/server/auth - may be nested below the CMakeLists.txt dir
+	buildRelativePath=`buildRelativePath $repoSourceDir $file`; #apps/AppServer/src/auth - may be nested below the CMakeLists.txt dir
 	echo "buildProject buildRoot=$buildRoot, repoSourceDir=$repoSourceDir, buildRelativePath=$buildRelativePath";
 	if [ -f "$buildRoot/build.ninja" ]; then
 		#CMake's Ninja generator makes a phony <dir>/all only per CMakeLists.txt directory (add_subdirectory), same
 		#granularity as the Makefiles generator's per-directory Makefile - so walk up like makefileDirForFile does
-		#until the phony target resolves, since a source file's own folder (e.g. .../server/auth) may not have one.
+		#until the phony target resolves, since a source file's own folder (e.g. .../src/auth) may not have one.
 		dir=$buildRelativePath;
 		while [[ -n $dir ]] && ! ninja -C "$buildRoot" -t query "$dir/all" >/dev/null 2>&1; do
 			if [[ $dir == */* ]]; then dir=${dir%/*}; else dir=""; fi;

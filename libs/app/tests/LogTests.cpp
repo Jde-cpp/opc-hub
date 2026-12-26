@@ -629,6 +629,17 @@ namespace Jde::App::Tests{
 	}
 
 
+	//web-review4 #19:  refused before a file is read, and the caller's mistake, not the query's failure.
+	TEST_F( LogTests, AnUnknownLevelIsABadRequest ){
+		try{
+			BlockAwait( App::LogQLAwait{move(QL::Parse(string{R"(logs( level:"error" ){ entries{templateId} })"}, {}, {}).Queries()[0])} );
+			ADD_FAILURE() << "taken";
+		}
+		catch( const Jde::Exception& e ){
+			EXPECT_EQ( e.HttpStatus(), EHttpStatus::BadRequest ) << e.what();
+		}
+	}
+
 	//#309: the daily file is the record layer's - a FileStart, then a run per flush ending in a checkpoint, no length before
 	//any record - and holds each string its entries name once, so a read of the whole file resolves its entries.
 	//Scratch loggers over a root of their own, as DailyFileDayTests, with a short delay so the timer flushes.

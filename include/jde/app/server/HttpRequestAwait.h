@@ -14,6 +14,5 @@ namespace Jde::App::Server{
 		HttpRequestAwait( Web::Server::HttpRequest&& req, SRCE )ι;
 		α await_ready()ι->bool override;
 		α Suspend()ι->void override;
-		α await_resume()ε->Web::Server::HttpTaskResult override;
 	};
 }

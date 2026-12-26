@@ -62,6 +62,35 @@ namespace Jde::App::Tests{
 		EXPECT_EQ( lines(af.Sort({})), (vector<uint32_t>{1,2}) ) << "one bit in common is a match; none is not";
 	}
 
+	//web-review4 #19:  the query answers a level and a tag by name, and took neither back so:  a name kept no line.
+	TEST( ArchiveQueryTests, ALevelOrATagIsItsNameOrItsNumber ){
+		let entries = vector<Logging::Entry>{
+			entry( tp(0), ELogLevel::Error, 1, "a", {}, "src/x.cpp", "Fn", ELogTags::Test ),
+			entry( tp(1), ELogLevel::Information, 2, "b", {}, "src/x.cpp", "Fn", ELogTags::Sql ),
+			entry( tp(2), ELogLevel::Debug, 3, "c", {}, "src/x.cpp", "Fn", ELogTags::Threads ) };
+		for( let& [args, expected] : vector<std::pair<string,vector<uint32_t>>>{
+			{ R"({level: "Error"})", {1} },
+			{ R"({level: {gte: "Information"}})", {1,2} },
+			{ R"({level: {ne: "Error"}})", {2,3} },
+			{ R"({level: ["Error", 1]})", {1,3} },
+			{ R"({tags: "sql"})", {2} },
+			{ R"({tags: ["sql", "threads"]})", {2,3} },
+			{ Ƒ(R"({{tags: ["sql", {}]}})", underlying(ELogTags::Test)), {1,2} } } ){
+			auto ql = table( "logs", args );
+			EXPECT_EQ( lines(load(entries, ql).Sort({})), expected ) << args;
+		}
+		for( sv args : {R"({level: "error"})"sv, R"({level: ["Error", "nope"]})"sv, R"({tags: "nosuchtag"})"sv, R"({tags: ["sql", "nosuchtag"]})"sv} ){
+			auto ql = table( "logs", args );
+			try{
+				load( entries, ql );
+				ADD_FAILURE() << args << " was taken";
+			}
+			catch( const Exception& e ){
+				EXPECT_EQ( e.HttpStatus(), EHttpStatus::BadRequest ) << args << ":  " << e.what();
+			}
+		}
+	}
+
 	//The archived-file path loads the whole string table before it filters, so a dropped entry's strings stay behind.
 	TEST( ArchiveQueryTests, ArchiveProtoKeepsEveryStringItWasGiven ){
 		auto ql = table( "logs", "{level: 4}" );

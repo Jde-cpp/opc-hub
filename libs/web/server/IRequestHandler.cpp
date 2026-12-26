@@ -1,16 +1,16 @@
 #include <jde/web/server/IRequestHandler.h>
-#include <jde/db/meta/AppSchema.h>
-#include <jde/access/IAcl.h>
+#include <jde/web/Tls.h>
 
 namespace Jde::Web::Server{
 
-	IRequestHandler::IRequestHandler( jobject settings, sp<App::IApp> appServer )ι:
-		_appServer{move(appServer)},
-		_ctx{ ssl::context{ssl::context::tlsv12} },
-		_settings{settings}
+	IRequestHandler::IRequestHandler( jobject settings, sp<ISessionAuthority> authority, sp<Sessions> sessions )ι:
+		_authority{ move(authority) },
+		_sessions{ move(sessions) },
+		_ctx{ TlsContext(ssl::context::tls_server) },
+		_settings{ settings }
 	{}
 
-	α IRequestHandler::WebsocketSession( sp<IRestStream>&&, beast::flat_buffer&&, TRequestType, tcp::endpoint, uint32 )ι->sp<IWebsocketSession>{
+	α IRequestHandler::WebsocketSession( sp<ISocketStream>&&, TRequestType, tcp::endpoint, uint32 )ι->sp<IWebsocketSession>{
 		return {};
 	}
 	α IRequestHandler::BlockTillStarted()ε->void{
@@ -31,11 +31,5 @@ namespace Jde::Web::Server{
 	α IRequestHandler::Stop( bool, SL )ι->void{
 		_started.store( EStartState::None );
 		_started.notify_all();
-	}
-
-	α IRequestHandler::UserName( UserPK userPK )ι->string{
-		if( Schemas().size()==0 || Schemas().front()->Authorizer==nullptr )
-			return std::to_string( userPK.Value );
-		return Schemas().front()->Authorizer->UserName( userPK );
 	}
 }

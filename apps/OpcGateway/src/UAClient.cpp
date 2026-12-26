@@ -519,7 +519,7 @@ namespace Jde::Opc::Gateway{
 			let anchors = _opcServer.OwnServer() ? DriverServer::Anchors() : vector<fs::path>{};//the flow server's too, which the row's own url dials.
 			ClientSecurity::Configure( *config, {.Certificate=settings, .Secure=addSecurity, .ServerUri=serverUri, .TrustRoot="/gateway", .Anchors=anchors}, Handle(), driver ? _opcServer.DriverUrl() : Url() );
 		}
-		catch( UAException& e ){//ConnectAwait's per-waiter copy and HttpRequestAwait's ThrowRest keep only a UAClientException whole.
+		catch( UAException& e ){//ConnectAwait's per-waiter copy keeps only a UAClientException whole.
 			throw UAClientException{ move(e), Handle() };
 		}
 		//The pins, over Configure's floor:  its Sign & Encrypt becomes Sign where the row says so, and a named policy filters the

@@ -27,6 +27,7 @@ namespace Jde::Opc::Gateway{
 			THROW_IF( providerPK==0, "Provider not found for '{}'.", _opcNK );
 			auto sessionInfo = co_await Any( *AppClient()->AddSession(_opcNK, _cred.LoginName(), providerPK, _endpoint, _isSocket) );
 			_cred.SetUserPK( Jde::UserPK{sessionInfo.user_pk()} ); //the identity AppServer resolved for this login - opcSessions reports it.
+			WebSessions()->Add( sessionInfo, AppClient() );//the AppServer minted it, and no request here has named it yet:  the credential's sweep drops what WebSessions doesn't hold.
 			Gateway::AddSession( sessionInfo.session_id(), _opcNK, move(_cred) );
 			Resume( move(sessionInfo) );
 		}

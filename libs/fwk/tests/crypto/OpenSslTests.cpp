@@ -691,7 +691,7 @@ namespace Jde::Crypto{
 		Crypto::Random( b );
 		EXPECT_NE( a, b );//2⁻¹²⁸ false-failure odds.
 		EXPECT_NE( a, (array<byte,16>{}) );
-		//the typed template mints every web session id (Sessions::GetNewSessionId):  a T{} or a short fill would spin there.
+		//the typed template mints every web session id (Sessions::Create):  a T{} or a short fill would spin there.
 		let x = Crypto::Random<uint64_t>(), y = Crypto::Random<uint64_t>();
 		EXPECT_NE( x, y );//2⁻⁶⁴ false-failure odds.
 		EXPECT_TRUE( (x>>56) || (y>>56) ) << "the high byte is filled too";//2⁻¹⁶ false-failure odds.

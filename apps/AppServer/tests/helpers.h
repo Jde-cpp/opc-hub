@@ -2,10 +2,9 @@
 #include <condition_variable>
 #include <jde/fwk/process/execution.h>
 #include <jde/web/client/socket/IClientSocketSession.h>
-#include <jde/web/server/Sessions.h>
-#include <jde/app/proto/App.FromClient.pb.h>
 #include <jde/app/proto/App.FromServer.pb.h>
 #include <jde/app/server/appStartup.h>
+#include <jde/app/server/WebServer.h>
 #include <jde/app/server/ql/AppServerQL.h>
 #include <jde/tests/WaitUntil.h>
 
@@ -124,7 +123,7 @@ namespace Jde::App::Server::Tests{
 	}
 	//mints a server-side session bound to Host, the address raw client sockets connect from.
 	Ξ MintSession( Jde::UserPK userPK={1} )ι->SessionPK{
-		return Web::Server::Sessions::Add( userPK, string{Host}, true )->SessionId;
+		return App::Server::WebSessions()->Add( userPK, string{Host}, true )->SessionId;
 	}
 
 	struct RegisteredInstance : App::ConnectionPks{ bool AuthResult{}; };

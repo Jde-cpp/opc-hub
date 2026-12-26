@@ -27,9 +27,8 @@ namespace Jde::Web::Client{
 	struct IClientSocketVoidAwait{
 		IClientSocketVoidAwait( string&& request, RequestId requestId, sp<IClientSocketSession> session )ι:
 			_request{ move(request) }, _requestId{ requestId }, _session{ session }, _start{ steady_clock::now() }{}
-
-		α Suspend( PendingTask&& task )ι->void;
 	protected:
+		α Send( PendingTask&& task, SL sl )ι->void;
 		α SessionId()ι->SessionPK;
 		string _request;
 		const RequestId _requestId;
@@ -51,7 +50,7 @@ namespace Jde::Web::Client{
 		ClientSocketAwait( const TProto& request, RequestId requestId, sp<IClientSocketSession> session, SRCE )ι:
 			ClientSocketAwait{ Protobuf::ToString(request), requestId, move(session), sl }{}
 		ClientSocketAwait( ClientSocketAwait&& )=default;
-		α Suspend()ι->void override{ IClientSocketVoidAwait::Suspend( {base::_h, [h=base::_h]( Exception&& e ){ h.promise().SetExp( move(e) ); h.resume(); }} ); }
+		α Suspend()ι->void override{ Send( {base::_h, [h=base::_h]( Exception&& e ){ h.promise().SetExp( move(e) ); h.resume(); }}, base::_sl ); }
 		α await_resume()ε->T override;
 	};
 

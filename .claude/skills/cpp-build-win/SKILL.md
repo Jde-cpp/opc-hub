@@ -157,7 +157,7 @@ cmake --build "$env:JDE_BUILD_DIR\clang++-repos\debug" -j $env:NUMBER_OF_PROCESS
   `git -C $env:VCPKG_ROOT pull`, then `& $env:VCPKG_ROOT\bootstrap-vcpkg.bat -disableMetrics`.
 - **A `*.pb.h` not found on a clean parallel build** (`jde/app/proto/Log.pb.h`, via `IApp.h` → `ProtoLog.h`): a
   target includes a generated header without depending on the target whose protoc step writes it. Add
-  `add_dependencies( <consumer> <producer> )`, as `libs/web/server` does for `Jde.App.Shared`. Both CI workflows
+  `add_dependencies( <consumer> <producer> )`, or a link to it. Both CI workflows
   retry a failed parallel build with `-j 1`; that warning firing is the signal, not a fix.
 - **Compiler not found** when configuring from a service or another account: LLVM is on the dev account's *user*
   PATH only, which is why the self-hosted runner runs as that account.

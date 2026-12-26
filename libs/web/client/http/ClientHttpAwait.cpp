@@ -1,7 +1,7 @@
 #include <jde/web/client/http/ClientHttpAwait.h>
 #include <thread>
-#include <absl/strings/match.h>
 #include <jde/fwk/process/execution.h>
+#include <jde/web/Gzip.h>
 #include <jde/web/client/client.h>
 #include <jde/web/client/ClientSsl.h>
 #include <jde/web/client/http/ClientHttpException.h>
@@ -45,25 +45,6 @@ namespace Jde::Web{
 	using PlainStream = beast::tcp_stream;
 	using SslStream = beast::ssl_stream<beast::tcp_stream>;
 
-	Ω makeRequest( str host, str target, string&& body, const Client::HttpAwaitArgs& args )ι->http::request<http::string_body>{
-		ASSERT( args.Verb.has_value() );
-		constexpr int version{ 11 };
-		http::request<http::string_body> req{ *args.Verb, target, version };
-		req.set( http::field::host, host );
-		req.set( http::field::user_agent, args.UserAgent.empty() ? Client::UserAgent(args.IsSsl) : args.UserAgent );
-		if( args.ContentType.size() )
-			req.set( http::field::content_type, args.ContentType );
-		req.set( http::field::accept_encoding, "gzip" );
-		if( args.Authorization.size() )
-			req.set( http::field::authorization, args.Authorization );
-		if( args.Origin.size() )
-			req.set( http::field::origin, args.Origin );
-
-		req.body() = move( body );
-		req.prepare_payload();
-		return req;
-	}
-
 	Ŧ makeStream( const net::any_io_executor& strand, str host )ε->T{
 		using namespace Client;
 		if constexpr( std::is_same_v<T,PlainStream> )
@@ -85,33 +66,39 @@ namespace Jde::Web{
 	}
 
 	//One exchange on a connection of its own:  resolve, connect, handshake if TLS, write, read.  T: PlainStream | SslStream.
-	Ŧ send( str host, PortType port, const http::request<http::string_body>& req, SL sl )ε->net::awaitable<Client::ClientHttpRes>{
+	//`asked` is set once any of the request may have reached the peer.
+	Ŧ send( const Client::Url& url, const http::request<http::string_body>& req, const Client::HttpAwaitArgs& args, bool& asked, SL sl )ε->net::awaitable<Client::ClientHttpRes>{
 		using namespace Client;
+		let& [host, port, _] = url.Origin;
+		let& target = url.Target;
+		let handshake = args.HandshakeTimeout==Duration::zero() ? handshakeTimeout() : args.HandshakeTimeout;
 		let strand = co_await net::this_coro::executor;
 		auto stream = makeStream<T>( strand, host );
 		tcp::resolver resolver{ strand };
 		auto [ec, resolved] = co_await resolver.async_resolve( host, std::to_string(port), _token );
 		if( ec )
 			throw ClientHttpException{ ec };
-		beast::get_lowest_layer( stream ).expires_after( handshakeTimeout() );
+		beast::get_lowest_layer( stream ).expires_after( handshake );
 		std::tie( ec, std::ignore ) = co_await beast::get_lowest_layer( stream ).async_connect( PreferV4(resolved), _token );// async_connect walks endpoints serially; try IPv4 first to avoid dead-IPv6 connect stalls (see PreferV4).
 		if( ec )
 			throw ClientHttpException{ ec };
 		if constexpr( std::is_same_v<T,SslStream> ){
-			beast::get_lowest_layer( stream ).expires_after( handshakeTimeout() );
+			beast::get_lowest_layer( stream ).expires_after( handshake );
 			std::tie( ec ) = co_await stream.async_handshake( ssl::stream_base::client, _token );
 			if( ec )
 				throw ClientHttpException{ ec };
 		}
 
-		let target = string{ req.target() };
 		LOGSL( ELogLevel::Trace, sl, _tags, "{}:{}{} - {}", host, port, target, req.body().substr(0, MaxLogLength()) );
-		beast::get_lowest_layer( stream ).expires_after( timeout() );
+		beast::get_lowest_layer( stream ).expires_after( args.Timeout==Duration::zero() ? timeout() : args.Timeout );
 		beast::flat_buffer buffer;
-		http::response<http::string_body> res;
+		http::response_parser<http::string_body> parser;
+		parser.body_limit( args.MaxBody );
+		parser.skip( req.method()==http::verb::head );//its answer has a body's headers and no body.
+		asked = true;
 		std::tie( ec, std::ignore ) = co_await http::async_write( stream, req, _token );
 		if( !ec )
-			std::tie( ec, std::ignore ) = co_await http::async_read( stream, buffer, res, _token );
+			std::tie( ec, std::ignore ) = co_await http::async_read( stream, buffer, parser, _token );
 
 		if constexpr( std::is_same_v<T,SslStream> )
 			net::co_spawn( strand, shutdown(move(stream), {}), net::detached );//started, not awaited: the response does not wait on the peer's close_notify.
@@ -123,55 +110,71 @@ namespace Jde::Web{
 		}
 		if( ec )
 			throw ClientHttpException{ ec, host, target, port };
-		ClientHttpRes y{ res };
+		auto res = parser.release();
+		if( IsGzip(res[http::field::content_encoding]) && res.body().size() ){
+			auto inflated = Gunzip( res.body(), args.MaxInflated );
+			if( !inflated )
+				throw ClientHttpException{ http::error::body_limit, host, target, port };
+			res.body() = move( *inflated );
+		}
+		ClientHttpRes y{ move(res) };
 		LOGSL( ELogLevel::Trace, sl, ELogTags::HttpClientRead, "{}:{}{} - {}", host, port, target, y.Body().substr(0, MaxLogLength()) );
 		co_return y;
 	}
 
+	//Asked twice, it does what it does once (RFC 9110 9.2.2).
+	Ω idempotent( http::verb method )ι->bool{
+		using enum http::verb;
+		return method==get || method==head || method==options || method==trace || method==put || method==delete_;
+	}
+	//The request as it is made of the next hop.
+	Ω redirect( http::request<http::string_body>& req, const Client::Url& from, const Client::Url& to, http::status status, const Client::HttpAwaitArgs& args )ε->void{
+		req.target( to.Target );
+		req.set( http::field::host, to.Origin.Authority() );
+		if( args.UserAgent.empty() )
+			req.set( http::field::user_agent, Client::UserAgent(to.Origin.IsSsl) );
+		//Whoever controls the Location would otherwise be handed the caller's session id or bearer token.
+		if( from.Origin!=to.Origin && req.erase(http::field::authorization) )
+			DBG( "dropping Authorization: {} is not {}", to.Origin.Authority(), from.Origin.Authority() );
+		if( (uint)status<307 && req.method()!=http::verb::get && req.method()!=http::verb::head ){
+			req.method( http::verb::get );
+			req.body().clear();
+			req.erase( http::field::content_type );
+			req.prepare_payload();
+		}
+	}
+
 	//The request and the redirects that follow it.  Spawned on a strand of its own.
-	Ω request( string host, PortType port, string target, string body, Client::HttpAwaitArgs args, SL sl, InFlight={}/*a parameter: counted from the call, not from when the strand gets to it.*/ )ε->net::awaitable<Client::ClientHttpRes>{
+	Ω request( Client::Url url, http::request<http::string_body> req, Client::HttpAwaitArgs args, SL sl, InFlight={}/*a parameter: counted from the call, not from when the strand gets to it.*/ )ε->net::awaitable<Client::ClientHttpRes>{
 		using namespace Client;
 		for( ;; ){
-			auto req = makeRequest( host, target, move(body), args );
 			ClientHttpRes res;
 			for( bool retried{};; retried=true ){
+				bool asked{};
 				try{
-					res = args.IsSsl ? co_await send<SslStream>( host, port, req, sl ) : co_await send<PlainStream>( host, port, req, sl );
+					res = url.Origin.IsSsl ? co_await send<SslStream>( url, req, args, asked, sl ) : co_await send<PlainStream>( url, req, args, asked, sl );
 					break;
 				}
-				catch( ClientHttpException& e ){
-					if( retried || !e.SslStreamTruncated() )//a peer that dropped the TLS stream without a close_notify gets one more attempt.
+				catch( ClientHttpException& e ){//a peer that dropped the TLS stream without a close_notify gets one more attempt:  it may have done what it was asked.
+					if( retried || !e.SslStreamTruncated() || (asked && !idempotent(req.method())) )
 						throw;
 				}
 			}
 			if( !res.IsRedirect() || !args.AllowRedirects ){
-				THROW_IFX( res.IsError(), ClientHttpResException(move(res), Ƒ("{}:{}{}", host, port, target), sl) );
+				THROW_IFX( res.IsError(), ClientHttpResException(move(res), url.ToString(), sl) );
 				co_return res;
 			}
 
+			let location = res[http::field::location];
 			if( !args.Redirects )//budget spent - a server redirecting to itself would otherwise loop forever.
-				throw Exception{ sl, {ELogTags::HttpClientRead}, "Too many redirects from {}:{}{} - last Location '{}'.", host, port, target, res[http::field::location] };
-			auto [toHost,toTarget,toPort,toSsl] = res.RedirectVariables();
+				throw Exception{ sl, {ELogTags::HttpClientRead}, "Too many redirects from {} - last Location '{}'.", url.ToString(), location };
 			--args.Redirects;
-			let fromSsl = args.IsSsl;
-			if( toHost.empty() ){//relative Location - reuse the original host, port & scheme.
-				toHost = host;
-				toPort = port;
-			}
-			else
-				args.IsSsl = toSsl;
-			DBG( "redirecting from {}{} to {}", host, target, res[http::field::location] );
-			//an Authorization header is a credential for the host it was issued to; a redirect elsewhere must not carry it.
-			//Whoever controls the Location header would otherwise be handed the caller's session id or bearer token.
-			let downgrade = fromSsl && !args.IsSsl;
-			if( args.Authorization.size() && (downgrade || !absl::EqualsIgnoreCase(toHost, host)) ){
-				DBG( "dropping Authorization: redirect leaves {}{} for {}{}", fromSsl ? "https://" : "http://", host, args.IsSsl ? "https://" : "http://", toHost );
-				args.Authorization.clear();
-			}
-			body = move( req.body() );
-			host = move( toHost );
-			target = move( toTarget );
-			port = toPort;
+			auto to = url.Resolve( location, sl );
+			if( args.OnRedirect )
+				args.OnRedirect( res, to );
+			DBG( "redirecting from {} to {}", url.ToString(), to.ToString() );
+			redirect( req, url, to, res.Status(), args );
+			url = move( to );
 		}
 	}
 
@@ -192,25 +195,44 @@ namespace Client{
 			userAgent.resize( lead );
 	}
 
-	ClientHttpAwait::ClientHttpAwait( string host, string target, PortType port, HttpAwaitArgs args, SL sl )ι:
-		base{ sl },
-		_host{ move(host) }, _target{ move(target) }, _port{ port }, _args{ move(args) },
-		_ioContext{ Executor() }{
-		if( _args.Verb==http::verb::unknown )
-			_args.Verb=http::verb::get;
-		cleanUserAgent( _args.UserAgent );
-	}
-	ClientHttpAwait::ClientHttpAwait( string host, string target, string body, PortType port, HttpAwaitArgs args, SL sl )ι:
-		base{ sl },
-		_host{ move(host) }, _target{ move(target) }, _body{ move(body) }, _port{ port }, _args{ move(args) },
-		_ioContext{ Executor() }{
-		if( _args.Verb==http::verb::unknown )
-			_args.Verb=http::verb::post;
-		cleanUserAgent( _args.UserAgent );
+	Ω makeRequest( const Url& url, string&& body, http::verb verb, const HttpAwaitArgs& args, SL sl )ε->http::request<http::string_body>{
+		THROW_IFSL( verb==http::verb::trace && body.size(), "A TRACE has no body." );//beast's prepare_payload would throw a logic_error.
+		http::request<http::string_body> req{ verb, url.Target, 11 };
+		auto set = [&]( http::field field, sv value ){//beast throws for one past 65,533 bytes, and writes any other as it is.
+			THROW_IFSL( std::ranges::any_of(value, [](char c){ return ((uint8)c<0x20 && c!='\t') || c==0x7f; }), "The {} header has a control character.", sv{http::to_string(field)} );
+			if( value.size() )
+				req.set( field, value );
+		};
+		set( http::field::host, url.Origin.Authority() );
+		set( http::field::user_agent, args.UserAgent.empty() ? UserAgent(url.Origin.IsSsl) : args.UserAgent );
+		set( http::field::content_type, args.ContentType );
+		set( http::field::accept_encoding, "gzip" );
+		set( http::field::authorization, args.Authorization );
+		set( http::field::origin, args.Origin );
+		req.body() = move( body );
+		req.prepare_payload();
+		return req;
 	}
 
+	ClientHttpAwait::ClientHttpAwait( Url url, string&& body, http::verb verb, HttpAwaitArgs&& args, SL sl )ε:
+		base{ sl },
+		_args{ move(args) },
+		_url{ move(url) },
+		_ioContext{ Executor() }{
+		if( let asked = _args.Verb.value_or(http::verb::unknown); asked!=http::verb::unknown )
+			verb = asked;
+		cleanUserAgent( _args.UserAgent );
+		_request = makeRequest( _url, move(body), verb, _args, sl );
+	}
+	ClientHttpAwait::ClientHttpAwait( string host, string target, PortType port, HttpAwaitArgs args, SL sl )ε:
+		ClientHttpAwait{ Url{{move(host), port, args.IsSsl}, move(target), sl}, {}, http::verb::get, move(args), sl }
+	{}
+	ClientHttpAwait::ClientHttpAwait( string host, string target, string body, PortType port, HttpAwaitArgs args, SL sl )ε:
+		ClientHttpAwait{ Url{{move(host), port, args.IsSsl}, move(target), sl}, move(body), http::verb::post, move(args), sl }
+	{}
+
 	α ClientHttpAwait::Suspend()ι->void{
-		net::co_spawn( net::make_strand(*_ioContext), request(_host, _port, _target, _body, _args, _sl), [this]( std::exception_ptr exp, ClientHttpRes res )ι{
+		net::co_spawn( net::make_strand(*_ioContext), request(_url, _request, _args, _sl), [this]( std::exception_ptr exp, ClientHttpRes res )ι{
 			if( !exp ){
 				Resume( move(res) );
 				return;

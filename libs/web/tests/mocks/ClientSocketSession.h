@@ -17,8 +17,7 @@ namespace Jde::Web::Mock{
 		α BadTransmissionClient( SRCE )ι->ClientSocketAwait<string>;
 		α BadTransmissionServer( SRCE )ι->ClientSocketAwait<string>;
 		α SetSessionId( str strSessionId, RequestId requestId )->Server::Sessions::UpsertAwait::Task;
-		//A server-initiated close reaches OnRead as websocket::error::closed and no async_close of ours ever completes, so
-		//OnRead has to fire OnClose itself - counted here because that is the only externally visible proof it did.
+		//Every ending of the socket runs OnClose, once:  counted here, as nothing else shows it.
 		α OnCloseCount()Ι->uint{ return _onCloseCount.load(); }
 	private:
 		α Query( string&&, jobject, bool, SL )ι->ClientSocketAwait<jvalue> override{ ASSERT(false); return { {}, {}, {} }; }

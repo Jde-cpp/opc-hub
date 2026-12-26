@@ -40,6 +40,11 @@ message Unsubscription{
 	repeated uint32 request_ids = 1;
 }
 
+message SessionRequest{
+	uint32 session_id = 1;
+	bool has_socket = 2; //a socket of the asker's is on it, so it takes /http/socketTimeout.
+}
+
 message Message{
 	uint32 request_id=1;
 	oneof value{
@@ -48,7 +53,7 @@ message Message{
 		Instance instance = 4;
 		Jde.App.Log.Proto.ClientBatch log_batch = 5;
 		uint32 session_id = 6; //Attach session id for the socket.
-		uint32 session_info = 7; //called from other apps/web page to request information about session TODO graphql
+		SessionRequest session_info = 7; //called from other apps/web page to request information about session TODO graphql
 		Jde.Proto.Exception exception = 8;
 		ERequestType request_type = 9; //Just the request id is needed.
 		Jde.Proto.Query subscription = 10;

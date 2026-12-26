@@ -9,11 +9,11 @@ namespace Jde::Web::Mock{
 	using namespace Jde::Web::Client;
 	struct ServerSocketSession final : TWebsocketSession<Proto::FromServerTransmission,Proto::FromClientTransmission>{
 		using base = TWebsocketSession<Proto::FromServerTransmission,Proto::FromClientTransmission>;
-		ServerSocketSession( sp<IRestStream> stream, beast::flat_buffer&& buffer, TRequestType&& request, tcp::endpoint&& userEndpoint, uint32 connectionIndex )ι;
+		ServerSocketSession( sp<ISocketStream> stream, TRequestType&& request, tcp::endpoint&& userEndpoint, uint32 connectionIndex )ι;
 		α OnRead( Proto::FromClientTransmission&& transmission )ι->void override;
 		α SendAck( uint32 serverSocketId )ι->void override;
 		α LocalQL()Ι->sp<QL::IQL> override{ return nullptr; }
-		α UserPK()Ι->Jde::UserPK override{ return Session() ? Session()->UserPK : Jde::UserPK{}; }
+		α UserPK()Ι->Jde::UserPK override{ auto p = Session(); return p ? p->UserPK : Jde::UserPK{}; }
 	private:
 		α WriteException( runtime_error&& e, RequestId requestId, SRCE )ι->void override;
 		α WriteException( std::string&&, Jde::RequestId, SL )ι->void override{ ASSERT(false); }
@@ -22,8 +22,8 @@ namespace Jde::Web::Mock{
 		β WriteSubscription( uint32 /*appPK*/, uint32 /*appInstancePK*/, const Logging::Entry&, const QL::Subscription& )ι->void override{ ASSERT(false); }
 		α WriteSubscriptionAck( flat_set<QL::SubscriptionId>&&, RequestId )ι->void override{ ASSERT(false); }
 		α WriteComplete( RequestId )ι->void override{ ASSERT(false); }
-		α OnConnect( SessionPK sessionId, RequestId requestId )ι->Server::Sessions::UpsertAwait::Task;
-		α SendQueryClient( QL::TableQL&&, Jde::UserPK, RequestId )ε->void override{ ASSERT(false); }
+		α OnConnect( SessionPK sessionId, RequestId requestId )ι->SessionTask;
+		α SendQueryClient( QL::TableQL&& query, Jde::UserPK, RequestId requestId )ε->void override;
 
 		vector<sp<DB::AppSchema>> _schemas;
 	};

@@ -5,11 +5,12 @@
 #include "jde/web/server/Server.h"
 
 namespace Jde::Web::Server{
+	struct IRequestHandler;
 	//On each error this server answers, so a client can tell it from the page a proxy puts in its place:  "answered", or "commit"
 	//where the commit of a request's mutations failed (QL::CommitException) and what they wrote may stand.
 	constexpr sv ErrorHeader{ "Jde-Error" };
+	//An answer to a request, its status and its words.  Answer makes one of any other exception.
 	struct RestException : Exception{
-		RestException( Exception&& copyFrom, HttpRequest&& req )ι:Exception{ move(copyFrom) },_request{move(req)}{}
 		RestException( const RestException& rhs );
 		RestException( RestException&& ) = default;
 
@@ -17,7 +18,8 @@ namespace Jde::Web::Server{
 			Exception( sl, {status}, fmt, FWD(args)... ),
 			_request{ move(req) }
 		{}
-		template<class... Args> RestException( EHttpStatus status, Exception&& inner, HttpRequest&& req, Logging::Format<Args...> fmt="", Args&&... args )ι:
+		//`inner` is the log's:  the client is told `fmt` alone.
+		template<class... Args> RestException( EHttpStatus status, Exception&& inner, HttpRequest&& req, Logging::Format<Args...> fmt, Args&&... args )ι:
 			Exception{
 				inner.Source(),
 				{inner.Level(), inner.Tags, inner.Code(), status},
@@ -34,6 +36,15 @@ namespace Jde::Web::Server{
 	private:
 		HttpRequest _request;
 	};
+	//The answer to the request `e` ended:  the one place that says what of an exception a client is told.  One that is an answer
+	//already is itself.  Any other's status is `as`, or else the exception's own, and it says:
+	//- `failed` and its ClientDetail, where its type has one;
+	//- its what(), where it was thrown with a status, so at whoever asked, and isn't a database's, which names the statement;
+	//- `failed` alone, where it wasn't:  its what() may say anything, and is the log's.
+	α Answer( runtime_error&& e, HttpRequest&& req, sv failed, IRequestHandler& handler, optional<EHttpStatus> as={} )ι->RestException;
+	//For the exception a credential ended in:  401, on which a page drops its session, unless what would have checked the
+	//credential did not answer, a 502, 503 or 504, which stands.
+	α CredentialStatus( const runtime_error& e )ι->EHttpStatus;
 
 	inline RestException::RestException( const RestException& rhs ):
 		Exception{rhs},
@@ -43,10 +54,6 @@ namespace Jde::Web::Server{
 	Ξ RestException::Response()Ι->http::response<http::string_body>{
 		auto res = _request.Response<http::string_body>( (http::status)HttpStatus() );
 		res.body() = what();
-		//every funnel gets the wrapped exception's client-safe detail here, rather than each catch site composing it.
-		if( auto p = dynamic_cast<const Exception*>(_inner.get()) )
-			if( auto detail = p->ClientDetail(); detail.size() )
-				res.body() += "  " + detail;
 		if( HttpStatus()>=400 ){
 			if( !res.count(ErrorHeader) )//else the request's ResponseHeaders say.
 				res.set( ErrorHeader, "answered" );

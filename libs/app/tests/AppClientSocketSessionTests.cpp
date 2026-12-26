@@ -8,6 +8,8 @@
 #include <jde/fwk/process/execution.h>
 #include <jde/web/client/ClientSsl.h>
 #include <jde/app/client/IAppClient.h>
+#include <jde/app/proto/app.FromServer.h>
+#include <jde/tests/WaitUntil.h>
 
 #define let const auto
 
@@ -15,39 +17,35 @@ namespace Jde::App::Tests{
 	using Client::AppClientSocketSession;
 	using Trans = Proto::FromServer::Transmission;
 
-	//How many ClientQuery coroutines have run to completion.  Bumped after Resume returns, which is after the whole body - including
-	//the Write of the result - has run;  the fixture waits on it before letting go of the session the body writes on.
-	static std::atomic<uint> _completed{};//static: internal linkage, per L12 of the review.
-
-	//Resumed through the executor, not inline:  Resume runs ClientQuery to completion, which would destroy the frame this awaitable
-	//lives in from inside its own await_suspend.
 	struct QueryAwait final : TAwait<jvalue>{
-		QueryAwait( SL sl )ι:TAwait<jvalue>{ sl }{}
-		α Suspend()ι->void override{ Post( [this]{ Resume(jvalue{}); ++_completed; } ); }//nothing touches `this` after Resume - it dies with the frame it lives in.
+		QueryAwait( function<void()>* answer, SL sl )ι:TAwait<jvalue>{ sl }, _answer{ answer }{}
+		α Suspend()ι->void override{
+			if( _answer )
+				*_answer = [this]{ Resume( jvalue{} ); };//by the test, when it likes.
+			else
+				Post( [this]{ Resume(jvalue{}); } );
+		}
+	private:
+		function<void()>* _answer;
 	};
 
 	//The only member AppClientSocketSession reaches for on the query path;  everything else IAppClient needs is already concrete.
 	struct RecordingAppClient final : Client::IAppClient{
 		α ClientQuery( QL::RequestQL&&, Jde::UserPK executer, SL sl )ε->up<TAwait<jvalue>> override{
 			Executers.push_back( executer );
-			return mu<QueryAwait>( sl );
+			return mu<QueryAwait>( Answer, sl );
 		}
+		α OnSessionsEnded( const flat_set<SessionPK>& sessionIds )ι->void override{ Ended = sessionIds; }
 		vector<Jde::UserPK> Executers;
+		function<void()>* Answer{};
+		flat_set<SessionPK> Ended;
 	};
 
 	struct AppClientSocketSessionTests : ::testing::Test{
 	protected:
 		α SetUp()->void override{
-			_completed = 0;
 			_client = ms<RecordingAppClient>();
 			_session = ms<AppClientSocketSession>( Executor(), optional<ssl::context>{}, nullptr, _client );
-		}
-		//ClientQuery's continuation runs on the executor and writes its result on the session, which nothing but this fixture holds -
-		//in production the pending async_read does.  Let it land before dropping the last reference.
-		α TearDown()->void override{
-			for( let expiration = steady_clock::now()+std::chrono::seconds{5}; _completed.load()<Executers().size() && steady_clock::now()<expiration; )
-				std::this_thread::sleep_for( std::chrono::milliseconds{1} );
-			_session = nullptr; _client = nullptr;
 		}
 
 		Ω clientQuery( uint32 executerPK )ι->Trans{
@@ -83,11 +81,33 @@ namespace Jde::App::Tests{
 		sp<AppClientSocketSession> _session;
 	};
 
+	//The AppServer's to say:  a transmission it forwards is a client's bytes, which could name anyone's session.
+	TEST_F( AppClientSocketSessionTests, OnlyTheAppServerEndsSessions ){
+		let ended = []{ return FromServer::SessionsEnded( {4, 5} ); };
+		Process( envelope(ended(), 9) );
+		Process( anonymousEnvelopes(ended(), 1) );
+		EXPECT_TRUE( _client->Ended.empty() );
+		Process( ended() );
+		EXPECT_EQ( _client->Ended, (flat_set<SessionPK>{4, 5}) );
+	}
+
 	//Depth 0 is the AppServer speaking on this socket - QueryClient's executer is the user it is acting for, and it still stands.
 	TEST_F( AppClientSocketSessionTests, ADirectClientQueryKeepsItsExecuter ){
 		Process( clientQuery(9) );
 		ASSERT_EQ( Executers().size(), 1u );
 		EXPECT_EQ( Executers().front(), Jde::UserPK{9} );
+	}
+
+	//The answer comes after the socket has gone, the fixture's reference standing in for its read loop's.
+	TEST_F( AppClientSocketSessionTests, AQueryHoldsTheSessionItAnswersOn ){
+		function<void()> answer;
+		_client->Answer = &answer;
+		Process( clientQuery(9) );
+		ASSERT_TRUE( answer );
+		wp<AppClientSocketSession> session = _session;
+		_session = nullptr;
+		answer();
+		EXPECT_TRUE( WaitUntil([&]{ return session.expired(); }) );
 	}
 
 	//The attack:  no login at the AppServer, kForwardExecutionAnonymous, executer_pk=System in the payload.

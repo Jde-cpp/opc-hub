@@ -26,6 +26,7 @@ namespace Jde::Opc::Hub{
 		//UserName all consult the one snapshot the AppServer maintains.
 		auto hub = ms<HubAppClient>();
 		Opc::Gateway::SetAppClient( hub );
+		Opc::Gateway::SetWebSessions( App::Server::WebSessions() );//one listener serves both roles, so its sessions are the gateway's.
 		auto authorizer = App::Server::Authorizer();
 		hub->SetAcl( authorizer );
 

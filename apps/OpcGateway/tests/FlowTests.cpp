@@ -950,6 +950,15 @@ namespace Jde::Opc::Gateway::Tests{
 		EXPECT_TRUE( WaitUntil([&]{ return lines().size()==4; }) ) << "a pattern's match:  " << status();
 		request( web.Url("127.0.0.1", "/ok") );
 		EXPECT_TRUE( Errors(flow, "http", 3) ) << "the list is read at each send";
+
+		//web-review4 #11 and #22:  what no request can carry is the message's error, where a TRACE's body ended the gateway.
+		request( web.Url("localhost", "/ok"), {{"method", "TRACE"}, {"payload", "x"}} );
+		ASSERT_TRUE( Errors(flow, "http", 4) );
+		EXPECT_TRUE( Says(flow, "http", "A TRACE has no body.") ) << status();
+		request( web.Url("localhost", "/ok HTTP/1.1\r\nX-Injected: 1\r\n\r\n") );
+		ASSERT_TRUE( Errors(flow, "http", 5) );
+		EXPECT_TRUE( Says(flow, "http", "is followed by a space or a control character") ) << status();
+		EXPECT_EQ( web.Requests, 6u );
 	}
 
 	//A `connection` node hears its connection's loss and its return, on a flow with no `opc in`.  A row of its own:  another
