@@ -5,7 +5,7 @@ The bar across the top of every page carries:
 - the home link
 - the favorites
 - the search box
-- the account, theme, favorite (star), help and breadcrumb buttons
+- the account, theme, favorite (star), assistant, help and breadcrumb buttons
 
 A site may also have a rail down the left edge of every page, with an icon for each section of the site but help, which is the bar's help button.
 
@@ -19,7 +19,9 @@ Favorites the bar has no room for sit under the sections. See [Favorites](#favor
 
 ## Search
 
-Type into the search box, or press `/` to jump to it. The key types a `/` as usual while you are in a text field. Matches drop down as you type; `Enter` opens the highlighted one, or the first match when nothing is highlighted.
+Type into the search box, or press `/` to jump to it. In a text field the key types a `/` as usual.
+
+Matches drop down as you type. `Enter` opens the highlighted one, or the first match when nothing is highlighted.
 
 The search covers the site's pages and the records the site knows about. A prefix narrows it to one kind of record:
 
@@ -35,7 +37,11 @@ Nodes on a gateway connection appear once that connection has been browsed in th
 
 On a connection's own pages, only that connection is searched.
 
-A node id typed there opens the page that shows the node. Examples are `ns=2;i=1001`, or `ns=2;s=Tank1` with the identifier's own case. An object opens its own page. A variable or method opens the page of the object it sits on. Typed on any other page, a node id shows a notice to open a connection first.
+A node id typed there opens the page that shows the node, such as `ns=2;i=1001`, or `ns=2;s=Tank1` with the identifier's own case.
+
+An object opens its own page. A variable or method opens the page of the object it sits on.
+
+Typed on any other page, a node id shows a notice to open a connection first.
 
 ## Favorites
 
@@ -76,6 +82,12 @@ Signed out, it opens the [login page](/login). A site that offers no sign-in sho
 On a site with a guest user, a visitor who has not signed in shows as *Guest*, and sees what that user's roles read. The sign-in button stays beside it, unless the site offers no sign-in.
 
 Signed in, clicking it signs you out at once and returns you to the login page.
+
+## Assistant
+
+Where the site offers an assistant, the assistant button at the right of the bar opens its panel at the right edge of the page.
+
+Press the button again, or the panel's Close or `Escape`, to close it.
 
 ## Help
 

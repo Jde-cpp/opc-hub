@@ -78,9 +78,9 @@ It lets you:
 
 ## Getting around
 
-The [home page](/) has a tile for each section and a row of the pages you visited recently.
+The [home page](/) has a tile for each section, [Help](/help) among them, and a row of the pages you visited recently.
 
-The rail down the left edge opens each section from any page.
+The rail down the left edge opens each section from any page. Help is not on it.
 
 [Navigation](/help/navigation) describes:
 
