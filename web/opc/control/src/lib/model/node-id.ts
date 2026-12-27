@@ -111,14 +111,10 @@ export class NodeId implements INodeId{
 	id!:NodeIdentifier;
 	get isObjectsFolder(){ return this.equals(NodeId.objectsFolder); }
 
-	get key():NodeKey{
-		if( !this._key ){
-			let j = this.toJson();
-			this._key = Symbol.for( JSON.stringify(j) );
-		}
-		return this._key;
-	}
-	protected _key:NodeKey|undefined; //for Map
+	get key():NodeKey{ return this.#key ??= Symbol.for( JSON.stringify(this.keyJson()) ); }
+	protected keyJson():object{ return this.toJson(); }
+	//private, so the cache is no property:  toEqual compares a NodeId's properties, and one whose key was read equalled no other
+	#key:NodeKey|undefined; //for Map
 }
 //A node among every gateway's, for a key that keeps something of it:  the id alone is another node's too, on the next connection.
 export function nodePath( gateway:string, connection:string, node:NodeId ):string{ return `${gateway}/${connection}/${node.uaString()}`; }
