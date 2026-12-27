@@ -1,11 +1,11 @@
 import {ActivatedRouteSnapshot, createUrlTreeFromSnapshot, Resolve, Router, RouterStateSnapshot} from '@angular/router';
 import { inject, Injectable } from '@angular/core';
-import {SnackbarService} from '../shared/snackbar/snackbar-service';
 import { TableSchema} from '../model/ql/schema/table-schema';
 import { IGRAPHQL, IGraphQL, Query } from './graphql';
 import { ViewSet } from '../model/ql/view-set';
 import { StringUtils } from '../utils/string-utils';
 import { MetaObject } from '../model/ql/schema/meta-object';
+import { ResolverExit, ResolverExits } from './resolvers/resolver-exit';
 import { capitalize, LocalPrefs, ProfileStore, RouteItem, RouteStore } from 'jde-spa';
 import { View, ViewFieldSettings, ViewSettings } from '../model/ql/view';
 import { Sort } from '@angular/material/sort';
@@ -72,12 +72,11 @@ export type PageData = Omit<QLListData, "routing"> & { routing:{path:string, par
 
 @Injectable()
 export class QLListResolver implements Resolve<QLListData> {
-	#router = inject( Router );
-	#cnsl = inject( SnackbarService );
 	#ql = inject( IGRAPHQL );
+	#exits = inject( ResolverExits );
 
 	resolve(route: ActivatedRouteSnapshot, state: RouterStateSnapshot):Promise<QLListData>{
-		const collectionDisplay = route.paramMap.get( "collectionDisplay" );
+		const exit = this.#exits.start( state.url ), collectionDisplay = route.paramMap.get( "collectionDisplay" );
 		let routing:ListRoute|undefined;
 		const siblings:ListRoute[] = [];
 		for( let collection of route.data["collections"] ){
@@ -87,9 +86,8 @@ export class QLListResolver implements Resolve<QLListData> {
 				routing = sibling;
 		}
 		if( !routing && collectionDisplay ){//a typed or bookmarked name the route does not list opened the first list under that name (reviews/m3-closing.md #38)
-			this.#cnsl.error( `There is no ${collectionDisplay} list.` );
-			QLListResolver.redirectUp( this.#router, route );
-			return Promise.resolve( null as unknown as QLListData );
+			exit.error( `There is no ${collectionDisplay} list.` );
+			return Promise.resolve( exit.to<QLListData>(createUrlTreeFromSnapshot(route, ['..'])) );
 		}
 		if( !routing )
 			routing = siblings[0];
@@ -97,11 +95,11 @@ export class QLListResolver implements Resolve<QLListData> {
 		routing.parent = QLListResolver.parentRoute( route );
 		if( routing.parent )
 			this.routeStore.setChildren( routing.parent.path, siblings );//the breadcrumb resolves a ':collectionDisplay' segment through RouteStore;  unregistered, it fell back to the raw url segment ('users' instead of 'Users')
-		return this.load( routing );
+		return this.load( routing, exit );
 	}
 
-	//a refusal's way back to the page above.  Fired and forgotten, so a failure there is logged here:  unhandled, the rejection
-	//was an uncaught error on top of whatever the page above's own resolver had already said about it.
+	//The page above, for a resolver of a site built outside this repo that has not taken a ResolverExit, which this repo's use:  it
+	//navigates whether or not the resolver's navigation is still under way.
 	static redirectUp( router:Router, route:ActivatedRouteSnapshot ):void{
 		router.navigateByUrl( createUrlTreeFromSnapshot(route, ['..']) ).catch( e=>console.warn("The redirect failed.", e) );
 	}
@@ -117,10 +115,10 @@ export class QLListResolver implements Resolve<QLListData> {
 		return new RouteItem( {path: `/${segments.join('/')}`, title} );
 	}
 
-	private async load( routing:ListRoute ):Promise<QLListData>{
+	private async load( routing:ListRoute, exit:ResolverExit ):Promise<QLListData>{
 		let data:QLListData;
 		try{ data = await QLListResolver.data( this.#ql, routing, this.profileStore, this.prefs ); }
-		catch( e ){ this.#cnsl.exception( `Could not open ${routing.title}.`, e ); throw e; }//no schema, so no page to say it on:  the navigation fails, and this is the only word the user gets
+		catch( e ){ exit.exception( `Could not open ${routing.title}.`, e ); throw e; }//no schema, so no page to say it on:  the navigation fails, and this is the only word the user gets
 		data.skip = QLListResolver.savedSkip( data );
 		return QLListResolver.loadOrFail( this.#ql, data, this.routeStore );
 	}

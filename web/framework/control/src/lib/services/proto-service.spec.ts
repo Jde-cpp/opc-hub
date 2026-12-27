@@ -1,11 +1,12 @@
 import { TestBed } from '@angular/core/testing';
-import { HttpClient, HttpHeaders, HttpResponse } from '@angular/common/http';
-import { of, Subject, throwError } from 'rxjs';
-import { User } from 'jde-spa';
+import { HttpErrorResponse, HttpHeaders, HttpResponse } from '@angular/common/http';
+import { of, Subject } from 'rxjs';
+import { User, UserJson } from 'jde-spa';
 import { IError, ProtoService } from './proto-service';
 import { AuthStore } from './auth-store';
-import { fakeJwt, silence } from 'jde-spa/testing';
-import { stubCodec, TestProtoService } from 'jde-framework/testing';
+import { GoogleAuthService } from './google-auth-service';
+import { fakeJwt, flush, silence } from 'jde-spa/testing';
+import { anonymousAuthStore, sessionServer, SocketProtoService, TestProtoService } from 'jde-framework/testing';
 
 class TestService extends TestProtoService{
 	register( requestId:number ):Promise<unknown>{ return new Promise( (resolve,reject)=>this._callbacks.set(requestId, {resolve, reject} as any) ); }
@@ -13,8 +14,11 @@ class TestService extends TestProtoService{
 
 describe( 'ProtoService.processError', ()=>{
 	const create = ()=>{
-		const authStore = { logout: vi.fn() };
-		return { authStore, service: new TestService( authStore as unknown as AuthStore ) };
+		localStorage.clear();
+		const authStore = TestBed.inject( AuthStore );
+		authStore.append( {id: 'bob', sessionId: '1a2b'} );
+		vi.spyOn( authStore, 'logout' );
+		return { authStore, service: new TestService( authStore ) };
 	};
 
 	it( 'maps the wire exception into the rejection, statusCode as httpStatus', async ()=>{
@@ -26,9 +30,10 @@ describe( 'ProtoService.processError', ()=>{
 		expect( authStore.logout ).not.toHaveBeenCalled();
 	});
 
-	it( 'a 401 logs the user out even when unhandled, same policy as the http path', ()=>{
+	it( 'a 401 logs the user out even when unhandled, same policy as the http path', async ()=>{
 		const { authStore, service } = create();
 		expect( service.processError( {what:'expired', code:0, statusCode:401} as any, 8 ) ).toBe( false );//no callback registered - the credential is stale regardless.
+		await flush();//a Google session would be renewed first
 		expect( authStore.logout ).toHaveBeenCalled();
 	});
 
@@ -41,85 +46,210 @@ describe( 'ProtoService.processError', ()=>{
 	});
 });
 
-//angular-review3 #6:  the handshake message is the subclass's to build, because the protos disagree - Opc.FromClient
-//declares `string session_id`, App.FromClient `uint32 session_id`.  The base used to hard-code the authorization string
-//into the field, which threw @bufbuild's assertUInt32 on the App socket;  the catch released the backlog anyway, so the
-//socket ran unauthenticated for the rest of its life.
-class HandshakeService extends TestProtoService{
-	constructor( authStore:AuthStore, private message?:( a:string )=>any ){
-		super( authStore, {codec: stubCodec( ()=>({messages:[]}) )} );
-	}
-	override connect():void{}//no websocket in a unit test
-	protected override authorizationMessage( authorization:string ):any|undefined{ return this.message ? this.message( authorization ) : super.authorizationMessage( authorization ); }
-	handshake( socketId:number ):Promise<void>{ return this.sendAuthorization( socketId ); }
-	get sent():any[]{ return this.backlog.flatMap( q=>q.transmission.messages ); }
-	get id():number{ return this.socketId; }
-}
-const storeFor = ( authorization:string|null )=>({ user: ()=>({authorization}), logout: vi.fn() }) as unknown as AuthStore;
-
-describe( 'ProtoService.sendAuthorization', ()=>{
-	//not awaited:  sendPromise settles on the server's reply, and the socketId is released from that continuation.
-	it( 'sends what authorizationMessage builds - the base keeps the string form Opc.FromClient declares', ()=>{
-		const service = new HandshakeService( storeFor("1a2b") );
-		service.handshake( 42 );
-		expect( service.sent ).toEqual( [{requestId: 1, sessionId: "1a2b"}] );
-		expect( service.id ).toBeFalsy();//the handshake goes out BEFORE the socketId releases the rest of the backlog
-	});
-
-	it( 'lets an override change the field - AppService hands over a uint32', ()=>{
-		const service = new HandshakeService( storeFor("1a2b"), a=>({sessionId: parseInt(a,16)}) );
-		service.handshake( 42 );
-		expect( service.sent ).toEqual( [{requestId: 1, sessionId: 0x1a2b}] );
-	});
-
-	it( 'sends nothing when the credential cannot authenticate the socket, and still releases the backlog', async ()=>{
-		const service = new HandshakeService( storeFor("Bearer ey.j.s"), ()=>undefined );
-		await service.handshake( 7 );
-		expect( service.sent ).toEqual( [] );
-		expect( service.id ).toBe( 7 );
-	});
-
-	it( 'sends nothing when there is no authorization at all', async ()=>{
-		const service = new HandshakeService( storeFor(null) );
-		await service.handshake( 9 );
-		expect( service.sent ).toEqual( [] );
-		expect( service.id ).toBe( 9 );
-	});
-});
-
-//A socket lost with its handshake unanswered rejects it, and that released the backlog:  by then the next socket's, whose sends
-//went out ahead of its own handshake (tws-reviews/m2-web.md #3).
-describe( 'ProtoService and a socket lost in its handshake', ()=>{
-	class Reconnecting extends TestProtoService{
-		constructor(){ super( storeFor("1a2b"), {codec: stubCodec( ()=>({messages:[]}) )} ); }
-		sockets:Subject<Uint8Array>[] = [];
-		sentOn = vi.fn<( socket:number )=>void>();
-		protected override openSocket(){
-			const socket = new Subject<Uint8Array>(), index = this.sockets.push( socket );
-			socket.subscribe( {next: ()=>this.sentOn(index), error: ()=>{}} );
-			return socket;
-		}
-		protected override handleConnectionError():void{//as a service does for who still listens
-			if( this.sockets.length==1 )
-				this.send( {subscribe: {}}, "subscribe" );
-		}
-		handshake( socketId:number ):Promise<void>{ return this.sendAuthorization( socketId ); }
-		get id():number{ return this.socketId; }
-	}
+//reviews/angular-review4.md #2, #3:  the socket is bound to a session, and only then sent what waits for it.  It used to be sent
+//whatever the handshake came to, so a hub's restart left every subscribe refused for want of a session;  a socket the server
+//numbered 0 was never bound at all;  and one bound as a guest stayed the guest's once somebody signed in.
+describe( 'ProtoService binding its socket', ()=>{
+	const google = ( email:string )=>new User( fakeJwt( {email, name: 'n', picture: 'p', exp: 4102444800, iss: 'https://accounts.google.com'} ) );
+	const opened = ( sessionId:string )=>of( new HttpResponse( {body: {restSessionTimeout: "PT30M", active: false}, headers: new HttpHeaders( {Authorization: sessionId} )} ) );
+	//a service with one request waiting on its first socket, for whoever `stored` is;  `renewed`:  the credential Google gives, if any
+	const open = ( stored:UserJson|null={sessionId: '1a2b'}, {renewed=null, service: Service=SocketProtoService}:{renewed?:string|null; service?:typeof SocketProtoService}={} )=>{
+		localStorage.clear();
+		const googleAuth = { renewCredential: vi.fn( async ()=>renewed ) };
+		TestBed.configureTestingModule( {providers: [{provide: GoogleAuthService, useValue: googleAuth}]} );
+		const authStore = TestBed.inject( AuthStore );
+		if( stored )
+			authStore.append( stored );
+		const http = { get: vi.fn( ()=>opened( 'minted' ) ), post: vi.fn( ()=>opened( 'fresh' ) ) };
+		const service = new Service( authStore, {http: <any>http} );
+		const waiting = service.sendPromise( {subscribe: 1}, "subscribe" );
+		waiting.catch( ()=>{} );
+		return { authStore, http, googleAuth, service, waiting };
+	};
+	const subscribe = { subscribe: 1 };
 	beforeEach( ()=>{ silence( 'log' ); silence( 'error' ); } );
-	afterEach( ()=>vi.restoreAllMocks() );
+	afterEach( ()=>{ vi.restoreAllMocks(); localStorage.clear(); } );
 
-	it( 'holds the next socket\'s sends for its own handshake', async ()=>{
-		const service = new Reconnecting();
-		service.connect();
-		const handshake = service.handshake( 7 );
-		expect( service.sentOn.mock.calls ).toEqual( [[1]] );
-		service.sockets[0].error( new Error("lost") );
-		await handshake;
-		expect( service.sockets.length ).toBe( 2 );
-		expect( service.sentOn.mock.calls ).toEqual( [[1]] );
-		expect( service.id ).toBeFalsy();//the next socket's ack names it
-		service.sockets[1].complete();
+	it( 'sends the handshake at the ack, and what waits once the server has taken it', async ()=>{
+		const { service, waiting } = open();
+		expect( service.wire( 1 ) ).toEqual( [] );
+		service.acked( 7 );
+		expect( service.wire( 1 ) ).toEqual( [{sessionId: '1a2b'}] );
+		await service.answer( 'sessionId' );
+		expect( service.wire( 1 ) ).toEqual( [{sessionId: '1a2b'}, subscribe] );
+		await service.answer( 'subscribe' );
+		await expect( waiting ).resolves.toBeNull();
+		service.send( {next: 1}, "next" );
+		expect( service.wire( 1 ).at( -1 ) ).toEqual( {next: 1} );//bound:  nothing waits
+	} );
+
+	it( 'binds the socket the server numbers 0, the first of its run', async ()=>{
+		const { service } = open();
+		service.acked( 0 );
+		await service.answer( 'sessionId' );
+		expect( service.wire( 1 ) ).toEqual( [{sessionId: '1a2b'}, subscribe] );
+	} );
+
+	//angular-review3 #6:  the handshake is the subclass's to build, because the protos disagree - Opc.FromClient declares `string
+	//session_id`, App.FromClient `uint32 session_id`
+	it( 'lets a subclass build the handshake, and opens a session for a jwt first', async ()=>{
+		class Numbered extends SocketProtoService{
+			protected override authorizationMessage( id:string ){ return { sessionId: parseInt( id, 16 ) }; }
+		}
+		const { http, service } = open( google( 'a@x.com' ), {service: Numbered} );
+		http.post.mockReturnValue( opened( '3c4d' ) );
+		service.acked( 7 );
+		await flush();
+		expect( http.post.mock.calls.map( ( [url]:any[] )=>url ) ).toEqual( ['http://hub:1/login'] );
+		expect( service.wire( 1 ) ).toEqual( [{sessionId: 0x3c4d}] );
+	} );
+
+	it( 'opens a session over http where none is stored, which the page then holds', async ()=>{
+		const { authStore, http, service } = open( null );
+		service.acked( 7 );
+		await flush();
+		expect( ( <any[]>http.get.mock.calls[0] )[0] ).toBe( 'http://hub:1/serverSettings' );
+		expect( authStore.user()?.sessionId ).toBe( 'minted' );
+		await service.answer( 'sessionId' );
+		expect( service.wire( 1 ) ).toEqual( [{sessionId: 'minted'}, subscribe] );
+	} );
+
+	it( 'replaces an anonymous session the server no longer has', async ()=>{
+		const { service } = open();
+		service.acked( 7 );
+		await service.refuse( 'sessionId', 404 );
+		await flush();
+		await service.answer( 'sessionId' );
+		expect( service.wire( 1 ) ).toEqual( [{sessionId: '1a2b'}, {sessionId: 'minted'}, subscribe] );
+	} );
+
+	it.each( [404, 401] )( 'renews a Google user\'s, who stays signed in, on a %i', async status=>{
+		const user = google( 'a@x.com' );
+		const { authStore, googleAuth, service } = open( {...user, sessionId: 'dead'}, {renewed: user.jwt} );
+		service.acked( 7 );
+		await service.refuse( 'sessionId', status );
+		await flush();
+		await service.answer( 'sessionId' );
+		expect( googleAuth.renewCredential ).toHaveBeenCalledTimes( 1 );
+		expect( service.wire( 1 ) ).toEqual( [{sessionId: 'dead'}, {sessionId: 'fresh'}, subscribe] );
+		expect( authStore.user() ).toMatchObject( {email: 'a@x.com', sessionId: 'fresh'} );
+	} );
+
+	it( 'signs out a user whose session can\'t be renewed, and goes on as nobody', async ()=>{
+		const { authStore, service } = open( {id: 'bob', sessionId: 'dead'} );
+		service.acked( 7 );
+		await service.refuse( 'sessionId', 404 );
+		await flush();
+		await service.answer( 'sessionId' );
+		expect( authStore.user()?.id ).toBeUndefined();
+		expect( service.wire( 1 ) ).toEqual( [{sessionId: 'dead'}, {sessionId: 'minted'}, subscribe] );
+	} );
+
+	it( 'takes the session another window stored in the refused one\'s place, and signs no one out', async ()=>{
+		const { authStore, service } = open( {id: 'bob', sessionId: 'dead'} );
+		service.acked( 7 );
+		authStore.append( {sessionId: 'theirs'} );
+		await service.refuse( 'sessionId', 404 );
+		await flush();
+		await service.answer( 'sessionId' );
+		expect( authStore.user()?.id ).toBe( 'bob' );
+		expect( service.wire( 1 ) ).toEqual( [{sessionId: 'dead'}, {sessionId: 'theirs'}, subscribe] );
+	} );
+
+	it( 'closes a socket whose session the server could not check, and keeps the session', async ()=>{
+		const { authStore, service, waiting } = open( {id: 'bob', sessionId: '1a2b'} );
+		service.acked( 7 );
+		await service.refuse( 'sessionId', 503 );
+		await expect( waiting ).rejects.toMatchObject( {error: {message: expect.stringContaining( "was lost" )}} );
+		expect( service.sockets[0].isStopped ).toBe( true );
+		expect( service.downs ).toHaveBeenCalledTimes( 1 );
+		expect( authStore.user() ).toMatchObject( {id: 'bob', sessionId: '1a2b'} );
+		expect( service.wire( 1 ) ).toEqual( [{sessionId: '1a2b'}] );//never the subscribe
+	} );
+
+	it( 'closes a socket whose replaced session is refused too, rather than ask for ever', async ()=>{
+		const { http, service, waiting } = open();
+		service.acked( 7 );
+		await service.refuse( 'sessionId', 404 );
+		await flush();
+		await service.refuse( 'sessionId', 404 );
+		await expect( waiting ).rejects.toBeDefined();
+		expect( service.downs ).toHaveBeenCalledTimes( 1 );
+		expect( http.get ).toHaveBeenCalledTimes( 1 );//the one that opened it
+	} );
+
+	const bound = async ( stored?:UserJson, options={} )=>{
+		const y = open( stored, options );
+		y.service.acked( 7 );
+		await y.service.answer( 'sessionId' );
+		return y;
+	};
+	it( 'binds the same user\'s new session on the socket as it is, and holds what is sent meanwhile', async ()=>{
+		const { authStore, service } = await bound( {id: 'bob', sessionId: '1a2b'} );
+		authStore.append( {sessionId: '3c4d'} );
+		service.send( {next: 1}, "next" );
+		expect( service.wire( 1 ).slice( 2 ) ).toEqual( [{sessionId: '3c4d'}] );
+		await service.answer( 'sessionId' );
+		expect( service.wire( 1 ).slice( 2 ) ).toEqual( [{sessionId: '3c4d'}, {next: 1}] );
+		expect( service.downs ).not.toHaveBeenCalled();
+	} );
+
+	it( 'takes a new socket for another user', async ()=>{
+		const { authStore, service } = await bound();
+		authStore.append( {id: 'bob', sessionId: '3c4d'} );
+		expect( service.downs ).toHaveBeenCalledTimes( 1 );
+		expect( service.sockets[0].isStopped ).toBe( true );
+		service.send( {next: 1}, "next" );
+		service.acked( 8 );
+		await service.answer( 'sessionId' );
+		expect( service.wire( 2 ) ).toEqual( [{sessionId: '3c4d'}, {next: 1}] );
+	} );
+
+	it( 'closes a user\'s socket as they sign out', async ()=>{
+		const { authStore, service } = await bound( {id: 'bob', sessionId: '1a2b'} );
+		authStore.logout();
+		expect( service.downs ).toHaveBeenCalledTimes( 1 );
+		expect( service.sockets[0].isStopped ).toBe( true );
+		authStore.append( {id: 'bob', sessionId: '3c4d'} );//with no socket open, nothing to bind
+		expect( service.sockets ).toHaveLength( 1 );
+	} );
+
+	//an anonymous 401:  the session is dropped, then the retry's answer stores the next
+	it( 'waits out an anonymous session dropped, for the one stored next', async ()=>{
+		const { authStore, http, service } = await bound();
+		authStore.logout();
+		await flush();
+		expect( http.get ).not.toHaveBeenCalled();
+		expect( service.wire( 1 ) ).toHaveLength( 2 );
+		authStore.append( {sessionId: '3c4d'} );
+		expect( service.wire( 1 ).at( -1 ) ).toEqual( {sessionId: '3c4d'} );
+		expect( service.downs ).not.toHaveBeenCalled();
+	} );
+
+	it( 'renews a Google session a request on the socket is refused for', async ()=>{
+		const user = google( 'a@x.com' );
+		const { authStore, service, waiting } = await bound( {...user, sessionId: '1a2b'}, {renewed: user.jwt} );
+		await service.refuse( 'subscribe', 401 );
+		await expect( waiting ).rejects.toMatchObject( {error: {httpStatus: 401}} );
+		await flush();
+		expect( authStore.user() ).toMatchObject( {email: 'a@x.com', sessionId: 'fresh'} );
+		expect( service.wire( 1 ).at( -1 ) ).toEqual( {sessionId: 'fresh'} );
+	} );
+
+	//A socket lost with its handshake unanswered rejects it, and that released the backlog:  by then the next socket's, whose sends
+	//went out ahead of its own handshake (tws-reviews/m2-web.md #3).
+	it( 'holds the next socket\'s sends for its own handshake where one is lost in its', async ()=>{
+		const { service } = open();
+		service.downs.mockImplementationOnce( ()=>service.send( {again: 1}, "again" ) );//as a service does for who still listens
+		service.acked( 7 );
+		service.sockets[0].error( new Error( "lost" ) );
+		await flush();
+		expect( service.sockets ).toHaveLength( 2 );
+		expect( service.wire( 1 ) ).toEqual( [{sessionId: '1a2b'}] );
+		expect( service.wire( 2 ) ).toEqual( [] );
+		service.acked( 8 );
+		await service.answer( 'sessionId' );
+		expect( service.wire( 2 ) ).toEqual( [{sessionId: '1a2b'}, {again: 1}] );
 	} );
 } );
 
@@ -128,19 +258,25 @@ describe( 'ProtoService and a socket lost in its handshake', ()=>{
 describe( 'ProtoService and a message it cannot encode', ()=>{
 	class Queueing extends TestProtoService{
 		constructor(){
-			super( undefined, {codec: {
+			super( Object.assign( anonymousAuthStore(), {user: ()=>({sessionId: '1a2b'})} ) as unknown as AuthStore, {codec: {
 				create: ()=>({messages: []}),
-				encode: ( t:{messages:{requestId:number, id?:number}[]} )=>{
+				encode: ( t:{messages:{requestId:number, id?:number, sessionId?:string}[]} )=>{
 					const big = t.messages.find( m=>( m.id ?? 0 )>0xFFFF_FFFF );
 					if( big )
 						throw new Error( `invalid uint32: ${big.id}` );//as @bufbuild's assertUInt32
-					return { finish: ()=>Uint8Array.from( t.messages.map( m=>m.requestId ) ) };
+					return { finish: ()=>Uint8Array.from( t.messages.filter( m=>!m.sessionId ).map( m=>m.requestId ) ) };
 				}
 			}} );
 		}
 		socket = new Subject<Uint8Array>();
 		protected override openSocket(){ return this.socket; }
-		acked( socketId:number ){ this.setSocketId( socketId ); }
+		//the server's ack, and its answer to the handshake
+		async bound(){
+			this.processCommonMessage( {requestId: 0, ack: 7}, 0 );
+			const handshake = [...this._callbacks.keys()].at( -1 )!;
+			this.processCommonMessage( {requestId: handshake}, handshake );
+			await flush();
+		}
 	}
 	const open = ()=>{
 		const service = new Queueing(), sent = vi.fn<( bytes:Uint8Array )=>void>();
@@ -156,9 +292,9 @@ describe( 'ProtoService and a message it cannot encode', ()=>{
 		const refused = service.sendPromise( {id: 99999999999}, "refused" );
 		const last = service.sendPromise( {id: 2}, "last" );
 		expect( requestIds() ).toEqual( [] );//queued for the socket's ack
-		service.acked( 7 );
-		expect( requestIds() ).toEqual( [1, 3] );
 		await expect( refused ).rejects.toThrow( "invalid uint32: 99999999999" );
+		await service.bound();
+		expect( requestIds() ).toEqual( [1, 3] );
 		service.processCommonMessage( {requestId: 1}, 1 );
 		service.processCommonMessage( {requestId: 3}, 3 );
 		await expect( first ).resolves.toBeNull();
@@ -169,12 +305,12 @@ describe( 'ProtoService and a message it cannot encode', ()=>{
 	it( 'rejects it with the socket up, rather than throwing', async ()=>{
 		const { service, requestIds } = open();
 		service.connect();
-		service.acked( 7 );
+		await service.bound();
 		let refused!:Promise<unknown>;
 		expect( ()=>{ refused = service.sendPromise( {id: 99999999999}, "refused" ); } ).not.toThrow();
 		await expect( refused ).rejects.toThrow( "invalid uint32: 99999999999" );
 		service.send( {id: 2}, "next" );
-		expect( requestIds() ).toEqual( [2] );
+		expect( requestIds() ).toEqual( [3] );//the handshake was 1
 		service.socket.complete();
 	} );
 } );
@@ -237,127 +373,32 @@ describe( 'ProtoService.instances', ()=>{
 	} );
 } );
 
-//A page load asks /serverSettings whether the stored session is `active` - a signed-in one's, or the guest's (#483).  An anonymous
-//session never is, and dropping it for that made every refresh of an anonymous page open another.  A first visit has none to ask
-//about:  that call is minted one, carried back in its Authorization header as every route's is, and kept.
-describe( 'ProtoService.loginWait', ()=>{
-	const minted = "0badf00d";
-	const load = ( stored:object, active:boolean )=>{
-		localStorage.clear();
-		const authStore = TestBed.inject( AuthStore );
-		if( Object.keys(stored).length )
-			authStore.append( stored );
-		const get = vi.fn( (url:string, options:any)=>{
-			const body = url.endsWith( "serverSettings" ) ? {restSessionTimeout:"P1D", active} : {};
-			return of( options?.observe=="response" ? new HttpResponse({body, headers:new HttpHeaders({Authorization:minted})}) : body );
-		} );
-		const service = new TestProtoService( authStore, {http: {get} as unknown as HttpClient} );
-		service.instances = [{host: location.hostname, port: 1967, instanceName: 'hub'} as any];
-		const sent = ()=>get.mock.calls.filter( ([url])=>!url.endsWith("serverSettings") ).map( ([,options])=>options?.headers?.Authorization );
-		return { authStore, service, sent };
-	};
+//reviews/angular-review4.md #14:  a page's first requests waited in one queue, sent one after another, and the first to fail failed
+//those behind it, never sent - a watch list's rows of a server that was up, behind one that was down.
+it( 'ProtoService.get sends a page\'s first requests together, and each settles by itself', async ()=>{
+	localStorage.clear();
+	const server = sessionServer( {a1b2: false} ), authStore = TestBed.inject( AuthStore );
+	authStore.append( {sessionId: 'a1b2'} );
+	const service = new TestProtoService( authStore, {http: server.http} );
+	service.instances = [{host: location.hostname, port: 1967} as any];
+	let fail!:( e:unknown )=>void;
+	server.answer.mockImplementation( async path=>path=='down' ? new Promise( (_,reject)=>fail=reject ) : path );
+	const down = service.get( 'down' ), up = service.get( 'up' );
+	await expect( up ).resolves.toBe( 'up' );//with the first still out
+	fail( new HttpErrorResponse( {status: 504} ) );
+	await expect( down ).rejects.toMatchObject( {status: 504} );
+	expect( server.sent() ).toEqual( ['GET serverSettings a1b2', 'GET down a1b2', 'GET up a1b2'] );
+	localStorage.clear();
+} );
 
-	it( "opens a session on a first visit, with the settings call", async ()=>{
-		const { authStore, service, sent } = load( {}, false );
-		await service.loginWait( "graphql?query=x" );
-		expect( sent() ).toEqual( [minted] );
-		expect( authStore.user()?.sessionId ).toBe( minted );
-		expect( service.isGuest() ).toBe( false );
-	} );
-
-	it( "names the first visit's session the guest's when the server says it is active", async ()=>{
-		const { authStore, service } = load( {}, true );
-		await service.loginWait( "graphql?query=x" );
-		expect( authStore.user()?.sessionId ).toBe( minted );
-		expect( service.sessionActive() ).toBe( true );
-		expect( service.isGuest() ).toBe( true );
-	} );
-
-	it( "keeps an anonymous session", async ()=>{
-		const { authStore, service, sent } = load( {sessionId:"a1b2c3d4"}, false );
-		await service.loginWait( "graphql?query=x" );
-		expect( sent() ).toEqual( ["a1b2c3d4"] );
-		expect( authStore.user()?.sessionId ).toBe( "a1b2c3d4" );
-		expect( service.isGuest() ).toBe( false );
-	} );
-
-	it( "keeps a guest's session, named the guest's", async ()=>{
-		const { authStore, service, sent } = load( {sessionId:"a1b2c3d4"}, true );
-		await service.loginWait( "graphql?query=x" );
-		expect( sent() ).toEqual( ["a1b2c3d4"] );
-		expect( authStore.user()?.sessionId ).toBe( "a1b2c3d4" );
-		expect( service.isGuest() ).toBe( true );
-	} );
-
-	it( "signs a Google user in again when the session is not active", async ()=>{
-		const jwt = fakeJwt( {email:"a@b.c", name:"A B", exp:2000000000, iss:"https://accounts.google.com"} );
-		const { authStore, service, sent } = load( new User({jwt, sessionId:"a1b2c3d4"}), false );
-		await service.loginWait( "graphql?query=x" );
-		expect( sent() ).toEqual( [`Bearer ${jwt}`] );
-		expect( authStore.user()?.sessionId ).toBe( minted );
-	} );
-
-	it( "keeps a signed-in user's active session", async ()=>{
-		const jwt = fakeJwt( {email:"a@b.c", name:"A B", exp:2000000000, iss:"https://accounts.google.com"} );
-		const { service, sent } = load( new User({jwt, sessionId:"a1b2c3d4"}), true );
-		await service.loginWait( "graphql?query=x" );
-		expect( sent() ).toEqual( ["a1b2c3d4"] );
-		expect( service.isGuest() ).toBe( false );//a signed-in user's, not a guest's
-	} );
-
-	//this window's last REST call says nothing of the session another window kept alive
-	it( "keeps an active session in a window idle past the timeout", async ()=>{
-		const jwt = fakeJwt( {email:"a@b.c", name:"A B", exp:2000000000, iss:"https://accounts.google.com"} );
-		const { authStore, service, sent } = load( new User({jwt, sessionId:"a1b2c3d4"}), true );
-		service.lastRestCall = new Date( Date.now()-2*86400*1000 );
-		await service.loginWait( "graphql?query=x" );
-		expect( sent() ).toEqual( ["a1b2c3d4"] );
-		expect( authStore.user()?.sessionId ).toBe( "a1b2c3d4" );
-	} );
-
-	//another window renewed it while /serverSettings was out:  `active` is the old session's, and dropping the new one signed both out
-	it( "keeps the session another window stored since it asked", async ()=>{
-		const { authStore, service, sent } = load( {id:"bob", sessionId:"a1b2c3d4"}, false );
-		const wait = service.loginWait( "graphql?query=x" );
-		authStore.append( {sessionId:"5e6f7a8b"} );
-		await wait;
-		expect( sent() ).toEqual( ["5e6f7a8b"] );
-		expect( authStore.user()?.id ).toBe( "bob" );
-	} );
-
-	//483-demo-guest-sessions review #6:  a stored session gone stale - the demo's hour, a hub restart - answers `active:false`, and
-	//the 401 that follows mints another, the guest's where the install has one:  `active` is asked of that one.
-	const stale = async ( mintedActive:boolean )=>{
-		localStorage.clear();
-		const authStore = TestBed.inject( AuthStore );
-		authStore.append( {sessionId:"a1b2c3d4"} );
-		const get = vi.fn( (url:string, options:any)=>{
-			const sent = options?.headers?.Authorization;
-			if( url.endsWith("serverSettings") )
-				return of( {restSessionTimeout:"P1D", active: sent==minted && mintedActive} );
-			if( sent=="a1b2c3d4" )
-				return throwError( ()=>({status:401, error:"session expired", url}) );
-			return of( options?.observe=="response" ? new HttpResponse({body:{}, headers:new HttpHeaders({Authorization:minted})}) : {} );
-		} );
-		const service = new TestProtoService( authStore, {http: {get} as unknown as HttpClient} );
-		service.instances = [{host: location.hostname, port: 1967, instanceName: 'hub'} as any];
-		const log = silence( 'log' );
-		await service.loginWait( "graphql?query=x" );
-		log.mockRestore();
-		expect( authStore.user()?.sessionId ).toBe( minted );
-		return service;
-	};
-
-	it( "names the session a 401 minted the guest's when the server says it is active", async ()=>{
-		const service = await stale( true );
-		expect( service.sessionActive() ).toBe( true );
-		expect( service.isGuest() ).toBe( true );
-	} );
-
-	it( "names nobody's the session a 401 minted when the server says it isn't active", async ()=>{
-		const service = await stale( false );
-		expect( service.isGuest() ).toBe( false );
-	} );
+//reviews/angular-review4.md #8:  a `#` in a slug or a NodeId cut the query short, a `&` ended it, and a `+` was read as a space
+it( "ProtoService.ql sends the text's every character", async ()=>{
+	const service = new TestProtoService(), get = vi.spyOn( service, 'get' ).mockResolvedValue( {data: {}} );
+	const text = `group( slug:${JSON.stringify( 'A+1#2&3%41 "é"\\' )} ){ id }`, vars = {id: 'ns=2;s=A+1#2&3%41'};
+	await service.ql( {text, vars} );
+	const sent = new URL( get.mock.calls[0][0], 'http://hub/' );
+	expect( [...sent.searchParams] ).toEqual( [['query', `{${text}}`], ['variables', JSON.stringify( vars )]] );
+	expect( sent.hash ).toBe( '' );
 } );
 
 //A required enum column's type is NON_NULL and nameless, its enum the ofType:  its values were asked for and kept under that

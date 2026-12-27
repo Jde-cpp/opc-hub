@@ -41,12 +41,12 @@ describe( 'FlowService', ()=>{
 	//the graph goes as json;  the answer says whether the version runs, and why not
 	it( 'deploys a graph with its comment', async ()=>{
 		const g = stub( {deployFlow: {flow: 7, version: 3, deployed: '2026-11-14T10:00:00Z', userName: 'ann', running: false, dropped: 1, fault: {node: 'in', message: 'no group'}}} );
-		expect( await service.deploy( g, 7, graph, ' the first ' ) ).toEqual( {version: 3, deployed: new Date( '2026-11-14T10:00:00Z' ), userName: 'ann', running: false, dropped: 1, fault: {node: 'in', message: 'no group'}} );
-		expect( g.postQL ).toHaveBeenCalledWith( 'mutation deployFlow( flow: $flow, graph: $graph, comment: $comment ){ flow version deployed userName running dropped fault{ node message } }', {flow: 7, graph, comment: 'the first'} );
-		await service.deploy( g, 7, graph, '  ' );
-		expect( g.postQL.mock.lastCall![1] ).toMatchObject( {comment: null} );
+		expect( await service.deploy( g, 7, graph, 2, ' the first ' ) ).toEqual( {version: 3, deployed: new Date( '2026-11-14T10:00:00Z' ), userName: 'ann', running: false, dropped: 1, fault: {node: 'in', message: 'no group'}} );
+		expect( g.postQL ).toHaveBeenCalledWith( 'mutation deployFlow( flow: $flow, graph: $graph, comment: $comment, flowVersion: $flowVersion ){ flow version deployed userName running dropped fault{ node message } }', {flow: 7, graph, comment: 'the first', flowVersion: 2} );
+		await service.deploy( g, 7, graph, undefined, '  ' );
+		expect( g.postQL.mock.lastCall![1] ).toMatchObject( {comment: null, flowVersion: null} );//null is a flow not deployed yet, which the gateway checks too
 		const refused = { postQL: vi.fn( async ():Promise<any>=>{ throw new Error( "Node 'in':  `message` must be an object, the message the node sends." ); } ) };
-		await expect( service.deploy( refused, 7, graph ) ).rejects.toThrow( "Node 'in'" );
+		await expect( service.deploy( refused, 7, graph, 2 ) ).rejects.toThrow( "Node 'in'" );
 	} );
 	it( "injects a node's message, or one in its place", async ()=>{
 		const g = stub( {injectFlow: {node: 'in'}} );

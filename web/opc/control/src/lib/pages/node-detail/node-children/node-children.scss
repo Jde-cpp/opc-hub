@@ -120,7 +120,11 @@ be held wider by a long description. */
 	margin-left: 4px;
 	color: var(--mat-sys-on-surface-variant);
 }
-//a value kept from before a Bad reading:  the last one known, not a current one.  Muted by colour, never opacity - this is
+//the subscription lost with the socket, until it is back
+.dropped{
+	@include status.refused( .5rem 1rem 0, var(--mat-sys-on-surface-variant) );
+}
+//a value kept from before a Bad reading, or a lost subscription's:  the last one known, not a current one.  Muted by colour, never opacity - this is
 //text that still has to be read.
 .stale{
 	color: var(--mat-sys-on-surface-variant);

@@ -55,10 +55,9 @@ describe( 'flow blocks', ()=>{
 	//the code run as the sandbox runs it, a function of the message:  the calls are the statements of the arm taken
 	it( 'calls the blocks of the branch a message takes', ()=>{
 		const run = ( rpm:number )=>{
-			const passed:string[] = [], sent:unknown[] = [];
-			const node = { status: vi.fn(), warn: vi.fn(), send: ( m:unknown )=>sent.push( m ) }, store = { get: ()=>1400, set: vi.fn() };
-			const msg = new Function( 'msg', 'node', '__block', 'context', 'flow', 'env', code )( {payload: {rpm}}, node, ( id:string )=>passed.push( id ), store, store, {get: ()=>'plant 3'} );
-			return { passed, msg, sent, status: node.status.mock.calls, warned: node.warn.mock.calls };
+			const block = vi.fn(), node = { status: vi.fn(), warn: vi.fn(), send: vi.fn() }, store = { get: ()=>1400, set: vi.fn() };
+			const msg = new Function( 'msg', 'node', '__block', 'context', 'flow', 'env', code )( {payload: {rpm}}, node, block, store, store, {get: ()=>'plant 3'} );
+			return { passed: block.mock.calls.flat(), msg, sent: node.send.mock.calls.flat(), status: node.status.mock.calls, warned: node.warn.mock.calls };
 		};
 		const high = run( 1500 ), low = run( 10 );
 		expect( high.passed ).toEqual( ['if', 'high', 'red', 'warn', 'ret'] );

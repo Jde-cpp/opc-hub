@@ -103,6 +103,7 @@ export class FlowHistory implements OnDestroy{
 	#countReads = new Latest();//the counts and the list apart, so a filter's read of the list leaves the counts' alone
 	#listReads = new Latest();
 	#lineageReads = new Latest();
+	#runReads = new Latest();
 	#player?:FlowPlayer;
 	#ticker?:ReturnType<typeof setInterval>;
 	#flows = inject( FlowService );
@@ -216,12 +217,14 @@ export class FlowHistory implements OnDestroy{
 		this.#canvas?.instance.load( graph ?? {nodes: []} );
 	}
 	async #loadRuns( gateway:HistReader, flow:number ):Promise<void>{
+		const read = this.#runReads.next();
+		let runs:FlowRun[] = [];//of a failed read:  the select offers the live trace alone
 		try{
-			this.runs.set( await this.#flows.runs( gateway, flow ) );
+			runs = await this.#flows.runs( gateway, flow );
 		}
-		catch{
-			this.runs.set( [] );//the select offers the live trace alone
-		}
+		catch{}
+		if( this.#runReads.is( read ) )//else the page is on another flow by now
+			this.runs.set( runs );
 	}
 	//the last hour, day or week, to now
 	preset( ms:number ):void{

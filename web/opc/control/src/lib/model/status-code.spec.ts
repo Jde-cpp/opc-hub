@@ -128,6 +128,10 @@ describe( 'OpcError status names', ()=>{
 		const text = new OpcError( 0x808D0000, "OpcError", "", undefined ).toString();
 		expect( text ).toBe( "[808d0000] - Bad 0x808D0000" );
 	} );
+	it( 'says why in its cause\'s words, where it has one', ()=>{
+		OpcError.setMessages( [{sc: 0x80010000, message: "BadUnexpectedError"}] );
+		expect( [undefined, "No 'Read' access."].map( cause=>new OpcError( 0x80010000, "Subscribe", "", cause ).message ) ).toEqual( ["BadUnexpectedError", "No 'Read' access."] );
+	} );
 } );
 
 //the hist-edit dialog's status field and the StatusCode editor:  a code as typed

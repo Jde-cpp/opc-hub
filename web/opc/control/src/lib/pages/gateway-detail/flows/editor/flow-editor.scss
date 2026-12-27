@@ -22,17 +22,23 @@
 	--mat-progress-bar-track-height: 2px;
 	--mat-progress-bar-active-indicator-height: 2px;
 }
-.refusal{
+.refusal, .newer{
 	display: flex;
 	align-items: center;
 	gap: 8px;
 	margin: 0;
 	padding: 4px 8px 4px 16px;
-	color: var(--mat-sys-on-error-container);
-	background: var(--mat-sys-error-container);
 	font: var(--mat-sys-body-medium);
 	span{ flex: 1; min-width: 0; }
 	mat-icon{ flex: none; }
+}
+.refusal{
+	color: var(--mat-sys-on-error-container);
+	background: var(--mat-sys-error-container);
+}
+.newer{
+	color: var(--mat-sys-on-tertiary-container);
+	background: var(--mat-sys-tertiary-container);
 }
 .work{
 	position: relative;

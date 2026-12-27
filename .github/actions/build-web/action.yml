@@ -3,7 +3,7 @@ description: >-
   The Angular site, on a GitHub-hosted Linux runner:  Node, the Angular cli at the major the libraries' peer ranges name, then
   web/opc/scripts/setup.sh - which scaffolds the workspace (`ng new`, Material, ts-proto/buf for the generated proto package,
   all from npm), links the tracked sources in and runs `ng build`.  Nothing of the workspace is tracked, so every run scaffolds
-  it from scratch (~5 min);  ~/.npm is cached between runs.  Linux on purpose:  the scaffold symlinks and hard-links, which a
+  it from scratch (~5 min);  ~/.npm is cached between runs.  Linux on purpose:  the scaffold symlinks the sources in, which a
   Windows runner would need Developer Mode for.  Shared by web-tests.yml and the two release workflows' `web` jobs, which
   pass none of the three paths below.  A repo that builds a site of its own on this one's libraries (#685) checks this repo
   out inside its workspace and passes all three.

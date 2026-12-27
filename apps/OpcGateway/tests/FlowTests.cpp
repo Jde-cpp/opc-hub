@@ -128,6 +128,36 @@ namespace Jde::Opc::Gateway::Tests{
 		EXPECT_EQ( Versions(flow).size(), 2u );
 	}
 
+	//Two editors opened on one version:  the second's deploy would take the first's away (reviews/angular-review4.md #11).
+	TEST_F( FlowTests, ADeployOverANewerVersionIsRefused ){
+		let flow = CreateFlow( "two-editors" );
+		absl::Cleanup purge = [=]{ PurgeFlow( flow ); };
+		let deploy = [&]( const jvalue& graph, const jvalue& read ){
+			return Mutate( "deployFlow( flow:$flow, graph:$graph, flowVersion:$read ){ version running }", {{"flow", flow}, {"graph", graph}, {"read", read}} ).as_object();
+		};
+		EXPECT_EQ( deploy(Plain(), {}).at("version"), 1 ) << "null is a flow not deployed yet";
+		let unread = Refused( [&]{ deploy( Plain(), {} ); } );
+		EXPECT_EQ( unread.Status, EHttpStatus::Conflict );
+		EXPECT_TRUE( Has(unread.What, "at no version:  it is at version 1.") );
+
+		let theirs = Graph( {N("in", "inject", "{}", {{"d", "e"}}), N("d", "debug"), N("e", "debug")} );
+		EXPECT_EQ( deploy(theirs, 1).at("version"), 2 );
+		let stale = Refused( [&]{ deploy( Plain(), 1 ); } );
+		EXPECT_EQ( stale.Status, EHttpStatus::Conflict );
+		EXPECT_TRUE( Has(stale.What, "Flow 'Flow two-editors' has been deployed since it was read, at version 1:  it is at version 2.") );
+		let versions = Versions( flow );
+		ASSERT_EQ( versions.size(), 2u ) << "a refusal writes nothing:  " << serialize( versions );
+		Inject( flow );
+		EXPECT_TRUE( Received(flow, "e", 1) ) << "the first's node is still in the running flow";
+		EXPECT_EQ( Refused([&]{ deploy( jobject{}, 1 ); }).Status, EHttpStatus::Conflict ) << "said ahead of what is wrong with the graph";
+
+		EXPECT_EQ( deploy(Plain(), 2).at("version"), 3 ) << "over the version read";
+		EXPECT_EQ( Deploy(flow, Plain()).at("version"), 4 ) << "unchecked where none is sent";
+		let text = Refused( [&]{ deploy( Plain(), "4" ); } );
+		EXPECT_EQ( text.Status, EHttpStatus::BadRequest );
+		EXPECT_TRUE( Has(text.What, "flowVersion is the flow's version as it was read, not \"4\"") );
+	}
+
 	TEST_F( FlowTests, AGraphIsRefusedByItsNode ){
 		let flow = CreateFlow( "refused-graph" );
 		absl::Cleanup purge = [=]{ PurgeFlow( flow ); };

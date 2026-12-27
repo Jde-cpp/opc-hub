@@ -1,7 +1,10 @@
 import { Component, input, output } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { MATERIAL_ANIMATIONS } from '@angular/material/core';
 import { By } from '@angular/platform-browser';
-import { UaNode } from '../../model/node';
+import { BehaviorSubject } from 'rxjs';
+import { SnackbarService } from 'jde-framework';
+import { OpcObject, UaNode, Variable } from '../../model/node';
 import { NodeId } from '../../model/node-id';
 import { NodeChildren } from './node-children/node-children';
 import { NodeDetail } from './node-detail';
@@ -9,15 +12,17 @@ import { NodeReferences } from './node-references/node-references';
 import { NodeAttributes } from './node-attributes/node-attributes';
 import { NodeEvents } from './node-events/node-events';
 import { NodeAlarms } from './node-alarms/node-alarms';
+import { GATEWAY_SERVICE } from '../../services/gateway-service';
 import { OpcStore } from '../../services/opc-store';
-import { ComponentPageTitle } from 'jde-spa';
-import { pageTitleStub, provideRoute, stable } from 'jde-spa/testing';
-import { variable } from 'jde-opc/testing';
+import { ComponentPageTitle, ProfileStore } from 'jde-spa';
+import { pageTitleStub, profileStoreStub, provideRoute, screenSize, stable } from 'jde-spa/testing';
+import { snackbarStub } from 'jde-framework/testing';
+import { fakeGateway, variable } from 'jde-opc/testing';
 
-//stubs, not blanked components:  NodeChildren's ngOnInit loads the views and subscribes to the route's data, and NodeAttributes and
-//NodeReferences read the gateway
+//stubs, not blanked components:  NodeChildren loads the views and the node's ticks, and NodeAttributes and NodeReferences read the
+//gateway
 @Component({ selector: 'node-children', template: '' })
-class ChildrenStub{ node = input<UaNode>(); refreshed = output<UaNode[]>(); }
+class ChildrenStub{ node = input<UaNode>(); pageData = input<unknown>(); refreshed = output<UaNode[]>(); }
 @Component({ selector: 'node-attributes', template: '' })
 class AttributesStub{ node = input<UaNode>(); pageData = input<unknown>(); renamed = output<string>(); }
 @Component({ selector: 'node-references', template: '' })
@@ -138,5 +143,36 @@ describe( 'NodeDetail', ()=>{
 		};
 		expect( tabsOf( {id: 2253, name: 'Server', notifiesEvents: true, toJson: ()=>({ns: 0, i: 2253})} ) ).toEqual( ['Children', 'Attributes', 'References', 'Events', 'Alarms'] );
 		expect( tabsOf( {id: 85, name: 'Objects', notifiesEvents: false, toJson: ()=>({ns: 0, i: 85})} ) ).toEqual( ['Children', 'Attributes', 'References'] );
+	} );
+	//reviews/angular-review4.md #10:  a Children tab that was left followed the route on, and subscribed the ticks of each node opened
+	//since, which leaving the page did not unsubscribe
+	it( 'leaves nothing subscribed for a Children tab that was left', async ()=>{
+		const gateway = fakeGateway( 'gw' ), object = ( i:number, name:string )=>new OpcObject( <any>{ns: 2, i, name, browse: {ns: 2, name}} );
+		const page = ( key:string, node:OpcObject, row:Variable )=>({ pageData: {route: {profileKey: key, node}, nodes: [row], gateway, server: {applicationName: 'Other', connection: {name: 'c', slug: 'local', defaultBrowseNs: 2}}} });
+		const x = variable( 1, 'x' ), y = variable( 2, 'y' ), a = page( 'a', object( 10, 'A' ), x ), b = page( 'b', object( 11, 'B' ), y ), data = new BehaviorSubject<object>( a );
+		TestBed.configureTestingModule({ providers: [
+			screenSize(), provideRoute( {data} ), pageTitleStub,
+			{ provide: MATERIAL_ANIMATIONS, useValue: {animationsDisabled: true} },//a tab's content goes at the end of its slide
+			{ provide: GATEWAY_SERVICE, useValue: {} },
+			{ provide: SnackbarService, useValue: snackbarStub() },
+			{ provide: ProfileStore, useValue: profileStoreStub( {a: {subscriptions: [x.nodeId]}, b: {subscriptions: [y.nodeId]}} ) }
+		]});
+		TestBed.overrideComponent( NodeDetail, {remove: {imports: [NodeAttributes, NodeReferences, NodeEvents, NodeAlarms]}, add: {imports: [AttributesStub, ReferencesStub, EventsStub, AlarmsStub]}} );
+		const fixture = TestBed.createComponent( NodeDetail );
+		const live = ()=>gateway.values.subscribers.map( s=>s.args.map( n=>n.key ) );
+		fixture.componentInstance.tabIndex.set( 0 );
+		fixture.componentRef.setInput( 'sideNav', a.pageData.route );
+		await stable( fixture );
+		expect( live() ).toEqual( [[x.key]] );
+		for( const tab of [1, 0] ){
+			fixture.componentInstance.tabIndex.set( tab );
+			await stable( fixture );
+			expect( live() ).toEqual( tab ? [] : [[x.key]] );
+		}
+		data.next( b );
+		await stable( fixture );
+		expect( live() ).toEqual( [[y.key]] );
+		fixture.destroy();
+		expect( live() ).toEqual( [] );
 	} );
 } );

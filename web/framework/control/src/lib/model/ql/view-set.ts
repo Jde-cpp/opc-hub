@@ -67,6 +67,10 @@ export type ViewSetOptions<V extends View> = {
 //A row the read found the index did not name, which another tab's rename or deletion left, is deleted after the next change's
 //writes, once a fresh read of the index names it no more.  A change's writes wait for the last change's, and say what the set
 //is by then, so two changes made together leave the two agreeing.
+//Another tab, or a pick list of the set's, may have changed the rows since they were read, so a change's writes read them again
+//first and put over them only what was changed here (#merge):  its new views show from then on, those it deleted go, and one
+//changed in both is as this tab has it.  A set was written whole over the other's, whose new view was then in no index, and was
+//deleted as a stray (reviews/angular-review4.md #27).  Only what lands between that read and the writes is still lost.
 //Where the profile could not be read the route's views show, and every change is refused with the read's error until a read
 //succeeds, which the next change tries first:  a first save writes every row, and must not write them over a set it has not seen.
 //So too for a read made for another:  someone signed in since, the next change reads for them first.  Signed out, a change is made
@@ -114,6 +118,7 @@ export class ViewSet<V extends View>{
 		this.#schema = schema;
 		this.#members = route;
 		this.#saved = this.#known = false;
+		this.#agree( [] );
 		this.#fallback = undefined;
 		this.#drafts.clear();
 		this.#clearBeside();
@@ -314,19 +319,9 @@ export class ViewSet<V extends View>{
 			const why = this.refusal( this.#members[at], name );
 			if( why )
 				throw new Error( why );
-			const named = ( v:V )=>{ const y = this.#type.copy( v ); y.name = name; return y; };
 			const views = [...this.#members];
-			views[at] = named( views[at] );
-			const draft = this.#drafts.get( from );
-			if( draft ){
-				this.#drafts.delete( from );
-				this.#drafts.set( to, named(draft) );
-			}
-			if( to!=from ){
-				this.#moveBeside( from, to );
-				if( this.#selected==from )
-					this.#selected = to;
-			}
+			views[at] = this.#named( views[at], name );
+			this.#follow( from, name );
 			this.#set( views );
 			if( to!=from ){
 				this.#store( [to] );
@@ -397,7 +392,7 @@ export class ViewSet<V extends View>{
 				}
 				make();
 			}
-			await this.#write();
+			await this.#write( shown );
 			landed?.();
 		} );
 		this.#queue = turn;
@@ -412,9 +407,9 @@ export class ViewSet<V extends View>{
 	async #read():Promise<void>{
 		this.#take( await this.#profileStore.loadRows( this.#viewsKey ) );
 	}
-	//The profile's rows:  the views the index names that have a row, in its order.  A row the index does not name is a stray, and
-	//one whose name is an earlier row's, which only a hand wrote, is left out:  the next change deletes both.
-	#take( rows:Map<string,string> ):void{
+	//The profile's rows:  the views the index names that have a row, in its order, and the keys of those rows.  One whose name is an
+	//earlier row's, which only a hand wrote, is left out, and the next change deletes it.
+	#parse( rows:Map<string,string> ):{ saved:V[], read:Set<string> }{
 		const index = rows.get( this.#viewsKey );
 		const keys:unknown = index ? JSON.parse( index ) : [];
 		const saved:V[] = [], read = new Set<string>();
@@ -427,6 +422,11 @@ export class ViewSet<V extends View>{
 			if( !saved.some( v=>v.key==view.key ) )
 				saved.push( view );
 		}
+		return { saved, read };
+	}
+	//The set as the profile has it.  A row the index does not name is a stray, which the next change deletes.
+	#take( rows:Map<string,string> ):void{
+		const { saved, read } = this.#parse( rows );
 		const reader = this.#profileStore.userKey, replaced = saved.length>0 || this.#saved, owner = this.#draftsFor();
 		if( replaced || ( owner!==undefined && owner!=reader ) ){//of the set replaced, or another user's.  One made signed out, or before the read, is kept.
 			this.#drafts.clear();
@@ -436,6 +436,7 @@ export class ViewSet<V extends View>{
 		this.#known = true;
 		this.#reader = reader;
 		this.#written = read;
+		this.#agree( saved, rows );
 		const under = `${this.#viewsKey}/`;
 		this.#strays = new Set( [...rows.keys()].filter( url=>url.startsWith(under) ).map( url=>url.slice(under.length) ).filter( key=>!read.has(key) ) );
 		if( replaced ){
@@ -567,13 +568,15 @@ export class ViewSet<V extends View>{
 			ids.forEach( id=>this.#storeBeside(kept, id) );
 	}
 	#clearBeside():void{ this.#beside.forEach( kept=>kept.clear() ); }
-	//The set as this turn starts:  its rows, then the index, then the rows no longer in it, ProfileStore skipping what it already
-	//holds.  A later change's view is named only by the index of its own turn, which has written its row.  A failed write leaves the
-	//store not knowing what the server holds, so the next change makes it again.
-	async #write():Promise<void>{
-		if( this.#profileStore.userKey!=this.#reader )//signed out since the read
+	//The set as this turn has it, over what the profile holds by then:  its rows, then the index, then the rows no longer in it,
+	//ProfileStore skipping what was just read.  A later change's view is named only by the index of its own turn, which has written
+	//its row.  What a failed write left out still differs, so the next change writes it.
+	async #write( shown?:()=>void ):Promise<void>{
+		const user = this.#profileStore.userKey;
+		if( !user || user!=this.#reader )//signed out, before the read or since
 			return;
-		const rows = new Map<string,string>( this.#saved ? this.#members.map( v=>[v.key, this.#json(v)] ) : [] );
+		this.#merge( await this.#profileStore.loadRows( this.#viewsKey, true ), shown );
+		const set = this.#saved ? this.#members : [], rows = this.#byKey( set );
 		for( const key of rows.keys() )
 			this.#written.add( key );//before the write:  one that failed may have landed
 		await Promise.all( [...rows].map( ([key, json])=>this.#profileStore.save(this.#rowKey(key), json) ) );
@@ -582,8 +585,93 @@ export class ViewSet<V extends View>{
 			await this.#profileStore.save( this.#rowKey(key), null );
 			this.#written.delete( key );
 		} ) );
+		this.#agree( set, new Map( [...rows].map( ([key, json])=>[this.#rowKey(key), json] ) ) );
 		await this.#sweep( rows );
 	}
+	//What was changed here since the set and the profile last agreed, put over `rows`, the profile's now:  a view added or changed
+	//here is as this tab has it, one deleted here goes, and any other is as the profile has it, there or gone.  The order is this
+	//tab's where a view was moved here, else the profile's.  `shown`:  as a change's.
+	#merge( rows:Map<string,string>, shown?:()=>void ):void{
+		const { saved } = this.#parse( rows ), was = this.#byKey( this.#agreed.views ), held = this.#byKey( saved );
+		const same = ( key:string )=>rows.has( this.#rowKey(key) ) && rows.get( this.#rowKey(key) )==this.#agreed.rows.get( this.#rowKey(key) );//as the profile was
+		const theirs = saved.length || this.#agreed.saved ? saved : this.#route;//none saved is the route's, but not where the user's were deleted
+		const kept = this.#saved || !this.#agreed.saved ? this.#members : [];//none where the last was deleted here
+		//A name taken both there and here, as by `+ New view` in two tabs, is two views, and this tab's takes the next free.  One whose
+		//row this tab has written is its own, from a write that failed and landed all the same.
+		const taken = new Set( [...kept, ...theirs].map( v=>v.key ) );
+		const mine = kept.map( view=>{
+			const from = view.key;
+			if( was.has(from) || this.#written.has(from) || !held.has(from) || held.get(from)==this.#json(view) )
+				return view;
+			const named = this.#named( view, this.#numbered( ViewSet.#stem(view.name), Number( /\s(\d{1,9})$/.exec(view.name)?.[1] ?? 1 )+1, key=>taken.has(key) ) );
+			taken.add( named.key );
+			const drafted = this.#drafts.has( from ), beside = this.#beside.filter( kept=>kept.all().has(from) ), ids = [from, named.key];
+			this.#follow( from, named.name );
+			if( drafted )
+				this.#store( ids );
+			beside.forEach( kept=>ids.forEach( id=>this.#storeBeside(kept, id) ) );
+			return named;
+		} );
+		const merged = new Map( theirs.filter( v=>!was.has(v.key) || mine.some( m=>m.key==v.key ) ).map( v=>[v.key, v] ) );
+		for( const view of mine ){
+			const json = this.#json( view );
+			if( json!=was.get(view.key) || json==held.get(view.key) || same(view.key) && merged.has(view.key) )//one no other tab changed stays the object it was
+				merged.set( view.key, view );
+		}
+		const keys = ( views:V[] )=>views.map( v=>v.key ).filter( key=>merged.has(key) ), here = keys( mine ), there = keys( theirs );
+		const moved = here.filter( key=>was.has(key) ).join( "\n" )!=[...was.keys()].filter( key=>here.includes(key) ).join( "\n" );//a key is percent-encoded
+		const order = moved ? ViewSet.#into( here, there ) : ViewSet.#into( there, here );
+		this.#agree( saved, rows );
+		this.#adopt( saved.length || this.#saved ? order.map( key=>merged.get(key)! ) : [], shown );
+	}
+	//`order` with the keys of `from` it lacks, each after the one it follows there, but those that end `from` at the end
+	static #into( order:string[], from:string[] ):string[]{
+		const all = [...order];
+		from.forEach( (key, i)=>{
+			if( all.includes(key) )
+				return;
+			if( from.slice( i ).some( k=>order.includes(k) ) )
+				all.splice( i ? all.indexOf( from[i-1] )+1 : 0, 0, key );
+			else
+				all.push( key );
+		} );
+		return all;
+	}
+	//The set as merged, the route's for none.  A draft whose view is gone, or that shows what its view now does, goes, as at a read,
+	//and so does what is kept beside a view gone.
+	#adopt( views:V[], shown?:()=>void ):void{
+		const members = views.length ? views : this.#route, before = this.current();
+		this.#saved = views.length>0;
+		if( members.length==this.#members.length && members.every( (v, i)=>v===this.#members[i] ) )
+			return;
+		this.#members = members;
+		const dropped:string[] = [];
+		for( const [id, draft] of [...this.#drafts].filter( ([id])=>id!=lone ) ){
+			const of = members.find( v=>v.key==id );
+			if( of && !View.alike(draft, of) ){
+				if( draft.name!=of.name )
+					this.#drafts.set( id, this.#named(draft, of.name) );
+				continue;
+			}
+			this.#drafts.delete( id );
+			dropped.push( id );
+		}
+		this.#store( dropped );
+		for( const kept of this.#beside ){
+			for( const id of [...kept.all().keys()].filter( id=>id!=lone && !this.#has(id) ) ){
+				kept.set( id, undefined );
+				this.#storeBeside( kept, id );
+			}
+		}
+		this.#publish();
+		this.#remember();
+		if( this.current()!==before )
+			shown?.();
+	}
+	//The set and the profile are alike, `saved` the user's views and `rows` the profile's text of them:  a view that differs from here
+	//on was changed here, and a row that does was changed by another
+	#agree( saved:V[], rows:Map<string,string>=new Map() ):void{ this.#agreed = {saved: saved.length>0, views: saved.length ? saved : this.#route, rows}; }
+	#byKey( views:V[] ):Map<string,string>{ return new Map( views.map( v=>[v.key, this.#json(v)] ) ); }
 	//The strays, but those the set has a row for now:  deleted where a fresh read of the index does not name them, so a row another
 	//tab has written and whose index it has written since stays.  With no index the rows may be another tab's first save's.
 	async #sweep( rows:Map<string,string> ):Promise<void>{
@@ -608,8 +696,26 @@ export class ViewSet<V extends View>{
 	#tooLong( name:string ):boolean{ return lengthOf(name)>View.maxName || this.#rowKey( View.key(name) ).length>ViewSet.#maxRowKey; }
 	//a name less the number that ends it:  what a copy of its view is numbered from
 	static #stem( name:string ):string{ return name.replace( /\s+\d+$/, "" ) || name; }
+	#named( view:V, name:string ):V{
+		const y = this.#type.copy( view );
+		y.name = name;
+		return y;
+	}
+	//The view under the key `from` is named `name`:  its draft, what is kept beside it and the selection go with it, here alone
+	#follow( from:string, name:string ):void{
+		const to = View.key( name ), draft = this.#drafts.get( from );
+		if( draft ){
+			this.#drafts.delete( from );
+			this.#drafts.set( to, this.#named(draft, name) );
+		}
+		if( to==from )
+			return;
+		this.#moveBeside( from, to );
+		if( this.#selected==from )
+			this.#selected = to;
+	}
 	//`stem` and the lowest number from `from` that make a name no view of the set has, the stem cut where the name would be too long
-	#numbered( stem:string, from:number ):string{
+	#numbered( stem:string, from:number, taken=( key:string )=>this.#has( key ) ):string{
 		for( let n = from; ; ++n ){
 			const letters = [...stem];
 			let name = `${stem} ${n}`;
@@ -617,7 +723,7 @@ export class ViewSet<V extends View>{
 				letters.pop();
 				name = `${letters.join( "" ).trimEnd()} ${n}`;
 			}
-			if( !this.#has( View.key(name) ) )
+			if( !taken( View.key(name) ) )
 				return name;
 		}
 	}
@@ -685,6 +791,7 @@ export class ViewSet<V extends View>{
 	#known = false;//the profile's rows were read
 	#reader:string|undefined;//for whom:  undefined signed out
 	#generation = 0;//of the set a read put in the route's place
+	#agreed:{ saved:boolean, views:V[], rows:Map<string,string> } = {saved: false, views: [], rows: new Map()};//as #agree left it:  the user's views, or the route's while none is saved
 	#written = new Set<string>();//the keys whose rows the profile may hold, which a removal deletes.  A row the read found no index entry for is not among them.
 	#strays = new Set<string>();//the keys of the rows under the index that the read found it did not name, which #sweep deletes
 	static readonly #maxRowKey = 256;//`profiles.url`'s length

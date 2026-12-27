@@ -1,30 +1,15 @@
 //Silent Google re-login on session expiry (reviews/todo.md §7): GoogleAuthService owns the GIS prompt machinery and
-//ProtoService.authGet renews a lapsed Google session in place, retrying the original request with the fresh session.
+//AuthStore renews a lapsed Google session in place, ProtoService sending the refused request again with the fresh session.
 import { TestBed } from '@angular/core/testing';
-import { HttpClient, HttpHeaders, HttpResponse } from '@angular/common/http';
-import { of, throwError } from 'rxjs';
 import { AuthStore } from './auth-store';
 import { GoogleAuthService, googleClientIdKey, googleSignedOutKey, googleSignInScript } from './google-auth-service';
 import { EProvider, User, UserJson } from 'jde-spa';
 import { fakeJwt, flush, silence } from 'jde-spa/testing';
-import { TestProtoService } from 'jde-framework/testing';
+import { sessionServer, SocketProtoService } from 'jde-framework/testing';
 
 const makeJwt = ( email:string )=>fakeJwt( {email, name:'Test User', picture:'p', exp:4102444800, iss:'https://accounts.google.com'} );
 const freshJwt = makeJwt( 'fresh@example.com' );
 
-class TestService extends TestProtoService{
-	constructor( http:HttpClient, authStore:AuthStore, googleAuth?:GoogleAuthService ){
-		super( authStore, {http, googleAuth} );
-		super.instances = [{host:'apphost', port:1} as any];
-	}
-	authGetPublic<Y>( target:string, auth?:string ):Promise<Y>{ return (this as any).authGet( target, auth ); }
-	postPublic<Y>( target:string, body:any ):Promise<Y>{ return this.postRaw<Y>( target, body ); }
-	setSocket( id:number ){ this.setSocketId( id ); }
-	sentAuthorization = vi.fn();
-	protected override async sendAuthorization( socketId:number ):Promise<void>{ this.sentAuthorization( socketId ); }
-}
-
-const the401 = ()=>throwError( ()=>({status:401, error:'session expired', url:'http://apphost:1/x'}) );
 //Google's scripts as loaded:  jsdom fetches none, so a script element would never settle.
 class LoadedGoogleAuth extends GoogleAuthService{
 	protected override loadScript():Promise<void>{ return Promise.resolve(); }
@@ -232,122 +217,113 @@ describe( 'GoogleAuthService.renewCredential', ()=>{
 	});
 });
 
-describe( 'ProtoService silent Google re-login on 401', ()=>{
-	const loginResponse = ()=>of( new HttpResponse({body:'{}', headers:new HttpHeaders({Authorization:'fresh-session'})}) );
-	const googleUser = ( authStore:AuthStore )=>{
-		authStore.append( new User(makeJwt('stale@example.com')) );
-		authStore.append( {sessionId:'stale-session'} );
-	};
-	const create = ( renewed:string|null )=>{
-		const authStore = TestBed.inject( AuthStore );//not `new AuthStore()`: it inject()s RouteStore to clear the browsed route names on logout
-		const http = { get:vi.fn(), post:vi.fn() };
-		const googleAuth = { renewCredential: vi.fn().mockResolvedValue(renewed) };
-		const service = new TestService( http as unknown as HttpClient, authStore, googleAuth as unknown as GoogleAuthService );
-		return { authStore, logout: vi.spyOn( authStore, 'logout' ), http, googleAuth, service };
-	};
-	beforeEach( ()=>localStorage.clear() );
+//A service before a server whose sessions are `live`, for whoever is stored, and a Google whose prompt gives `renewed`.
+const create = ( live:Record<string,boolean>, stored:UserJson[], renewed:string|null=null )=>{
+	localStorage.clear();
+	const googleAuth = { renewCredential: vi.fn<()=>Promise<string|null>>( async ()=>renewed ) };
+	TestBed.configureTestingModule( {providers: [{provide: GoogleAuthService, useValue: googleAuth}]} );
+	const authStore = TestBed.inject( AuthStore ), server = sessionServer( {stale: true, ...live} );
+	stored.forEach( user=>authStore.append( user ) );
+	return { authStore, googleAuth, server, logout: vi.spyOn( authStore, 'logout' ), service: new SocketProtoService( authStore, {http: server.http} ) };
+};
+const googleUser = [new User( makeJwt('stale@example.com') ), {sessionId: 'stale'}] as UserJson[];
+const bob = [{id: 'bob', provider: EProvider.OpcServer, sessionId: 'stale'}] as UserJson[];
+//the session was used on this page, then the hub restarted
+const restarted = async ( ...args:Parameters<typeof create> )=>{
+	const y = create( ...args );
+	await y.service.get( 'first' );
+	y.server.sessions.delete( 'stale' );
+	return y;
+};
+const since = ( server:ReturnType<typeof sessionServer> )=>server.sent().slice( 2 );//the check and the first request left out
 
-	it( 'renews in place and retries with the fresh session', async ()=>{
-		const { authStore, logout, http, googleAuth, service } = create( freshJwt );
-		googleUser( authStore );
-		http.get.mockReturnValueOnce( the401() ).mockReturnValueOnce( of({ok:true}) );
-		http.post.mockReturnValue( loginResponse() );
+describe( 'ProtoService GET on 401', ()=>{
+	beforeEach( ()=>{ silence( 'log' ); silence( 'warn' ); } );
+	afterEach( ()=>{ vi.restoreAllMocks(); localStorage.clear(); } );
 
-		await expect( service.authGetPublic('data', 'stale-session') ).resolves.toEqual( {ok:true} );
+	it( 'renews a Google session in place and asks again with it', async ()=>{
+		const { authStore, googleAuth, logout, server, service } = await restarted( {}, googleUser, freshJwt );
+		await expect( service.get('data') ).resolves.toBe( 'data' );
+		expect( since( server ) ).toEqual( ['GET data stale', `POST login Bearer ${freshJwt}`, 'GET data opened1'] );
 		expect( googleAuth.renewCredential ).toHaveBeenCalledTimes( 1 );
-		expect( http.post ).toHaveBeenCalledTimes( 1 );
-		expect( http.post.mock.calls[0][0] ).toContain( '/login' );
-		expect( http.post.mock.calls[0][2].headers.Authorization ).toBe( `Bearer ${freshJwt}` );
-		expect( http.get.mock.calls[1][1].headers.Authorization ).toBe( 'fresh-session' );//retried authenticated, not anonymously
 		expect( logout ).not.toHaveBeenCalled();
-		expect( authStore.user()?.authorization ).toBe( 'fresh-session' );
-		expect( authStore.user()?.jwt ).toBe( freshJwt );//identity refreshed alongside the session
+		expect( authStore.user() ).toMatchObject( {sessionId: 'opened1', jwt: freshJwt} );//identity refreshed alongside the session
 	});
 
-	it( 'a prompt that produces no credential falls back to the anonymous retry', async ()=>{
-		const { authStore, logout, http, googleAuth, service } = create( null );
-		googleUser( authStore );
-		http.get.mockReturnValueOnce( the401() ).mockReturnValueOnce( of(new HttpResponse({body:{anon:true}})) );
-
-		await expect( service.authGetPublic('data', 'stale-session') ).resolves.toEqual( {anon:true} );
+	it( 'asks again as nobody where the prompt gave no credential', async ()=>{
+		const { googleAuth, logout, server, service } = await restarted( {}, googleUser );
+		await expect( service.get('data') ).resolves.toBe( 'data' );
+		expect( since( server ) ).toEqual( ['GET data stale', 'GET serverSettings -', 'GET data opened1'] );
 		expect( googleAuth.renewCredential ).toHaveBeenCalledTimes( 1 );
-		expect( http.post ).not.toHaveBeenCalled();
-		expect( logout ).toHaveBeenCalled();
+		expect( logout ).toHaveBeenCalledTimes( 1 );
 	});
 
-	it( 'password/OpcServer users never reach the silent path', async ()=>{
-		const { authStore, logout, http, googleAuth, service } = create( freshJwt );
-		authStore.append( {id:'bob', provider:EProvider.OpcServer, sessionId:'stale-session'} as UserJson );
-		http.get.mockReturnValueOnce( the401() ).mockReturnValueOnce( of(new HttpResponse({body:{anon:true}})) );
-
-		await expect( service.authGetPublic('data', 'stale-session') ).resolves.toEqual( {anon:true} );
+	it( 'never prompts for a password user', async ()=>{
+		const { authStore, googleAuth, service } = await restarted( {}, bob, freshJwt );
+		await expect( service.get('data') ).resolves.toBe( 'data' );
 		expect( googleAuth.renewCredential ).not.toHaveBeenCalled();
-		expect( logout ).toHaveBeenCalled();
+		expect( authStore.isLoggedIn() ).toBe( false );
 	});
 
-	it( 'concurrent 401s coalesce into one renewal round-trip', async ()=>{
-		const { authStore, http, googleAuth, service } = create( null );
-		googleUser( authStore );
+	//Each service held its own renewal, so a page's two each signed in and one's session was left behind (reviews/angular-review4.md #21).
+	it( 'renews once for the requests refused together, another service\'s included', async ()=>{
+		const { authStore, googleAuth, server, service } = await restarted( {}, googleUser );
+		const other = new SocketProtoService( authStore, {http: server.http} );
 		let resolveCredential!:( c:string|null )=>void;
-		googleAuth.renewCredential.mockImplementation( ()=>new Promise<string|null>(r=>resolveCredential=r) );
-		http.get.mockReturnValueOnce( the401() ).mockReturnValueOnce( the401() ).mockReturnValue( of({ok:1}) );
-		http.post.mockReturnValue( loginResponse() );
-
-		const p1 = service.authGetPublic( 'a', 'stale-session' );
-		const p2 = service.authGetPublic( 'b', 'stale-session' );
-		await flush();//let both 401s land in renewGoogleSession before the credential resolves
+		googleAuth.renewCredential.mockImplementation( ()=>new Promise<string|null>( r=>resolveCredential=r ) );
+		const all = Promise.all( [service.get('a'), service.get('b'), other.get('c')] );
+		await flush();//all three 401s in before the credential
 		resolveCredential( freshJwt );
-		await expect( p1 ).resolves.toEqual( {ok:1} );
-		await expect( p2 ).resolves.toEqual( {ok:1} );
+		await expect( all ).resolves.toEqual( ['a', 'b', 'c'] );
 		expect( googleAuth.renewCredential ).toHaveBeenCalledTimes( 1 );
-		expect( http.post ).toHaveBeenCalledTimes( 1 );//one /login for both requests
+		expect( server.sent('login') ).toHaveLength( 1 );
 	});
 
-	it( 'a second 401 against the fresh session falls through without a second prompt', async ()=>{
-		const { authStore, logout, http, googleAuth, service } = create( freshJwt );
-		googleUser( authStore );
-		http.get.mockReturnValue( the401() );//every request 401s, renewed session included
-		http.post.mockReturnValue( loginResponse() );
-
-		await expect( service.authGetPublic('data', 'stale-session') ).rejects.toMatchObject( {status:401} );//the final anonymous 401 must throw
-		expect( googleAuth.renewCredential ).toHaveBeenCalledTimes( 1 );
-		expect( logout ).toHaveBeenCalled();
+	it( 'opens one session for the anonymous requests refused together', async ()=>{
+		const { authStore, server, service } = await restarted( {stale: false}, [{sessionId: 'stale'}] );
+		const other = new SocketProtoService( authStore, {http: server.http} );
+		await expect( Promise.all( [service.get('a'), service.get('b'), other.get('c')] ) ).resolves.toEqual( ['a', 'b', 'c'] );
+		expect( since( server ).filter( r=>r.startsWith('GET serverSettings') ) ).toEqual( ['GET serverSettings -'] );
 	});
 
-	it( 'a connected socket is re-authenticated with the fresh session', async ()=>{
-		const { authStore, http, service } = create( freshJwt );
-		googleUser( authStore );
-		service.setSocket( 5 );
-		http.get.mockReturnValueOnce( the401() ).mockReturnValueOnce( of({ok:true}) );
-		http.post.mockReturnValue( loginResponse() );
+	it( 'signs out on a second 401, with no second prompt, and the last stands', async ()=>{
+		const { googleAuth, logout, server, service } = await restarted( {}, googleUser, freshJwt );
+		server.answer.mockRejectedValue( {status: 401} );//whatever the session
+		await expect( service.get('data') ).rejects.toMatchObject( {status: 401} );
+		expect( since( server ) ).toEqual( ['GET data stale', `POST login Bearer ${freshJwt}`, 'GET data opened1', 'GET serverSettings -', 'GET data opened2'] );
+		expect( googleAuth.renewCredential ).toHaveBeenCalledTimes( 1 );
+		expect( logout ).toHaveBeenCalledTimes( 1 );
+	});
 
-		await expect( service.authGetPublic('data', 'stale-session') ).resolves.toEqual( {ok:true} );
-		expect( service.sentAuthorization.mock.calls ).toEqual( [[5]] );
+	it( 'binds an open socket to the renewed session', async ()=>{
+		const { service } = await restarted( {}, googleUser, makeJwt('stale@example.com') );
+		service.connect();
+		service.acked( 5 );
+		await service.answer( 'sessionId' );
+		await service.get( 'data' );
+		expect( service.wire(1) ).toEqual( [{sessionId: 'stale'}, {sessionId: 'opened1'}] );
 	});
 
 	//A hub restart 401s every open window.  One renewed the session they share, and the next, which Google gave nothing, signed
 	//both out (tws-reviews/m2-web.md #1).
 	it( 'takes the session another window stored while the prompt was up, and signs no one out', async ()=>{
-		const { authStore, logout, http, googleAuth, service } = create( null );
-		googleUser( authStore );
-		googleAuth.renewCredential.mockImplementation( async ()=>{ authStore.append( {sessionId:'their-session'} ); return null; } );
-		http.get.mockReturnValueOnce( the401() ).mockReturnValueOnce( of({ok:true}) );
-
-		await expect( service.authGetPublic('data', 'stale-session') ).resolves.toEqual( {ok:true} );
-		expect( http.get.mock.calls[1][1].headers.Authorization ).toBe( 'their-session' );
+		const { authStore, googleAuth, logout, server, service } = await restarted( {theirs: true}, googleUser );
+		googleAuth.renewCredential.mockImplementation( async ()=>{ authStore.append( {sessionId: 'theirs'} ); return null; } );
+		await expect( service.get('data') ).resolves.toBe( 'data' );
+		expect( server.sent('data') ).toEqual( ['GET data stale', 'GET data theirs'] );
 		expect( logout ).not.toHaveBeenCalled();
-		expect( authStore.user()?.authorization ).toBe( 'their-session' );
+		expect( authStore.user()?.sessionId ).toBe( 'theirs' );
 	});
 
 	it( 'asks Google nothing where the session was replaced before the 401 came', async ()=>{
-		const { authStore, http, googleAuth, service } = create( freshJwt );
-		googleUser( authStore );
-		authStore.append( {sessionId:'their-session'} );
-		http.get.mockReturnValueOnce( the401() ).mockReturnValueOnce( of({ok:true}) );
-
-		await expect( service.authGetPublic('data', 'stale-session') ).resolves.toEqual( {ok:true} );
+		const { authStore, googleAuth, server, service } = await restarted( {theirs: true}, googleUser, freshJwt );
+		const y = service.get( 'data' );
+		await Promise.resolve();//one turn:  the request is out, and its 401, which flush would wait for, is not in
+		server.answer.mockResolvedValue( 'data' );
+		authStore.append( {sessionId: 'theirs'} );
+		await expect( y ).resolves.toBe( 'data' );
 		expect( googleAuth.renewCredential ).not.toHaveBeenCalled();
-		expect( http.get.mock.calls[1][1].headers.Authorization ).toBe( 'their-session' );
+		expect( server.sent('data').at( -1 ) ).toBe( 'GET data theirs' );
 	});
 });
 
@@ -356,99 +332,72 @@ describe( 'ProtoService silent Google re-login on 401', ()=>{
 //some unrelated read happened to renew it.  A POST now takes GET's policy:  renew a Google session and retry once;  an
 //anonymous session retries anonymously;  a signed-in user who cannot be renewed is signed out and the mutation is refused,
 //never re-run as anonymous.
-//A23:  authGet sends one request either way;  only a GET with no session yet - anonymous, or a Bearer jwt - observes the
-//response, for the session its Authorization header opens.
-describe( 'ProtoService GET', ()=>{
-	const create = ()=>{
-		const authStore = TestBed.inject( AuthStore );
-		const http = { get:vi.fn(), post:vi.fn() };
-		return { authStore, http, service: new TestService( http as unknown as HttpClient, authStore ) };
-	};
-	beforeEach( ()=>localStorage.clear() );
-
-	it( 'stores the session an anonymous GET opens', async ()=>{
-		const { authStore, http, service } = create();
-		http.get.mockReturnValueOnce( of(new HttpResponse({body:{ok:1}, headers:new HttpHeaders({Authorization:'new-anonymous'})})) );
-		await expect( service.authGetPublic('data') ).resolves.toEqual( {ok:1} );
-		expect( http.get.mock.calls[0][1].observe ).toBe( 'response' );
-		expect( authStore.user()?.authorization ).toBe( 'new-anonymous' );
-	});
-
-	it( 'takes a session GET\'s body as it comes', async ()=>{
-		const { http, service } = create();
-		http.get.mockReturnValueOnce( of({ok:2}) );
-		await expect( service.authGetPublic('data', 'a-session') ).resolves.toEqual( {ok:2} );
-		expect( http.get.mock.calls[0][1] ).toEqual( {headers: {Authorization: 'a-session'}} );
-	});
-});
-
 describe( 'ProtoService POST on 401', ()=>{
-	const loginResponse = ()=>of( new HttpResponse({body:'{}', headers:new HttpHeaders({Authorization:'fresh-session'})}) );
-	const create = ( renewed:string|null )=>{
-		const authStore = TestBed.inject( AuthStore );
-		const http = { get:vi.fn(), post:vi.fn() };
-		return { authStore, http, service: new TestService( http as unknown as HttpClient, authStore, {renewCredential: vi.fn().mockResolvedValue(renewed)} as unknown as GoogleAuthService ) };
-	};
-	beforeEach( ()=>localStorage.clear() );
+	beforeEach( ()=>{ silence( 'log' ); silence( 'warn' ); } );
+	afterEach( ()=>{ vi.restoreAllMocks(); localStorage.clear(); } );
+	const save = ( service:SocketProtoService )=>service.postRaw( 'graphql', {q: 1} );
 
-	it( 'renews a Google session and retries the mutation once with it', async ()=>{
-		const { authStore, http, service } = create( freshJwt );
-		authStore.append( new User(makeJwt('stale@example.com')) );
-		authStore.append( {sessionId:'stale-session'} );
-		http.post.mockReturnValueOnce( the401() ).mockReturnValueOnce( loginResponse() ).mockReturnValueOnce( of({saved:true}) );
-		await expect( service.postPublic('graphql', {q:1}) ).resolves.toEqual( {saved:true} );
-		expect( http.post ).toHaveBeenCalledTimes( 3 );
-		expect( http.post.mock.calls[1][0] ).toContain( '/login' );
-		expect( http.post.mock.calls[2][2].headers.Authorization ).toBe( 'fresh-session' );
+	it( 'renews a Google session and sends the mutation once more with it', async ()=>{
+		const { server, service } = await restarted( {}, googleUser, makeJwt('stale@example.com') );
+		await expect( save(service) ).resolves.toBe( 'graphql' );
+		expect( server.sent('graphql') ).toEqual( ['POST graphql stale', 'POST graphql opened1'] );
 	});
 
-	it( 'retries an anonymous session anonymously', async ()=>{
-		const { authStore, http, service } = create( null );
-		authStore.append( {sessionId:'stale-anonymous'} );
-		http.post.mockReturnValueOnce( the401() ).mockReturnValueOnce( of(new HttpResponse({body:{saved:true}, headers:new HttpHeaders({Authorization:'new-anonymous'})})) );//the server mints a session for an anonymous request
-		await expect( service.postPublic('graphql', {q:1}) ).resolves.toEqual( {saved:true} );
-		expect( http.post.mock.calls[1][2].headers ).toBeUndefined();
-		expect( authStore.user()?.authorization ).toBe( 'new-anonymous' );
+	it( 'refuses it where Google renewed another account\'s', async ()=>{
+		const { server, service } = await restarted( {}, googleUser, freshJwt );
+		await expect( save(service) ).rejects.toMatchObject( {status: 401} );
+		expect( server.sent('graphql') ).toEqual( ['POST graphql stale'] );
+	});
+
+	it( 'sends an anonymous session\'s again as nobody', async ()=>{
+		const { authStore, server, service } = await restarted( {stale: false}, [{sessionId: 'stale'}] );
+		await expect( save(service) ).resolves.toBe( 'graphql' );
+		expect( server.sent('graphql') ).toEqual( ['POST graphql stale', 'POST graphql opened1'] );
+		expect( authStore.user()?.sessionId ).toBe( 'opened1' );
 	});
 
 	it( 'signs out a user it cannot renew and refuses the mutation', async ()=>{
-		const { authStore, http, service } = create( null );
-		authStore.append( {id:'bob', provider:EProvider.OpcServer, sessionId:'stale-session'} as UserJson );
-		const logout = vi.spyOn( authStore, 'logout' );
-		http.post.mockReturnValueOnce( the401() );
-		await expect( service.postPublic('graphql', {q:1}) ).rejects.toMatchObject( {status: 401} );
-		expect( logout ).toHaveBeenCalled();
-		expect( http.post ).toHaveBeenCalledTimes( 1 );//never re-run as anonymous
+		const { logout, server, service } = await restarted( {}, bob );
+		await expect( save(service) ).rejects.toMatchObject( {status: 401} );
+		expect( logout ).toHaveBeenCalledTimes( 1 );
+		expect( server.sent('graphql') ).toHaveLength( 1 );//never re-run as anonymous
+	});
+
+	//an idle tab's Save, whose session /serverSettings says has ended:  sent on as nobody it would run as nobody
+	it( 'never sends as nobody the mutation of a user whose session is found ended before it goes', async ()=>{
+		const { authStore, server, service } = create( {}, bob );
+		server.sessions.delete( 'stale' );
+		await expect( save(service) ).rejects.toMatchObject( {status: 401} );
+		expect( server.sent('graphql') ).toEqual( [] );
+		expect( authStore.isLoggedIn() ).toBe( false );
 	});
 
 	//another window's renewal, sign-in or sign-out, which this one hears of while its POST is out
-	const meanwhile = ( http:{post:ReturnType<typeof vi.fn>}, change:()=>void )=>http.post.mockImplementationOnce( ()=>{ change(); return the401(); } );
+	const meanwhile = async ( change:( authStore:AuthStore )=>void )=>{
+		const y = create( {theirs: true}, bob );
+		await y.service.get( 'first' );
+		y.server.answer.mockImplementationOnce( async ()=>{ change( y.authStore ); y.logout.mockClear(); throw {status: 401}; } );
+		return y;
+	};
 
-	it( 'retries with the session another window renewed for the same user', async ()=>{
-		const { authStore, http, service } = create( null );
-		authStore.append( {id:'bob', provider:EProvider.OpcServer, sessionId:'stale-session'} as UserJson );
-		const logout = vi.spyOn( authStore, 'logout' );
-		meanwhile( http, ()=>authStore.append({sessionId:'their-session'}) ).mockReturnValueOnce( of({saved:true}) );
-		await expect( service.postPublic('graphql', {q:1}) ).resolves.toEqual( {saved:true} );
-		expect( http.post.mock.calls[1][2].headers.Authorization ).toBe( 'their-session' );
+	it( 'sends it again with the session another window renewed for the same user', async ()=>{
+		const { logout, server, service } = await meanwhile( authStore=>authStore.append( {sessionId: 'theirs'} ) );
+		await expect( save(service) ).resolves.toBe( 'graphql' );
+		expect( server.sent('graphql').at( -1 ) ).toBe( 'POST graphql theirs' );
 		expect( logout ).not.toHaveBeenCalled();
 	});
 
 	it( 'refuses the mutation where another user signed in meanwhile, and leaves them signed in', async ()=>{
-		const { authStore, http, service } = create( null );
-		authStore.append( {id:'bob', provider:EProvider.OpcServer, sessionId:'stale-session'} as UserJson );
-		const logout = vi.spyOn( authStore, 'logout' );
-		meanwhile( http, ()=>authStore.append({id:'alice', sessionId:'their-session'}) );
-		await expect( service.postPublic('graphql', {q:1}) ).rejects.toMatchObject( {status: 401} );
-		expect( http.post ).toHaveBeenCalledTimes( 1 );
+		const { authStore, logout, server, service } = await meanwhile( authStore=>authStore.append( {id: 'alice', sessionId: 'theirs'} ) );
+		await expect( save(service) ).rejects.toMatchObject( {status: 401} );
+		expect( server.sent('graphql') ).toHaveLength( 1 );
 		expect( logout ).not.toHaveBeenCalled();
+		expect( authStore.identity() ).toBe( 'alice' );
 	});
 
 	it( 'refuses the mutation where the user signed out meanwhile', async ()=>{
-		const { authStore, http, service } = create( null );
-		authStore.append( {id:'bob', provider:EProvider.OpcServer, sessionId:'stale-session'} as UserJson );
-		meanwhile( http, ()=>authStore.logout() );
-		await expect( service.postPublic('graphql', {q:1}) ).rejects.toMatchObject( {status: 401} );
-		expect( http.post ).toHaveBeenCalledTimes( 1 );//never re-run as anonymous
+		const { server, service } = await meanwhile( authStore=>authStore.logout() );
+		await expect( save(service) ).rejects.toMatchObject( {status: 401} );
+		expect( server.sent('graphql') ).toHaveLength( 1 );//never re-run as anonymous
 	});
 });

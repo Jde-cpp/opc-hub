@@ -32,6 +32,17 @@ namespace Jde::Opc::Gateway{
 		REFUSE_IF( !id, "{} needs flow, a flows id.", m.CommandName );
 		return *id;
 	}
+	//deployFlow's `flowVersion`, the flow's newest version as the caller read it:  0 for null, a flow that wasn't deployed yet, and none
+	//where it isn't sent.
+	Ω versionArgument( const QL::MutationQL& m, SL sl )ε->optional<uint32>{
+		constexpr sv name{ "flowVersion" };
+		let p = m.FindPtr( name );
+		if( !p )
+			return nullopt;
+		let version = p->is_null() ? optional<uint32>{ 0 } : m.TryNumber<uint32>( name );
+		REFUSE_IF( !version, "{} is the flow's version as it was read, not {}.", name, serialize(*p) );
+		return version;
+	}
 	//A create's, or an update's that names them:  a name that is one, and a trace level that is one.
 	Ω check( const jobject& args, SL sl )ε->void{
 		if( let p = args.if_contains("name"); p )
@@ -65,7 +76,7 @@ namespace Jde::Opc::Gateway{
 				let comment = commented && commented->is_string() ? sv{ commented->get_string() } : sv{};
 				let characters = std::ranges::count_if( comment, []( char c ){ return ((unsigned char)c & 0xC0)!=0x80; } );//UTF-8's, as the column counts them.
 				REFUSE_IF( characters>2048, "comment is {} characters, over the column's 2048.", characters );
-				let deployed = co_await host.Deploy( flow, jvalue{*graph}, string{comment}, QL::Creds{_creds}, sl );
+				let deployed = co_await host.Deploy( flow, jvalue{*graph}, string{comment}, versionArgument(_query, sl), QL::Creds{_creds}, sl );
 				jobject y{ {"flow", flow}, {"version", deployed.Version}, {"deployed", ToIsoString(deployed.Time)}, {"userName", deployed.UserName}, {"running", deployed.Running}, {"dropped", deployed.Dropped} };
 				y["fault"] = deployed.Fault ? jvalue{ jobject{{"node", deployed.Fault->NodeId.empty() ? jvalue{} : jvalue{deployed.Fault->NodeId}}, {"message", deployed.Fault->Message}} } : jvalue{};
 				Resume( _query.ResultRequest ? jvalue{_query.ResultRequest->TrimColumns(y)} : jvalue{} );

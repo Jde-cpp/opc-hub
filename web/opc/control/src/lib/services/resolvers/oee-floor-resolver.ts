@@ -1,7 +1,7 @@
 import { inject, Injectable } from '@angular/core';
-import { ActivatedRouteSnapshot, createUrlTreeFromSnapshot, Resolve, Router, RouterStateSnapshot } from '@angular/router';
-import { RecentVisits, RouteItem, RouteStore } from 'jde-spa';
-import { AppService, CalendarRef, CalendarService, DetailRoute, SlugNotFoundError, SnackbarService } from 'jde-framework';
+import { ActivatedRouteSnapshot, createUrlTreeFromSnapshot, Resolve, RouterStateSnapshot } from '@angular/router';
+import { RouteItem, RouteStore } from 'jde-spa';
+import { AppService, CalendarRef, CalendarService, DetailRoute, ResolverExits, SlugNotFoundError } from 'jde-framework';
 import { OeeFloor, OeeFloorShape } from '../../model/oee-floor-rows';
 import { OeeLineRef, OeePlant } from '../../model/oee-lines';
 import { Gateway, GATEWAY_SERVICE } from '../gateway-service';
@@ -20,16 +20,15 @@ export type OeeFloorPageData = {
 
 @Injectable()
 export class OeeFloorResolver implements Resolve<OeeFloorPageData>{
-	#router = inject( Router );
 	#gatewayService = inject( GATEWAY_SERVICE );
 	#routeStore = inject( RouteStore );
-	#snackbar = inject( SnackbarService );
-	#recentVisits = inject( RecentVisits );
+	#exits = inject( ResolverExits );
 	#service = inject( OeeFloorService );
 	#app = inject( AppService );
 	#calendars = inject( CalendarService );
 
 	async resolve( route:ActivatedRouteSnapshot, state:RouterStateSnapshot ):Promise<OeeFloorPageData>{
+		const exit = this.#exits.start( state.url );
 		const slug = route.paramMap.get( 'slug' )!, parent = route.parent!;
 		const instance = parent.url[parent.url.length-1].path, parentUrl = parent.url.map( s=>s.path ).join( '/' );
 		try{
@@ -39,10 +38,9 @@ export class OeeFloorResolver implements Resolve<OeeFloorPageData>{
 				throw new SlugNotFoundError( slug );
 			const floor = floors.find( f=>f.lineId==line.id );
 			if( !floor ){
-				this.#snackbar.info( `'${line.name}' has no floor.` );
-				this.#recentVisits.forget( RecentVisits.bare( state.url ) );//the redirect is a NavigationCancel, so RecentVisits never drops the page
-				this.#router.navigateByUrl( createUrlTreeFromSnapshot( route, ['../oee'] ) );
-				return null as unknown as OeeFloorPageData;
+				exit.info( `'${line.name}' has no floor.` );
+				exit.forget();
+				return exit.to( createUrlTreeFromSnapshot(route, ['../oee']) );
 			}
 			const [shapes, plant, calendar] = await Promise.all( [this.#service.floorShapes( gateway, floor.id ), this.#service.plant( gateway ), this.#calendar( line.calendarId )] );
 			const floored = new Set( plant.lines.filter( l=>floors.some( f=>f.lineId==l.id ) ).map( l=>l.slug ) );
@@ -52,14 +50,7 @@ export class OeeFloorResolver implements Resolve<OeeFloorPageData>{
 			return { gateway, routing, line, floor, shapes, plant, zone: calendar?.timeZone || 'UTC', calendar };
 		}
 		catch( e ){
-			if( e instanceof SlugNotFoundError ){
-				this.#snackbar.error( e.message );
-				this.#recentVisits.forget( RecentVisits.bare( state.url ) );
-			}
-			else
-				this.#snackbar.exception( `Could not load the floor of '${slug}'`, e );
-			this.#router.navigateByUrl( createUrlTreeFromSnapshot( route, ['../..'] ) );
-			return null as unknown as OeeFloorPageData;
+			return exit.failed( e, `Could not load the floor of '${slug}'`, createUrlTreeFromSnapshot(route, ['../..']) );
 		}
 	}
 	//the line's calendar, from the application server's list;  none for a line with none, or a list the server doesn't give

@@ -12,7 +12,7 @@ namespace Jde::Opc::Gateway{
 	//and after it the trace directory and the flow's access row go.
 	//flow_versions, flow_contexts and flow_runs take no generic mutation, which the QL engine refuses by their meta's noMutation:
 	//deployFlow writes the first with its deployer, the host the second as the flows set their context, and a replay the third.
-	//deployFlow( flow, graph, comment ){ flow version deployed userName running dropped fault{ node message } },
+	//deployFlow( flow, graph, comment, flowVersion ){ flow version deployed userName running dropped fault{ node message } },
 	//injectFlow( flow, node, message ){ flow node }, setFlowContext( flow, node, name, value ){ flow node name value },
 	//replayFlow( flow, from, to, mode ){ id flow version start finish mode started userName status }, `mode` dry, the
 	//default, or commit, answered as the run starts with its flow_runs row, and cancelFlowRun( id ){ id status finished },

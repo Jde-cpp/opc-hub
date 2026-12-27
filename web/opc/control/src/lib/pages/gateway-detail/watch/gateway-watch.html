@@ -10,6 +10,9 @@
 					<view-toolbar [views]="viewSet" [tabPanel]="panel" [columns]="columns" [filterValues]="filterValues()" [refreshing]="isRefreshing()" [count]="shown().length" (refresh)="onRefresh()"><!--Refresh describes the nodes again:  the values are the subscription's;  the rows follow the view on their own-->
 						<button left matButton="filled" type="button" class="add-button" (click)="onAdd()"><mat-icon aria-hidden="true">add</mat-icon>Add</button>
 					</view-toolbar>
+					@if( dropped(); as why ){
+						<p class="dropped" role="status"><mat-icon aria-hidden="true" fontIcon="cloud_off"></mat-icon>{{ why }}</p>
+					}
 					<mat-tab-nav-panel #panel>
 						<slice-panel [views]="viewSet" [columns]="columns" [counts]="sliceCounts()">
 						<div class="table-wrap">
@@ -43,10 +46,10 @@
 									<mat-header-cell viewColumn *matHeaderCellDef> Value </mat-header-cell>
 									<mat-cell viewColumn *matCellDef="let r">
 										@if( structured(r.value) ){<!--a structure decoded by member, an array of them, or a body no type explains (clients spec *Structures*)-->
-											<structure-table [value]="r.value" [label]="r.name" [class.stale]="r.sc && qualityIcon(r)=='error'"></structure-table>
+											<structure-table [value]="r.value" [label]="r.name" [class.stale]="r.stale"></structure-table>
 										}
 										@else{
-											<span class="value-text" [class.stale]="r.sc && qualityIcon(r)=='error'">{{ valueText(r) }}</span>
+											<span class="value-text" [class.stale]="r.stale">{{ valueText(r) }}</span>
 										}
 										<!--the reading's quality beside the value where the view hides the Status column, which says it better:  a shape per severity and a label, so the colour is never the only signal-->
 										@if( !statusShown() && qualityIcon(r); as icon ){

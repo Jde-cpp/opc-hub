@@ -51,7 +51,6 @@ export class NodeAlarms implements OnDestroy{
 	#stream = new EventStream( {
 		gateway: ()=>this.pageData().gateway,
 		connection: ()=>this.cnnctnSlug,
-		node: ()=>this.node(),
 		select: ()=>[...conditionSelect],
 		owner: `nodeAlarms/${Math.random().toString( 36 ).slice( 2 )}`,
 		onEvent: fields=>this.#onEvent( fields ),

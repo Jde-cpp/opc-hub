@@ -2,11 +2,12 @@ import { TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
+import { HttpErrorResponse } from '@angular/common/http';
 import { SnackbarService } from 'jde-framework';
 import { dialogStub, snackbarStub } from 'jde-framework/testing';
 import { ConfirmDialog } from 'jde-framework';
 import { stable } from 'jde-spa/testing';
-import { Flow, FlowDeployed, FlowGraph } from '../../../../model/flow';
+import { Flow, FlowDeployed, FlowGraph, FlowVersion } from '../../../../model/flow';
 import { normalizeFlowGraph } from '../../../../model/flow-nodes';
 import { FlowRefusals } from '../../../../model/flow-rights';
 import { flowBlocksLoader, FlowBlocksStub } from 'jde-opc/testing';
@@ -20,7 +21,7 @@ const node = ( id:string, type:string, more:object={} )=>({ id, type, name: '', 
 const deployed = ():FlowGraph=>normalizeFlowGraph( {nodes: [node( 'in', 'inject', {wires: [['fn']]} ), node( 'fn', 'function', {name: 'Scale', x: 220, props: {code: 'return msg;'}, wires: [['out']]} ), node( 'out', 'debug', {x: 440} )]} );
 const row = ( more:object={} )=>new Flow( {id: 7, name: 'Pump', slug: 'pump', guid: 'g', enabled: true, version: 2, ...more} );
 
-const create = async ( {flow=row(), source={deployed: deployed()}, refusals}:{flow?:Flow; source?:FlowEditorSource; refusals?:FlowRefusals}={} )=>{
+const create = async ( {flow=row(), source={deployed: deployed(), version: 2}, refusals}:{flow?:Flow; source?:FlowEditorSource; refusals?:FlowRefusals}={} )=>{
 	const answer:FlowDeployed = { version: 3, userName: 'ann', running: true, dropped: 0 };
 	const flows = { deploy: vi.fn( async ( ..._args:unknown[] )=>answer ), setEnabled: vi.fn( async ( ..._args:unknown[] )=>{} ), inject: vi.fn( async ( ..._args:unknown[] )=>{} ) };
 	const dialog = dialogStub( 'the comment' ), snackbar = snackbarStub(), gateway = { postQL: vi.fn() };
@@ -32,16 +33,18 @@ const create = async ( {flow=row(), source={deployed: deployed()}, refusals}:{fl
 	fixture.componentRef.setInput( 'source', source );
 	if( refusals )
 		fixture.componentRef.setInput( 'refusals', refusals );
-	const deploys:FlowDeployed[] = [], enabled:boolean[] = [];
+	const deploys:FlowDeployed[] = [], enabled:boolean[] = [], outdated = vi.fn(), opened = vi.fn();
 	editor.deployed.subscribe( d=>deploys.push( d ) );
 	editor.enabledChange.subscribe( e=>enabled.push( e ) );
+	editor.outdated.subscribe( outdated );
+	editor.open.subscribe( opened );
 	for( let i=0; i<100 && !editor.ready(); ++i )//the canvas is imported once the editor is shown
 		await stable( fixture, 1 );
 	expect( fixture.debugElement.query( By.directive( FlowCanvas ) ) ).not.toBeNull();
 	await stable( fixture );
 	const element = <HTMLElement>fixture.nativeElement;
-	const asked = ()=><{version:number; enabled:boolean; fault?:string}>dialog.open.mock.lastCall![1]!.data;
-	return { fixture, editor, element, flows, dialog, snackbar, gateway, deploys, enabled, asked };
+	const asked = ()=><{version:number; enabled:boolean; fault?:string; newer?:string}>dialog.open.mock.lastCall![1]!.data;
+	return { fixture, editor, element, flows, dialog, snackbar, gateway, deploys, enabled, outdated, opened, asked };
 };
 
 describe( 'FlowEditor', ()=>{
@@ -144,8 +147,8 @@ describe( 'FlowEditor', ()=>{
 		await stable( fixture );
 		await editor.deploy();
 		expect( dialog.open.mock.lastCall![0] ).toBe( FlowDeployDialog );
-		expect( asked() ).toMatchObject( {name: 'Pump', version: 3, enabled: true, fault: undefined} );
-		expect( flows.deploy ).toHaveBeenCalledWith( gateway, 7, editor.graph(), 'the comment' );
+		expect( asked() ).toEqual( {name: 'Pump', version: 3, enabled: true, fault: undefined, newer: undefined} );
+		expect( flows.deploy ).toHaveBeenCalledWith( gateway, 7, editor.graph(), 2, 'the comment' );
 		expect( editor.graph().nodes[1].name ).toBe( 'Scale up' );
 		expect( [editor.dirty(), editor.refusal()] ).toEqual( [false, undefined] );
 		expect( deploys ).toEqual( [{version: 3, userName: 'ann', running: true, dropped: 0}] );
@@ -178,6 +181,68 @@ describe( 'FlowEditor', ()=>{
 		flows.deploy.mockRejectedValue( new Error( '(403)The deployer may not update the flow.' ) );
 		await editor.deploy();
 		expect( editor.refusal() ).toEqual( {message: 'The deployer may not update the flow.'} );
+	} );
+	//reviews/angular-review4.md #11:  the graph went with no word of the version it was drawn over, and took another's deploy away
+	it( 'has the versions read again where the gateway refuses a deploy over a newer one', async ()=>{
+		const { editor, flows, fixture, deploys, outdated } = await create();
+		editor.patch( 'fn', {name: 'x'} );
+		await stable( fixture );
+		flows.deploy.mockRejectedValue( new HttpErrorResponse( {status: 400, error: {message: "(400)Node 'fn':  no."}} ) );
+		await editor.deploy();
+		expect( outdated ).not.toHaveBeenCalled();
+		flows.deploy.mockRejectedValue( new HttpErrorResponse( {status: 409, error: {message: "(409)Flow 'Pump' has been deployed since it was read, at version 2:  it is at version 3."}} ) );
+		await editor.deploy();
+		expect( outdated ).toHaveBeenCalledOnce();
+		expect( editor.refusal() ).toEqual( {message: "Flow 'Pump' has been deployed since it was read, at version 2:  it is at version 3."} );
+		expect( [editor.dirty(), deploys] ).toEqual( [true, []] );
+	} );
+	it( 'says who deployed a version since the canvas was opened, offers it, and deploys over it once that is said', async ()=>{
+		const { editor, element, flows, fixture, gateway, asked, opened } = await create();
+		const theirs:FlowVersion = { id: 3, version: 3, graph: normalizeFlowGraph( {nodes: [node( 'theirs', 'inject', {wires: [[]]} )]} ), identityId: 4, userName: 'bo' };
+		const bar = ()=>element.querySelector( '.newer' );
+		editor.patch( 'fn', {name: 'x'} );
+		await stable( fixture );
+		expect( bar() ).toBeNull();
+		fixture.componentRef.setInput( 'versions', [theirs] );//the page's read, and the row it took from it
+		fixture.componentRef.setInput( 'flow', row( {version: 3} ) );
+		await stable( fixture );
+		expect( bar()!.textContent ).toContain( 'bo deployed version 3 after this canvas was opened on version 2.' );
+		expect( [...editor.injectable()] ).toEqual( ['theirs'] );//the version running
+		(<HTMLButtonElement>bar()!.querySelector( 'button' )).click();
+		expect( opened ).toHaveBeenCalledWith( theirs );
+		await editor.deploy();
+		await stable( fixture );
+		expect( asked() ).toMatchObject( {version: 4, newer: 'bo deployed version 3 after this canvas was opened on version 2.'} );
+		expect( flows.deploy ).toHaveBeenCalledWith( gateway, 7, editor.graph(), 3, 'the comment' );
+		expect( editor.from() ).toBe( 3 );//what the stub answers it wrote
+		expect( bar() ).toBeNull();
+	} );
+	//the version the dialog named is the one sent, whatever the page has read behind it
+	it( 'sends the version its dialog was opened on', async ()=>{
+		const { editor, flows, dialog, fixture } = await create();
+		editor.patch( 'fn', {name: 'x'} );
+		await stable( fixture );
+		let close!:( comment:string )=>void;
+		const open = vi.spyOn( FlowDeployDialog, 'open' ).mockReturnValue( new Promise( resolve=>close = resolve ) );
+		const deploy = editor.deploy();
+		fixture.componentRef.setInput( 'flow', row( {version: 3} ) );
+		await stable( fixture );
+		close( 'mine' );
+		await deploy;
+		open.mockRestore();
+		expect( dialog.open ).not.toHaveBeenCalled();
+		expect( flows.deploy.mock.lastCall!.slice( 3 ) ).toEqual( [2, 'mine'] );
+	} );
+	it( 'puts back the version the canvas was opened on, and says which', async ()=>{
+		const { editor, dialog, fixture } = await create();
+		editor.patch( 'fn', {name: 'x'} );
+		fixture.componentRef.setInput( 'versions', [{ id: 3, version: 3, graph: {nodes: []}, identityId: 4, userName: 'bo' }] );
+		fixture.componentRef.setInput( 'flow', row( {version: 3} ) );
+		await stable( fixture );
+		await editor.revert();
+		await stable( fixture );
+		expect( (<{title:string}>dialog.open.mock.lastCall![1]!.data).title ).toBe( 'Revert to version 2?' );
+		expect( [editor.graph(), editor.dirty(), editor.newer()?.version] ).toEqual( [deployed(), false, 3] );
 	} );
 	it( 'says why a version deployed did not start', async ()=>{
 		const { editor, flows, snackbar, fixture } = await create();

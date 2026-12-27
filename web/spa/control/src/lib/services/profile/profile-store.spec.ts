@@ -54,8 +54,9 @@ describe( 'ProfileStore', ()=>{
 	it( 'save skips the mutation when the value is unchanged, and never touches localStorage', async ()=>{
 		const service = new MockProfileService();
 		const store = createStore( service );
+		await store.load( 'k', {} );
 		await store.save( 'k', {a:1} );
-		await store.save( 'k', {a:1} );//unchanged ngOnDestroy-style save
+		await store.save( 'k', {a:1} );//unchanged
 		expect( localStorage.getItem('k') ).toBeNull();
 		expect( service.save ).toHaveBeenCalledTimes( 1 );
 		await store.save( 'k', {a:2} );
@@ -81,6 +82,7 @@ describe( 'ProfileStore', ()=>{
 		const service = new MockProfileService();
 		service.save.mockRejectedValue( new Error('down') );
 		const store = createStore( service );
+		await store.load( 'k', '' );
 		await expect( store.save('k', 'v') ).rejects.toThrow( 'down' );
 		await expect( store.save('k', 'v') ).rejects.toThrow( 'down' );//same value, but the failed write left nothing cached to compare against
 		expect( service.save ).toHaveBeenCalledTimes( 2 );
@@ -92,6 +94,7 @@ describe( 'ProfileStore', ()=>{
 		let release!:()=>void;
 		service.save.mockImplementationOnce( async ( key:string, value:string|null )=>{ await new Promise<void>( r=>release=r ); service.rows.set( key, value! ); } );
 		const store = createStore( service );
+		await store.load( 'k', '' );
 		const first = store.save( 'k', 'a' ), second = store.save( 'k', 'ab' );
 		await flush();
 		expect( service.save ).toHaveBeenCalledTimes( 1 );//the second waits on the first
@@ -104,6 +107,7 @@ describe( 'ProfileStore', ()=>{
 		const service = new MockProfileService();
 		service.save.mockRejectedValueOnce( new Error('down') );
 		const store = createStore( service );
+		await store.load( 'k', '' );
 		const first = store.save( 'k', 'a' ), second = store.save( 'k', 'ab' );
 		await expect( first ).rejects.toThrow( 'down' );
 		await second;
@@ -114,8 +118,62 @@ describe( 'ProfileStore', ()=>{
 
 	it( 'a successful save resolves', async ()=>{
 		const store = createStore( new MockProfileService( ) );
+		await store.load( 'k', '' );
 		await expect( store.save('k', 'v') ).resolves.toBeUndefined();
 	});
+
+	//reviews/angular-review4.md #6:  a page that had only the default, its read failed or not landed, wrote that over the row
+	describe( 'refuses to write a row whole that was not read', ()=>{
+		const create = ()=>{
+			const service = new MockProfileService();
+			service.rows.set( 'k', JSON.stringify( ['mine'] ) );
+			return { service, store: createStore( service ) };
+		};
+		const notRead = "The profile's 'k' was not read";
+		it( 'not asked for', async ()=>{
+			const { service, store } = create();
+			await expect( store.save('k', ['new']) ).rejects.toThrow( notRead );
+			expect( service.rows.get('k') ).toBe( '["mine"]' );
+		} );
+		it( 'whose read failed, after one that did not too, until another lands', async ()=>{
+			const { service, store } = create();
+			silence();
+			await store.load( 'k', [] );
+			service.load.mockRejectedValueOnce( new Error('down') );
+			await store.load( 'k', [], true );
+			await expect( store.save('k', ['new']) ).rejects.toThrow( notRead );
+			await store.load( 'k', [], true );
+			await store.save( 'k', ['new'] );
+			expect( service.rows.get('k') ).toBe( '["new"]' );
+			vi.restoreAllMocks();
+		} );
+		it( 'that the user before had read', async ()=>{
+			const { service, store } = create();
+			await store.load( 'k', [] );
+			service.setUser( 'u2' );
+			await expect( store.save('k', ['new']) ).rejects.toThrow( notRead );
+		} );
+		it( 'but one the cache has let go since is known', async ()=>{
+			const { service, store } = create();
+			await store.load( 'k', [] );
+			for( let i=0; i<10; ++i )
+				await store.load( `other${i}`, '' );
+			await store.save( 'k', ['new'] );
+			expect( service.rows.get('k') ).toBe( '["new"]' );
+		} );
+	} );
+
+	it( 'takes undefined for no value, never for a delete', async ()=>{
+		const service = new MockProfileService();
+		service.rows.set( 'k', '"mine"' );
+		const store = createStore( service );
+		await store.load( 'k', '' );
+		await expect( store.save('k', undefined) ).rejects.toThrow( 'undefined' );
+		await expect( store.update('k', '', ()=>undefined as any) ).rejects.toThrow( 'undefined' );
+		expect( service.rows.get('k') ).toBe( '"mine"' );
+		await store.save( 'k', null );
+		expect( service.rows.has('k') ).toBe( false );
+	} );
 
 	it( 'the 11th key evicts the least-recently-used entry', async ()=>{
 		const service = new MockProfileService();
@@ -228,6 +286,17 @@ describe( 'ProfileStore.loadRows', ()=>{
 		expect( service.loadRows ).toHaveBeenCalledTimes( 1 );
 	} );
 
+	it( 'reads past the cache for a fresh read, which later reads and saves then go by', async ()=>{
+		const { service, store } = create();
+		await store.loadRows( 'things/views' );
+		service.rows.set( 'things/views/1', '{"a":7}' );//another tab's
+		expect( (await store.loadRows( 'things/views' )).get( 'things/views/1' ) ).toBe( '{"a":1}' );
+		expect( (await store.loadRows( 'things/views', true )).get( 'things/views/1' ) ).toBe( '{"a":7}' );
+		expect( (await store.loadRows( 'things/views' )).get( 'things/views/1' ) ).toBe( '{"a":7}' );
+		await store.save( 'things/views/1', {a: 1} );//as the first read had it
+		expect( service.rows.get('things/views/1') ).toBe( '{"a":1}' );
+	} );
+
 	it( 'rejects a failed read, and caches nothing of it', async ()=>{
 		const { service, store } = create();
 		service.loadRows.mockRejectedValueOnce( new Error('down') );
@@ -251,6 +320,7 @@ describe( 'ProfileStore.loadRows', ()=>{
 	//the row's own entry, made while the rows were not cached, would outlive them and dedupe a later save against a stale value
 	it( 'leaves a row no entry of its own beside the rows', async ()=>{
 		const { service, store } = create();
+		await store.load( 'things/views/1', '' );
 		await store.save( 'things/views/1', 'A' );
 		await store.loadRows( 'things/views' );
 		await store.save( 'things/views/1', 'B' );
@@ -290,16 +360,18 @@ describe( 'ProfileStore.update', ()=>{
 		service.rows.set( 'k', JSON.stringify( ['a'] ) );
 		const store = createStore( service ), other = createStore( service );
 		expect( await store.load<string[]>( 'k', [] ) ).toEqual( ['a'] );
-		await other.save( 'k', ['a', 'b'] );//another tab
-		await store.update<string[]>( 'k', [], v=>[...v, 'c'] );
+		await other.update( 'k', [], ()=>['a', 'b'] );//another tab
+		service.load.mockClear();
+		expect( await store.update<string[]>( 'k', [], v=>[...v, 'c'] ) ).toEqual( ['a', 'b', 'c'] );
 		expect( service.rows.get( 'k' ) ).toBe( JSON.stringify( ['a', 'b', 'c'] ) );
 		expect( await store.load<string[]>( 'k', [] ) ).toEqual( ['a', 'b', 'c'] );
-		expect( service.load ).toHaveBeenCalledTimes( 2 );//the cache's first read, then update's:  the last load is the cache's
+		expect( service.load ).toHaveBeenCalledTimes( 1 );//update's:  the last load is the cache's
 	} );
 
 	it( 'applies changes made together one after another', async ()=>{
 		const service = new MockProfileService();
 		const store = createStore( service );
+		await store.load( 'k', [] );
 		await Promise.all( [store.update<string[]>( 'k', [], v=>[...v, 'a'] ), store.save( 'k', ['x'] ), store.update<string[]>( 'k', [], v=>[...v, 'b'] )] );
 		expect( service.rows.get( 'k' ) ).toBe( JSON.stringify( ['x', 'b'] ) );
 		expect( await store.load<string[]>( 'k', [] ) ).toEqual( ['x', 'b'] );
@@ -316,11 +388,23 @@ describe( 'ProfileStore.update', ()=>{
 		expect( await store.load<string[]>( 'k', [] ) ).toEqual( ['a'] );
 	} );
 
+	it( 'answers nothing where it writes nothing:  signed out, or by the time the read returns', async ()=>{
+		const service = new MockProfileService();
+		const store = createStore( service );
+		const change = vi.fn( ( v:string[] )=>[...v, 'a'] );
+		const updating = store.update<string[]>( 'k', [], change );
+		service.setUser( undefined );
+		expect( await updating ).toBeUndefined();
+		expect( await store.update<string[]>( 'k', [], change ) ).toBeUndefined();
+		expect( change ).not.toHaveBeenCalled();
+		expect( service.save ).not.toHaveBeenCalled();
+	} );
+
 	it( 'reads past the cache with `fresh`, once the key\'s queued writes are done', async ()=>{
 		const service = new MockProfileService();
 		const store = createStore( service ), other = createStore( service );
 		expect( await store.load<string[]>( 'k', [] ) ).toEqual( [] );
-		await other.save( 'k', ['b'] );//another tab
+		await other.update( 'k', [], ()=>['b'] );//another tab
 		expect( await store.load<string[]>( 'k', [] ) ).toEqual( [] );//the cache's
 		expect( await store.load<string[]>( 'k', [], true ) ).toEqual( ['b'] );
 		let release!:()=>void;
@@ -343,7 +427,7 @@ describe( 'ProfileStore.load', ()=>{
 		TestBed.configureTestingModule({ providers: [{ provide: IPROFILE_SERVICE, useValue: {userKey, load, save: vi.fn()} }] });
 		const store = TestBed.inject( ProfileStore );
 		const first = store.load<string[]>( "favorites", ["default"] );
-		userKey.set( undefined );//the lapsed session:  loginWait resets the user under the await, and the query runs anonymously
+		userKey.set( undefined );//the lapsed session:  AuthStore signs the user out under the await, and the query runs anonymously
 		answer( null );
 		expect( await first ).toEqual( ["default"] );
 		userKey.set( "alice" );//signed in again

@@ -8,7 +8,7 @@
 					<button #editButton matButton type="button" (click)="editing.set( true )" matTooltip="Place the line's machines and lines, and draw the floor's fixtures"><mat-icon>edit</mat-icon>Edit</button>
 				}
 				<a matButton [routerLink]="['../oee']" matTooltip="The line's figures, Gantt chart, losses and stops"><mat-icon>insights</mat-icon>OEE</a>
-				<a matButton [routerLink]="['../../../oee']" matTooltip="Every line and machine of the gateway, live"><mat-icon>monitoring</mat-icon>Dashboard</a>
+				<a matButton [routerLink]="['../../../oee']" matTooltip="Every line and machine of the gateway, live"><mat-icon>dashboard</mat-icon>Dashboard</a>
 				<a matButton [routerLink]="['..']" matTooltip="The line's properties and members"><mat-icon>settings</mat-icon>Line</a>
 			</div>
 			@if( !editing() ){

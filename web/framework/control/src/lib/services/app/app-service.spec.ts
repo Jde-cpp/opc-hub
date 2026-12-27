@@ -1,11 +1,12 @@
-import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
-import { AUTH_STORE } from '../auth-store';
+import { HttpClient, provideHttpClient } from '@angular/common/http';
+import { Observable, of, throwError } from 'rxjs';
+import { AUTH_STORE, AuthStore } from '../auth-store';
 import { GoogleAuthService } from '../google-auth-service';
 import { EProvider, IENVIRONMENT } from 'jde-spa';
 import { ETransport } from '../proto-service';
 import { AppService } from './app-service';
+import { ProfileService } from '../profile-service';
 import { anonymousAuthStore } from 'jde-framework/testing';
 import { silence } from 'jde-spa/testing';
 
@@ -73,42 +74,38 @@ describe( 'AppService port', ()=>{
 	} );
 } );
 
-//#484:  /login's prompt signs a Google user straight back in until Google's library hears of the sign-out.
+//The application server holds every session, and the gateway of a password's sign-in hears from it that one ended, so the sign-out
+//goes to it whoever signed in, on this page load or another (reviews/angular-review4.md #12).
 describe( 'AppService.logout', ()=>{
-	const logout = async ( provider:EProvider )=>{
-		const signOut = vi.fn();
-		const authStore = { user: signal( {provider, authorization: 'session'} ), logout: vi.fn() };
+	const logout = async ( provider:EProvider, post:()=>Observable<unknown> = ()=>of( {} ) )=>{
+		localStorage.clear();
+		const signOut = vi.fn(), http = { post: vi.fn( ( _url:string, _body:unknown, _options:unknown )=>post() ) };
 		TestBed.configureTestingModule({ providers: [
-			provideHttpClient(),
+			{ provide: HttpClient, useValue: http },
 			{ provide: IENVIRONMENT, useValue: { get: ( key:string )=>key=='applicationServer' ? {host: 'localhost', port: 1967} : undefined } },
-			{ provide: AUTH_STORE, useValue: authStore },
+			{ provide: AUTH_STORE, useExisting: AuthStore },
 			{ provide: GoogleAuthService, useValue: { signOut } }
 		]});
-		const service = TestBed.runInInjectionContext( ()=>new AppService() );
-		(service as any).postRaw = vi.fn( async ()=>'' );
-		await service.logout();
-		expect( authStore.logout ).toHaveBeenCalled();
+		const authStore = TestBed.inject( AuthStore );
+		authStore.append( {id: 'bob', provider, sessionId: 'a1b2'} );//as a page load finds it stored
+		await TestBed.inject( AppService ).logout();
+		expect( http.post.mock.calls ).toEqual( [['http://localhost:1967/logout', {}, {headers: {Authorization: 'a1b2'}}]] );
+		expect( authStore.user()?.authorization ).toBeNull();
+		expect( authStore.isLoggedIn() ).toBe( false );
 		return signOut;
 	};
+	//#484:  /login's prompt signs a Google user straight back in until Google's library hears of the sign-out.
 	it( 'tells Google of a Google user\'s', async ()=>{
 		expect( await logout(EProvider.Google) ).toHaveBeenCalledTimes( 1 );
 	} );
 	it( 'leaves Google alone for another provider\'s', async ()=>{
 		expect( await logout(EProvider.OpcServer) ).not.toHaveBeenCalled();
 	} );
-} );
-
-//review3 C12/L8: a logout whose round trip fails still has to drop the local session - the user was left logged in with
-//no feedback and no way out, and GatewayService.logout already swallowed the same failure.
-describe( 'AppService.logout', ()=>{
+	//review3 C12/L8: a logout whose round trip fails still has to drop the local session - the user was left logged in with
+	//no feedback and no way out.
 	it( 'clears the local session even when the server round trip rejects', async ()=>{
-		const service = create();
-		const logout = vi.fn();
-		(service as any).authStore = { user: ()=>undefined, logout };
-		(service as any).postRaw = ()=>Promise.reject( new Error('502') );
 		const spy = silence( 'log' );
-		await expect( service.logout() ).resolves.toBeUndefined();
-		expect( logout ).toHaveBeenCalledTimes( 1 );
+		await logout( EProvider.OpcServer, ()=>throwError( ()=>new Error('502') ) );
 		expect( spy.mock.calls.some( ([m])=>String(m).includes('logout failed') && String(m).includes('502') ) ).toBe( true );
 		spy.mockRestore();
 	} );
@@ -160,5 +157,13 @@ describe( 'AppService.changes', ()=>{
 		const service = answering( create(), async ()=>{ throw new Error( 'refused' ); } );
 		await expect( service.mutate( 'deleteResource( id:1 )' ) ).rejects.toThrow( 'refused' );
 		expect( service.changes() ).toBe( 0 );
+	} );
+	//reviews/angular-review4.md #26:  each page visited writes one, and the next guard read the rights again for it
+	it( "counts no write of the user's profile, which changes no right", async ()=>{
+		create();
+		const app = answering( TestBed.inject( AppService ), async ()=>({}) );
+		await TestBed.inject( ProfileService ).save( 'recentVisits', '[]' );
+		expect( app.postQL ).toHaveBeenCalledTimes( 1 );
+		expect( app.changes() ).toBe( 0 );
 	} );
 } );

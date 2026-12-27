@@ -50,16 +50,19 @@ describe( 'OpcServerDetail error banner', ()=>{
 describe( 'OpcServerDetail switching instance', ()=>{
 	const servers:Record<string, object> = { A: {name: 'A'}, B: {name: 'B'} };
 	const ids:Record<string, number> = { A: 1, B: 2 };
-	//the page on `tab`, with `go` to switch its instance and `fail` to make one instance's server lookup throw
+	//the page on `tab`, with `go` to switch its instance, `fail` to make one instance's server lookup throw, and `hold` to have one's
+	//server or id wait to be let go
 	const open = async ( tab:number )=>{
 		const params = new BehaviorSubject( {instance: 'A'} );
 		let failing:string|undefined;
+		const held = new Map<string,Promise<void>>();
+		const hold = ( what:'server'|'id', name:string )=>{ let release!:()=>void; held.set( `${what} ${name}`, new Promise<void>( r=>release = r ) ); return release; };
 		TestBed.configureTestingModule({ providers: [
 			provideRoute( {params} ),
 			pageTitleStub,
 			{ provide: RouteStore, useValue: {getChildren: ()=>[]} },
-			{ provide: AppService, useValue: {instancePK: async ( name:string )=>ids[name]} },
-			{ provide: OpcServerService, useValue: {server: async ( name:string )=>{ if( name==failing ) throw new Error( "down" ); return servers[name]; }} }
+			{ provide: AppService, useValue: {instancePK: async ( name:string )=>{ await held.get( `id ${name}` ); return ids[name]; }} },
+			{ provide: OpcServerService, useValue: {server: async ( name:string )=>{ await held.get( `server ${name}` ); if( name==failing ) throw new Error( "down" ); return servers[name]; }} }
 		]});
 		const logTabs = stubLogTabs();
 		TestBed.overrideComponent( OpcServerDetail, {set: {imports: [InstanceTabs]}} );//recompiled:  the banner tests above cached the page's template with the unstubbed InstanceTabs
@@ -67,7 +70,7 @@ describe( 'OpcServerDetail switching instance', ()=>{
 		fixture.componentInstance.tabIndex.set( tab );
 		await stable( fixture );
 		const go = async ( instance:string )=>{ params.next( {instance} ); await stable( fixture ); };
-		return { fixture, go, logTabs, fail: ( instance:string )=>{ failing = instance; } };
+		return { fixture, go, logTabs, hold, fail: ( instance:string )=>{ failing = instance; } };
 	};
 
 	it( 'builds Log Settings again for the instance it switched to', async ()=>{
@@ -89,5 +92,31 @@ describe( 'OpcServerDetail switching instance', ()=>{
 		expect( fixture.componentInstance.error() ).toContain( "down" );
 		await go( 'A' );
 		expect( fixture.componentInstance.error() ).toBeUndefined();
+	} );
+
+	//reviews/angular-review4.md #19:  a slow lookup answers after the page has moved on
+	it( 'keeps the instance it switched to when an earlier one answers last', async ()=>{
+		const { fixture, go, hold, logTabs } = await open( 0 );
+		const page = fixture.componentInstance;
+		for( const what of <const>['server', 'id'] ){
+			const release = hold( what, 'B' );
+			await go( 'B' );
+			expect( [page.server(), page.instanceId()] ).toEqual( [servers['A'], 1] );//never B's server beside A's id
+			await go( 'A' );
+			release();
+			await stable( fixture );
+			expect( [page.server(), page.instanceId()] ).toEqual( [servers['A'], 1] );
+		}
+		expect( logTabs.logs.mock.calls ).toEqual( [[servers['A']]] );
+	} );
+	it( "and says nothing of an earlier one's failure", async ()=>{
+		const { fixture, go, hold, fail } = await open( 0 );
+		const release = hold( 'server', 'B' );
+		fail( 'B' );
+		await go( 'B' );
+		await go( 'A' );
+		release();
+		await stable( fixture );
+		expect( [fixture.componentInstance.error(), fixture.componentInstance.isLoading()] ).toEqual( [undefined, false] );
 	} );
 } );

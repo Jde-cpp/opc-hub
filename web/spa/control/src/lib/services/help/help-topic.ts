@@ -1,4 +1,4 @@
-import { Injectable, InjectionToken, signal } from '@angular/core';
+import { InjectionToken, Service, signal } from '@angular/core';
 import { ParamMap } from '@angular/router';
 
 //One entry in the help section.  `url` is the markdown asset, relative so it resolves against <base href>;  `routes` are the
@@ -24,7 +24,7 @@ export function helpTopicId( params:ParamMap ):string{ return [params.get( 'topi
 
 //The section of the url's topic the navbar's ? button opens - a heading's '#slug' in the topic's markdown, set by whatever shows a
 //part of the page the topic has a section for (InstanceTabs, from its selected tab) and unset when that goes.
-@Injectable( {providedIn: 'root'} )
+@Service()
 export class HelpAnchor{
 	readonly fragment = signal<string|undefined>( undefined );
 }

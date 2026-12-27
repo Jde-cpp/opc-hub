@@ -15,7 +15,7 @@
 			<mat-header-cell mat-header-cell *matHeaderCellDef mat-sort-header [class.mat-column-alt]="i%2==0" class="mat-column-permission">{{kv.value}}</mat-header-cell>
 				<mat-cell *matCellDef="let row" class="mat-column-permission" [class.mat-column-alt]="i%2==0">
 					@if( self.isDenied(row, kv.key) ){
-						<span class="material-symbols-outlined denied" (click)="toggle(row, kv.key)">cancel</span>
+						<span class="material-icons denied" (click)="toggle(row, kv.key)">cancel</span>
 					}
 					@else{
 						<mat-checkbox

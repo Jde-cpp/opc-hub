@@ -1,4 +1,4 @@
-import { Component, ElementRef, OnDestroy, OnInit, input, signal, inject, computed, viewChild } from '@angular/core';
+import { Component, ElementRef, OnInit, input, signal, inject, computed, viewChild } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { MatTableModule } from '@angular/material/table';
 import {MatSortModule, Sort} from '@angular/material/sort';
@@ -16,7 +16,7 @@ import { PageEvent, Paginator } from '../../../shared/paginator/paginator';
 import { KeyGrid } from '../../../shared/key-grid/key-grid';
 import { ViewColumnCell, ViewColumnHeader, ViewColumns } from '../../../shared/view-columns/view-columns';
 import { ViewToolbar } from '../../../shared/view-toolbar/view-toolbar';
-import { LocalPrefs, ProfileStore } from 'jde-spa';
+import { Latest, LocalPrefs, ProfileStore } from 'jde-spa';
 import { IGraphQL } from '../../../services/graphql';
 import { ViewSet } from '../../../model/ql/view-set';
 import { Entry,LogEntries, LogEntriesRest, LogView } from '../log-entry';
@@ -31,7 +31,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 	styleUrls: ['./log-detail.scss'],
 	imports: [DatePipe, MatButtonModule, MatChip, MatFormFieldModule, MatIconModule, MatTableModule, MatSelectModule, MatSortModule, MatTabNavPanel, MatTooltipModule, KeyGrid, Paginator, ViewColumnCell, ViewColumnHeader, ViewColumns, ViewToolbar]
 })
-export class LogDetail implements OnInit, OnDestroy{
+export class LogDetail implements OnInit{
 	#snackBar = inject( SnackbarService );
 	#el = inject( ElementRef );
 
@@ -43,17 +43,24 @@ export class LogDetail implements OnInit, OnDestroy{
 		this.#read = this.view();
 		await this.load();//load() sends the profile's level, so the first page already matches the combo
 	}
-	ngOnDestroy(){
-		//on the way out: warn rather than snackbar a page the user has already left, but handle the rejection.
-		this.profileStore.save<LogSettings>( "logs", this.profile ).catch( e=>console.warn("Could not save the log profile.", e) );
+	//as the user changes it, and to what the server holds:  on the way out, a tab left before its load landed wrote what it did not
+	//have over the row (reviews/angular-review4.md #6)
+	#saveProfile( change:( settings:LogSettings )=>Partial<LogSettings> ){
+		this.profileStore.update<LogSettings>( "logs", new LogSettings(), held=>{ const settings = new LogSettings( held ); return {...settings, ...change( settings )}; } )
+			.catch( e=>this.#snackBar.exception("Could not save the log settings.", e) );
 	}
 
-	//reads on from `skip`, an offset into everything loaded, and re-shows the page the pager is on
+	//Reads on from `skip`, an offset into everything loaded, and re-shows the page the pager is on.  A read overtaken by one from the
+	//top lands nowhere:  its rows are another sort's or level's, and among this one's they moved the offset the next read starts
+	//from (reviews/angular-review4.md #19).
 	async load( skip:number=0 ){
+		const ticket = this.#reads.current;
 		this.#loads.update( n=>n+1 );
 		try{
 			const query = this.view().query( skip, this.level );
 			const entries = ( await this.service().ql<{logs: LogEntriesRest}>( query ) ).logs;
+			if( !this.#reads.is(ticket) )
+				return;
 			const read = entries?.entries?.length ?? 0;
 			if( read )//was Object.keys(entries).length, always >=2 ({entries,strings}); check the actual entry count
 				this.push( new LogEntries(entries) );
@@ -63,10 +70,12 @@ export class LogDetail implements OnInit, OnDestroy{
 			this.isLoading.set( false );
 		}
 		catch(e){
-			this.#snackBar.exception( "Could not load log entries.", e );
+			if( this.#reads.is(ticket) )
+				this.#snackBar.exception( "Could not load log entries.", e );
 		}
 		finally{
-			this.#loads.update( n=>n-1 );
+			if( this.#reads.is(ticket) )
+				this.#loads.update( n=>n-1 );
 		}
 	}
 
@@ -75,6 +84,8 @@ export class LogDetail implements OnInit, OnDestroy{
 	}
 	//re-read from the top.  clear() puts the data source - and the pager bound to it - back on the first page.
 	refresh(){
+		this.#reads.next();
+		this.#loads.set( 0 );//what is still out is not waited for
 		this.#read = this.view();
 		this.data.clear();
 		this.load();
@@ -90,6 +101,7 @@ export class LogDetail implements OnInit, OnDestroy{
 	//minimum level to show - the level goes into the query, so re-read instead of filtering what is loaded.
 	onMinLevelChange( level:ELogLevel ){
 		this.level = level;
+		this.#saveProfile( ()=>({level}) );
 		this.refresh();
 	}
 	levels = logLevels;
@@ -119,13 +131,16 @@ export class LogDetail implements OnInit, OnDestroy{
 	}
 	hideSelectedMessage(){
 		//the two `profile.level` writes that used to bracket this push were leftover experiment code: they clobbered the level
-		//the user picked (ngOnDestroy persists it) and, by assigning the field directly, bypassed the `level` setter that keeps
+		//the user picked (the profile keeps it) and, by assigning the field directly, bypassed the `level` setter that keeps
 		//data.filter.level in step — so the combo and the row filter disagreed until the next filterData().
-		this.profile.hiddenMessages.push( this.selectedEntry!.templateId );
+		const id = this.selectedEntry!.templateId;
+		this.profile.hiddenMessages.push( id );
+		this.#saveProfile( ({hiddenMessages})=>({hiddenMessages: hiddenMessages.some( m=>m.equals(id) ) ? hiddenMessages : [...hiddenMessages, id]}) );
 		this.filterData();
 	}
 	clearHiddenMessages(){
 		this.profile.hiddenMessages.length=0;
+		this.#saveProfile( ()=>({hiddenMessages: []}) );
 		this.filterData();
 	}
 	filterData(){
@@ -197,7 +212,8 @@ export class LogDetail implements OnInit, OnDestroy{
 
 	get columns():Record<string,string>{ return LogEntries.columns; }
 	isLoading = signal<boolean>( true );
-	#loads = signal<number>( 0 );//a page turn can read on while a refresh is still out
+	#reads = new Latest();//a ticket each time the log is read from the top, which a page turn's read joins
+	#loads = signal<number>( 0 );//the ticket's reads still out:  a page turn can read on while a refresh is
 	isRefreshing = computed<boolean>( ()=>this.#loads()>0 );
 	//push() hides arriving rows below data.filter.level, so the setter writes both.  otherwise widening the combo
 	//re-reads the lower levels and they are hidden on arrival against the level that was in force before.

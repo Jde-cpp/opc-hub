@@ -9,43 +9,14 @@ cd ..;
 cmd="../framework/scripts/create-workspace.sh my-workspace $baseWebDir/spa $baseWebDir/framework $baseWebDir/access $baseWebDir/opc";
 echo $cmd
 $cmd || { echo `pwd`; echo $cmd; exit 1; };
-cd my-workspace/src;
-sitePath=`realpath $scriptDir/../site`;
-rm main.ts;
-addHard main.ts $sitePath;
-addHard styles.scss $sitePath;
-addHard index.html $sitePath;
-#the icons go in public/, the one folder the build copies to the output root - a favicon.ico beside index.html in src/
-#is never served, and `ng new`'s own public/favicon.ico (the Angular logo) was, until addHard replaced it here.
-cd ../public;
-addHard favicon.ico $sitePath;
-addHard favicon.svg $sitePath;
-cd ../src/app;
-#`ng new` scaffolds a hello-world root component (app.ts/app.html/app.scss/app.spec.ts) that this site replaces.
-#addHard rm's its target first, so the three linked names overwrite themselves; the orphan spec has no link to
-#overwrite it and would otherwise keep running against the deleted scaffold under `ng test`.  Every workspace spec goes,
-#not just that one:  the site's are linked back below, and one whose site file was deleted would run on otherwise.
-rm -f *.spec.ts;
-addHard app.routes.ts $sitePath/app;
-addHard app.html $sitePath/app;
-addHard app.scss $sitePath/app;
-addHard app.ts $sitePath/app;
-rm -f app.config.ts;
-addHard app.config.ts $sitePath/app;
-#every site spec, by glob:  named one by one here, a new one never ran - under `ng test` or in CI - until someone added it.
-for spec in $sitePath/app/*.spec.ts; do
-	if [ -f $spec ]; then addHard $(basename $spec) $sitePath/app; fi;
-done;
-moveToDir services;
-addHard environment-service.ts $sitePath/app/services;
-cd ../..;
-#the site's help markdown (assets/help/*.md).  A symlink, not addHardDir:  .md is exactly what gets hand-edited, and an editor
-#save replaces the file and silently breaks a hard link.  Served under assets/site by the angular.json entry below.
-mklinkDir assets $sitePath;
-moveToDir environments;
-addHard environment.ts $sitePath/environments;
-addHard environment.development.ts $sitePath/environments;
-cd ../..;
+cd my-workspace;
+#src is the site's folder itself, a symlink as the libraries' sources are (create-workspace.sh).  Its files were hard links, which an
+#editor's save, a git switch and a pull each split by replacing the file, and the build then ran the workspace's old copy.  A real src is
+#`ng new`'s hello-world, or those hard links.
+if [ -d src ] && [ ! -L src ]; then rm -rf ./src; fi;
+mklinkDir site `realpath $scriptDir/..` src;
+#the icons come from src by the assets entry below:  `ng new`'s, the Angular logo, or an earlier run's links would be served in their place.
+rm -f public/favicon.ico public/favicon.svg;
 #the application itself is never published, but stamping it keeps the manifest reporting the same version the
 #libraries and the C++ services carry, so anything reading it (npm ls, a future about-box) agrees with them.
 jdeVersion jdeVer;
@@ -59,10 +30,12 @@ jqEdit angular.json ".projects.\"my-workspace\".architect.build.options.define =
 #create-workspace.sh writes angular.json, but only when the workspace is absent, so the swap is re-applied here on
 #every run.  Without it `ng serve` and `--configuration development` build against the production environment.ts.
 jqEdit angular.json '.projects."my-workspace".architect.build.configurations.development.fileReplacements = [{"replace":"src/environments/environment.ts","with":"src/environments/environment.development.ts"}]';
-#the initial bundle is 1.10 MB with the pages split off (#351):  low enough that a page sliding back into main fails the build
-jqEdit angular.json '.projects."my-workspace".architect.build.configurations.production.budgets[0] += {"maximumWarning":"1.2mb","maximumError":"1.4mb"}';
-#src/assets (linked above) ships as assets/site - the same shape create-workspace.sh writes for each library's assets dir.
-jqEdit angular.json '.projects."my-workspace".architect.build.options.assets |= ((. // []) | map(select((type=="object" and .input=="src/assets") | not)) + [{"glob":"**/*","input":"src/assets","output":"assets/site","followSymlinks":true}])';
+#the initial bundle is 1.31 MB with the pages split off (#351).  What slides back into it check-lazy.mjs finds below, whatever its
+#size;  the budget is for what grows there, the warning a little above today's, since one always crossed tells nothing.
+jqEdit angular.json '.projects."my-workspace".architect.build.configurations.production.budgets[0] += {"maximumWarning":"1.35mb","maximumError":"1.4mb"}';
+#src/assets ships as assets/site - the same shape create-workspace.sh writes for each library's assets dir - and the icons at the output
+#root.  They are no links in public/:  the build copies a file's symlink as one, to a path of this machine's.
+jqEdit angular.json '.projects."my-workspace".architect.build.options.assets |= ((. // []) | map(select((type=="object" and (.input=="src/assets" or .input=="src")) | not)) + [{"glob":"**/*","input":"src/assets","output":"assets/site","followSymlinks":true},{"glob":"favicon.*","input":"src"}])';
 $frameworkDir/scripts/highcharts-addon.sh lay "$@" || exit 1;
 echo ------------------- Starting Build -------------------;
 #Output hashing: none for a dev build - the dist keeps main.js/styles.css, stable names for whatever points at them and
@@ -71,10 +44,15 @@ echo ------------------- Starting Build -------------------;
 #on the next load and its assets are never revalidated.  Source maps either way: the installers skip *.map
 #(apps/OpcHub/setup - reviews/install-issues.md, "Shipped weight"), so they cost nothing shipped and a local dist still debugs.
 if [ $release = 1 ]; then hashing=all; else hashing=none; fi
-ng build --output-hashing=$hashing --source-map=true || { echo `pwd`; echo ng build failed; exit 1; };
+ng build --output-hashing=$hashing --source-map=true --stats-json || { echo `pwd`; echo ng build failed; exit 1; };
+dist=dist/my-workspace;
+node $frameworkDir/scripts/check-lazy.mjs $dist/browser-stats.json || exit 1;
 #the two license lists the about page links (site/assets/help/about.md).  ng build writes its own - the npm packages in the
 #bundle - beside browser/, and browser/ is all the workflows upload and the installers pack, so it goes inside, with the
 #services' notices (build/third-party-notices.sh) next to it.
-dist=dist/my-workspace;
 cp $dist/3rdpartylicenses.txt $JDE_BASH/THIRD-PARTY-NOTICES.txt $dist/browser/ || { echo `pwd`; echo copying the license lists into $dist/browser failed; exit 1; };
+#ng lists the packages whose script it bundled:  the fonts (jde-spa.sh) come in through the sheet, and ship with theirs all the same.
+for font in @fontsource/roboto material-icons; do
+	printf 'Package: %s\nLicense: "%s"\n\n%s\n\n%s\n' $font "$(jq -r .license node_modules/$font/package.json)" "$(cat node_modules/$font/LICENSE)" "$(printf -- '-%.0s' {1..80})" >> $dist/browser/3rdpartylicenses.txt || { echo `pwd`; echo adding the license of $font failed; exit 1; };
+done;
 $frameworkDir/scripts/highcharts-addon.sh check $dist/browser || exit 1;

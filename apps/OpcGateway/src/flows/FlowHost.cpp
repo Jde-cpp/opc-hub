@@ -885,6 +885,12 @@ namespace Jde::Opc::Gateway{
 				throw Exception{ sl, ExceptionArgs{EHttpStatus::NotFound}, "Flow {} not found.", await.Flow };
 			auto row = move( rows.front() );
 			REFUSE_IF( row.Deleted, "Flow '{}' is deleted:  restore it before it is deployed.", row.Name );
+			let newest = co_await Any( DS()->SelectAsync(FlowSql::LastVersion(row.Id)) );//not the row's, which a deploy that failed between its two statements left behind.
+			let last = newest.empty() || newest.front().IsNull( 0 ) ? 0 : newest.front().Get<uint32>( 0 );
+			if( await.Read && *await.Read!=last ){
+				let text = []( uint32 version ){ return version ? Ƒ( "version {}", version ) : string{ "no version" }; };
+				throw Exception{ sl, ExceptionArgs{EHttpStatus::Conflict}, "Flow '{}' has been deployed since it was read, at {}:  it is at {}.", row.Name, text(*await.Read), text(last) };
+			}
 			jvalue json;
 			try{
 				json = await.Graph.is_string() ? Json::ParseValue( sv{await.Graph.get_string()} ) : move( await.Graph );
@@ -915,8 +921,7 @@ namespace Jde::Opc::Gateway{
 			if( let refusal = co_await Admit(row.Id, *graph, by, dynamic_pointer_cast<Web::Server::SessionInfo>(await.Deployer.Session()), true, spelled, sl); refusal )
 				throw refused( *refusal, sl );
 
-			let last = co_await Any( DS()->SelectAsync(FlowSql::LastVersion(row.Id)) );
-			let version = ( last.empty() || last.front().IsNull(0) ? 0 : last.front().Get<uint32>(0) )+1;
+			let version = last+1;
 			let writer = HistHost::Instance().Writer( by );
 			let now = Time()->Now();
 			co_await Any( DS()->Execute(FlowSql::InsertVersion(row.Id, version, serialize(json), now, by, writer.UserName, await.Comment)) );

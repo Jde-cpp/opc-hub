@@ -1,5 +1,5 @@
 import { inject, Service } from '@angular/core';
-import { httpStatus, IAddRefusal, isRefusal } from 'jde-framework';
+import { AUTH_STORE, httpStatus, IAddRefusal, isRefusal } from 'jde-framework';
 import { UserRightsRow } from '../model/effective-right';
 import { Rights } from '../model/permission';
 import { Resource } from '../model/resource';
@@ -114,8 +114,9 @@ export function heldRights( key:string, criteria:string|undefined, answer:Pick<O
 @Service()
 export class RightsStore implements IAddRefusal{
 	#access = inject( AccessService );
+	#auth = inject( AUTH_STORE );
 	static refusalAge = 5_000;//ms - a refusal from an answer older than this is read again before it stands:  the grant may be new
-	static passAge = 60_000;//ms - an answer older than this is read again behind the page it let open
+	static passAge = 60_000;//ms - an answer older than this is read again behind the page it let open, and before a page is told what is held
 
 	//The resources of `needs` the caller certainly may not read - none, and the page opens.  `fresh`:  read now, whatever is held.
 	async missing( needs:RouteNeeds, fresh=false ):Promise<string[]>{
@@ -133,7 +134,9 @@ export class RightsStore implements IAddRefusal{
 	//only what the server would let through (#760):  the server stays the gate.  The table's rows are read for the row's own
 	//resource, unless the list of tables was refused, which the same resource guards:  an anonymous session's refusal is a 401.
 	async held( key:string, criteria?:string ):Promise<HeldRights>{
-		const answer = await this.#answer( false );
+		let answer = await this.#answer( false );
+		if( Date.now()-answer.at>RightsStore.passAge )//a page whose route names no table has no guard to read it again
+			answer = await this.#answer( true, false );
 		return heldRights( key, criteria, answer, criteria ? await this.#slug( key, answer ) : undefined );
 	}
 	//Whether the caller holds `right` on the row, or on the table with no `criteria`, as Authorize::Check answers it;  undefined
@@ -170,7 +173,7 @@ export class RightsStore implements IAddRefusal{
 	//One read at a time, shared by whoever asks while it is out.  It is held for who it was read for and as many mutations as
 	//had landed through any AppService:  a sign-in, a sign-out or a grant made on this page, and the next guard reads again.
 	//A session nobody signed in to that was refused the list of tables is not asked it again unless `asked`, as Try again does:
-	//the refusal is a 401, which signs the session out, clearing the route store, and opens another at the next request.
+	//the refusal is a 401, for which the session is replaced by another of nobody's and the list asked again.
 	#held:Held|undefined;
 	#answer( fresh:boolean, asked=fresh ):Promise<OwnRights>{
 		const changes = this.#access.changes(), key = this.#key( changes );
@@ -186,22 +189,17 @@ export class RightsStore implements IAddRefusal{
 		} );
 		return held.answer;
 	}
-	#key( changes=this.#access.changes() ):string{ return `${this.#user() ?? (this.#access.isGuest() ? 'guest' : 'anonymous')}|${changes}`; }
-	//as ProfileService.userKey:  never the session's id, which a session nobody signed in to changes at its first 401
-	#user():string|undefined{
-		const u = this.#access.user();
-		return u && ( u.jwt || u.id ) ? ( u.id ?? u.email ) : undefined;
-	}
+	#key( changes=this.#access.changes() ):string{ return `${this.#auth.identity() ?? (this.#auth.isGuest() ? 'guest' : 'anonymous')}|${changes}`; }
 	//The read can itself change who is asking - a session found dead is dropped by the request that finds it - and what it then
 	//brought was read half as each:  once more, for who is left.
 	async #read( refused:boolean ):Promise<OwnRights>{
-		const user = this.#user();
+		const user = this.#auth.identity();
 		const answer = await this.#ask( refused );
-		return this.#user()==user ? answer : this.#ask( false );
+		return this.#auth.identity()==user ? answer : this.#ask( false );
 	}
 	//The tables first:  the request settles the stored session, so who is signed in is read after it.  Then the rights, only for
 	//a session the server knows a user for - signed in, or the guest's, which /serverSettings alone tells from nobody's.  A
-	//session nobody signed in to holds none, and asking is a 401 that signs it out and clears the route store behind it.
+	//session nobody signed in to holds none, and asking is a 401 that replaces it.
 	//Whatever else fails is not known, and passes:  /serverSettings' too, which is no session nobody signed in to.
 	async #ask( refused:boolean ):Promise<OwnRights>{
 		let resources:OwnRights['resources'], rows:OwnRights['rows'] = [];
@@ -212,7 +210,7 @@ export class RightsStore implements IAddRefusal{
 			resources = isRefusal( e ) ? 'refused' : undefined;
 		}
 		try{
-			const known = this.#access.isLoggedIn() || await this.#access.readActive();
+			const known = this.#auth.isLoggedIn() || await this.#auth.isActive();
 			if( known )
 				rows = await this.#access.ownRights();
 			else if( known===undefined )

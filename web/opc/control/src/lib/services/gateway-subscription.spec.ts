@@ -71,6 +71,31 @@ describe( 'Gateway subscribe failures', ()=>{
 		expect( results[0].sc ).toBe( scBadUnexpectedError );//no per-node code to report - the request never got there
 	} );
 
+	//reviews/angular-review4.md #20:  an exception's code was taken for a StatusCode whatever threw it, and a 403's 0 read as Good
+	it( 'takes an exception\'s code for a status only where it is one, and says why in words where not', async ()=>{
+		silence( 'error' );
+		const answers:[object, object][] = [
+			[{message: "No 'Read' access.", sc: 0, httpStatus: 403}, {sc: scBadUnexpectedError, why: "No 'Read' access."}],
+			[{message: "Client not found.", sc: 0x4C1D0000, httpStatus: 500}, {sc: scBadUnexpectedError, why: "Client not found."}],//a checksum of the text, here not even Bad
+			[{message: "Could not find connection.", sc: 0xC4113633, httpStatus: 404}, {sc: scBadUnexpectedError, why: "Could not find connection."}],//and here Bad, with flags
+			[{message: "(80210000)BadIdentityTokenRejected", sc: 0x80210000, httpStatus: 403}, {sc: 0x80210000, why: undefined}]//the OPC server's own
+		];
+		for( const [error, expected] of answers ){
+			const gateway = new AckingGateway(), next = vi.fn<( r:SubscriptionResult )=>void>();
+			gateway.statusCodes = [undefined];
+			gateway.subscribe( opcId, [A], "owner1" ).subscribe( {next} );
+			await flush();
+			gateway.rejectWith = { error };
+			gateway.addToSubscription( opcId, [A, B], "owner1" );
+			await flush();
+			const [held, refused] = next.mock.calls.slice( 1 ).map( ([r])=>r );
+			expect( [held.node, held.revised] ).toEqual( [A, expected] );//A runs on as it was
+			expect( [refused.node, refused.sc, (refused.value as OpcError).cause] ).toEqual( [B, ...Object.values( expected )] );
+			expect( [await stillRegistered( gateway, A, "owner1" ), await stillRegistered( gateway, B, "owner1" )] ).toEqual( [true, false] );
+		}
+		vi.restoreAllMocks();
+	} );
+
 	//reviews/m3-closing.md #10:  the gateway answers in NodeId order - never the request's - and the client blamed results[i] on
 	//nodes[i].  Asked [B, C, A] with B refused, the ack reads [A, B✗, C]:  C - healthy - was marked Bad and dropped, B stayed on.
 	it( 'places a failure on the node the ack names, not on the row at its index', async ()=>{
@@ -395,6 +420,106 @@ describe( 'Gateway watch parameters', ()=>{
 		answer( [ {node: {namespaceIndex: 2, numeric: 1}, revisedSamplingInterval: 250, revisedQueueSize: 2} ] );
 		await flush();
 		expect( results ).toHaveLength( 0 );
+	} );
+} );
+
+//reviews/angular-review4.md #4:  the stream errored when the socket went, and whether a page's values came back was up to the page
+describe( 'Gateway value subscriptions over a lost socket', ()=>{
+	const parameters = [{samplingInterval: 100}, {}];
+	const ackOf = ( ...nodes:NodeId[] )=>nodes.map( n=>({node: {namespaceIndex: 2, numeric: <number>n.id}, revisedSamplingInterval: 250, revisedQueueSize: 2}) );
+	const later = { error: {requestId: 1, message: "The server is down.", httpStatus: 500} };
+	const settle = ()=>vi.advanceTimersByTimeAsync( 0 );
+	const retry = ()=>vi.advanceTimersByTimeAsync( Gateway.histRetryDelay );
+	beforeEach( ()=>{ vi.useFakeTimers( {toFake: ['setTimeout', 'clearTimeout']} ); silence( 'error' ); } );
+	afterEach( ()=>{ vi.useRealTimers(); vi.restoreAllMocks(); } );
+	//`owner` watching A and B, up, and what its stream says since:  each result as its node's id and what it is
+	const watching = async ( owner='watch' )=>{
+		const gateway = new AckingGateway(), next = vi.fn<( r:SubscriptionResult )=>void>(), error = vi.fn();
+		gateway.acked = ackOf( A, B );
+		const subscription = gateway.subscribe( opcId, [A, B], owner, parameters ).subscribe( {next, error} );
+		await settle();
+		next.mockClear();
+		gateway.sent.mockClear();
+		const said = ()=>next.mock.calls.map( ([r])=>[r.node.id, r.dropped ?? ( r.revised ? r.revised.sc : r.value instanceof OpcError ? `refused ${r.sc}` : r.value )] );
+		const asked = ()=>gateway.sent.mock.calls.map( ([m])=>m.subscribe ).filter( s=>s ).map( s=>({nodes: s.nodes.map( ( n:any )=>n.numeric ), sampling: s.parameters.map( ( p:any )=>p.samplingInterval )}) );
+		return { gateway, subscription, error, said, asked };
+	};
+
+	it( 'says so once a node, and asks for each again with its parameters once the gateway is back', async ()=>{
+		const { gateway, error, said, asked } = await watching();
+		gateway.drop();
+		gateway.drop();//the pages' own requests, failing against a gateway still down
+		expect( said() ).toEqual( [[A.id, Gateway.connectionLost], [B.id, Gateway.connectionLost]] );
+		expect( asked() ).toEqual( [] );
+		await retry();
+		expect( asked() ).toEqual( [{nodes: [A.id, B.id], sampling: [100, undefined]}] );
+		expect( said().slice( 2 ) ).toEqual( [[A.id, 0], [B.id, 0]] );
+		(gateway as any).nodeValues( {opcId, node: {namespaceIndex: 2, numeric: A.id}, value: {doubleValue: 7}} );
+		expect( said().at( -1 ) ).toEqual( [A.id, 7] );
+		gateway.drop();//another outage
+		expect( said().slice( -2 ) ).toEqual( [[A.id, Gateway.connectionLost], [B.id, Gateway.connectionLost]] );
+		expect( error ).not.toHaveBeenCalled();
+	} );
+
+	it( 'asks for each owner\'s own, and for the parameters it last gave', async ()=>{
+		const { gateway, asked } = await watching();
+		gateway.acked = ackOf( A );
+		gateway.subscribe( opcId, [A], "page" ).subscribe();
+		gateway.addToSubscription( opcId, [A], "watch", [{samplingInterval: 1000}] );
+		await settle();
+		gateway.sent.mockClear();
+		gateway.drop();
+		await retry();
+		expect( asked() ).toEqual( [{nodes: [A.id, B.id], sampling: [1000, undefined]}, {nodes: [A.id], sampling: []}] );
+	} );
+
+	it( 'keeps asking while the gateway\'s own server is down, and says what it answered', async ()=>{
+		const { gateway, said, asked } = await watching();
+		gateway.drop();
+		gateway.rejectWith = later;
+		await retry();
+		await retry();
+		const why = "The gateway could not subscribe:  The server is down.  Trying again.";
+		expect( said().slice( 2 ) ).toEqual( [[A.id, why], [B.id, why]] );//once, not each time
+		gateway.rejectWith = undefined;
+		await retry();
+		expect( asked() ).toHaveLength( 3 );
+		expect( said().slice( 4 ) ).toEqual( [[A.id, 0], [B.id, 0]] );
+	} );
+
+	it( 'gives up a node the gateway refuses when it is back', async ()=>{
+		const { gateway, said, asked } = await watching();
+		gateway.drop();
+		gateway.acked = [{node: {namespaceIndex: 2, numeric: A.id}, statusCode: 0x80340000}, ...ackOf( B )];
+		await retry();
+		expect( said().slice( 2 ) ).toEqual( [[B.id, 0], [A.id, `refused ${0x80340000}`]] );
+		gateway.drop();
+		await retry();
+		expect( asked().at( -1 )!.nodes ).toEqual( [B.id] );
+	} );
+
+	it( 'says a first ask went with the socket, and asks again', async ()=>{
+		const gateway = new TestGateway(), next = vi.fn<( r:SubscriptionResult )=>void>();//TestGateway answers nothing:  the ask is out
+		gateway.subscribe( opcId, [A], "page" ).subscribe( {next} );
+		(gateway as any).socketDown( "lost" );//its promises rejected too, as a real socket's are
+		await settle();
+		expect( next.mock.calls.map( ([r])=>r.dropped ) ).toEqual( [Gateway.connectionLost] );
+		await retry();
+		expect( gateway.wire.mock.calls.filter( ([, m])=>m.subscribe ) ).toHaveLength( 2 );
+	} );
+
+	it( 'sends nothing for a node or an owner that left meanwhile', async ()=>{
+		const { gateway, subscription, asked } = await watching();
+		gateway.drop();
+		await gateway.unsubscribe( opcId, [A], "watch" );
+		expect( gateway.unsubscribed ).toEqual( [] );//it would have opened a socket to say so
+		await retry();
+		expect( asked() ).toEqual( [{nodes: [B.id], sampling: [undefined]}] );
+		gateway.drop();
+		subscription.unsubscribe();
+		await retry();
+		expect( asked() ).toHaveLength( 1 );
+		expect( gateway.unsubscribed ).toEqual( [] );
 	} );
 } );
 

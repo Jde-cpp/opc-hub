@@ -207,6 +207,7 @@ export class Variable extends UaNode{
 		this.sc = r.sc ?? 0;
 		if( this.sc )
 			OpcError.statusCodeText( this.sc );//asks for the name:  an Uncertain {v,sc} never built an OpcError, so its name was never fetched
+		this.refused = r.value instanceof OpcError ? r.value.cause : undefined;
 		const usable = r.value instanceof OpcError ? undefined : r.value;//a failure is not a value:  bound into <input type=number> it rendered NaN
 		if( usable!==undefined || !isBad(this.sc) )//Bad with nothing usable keeps the last value the row had
 			this.value = usable;
@@ -229,9 +230,12 @@ export class Variable extends UaNode{
 			this.sourceTime = previous.sourceTime;
 			this.serverTime = previous.serverTime;
 		}
+		this.dropped = previous.dropped;//the subscription's, which the browse says nothing of
 	}
 	get #shown():string{ return `${this.sc ?? ""}:${valueString( this.value )}`; }
-	get stale():boolean{ return isBad( this.sc ); }//`value` is the last one known, not a current reading:  shown dimmed and locked
+	get stale():boolean{ return isBad( this.sc ) || !!this.dropped; }//`value` is the last one known, not a current reading:  shown dimmed
+	dropped?:string;//why its subscription brings no readings just now (SubscriptionResult)
+	refused?:string;//why the gateway refused its subscription, where `sc` is only the general Bad
 	value?:Value;
 	sc?:StatusCode;//the reading's quality (OPC 10000-4 7.38).  0 = Good;  undefined = no reading yet, which is not the same thing.
 	sourceTime?:Date;//the reading's timestamps as a push sent them (Opc.FromServer.proto NodeValues.source/server);  undefined for a reading only REST brought

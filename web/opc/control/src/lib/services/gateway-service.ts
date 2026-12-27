@@ -1,7 +1,7 @@
 import { Injectable, InjectionToken, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Subject,Observable, finalize, Subscriber } from 'rxjs';
-import { AppService, AUTH_STORE, AuthStore, Duration, ETransport, GoogleAuthService, Guid, Instance, ProtoService, ProtoUtils, StringUtils, Type } from 'jde-framework';
+import { AppService, AUTH_STORE, AuthStore, Duration, ETransport, Guid, Instance, ProtoService, ProtoUtils, StringUtils, Type } from 'jde-framework';
 import { EProvider, User } from 'jde-spa';
 import { errorMessage, errorText } from 'jde-framework';
 
@@ -28,7 +28,7 @@ import { OeeLiveEvent, toOeeLiveStatus } from '../model/oee-live';
 import { FlowLiveEvent, toFlowLiveActivity, toFlowLiveNode } from '../model/flow-live';
 import { Revised, WatchParameters } from '../model/watch';
 import { baseEventFields, EventFields } from '../model/event';
-import { isBad } from '../model/status-code';
+import { isBad, nameKey } from '../model/status-code';
 
 type Owner = any;
 
@@ -47,7 +47,7 @@ export class GatewayService{
 			instances=>{
 				if( instances.length==0 )
 					console.error("No IotServies running");
-				return instances.map( instance=>new Gateway(instance, this.appService.transport, this.http, this.#authStore, this.#opcStore, this.googleAuth) );
+				return instances.map( instance=>new Gateway(instance, this.appService.transport, this.http, this.#authStore, this.#opcStore) );
 			} )
 			.catch( (e:HttpErrorResponse)=>{
 				console.error( `Could not get IotServices.  (${e.status})${e.message}` );
@@ -69,7 +69,6 @@ export class GatewayService{
 		return gateway;
 	}
 	appService = inject(AppService);
-	googleAuth = inject(GoogleAuthService);//Gateway is built by hand below, so the silent-renewal service is threaded through rather than injected there
 	http = inject(HttpClient);
 }
 
@@ -78,8 +77,8 @@ export class Gateway extends ProtoService<FromClient.Transmission,FromServer.Mes
 	//an OpcHub serves the app-server and gateway protocols from one port and tells them apart by the upgrade path; a standalone gateway ignores it.
 	protected override get socketPath(){ return "/opc"; }
 	protected override get product(){ return "Gateway"; }
-	constructor( gateway:Instance, transport:ETransport, http: HttpClient, authStore:AuthStore, private store:OpcStore, googleAuth?:GoogleAuthService ){
-		super( FromClient.Transmission, http, transport, authStore, googleAuth );
+	constructor( gateway:Instance, transport:ETransport, http: HttpClient, authStore:AuthStore, private store:OpcStore ){
+		super( FromClient.Transmission, http, transport, authStore );
 		super.instances = [gateway];
 		//No connection warm-up here.  The navbar's search box injects SEARCH_PROVIDERS, which instantiates NodeSearchProvider,
 		//which injects GATEWAY_SERVICE - so a Gateway is built on EVERY page, and a `serverConnections{…}` in this constructor
@@ -87,49 +86,25 @@ export class Gateway extends ProtoService<FromClient.Transmission,FromServer.Mes
 		//had exactly one reader, a setRoute() nobody called.  OpcStore.getConnection is the real cache: one connection, on
 		//demand, memoized per gateway - which is what NodeResolver already uses.
 	}
+	//The session is the application server's, which the gateway asked for it.
 	async login( domain:string, username:string, password:string ):Promise<void>{
 		if( this.log.restRequests )	console.log( `Login( opc='${domain}', username='${username}' )` );
-		await this.logout();
-		console.assert( !this.user()?.authorization );
-		await this.postRaw<any>( 'login', {opc:domain, user:username, password:password} );
-		if( this.log.restResults ) console.log( `authorization: '${this.user()?.authorization}'` );
+		const sessionId = await this.postLogin( {opc:domain, user:username, password:password} );
 		let user = new User();
 		user.id = domain ? `${domain}\\${username}` : username;
 		user.domain = domain;
 		user.name = username;
 		user.provider = EProvider.OpcServer;
-		this.authStore.append( user );
+		this.authStore.signIn( user, sessionId );
 	}
 
-	async logout():Promise<void>{
-		if( this.log.restRequests )	console.log( `logout()` );
-		try{
-			//AppService.logout's header:  options of the caller's own attach no session, and a logout without one ended a session
-			//made for the request while the signed-in one lived on (reviews/install-issues.md #54)
-			await this.postRaw<string>( 'logout', {}, {observe: "response", headers:{"Authorization":this.user()?.authorization}} );
-			if( this.log.restResults ) console.log( `logout` );
-		}
-		catch( e:unknown ){
-			console.log( `logout failed:  ${errorMessage(e)}` );
-		}
-		this.authStore.logout();
-	}
-
-	//the socket carried every subscription, so the server has already forgotten them: drop the local bookkeeping directly rather than via clearOwner, whose unsubscribe sends would re-open the socket just to cancel subscriptions that no longer exist.
+	//The socket carried every subscription, so the gateway has forgotten them all.  Each stream stays open, says so once an outage, and
+	//is asked for again once the gateway is back.
 	protected override handleConnectionError(){
-		const e = { message: "Connection to the gateway was lost." };
-		const subjects = [...this.#ownerSubscriptions.values()];
-		this.#ownerSubscriptions.clear();//clear before error() so a later addToSubscription starts a fresh Subject, same as the _subscribe failure path
-		this.#subscriptions.clear();
-		this.#nodes.clear();
-		subjects.forEach( s=>s.error(e) );
-		this.#hist.dropped();//the socket carried the historian subscriptions too:  each subscribes again once the gateway is back
-		this.#oee.dropped();//and OEE's, as the historian's
-		this.#flows.dropped();//and the flows', the same
-		for( const [owner, live] of [...this.#events] ){//and the event subscriptions, whose streams end:  the tab subscribes again (spec *Events*)
-			this.#events.delete( owner );
-			live.subscriber.error( e );
-		}
+		this.#dropped();
+		this.#hist.dropped();
+		this.#oee.dropped();
+		this.#flows.dropped();
 	};
 	protected processMessage( buffer:Uint8Array ){
 		try{
@@ -138,17 +113,7 @@ export class Gateway extends ProtoService<FromClient.Transmission,FromServer.Mes
 				let requestId = message.requestId;
 				if( super.processCommonMessage(message, requestId) )
 					continue;
-				if( message.ack ){
-					console.log( `[App.${requestId}]Connected to '${super.socketUrl}', socketId: ${message.ack}` );
-					let socketId = message.ack;
-					if( this.user()?.authorization )
-						super.sendAuthorization( socketId );
-					else{
-						console.warn( `no authorization` );
-						this.setSocketId( socketId );
-					}
-				}
-				else if( message.nodeValues )
+				if( message.nodeValues )
 					this.nodeValues( message.nodeValues );
 				else if( message.subscriptionAck )
 					this.subscriptionAck( requestId, message.subscriptionAck );
@@ -227,10 +192,10 @@ export class Gateway extends ProtoService<FromClient.Transmission,FromServer.Mes
 		return protoNodes;
 	}
 
-	//the parameters by position, as the gateway reads them:  as many as given, cut to the nodes, each as the model holds it - the
-	//shape is the proto's - with an unset filter left out, and a filter's trigger left out for the server's default
-	private static toProtoParameters( parameters:WatchParameters[], count:number ):FromClient.MonitoringParameters[]{
-		return parameters.slice( 0, count ).map( p=>{
+	//the parameters by position, as the gateway reads them:  each as the model holds it - the shape is the proto's - with an unset
+	//filter left out, and a filter's trigger left out for the server's default
+	private static toProtoParameters( parameters:WatchParameters[] ):FromClient.MonitoringParameters[]{
+		return parameters.map( p=>{
 			const y:FromClient.MonitoringParameters = { samplingInterval: p.samplingInterval, queueSize: p.queueSize, discardOldest: p.discardOldest };
 			if( p.filter )
 				y.filter = { trigger: p.filter.trigger, deadbandType: p.filter.deadbandType, deadbandValue: p.filter.deadbandValue };
@@ -422,10 +387,15 @@ export class Gateway extends ProtoService<FromClient.Transmission,FromServer.Mes
 	//reported the way the server reports a bad reading: an OpcError value on the owner's stream, which stays open.
 	//The parameters, one per node at its position, are what the row asks (spec *Watch list*):  none is the gateway's defaults.  The ack's
 	//revised values - what the item runs at, the strictest of every listener's asks - reach the owner's stream as a `revised` result per
-	//node, where the pages that watch nothing but values ignore them.  `held`:  the nodes the owner had asked for before this call.
-	private async _subscribe( opcId:OpcId, nodes:NodeId[], owner:Owner, parameters:WatchParameters[]=[], held:ReadonlySet<NodeKey>=new Set() ):Promise<void>{
-		const request:FromClient.Subscribe = { nodes:Gateway.toProto(nodes), opcId:opcId, parameters: Gateway.toProtoParameters( parameters, nodes.length ) };
-		const failed = new Array<{node:NodeId, sc:StatusCode}>();
+	//node, where the pages that watch nothing but values ignore them.  `held`:  the nodes the owner had up before this call.
+	private async _subscribe( opcId:OpcId, nodes:NodeId[], owner:Owner, held:ReadonlySet<NodeKey>=new Set() ):Promise<void>{
+		const opcSubscriptions = this.getOpcSubscriptions( opcId );
+		const askOf = ( node:NodeId )=>opcSubscriptions.get( node.key )?.get( owner );//none once unsubscribed, which may have crossed the ack
+		const asks = nodes.map( node=>askOf( node )! );
+		asks.forEach( ask=>ask.sent = true );
+		const parameters = asks.some( ask=>ask.parameters ) ? asks.map( ask=>ask.parameters ?? {} ) : [];
+		const request:FromClient.Subscribe = { nodes:Gateway.toProto(nodes), opcId:opcId, parameters: Gateway.toProtoParameters( parameters ) };
+		const failed = new Array<{node:NodeId, sc:StatusCode, why?:string}>();
 		const revised = new Array<{node:NodeId, revised:Revised}>();
 		try{
 			const y = await this.sendPromise<FromServer.MonitoredItemCreateResult[]>( {"subscribe":request}, `subscribe opcId: ${opcId}, nodeCount: ${nodes.length}` );
@@ -450,27 +420,36 @@ export class Gateway extends ProtoService<FromClient.Transmission,FromServer.Mes
 		}
 		catch( e:unknown ){
 			console.error( `subscribe failed - ${errorText(e)}` );
-			const sc = <StatusCode>((<{error?:{sc?:number}}>e)?.error?.sc ?? scBadUnexpectedError);
+			const failure = failureOf( e );
+			const later = notYet( e );
 			//No item was created or changed:  a node this call registered isn't subscribed - the owner's others still are - and one the
 			//owner held runs on as it was, so it keeps its registration and hears the failure as a `revised` result (419-watch #4)
 			for( const node of nodes ){
-				if( held.has( node.key ) )
-					revised.push( {node, revised: {sc}} );
+				const ask = askOf( node );
+				if( !ask?.sent )
+					continue;//lost with the socket, which #dropped has said and asks again for
+				if( ask.down && later )//one of before a drop, and the gateway is back but not its server, or its session there
+					this.#down( ask, later, dropped=>this.#ownerSubscriptions.get( owner )?.next( {opcId, node, dropped} ) );
+				else if( held.has( node.key ) )
+					revised.push( {node, revised: failure} );
 				else
-					failed.push( {node, sc} );
+					failed.push( {node, ...failure} );
 			}
 		}
-		const opcSubscriptions = this.getOpcSubscriptions( opcId );
 		const subject = this.#ownerSubscriptions.get( owner );
 		for( const {node, revised: r} of revised ){
-			if( opcSubscriptions.get( node.key )?.includes( owner ) )//still asked for:  an unsubscribe may have crossed the ack
-				subject?.next( {opcId, node, revised: r} );
+			const ask = askOf( node );
+			if( !ask )
+				continue;
+			if( !r.sc )
+				ask.down = undefined;
+			subject?.next( {opcId, node, revised: r} );
 		}
 		if( !failed.length )
 			return;
-		for( const {node, sc} of failed ){
+		for( const {node, sc, why} of failed ){
 			this.clearOwnerNode( opcSubscriptions, node.key, owner );//drops the key only when no owner is left on it
-			const e = new OpcError( sc, "Subscribe", new Error().stack!, undefined );
+			const e = new OpcError( sc, "Subscribe", new Error().stack!, why );
 			console.log( `Subscription failed for '${node}' - ${e}` );
 			subject?.next( {opcId, node, value: e, sc} );
 		}
@@ -478,8 +457,8 @@ export class Gateway extends ProtoService<FromClient.Transmission,FromServer.Mes
 	}
 
 	#ownerSubscriptions = new Map<Owner,Subject<SubscriptionResult>>();
-	#subscriptions = new Map<OpcId,Map<NodeKey, Owner[]>>();
-	getOpcSubscriptions(opcId:OpcId):Map<NodeKey, Owner[]>{ return this.#subscriptions.has( opcId ) ? this.#subscriptions.get( opcId )! : this.#subscriptions.set( opcId, new Map<NodeKey, Owner[]> ).get( opcId )!; }
+	#subscriptions = new Map<OpcId,Map<NodeKey, Map<Owner,ValueAsk>>>();
+	private getOpcSubscriptions( opcId:OpcId ):Map<NodeKey, Map<Owner,ValueAsk>>{ return this.#subscriptions.get( opcId ) ?? this.#subscriptions.set( opcId, new Map() ).get( opcId )!; }
 	#nodes = new Map<NodeKey, NodeId>();
 	private clearUnusedNodes(){
 		this.#nodes.forEach( (_, key)=>{
@@ -491,28 +470,24 @@ export class Gateway extends ProtoService<FromClient.Transmission,FromServer.Mes
 	//`parameters` one per node (spec *Watch list*), none the gateway's defaults.  A node this owner already asked for is asked again -
 	//with other parameters, that is how a listener changes what it asks - and the ack's revised values follow on the stream.
 	public addToSubscription( opcId:OpcId, nodes:NodeId[], owner:Owner, parameters?:WatchParameters[] ){
-		let opcSubscriptions = this.getOpcSubscriptions( opcId );
+		const opcSubscriptions = this.getOpcSubscriptions( opcId );
 		const held = new Set<NodeKey>();
-		for( const node of nodes ){
-			if( opcSubscriptions.has(node.key) ){
-				const owners = opcSubscriptions.get( node.key )!;//the outer `let owners:Owner[]` this shadowed was never read - declared, shadowed, dropped
-				if( owners.includes(owner) )
-					held.add( node.key );
-				else
-					owners.push( owner );
-			}
-			else{
-				opcSubscriptions.set( node.key, [owner] );
-				this.#nodes.set( node.key, node );
-			}
-		}
+		nodes.forEach( ( node, i )=>{
+			const owners = opcSubscriptions.get( node.key ) ?? opcSubscriptions.set( node.key, new Map() ).get( node.key )!;
+			const down = owners.get( owner )?.down;
+			if( owners.has( owner ) && !down )
+				held.add( node.key );
+			owners.set( owner, {parameters: parameters?.[i], sent: false, down} );
+			this.#nodes.set( node.key, node );
+		} );
 		if( !this.#ownerSubscriptions.has(owner) )
 			this.#ownerSubscriptions.set( owner, new Subject<SubscriptionResult>() );
-		this._subscribe( opcId, nodes, owner, parameters, held );
+		this._subscribe( opcId, nodes, owner, held );
 	}
 	//An owner's stream:  the readings of every node it asks for, on any connection - addToSubscription adds a connection's nodes
-	//to it - and the `revised` results of the ack and of a MonitoredItemModified push.  Ended by the last observer leaving, which
-	//unsubscribes the owner's every node.
+	//to it - and the `revised` results of the ack and of a MonitoredItemModified push.  A drop of the socket is a `dropped` result a
+	//node, once an outage:  each is asked for again with its parameters, histRetryDelay later and until the gateway is back, and its
+	//`revised` and its reading follow.  Ended by the last observer leaving, which unsubscribes the owner's every node.
 	subscribe( opcId:OpcId, nodes:NodeId[], owner:Owner, parameters?:WatchParameters[] ):Observable<SubscriptionResult>{
 		this.addToSubscription( opcId, nodes, owner, parameters );
 		let subject = this.#ownerSubscriptions.get( owner )!;
@@ -523,6 +498,50 @@ export class Gateway extends ProtoService<FromClient.Transmission,FromServer.Mes
 				}
 			}));
 	}
+
+	//The value and event subscriptions' part in a drop, LiveSubscriptions' for the two that a request's ack answers:  each says it
+	//went, once an outage, and is asked for again histRetryDelay later, and after each drop or answer of not yet.
+	#dropped():void{
+		for( const [opcId, opcSubscriptions] of [...this.#subscriptions] ){
+			for( const [key, owners] of [...opcSubscriptions] ){
+				const node = this.#nodes.get( key )!;
+				for( const [owner, ask] of [...owners] )
+					this.#down( ask, Gateway.connectionLost, dropped=>this.#ownerSubscriptions.get( owner )?.next( {opcId, node, dropped} ) );
+			}
+		}
+		for( const live of [...this.#events.values()] ){
+			live.acked = false;
+			this.#down( live, Gateway.connectionLost, dropped=>live.subscriber.next( {opcId: live.opcId, node: live.node, fields: [], dropped} ) );
+		}
+	}
+	//no longer asked of the gateway, `why` said where it wasn't already, and to be asked again
+	#down( ask:SocketAsk, why:string, say:( why:string )=>void ):void{
+		ask.sent = false;
+		this.#retry ??= setTimeout( ()=>{ this.#retry = undefined; this.#askAgain(); }, Gateway.histRetryDelay );
+		if( ask.down!=why ){
+			ask.down = why;
+			say( why );
+		}
+	}
+	#askAgain():void{
+		for( const [opcId, opcSubscriptions] of [...this.#subscriptions] ){
+			const unsent = new Map<Owner,NodeId[]>();
+			for( const [key, owners] of opcSubscriptions ){
+				for( const [owner, ask] of owners ){
+					if( !ask.sent )
+						unsent.set( owner, [...(unsent.get( owner ) ?? []), this.#nodes.get( key )!] );
+				}
+			}
+			for( const [owner, nodes] of unsent )
+				this._subscribe( opcId, nodes, owner );
+		}
+		for( const [owner, live] of [...this.#events] ){
+			if( !live.sent )
+				this.#sendEvents( live, owner );
+		}
+	}
+	#retry:ReturnType<typeof setTimeout>|undefined;
+	static readonly connectionLost = "Connection to the gateway lost.  The subscription resumes once it is back.";
 
 	//A historian subscription (spec *Subscriptions*):  HistSubscribe on this socket, its lifecycle LiveSubscriptions' - so a page
 	//or push already on the wire, and the ack the gateway still sends for one unsubscribed while registering, find no
@@ -691,7 +710,7 @@ export class Gateway extends ProtoService<FromClient.Transmission,FromServer.Mes
 		//than the empty array an empty array reading is.
 		const value = nodeValues.value ? Gateway.toValue( nodeValues.value ) : undefined;
 		//the timestamps as the server sent them - ts-proto decodes google.protobuf.Timestamp to a Date, and absent stays undefined
-		opcSubscriptions.get( node.key )?.forEach( owner=>this.#ownerSubscriptions.get(owner)!.next({opcId:nodeValues.opcId!, node:node, value:value, sc:sc, source:nodeValues.source, server:nodeValues.server}) );
+		[...opcSubscriptions.get( node.key )?.keys() ?? []].forEach( owner=>this.#ownerSubscriptions.get(owner)!.next({opcId:nodeValues.opcId!, node:node, value:value, sc:sc, source:nodeValues.source, server:nodeValues.server}) );
 	};
 	//A shared item's sampling or queue changed for another listener's join or leave, or the server refused the modify and the item
 	//stands as it was (spec *Watch list*, Opc.FromServer.proto):  every owner of the node hears what it runs at, as a `revised` result.
@@ -703,22 +722,20 @@ export class Gateway extends ProtoService<FromClient.Transmission,FromServer.Mes
 			return console.debug( `[Opc]MonitoredItemModified for ${m.opcId}, which nothing here watches:  ${JSON.stringify(m)}` );
 		const node = Gateway.toNode( m.node );
 		const revised:Revised = { samplingInterval: m.revisedSamplingInterval, queueSize: m.revisedQueueSize, sc: m.statusCode>>>0 };
-		opcSubscriptions.get( node.key )?.forEach( owner=>this.#ownerSubscriptions.get(owner)?.next( {opcId: m.opcId, node, revised} ) );
+		[...opcSubscriptions.get( node.key )?.keys() ?? []].forEach( owner=>this.#ownerSubscriptions.get(owner)?.next( {opcId: m.opcId, node, revised} ) );
 	}
 
-	private clearOwnerNode( opcSubscriptions:Map<NodeKey, Owner[]>,  key:NodeKey, owner:Owner ){
-		let owners = opcSubscriptions.get( key );
-		if( !owners )
-			return false;//node not tracked — nothing to remove, not a tombstone
-		const index = owners.indexOf( owner );
-		let tombStone = false;
-		if( index!=-1 ){
-			owners.splice( index, 1 );
-			tombStone = !owners.length
-			if( tombStone )
-				opcSubscriptions.delete( key );
-		}
-		return tombStone;
+	//Forgets the owner's ask for the node:  whether the gateway is to be told, nobody else asking for it.  Not of one dropped with the
+	//socket and not asked for since, which would open another just to say so.
+	private clearOwnerNode( opcSubscriptions:Map<NodeKey, Map<Owner,ValueAsk>>, key:NodeKey, owner:Owner ):boolean{
+		const owners = opcSubscriptions.get( key ), ask = owners?.get( owner );
+		if( !ask )
+			return false;
+		owners!.delete( owner );
+		if( owners!.size )
+			return false;
+		opcSubscriptions.delete( key );
+		return ask.sent;
 	}
 	// remove all subscriptions for owner.
 	private clearOwner( owner:Owner ){
@@ -765,19 +782,20 @@ export class Gateway extends ProtoService<FromClient.Transmission,FromServer.Mes
 	//An events subscription (clients spec *Events*, #424):  SubscribeEvents on `node`, an object or view whose EventNotifier has the
 	//SubscribeToEvents bit, with the eight base fields and the browse paths `select` names, which the gateway merges into the node's one
 	//item with every other listener's.  The stream says when the ack came, `acked`, since a refreshConditions wants the item up (the
-	//Alarms view), and `restored` when a rebuild of the server's session put the item back, then delivers each event's fields in that order, and errors with an OpcError when the
-	//gateway or the server refuses the item - a node without the bit, a field it cannot read - or with the socket's error when the
-	//connection goes, after which the gateway has forgotten the item and the tab subscribes again.  Ended by its observer leaving,
-	//which sends UnsubscribeEvents unless another owner of this gateway still holds the node.  Subscribing the node again, under the
-	//same owner, is how a tab changes its list:  the session keeps one list per node.
+	//Alarms view), and `restored` when a rebuild of the server's session put the item back, then delivers each event's fields in that
+	//order.  It errors where the server refuses the item, with an OpcError - a node without the bit - or the gateway the request - a
+	//field it cannot read.  A dropped socket, or a gateway that can't do it yet, says `dropped`, once for each reason, and the item is
+	//asked for again as a value's is, the next `acked` saying it is back.  Ended by its observer leaving, which sends
+	//UnsubscribeEvents unless another owner of this gateway still holds the node.  Subscribing the node again, under the same owner,
+	//is how a tab changes its list:  the session keeps one list per node.
 	subscribeEvents( opcId:OpcId, node:NodeId, select:string[], owner:Owner ):Observable<EventPush>{
 		return new Observable<EventPush>( subscriber=>{
-			const live:EventLive = { opcId, node, select, subscriber };
+			const live:EventLive = { opcId, node, select, subscriber, sent: false };
 			this.#events.set( owner, live );
 			this.#sendEvents( live, owner );
 			return ()=>{
 				if( this.#events.get( owner )!==live )
-					return;//ended by a refusal, the socket, or a later subscribe under the owner
+					return;//ended by a refusal, or a later subscribe under the owner
 				this.#events.delete( owner );
 				if( live.acked && !this.#eventsHeld( opcId, node ) )
 					this.#unsubscribeEvents( opcId, node );
@@ -790,6 +808,7 @@ export class Gateway extends ProtoService<FromClient.Transmission,FromServer.Mes
 		this.sendPromise<void>( {unsubscribeEvents: request}, `unsubscribeEvents opcId: ${opcId}, node: ${node.uaString()}` ).catch( e=>console.warn( `unsubscribeEvents ${node.uaString()} - ${errorText(e)}` ) );
 	}
 	async #sendEvents( live:EventLive, owner:Owner ):Promise<void>{
+		live.sent = true;
 		const request:FromClient.SubscribeEvents = { opcId: live.opcId, node: Gateway.toProto( [live.node] )[0], select: live.select };
 		try{
 			const results = await this.sendPromise<FromServer.MonitoredItemCreateResult[]>( {subscribeEvents: request}, `subscribeEvents opcId: ${live.opcId}, node: ${live.node.uaString()}, fields: ${live.select.length}` );
@@ -805,13 +824,17 @@ export class Gateway extends ProtoService<FromClient.Transmission,FromServer.Mes
 				return;
 			}
 			live.acked = true;
+			live.down = undefined;
 			live.subscriber.next( {opcId: live.opcId, node: live.node, fields: [], acked: true} );//the item is up:  a refresh asked now reaches it
 		}
 		catch( e ){
-			if( this.#events.get( owner )===live ){
-				this.#events.delete( owner );
-				live.subscriber.error( e );
-			}
+			if( this.#events.get( owner )!==live || !live.sent )
+				return;//left, or lost with the socket, which #dropped has said and asks again for
+			const later = notYet( e );
+			if( later )
+				return this.#down( live, later, dropped=>live.subscriber.next( {opcId: live.opcId, node: live.node, fields: [], dropped} ) );
+			this.#events.delete( owner );
+			live.subscriber.error( e );
 		}
 	}
 	//an event of a node's item:  to every owner of the node here, each its own list's fields - the gateway projects per session, and a
@@ -875,17 +898,33 @@ export class Gateway extends ProtoService<FromClient.Transmission,FromServer.Mes
 	get name():string{ return this.instances[0].instanceName!; }
 	get slug():GatewaySlug{ return this.instances[0].instanceName!; }
 }
-//An event of an events subscription (spec *Events*):  the node's, with the fields of the subscription's list in its order, undefined
-//where the server left one empty.
 //what the gateway said, when it answered with an exception (ProtoService.processError):  a lost socket's rejection has no status
 export function gatewayAnswer( e:unknown ):{message:string; httpStatus:number}|undefined{
 	const error = (<{error?:{message?:string; httpStatus?:number}}>e)?.error;
 	return error && 'httpStatus' in error ? { message: error.message ?? "", httpStatus: error.httpStatus ?? 0 } : undefined;
 }
+//A failed request as a row's status.  An exception's code is one only where the OPC server or the connection to it failed:  Bad,
+//with no flags.  Any other's - a right the caller lacks, a connection of no such name - is 0 or a checksum of its text, which reads
+//as any status, Good among them, so it is the general Bad with the exception's words.
+function failureOf( e:unknown ):{sc:StatusCode; why?:string}{
+	const code = (<{error?:{sc?:number}}>e)?.error?.sc ?? 0;
+	return isBad( code ) && nameKey( code )==code ? { sc: code } : { sc: scBadUnexpectedError, why: gatewayAnswer( e )?.message || errorText( e ) };
+}
+//What a subscribe that isn't up yet says, for one to ask again:  the gateway's own failure - a server down, a session with it not
+//back.  None for a refusal, which no retry would change.
+function notYet( e:unknown ):string|undefined{
+	const answer = gatewayAnswer( e );
+	return answer && !(answer.httpStatus>=400 && answer.httpStatus<500) ? `The gateway could not subscribe:  ${answer.message}  Trying again.` : undefined;
+}
+//An event of an events subscription (spec *Events*):  the node's, with the fields of the subscription's list in its order, undefined
+//where the server left one empty.
 //refused:  no event, the status a change of the item's filter was refused with;  acked:  no event, the subscription's ack came Good;
-//restored:  no event, a rebuild of the server's session put the item back
-export type EventPush = { opcId:string; node:NodeId; fields:EventFields; refused?:StatusCode; acked?:boolean; restored?:boolean };
-type EventLive = { opcId:OpcId; node:NodeId; select:string[]; subscriber:Subscriber<EventPush>; acked?:boolean };
+//restored:  no event, a rebuild of the server's session put the item back;  dropped:  no event, why there are none until the next acked
+export type EventPush = { opcId:string; node:NodeId; fields:EventFields; refused?:StatusCode; acked?:boolean; restored?:boolean; dropped?:string };
+//A subscription a request's ack answers.  sent:  asked of the gateway on this socket;  down:  why it went, until the ack after
+type SocketAsk = { sent:boolean; down?:string };
+type ValueAsk = SocketAsk & { parameters?:WatchParameters };
+type EventLive = SocketAsk & { opcId:OpcId; node:NodeId; select:string[]; subscriber:Subscriber<EventPush>; acked?:boolean };
 //A historyEvents read:  from `start` to `end`, now when left out, the fields `select` adds to the base eight, at most `limit` events,
 //and the continuation of the page before.
 export type HistEventsArgs = { start:Date; end?:Date; select:string[]; limit?:number; continuation?:string };
@@ -893,8 +932,9 @@ export type HistEventsPage = { status:StatusCode; continuation?:string; events:E
 //a pushed Reading - Bad keeps the value the server holds, and sc says so.  A subscribe that FAILED is the one OpcError `value`:  a
 //refused request, not a reading.  The Reading's `source`/`server` are what the history trend places a push after its read by.
 //One with `revised` is no reading:  what the server revised the node's item to, from the ack or a MonitoredItemModified push
-//(spec *Watch list*) - a reader of values alone skips it.
-export type SubscriptionResult = Reading & {opcId:string, node:NodeId, revised?:Revised};
+//(spec *Watch list*) - a reader of values alone skips it.  Nor is one with `dropped`:  why the node has none until its next, which
+//leaves the last one shown stale.
+export type SubscriptionResult = Reading & {opcId:string, node:NodeId, revised?:Revised, dropped?:string};
 //A historian subscription's arguments (spec *Subscriptions*):  the group by its id, its nodes, and the time the snapshot starts
 //from - left out, it is now, and the snapshot is each node's value alone.
 export type HistSubscribeArgs = { group:number; nodes:NodeId[]; from?:Date };

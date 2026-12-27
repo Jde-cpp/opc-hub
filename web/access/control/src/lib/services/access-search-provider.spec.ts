@@ -1,5 +1,7 @@
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { AUTH_STORE } from 'jde-framework';
 import { AccessService } from './access-service';
 import { AccessSearchProvider } from './access-search-provider';
 import { Blank } from 'jde-spa/testing';
@@ -16,8 +18,8 @@ const access = {
 };
 
 describe( 'AccessSearchProvider', ()=>{
-	const create = ( section='access' )=>{
-		TestBed.configureTestingModule({ providers: [ provideRouter( [{path: section, component: Blank}] ), {provide: AccessService, useValue: access} ] });
+	const create = ( section='access', identity=signal<string|undefined>( 'bob' ) )=>{
+		TestBed.configureTestingModule({ providers: [ provideRouter( [{path: section, component: Blank}] ), {provide: AccessService, useValue: access}, {provide: AUTH_STORE, useValue: {identity}} ] });
 		const provider = TestBed.inject( AccessSearchProvider );
 		provider.invalidate();
 		return provider;
@@ -40,6 +42,18 @@ describe( 'AccessSearchProvider', ()=>{
 
 	it( 'leaves deleted users out', async ()=>{
 		expect( (await create().search('john', 'user', 10)).map(h=>h.title) ).toEqual( ["John Duffy"] );
+	} );
+
+	//reviews/angular-review4.md #16:  the names were kept for a minute, whoever came next
+	it( 'asks again for another user, and for nobody', async ()=>{
+		const identity = signal<string|undefined>( 'bob' ), provider = create( 'access', identity );
+		await provider.search( 'john', 'user', 10 );
+		access.queryArray.mockClear();
+		await provider.search( 'john', 'user', 10 );
+		expect( access.queryArray ).not.toHaveBeenCalled();
+		access.queryArray.mockRejectedValueOnce( new Error( 'refused' ) );
+		identity.set( undefined );
+		await expect( provider.search('john', 'user', 10) ).rejects.toThrow( 'refused' );
 	} );
 
 	it( 'routes groups and roles the same way', async ()=>{

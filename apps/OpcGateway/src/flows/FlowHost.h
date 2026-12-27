@@ -70,22 +70,24 @@ namespace Jde::Opc::Gateway{
 		//deployFlow's (spec *Flows*):  Update on the flow, the graph read and admitted for the deployer, the version written
 		//and made the flow's current one, and the flow, when it is enabled, restarted from it alone.  Dropped:  what the
 		//run before it held or had queued, counted as its Stop counts them.  A refusal is thrown with its node, and the
-		//flow runs on as it was.  A start that fails once the version is written answers with its Fault, and is tried again.
+		//flow runs on as it was.  `read`:  the flow's newest version as the caller read it, 0 for none, and a Conflict where one has
+		//been written since:  the graph was drawn over another's, which it would take away.  Unchecked with none sent.  A start that fails once the version is written answers with its Fault, and is tried again.
 		struct Deployed final{ uint32 Version; TimePoint Time; string UserName; bool Running; optional<Flows::Fault> Fault; uint Dropped; };
 		struct DeployAwait final : AnyAwait<Deployed>{
-			DeployAwait( FlowHost& host, FlowPK flow, jvalue&& graph, string&& comment, QL::Creds&& deployer, SL sl )ι:
-				AnyAwait<Deployed>{ sl }, Flow{ flow }, Graph{ move(graph) }, Comment{ move(comment) }, Deployer{ move(deployer) }, _host{ host }
+			DeployAwait( FlowHost& host, FlowPK flow, jvalue&& graph, string&& comment, optional<uint32> read, QL::Creds&& deployer, SL sl )ι:
+				AnyAwait<Deployed>{ sl }, Flow{ flow }, Graph{ move(graph) }, Comment{ move(comment) }, Read{ read }, Deployer{ move(deployer) }, _host{ host }
 			{}
 			const FlowPK Flow;
 			jvalue Graph;
 			string Comment;
+			const optional<uint32> Read;
 			QL::Creds Deployer;
 		protected:
 			α Suspend()ι->void override{ _host.Deploying( *this ); }
 		private:
 			FlowHost& _host;
 		};
-		α Deploy( FlowPK id, jvalue graph, string comment, QL::Creds deployer, SRCE )ι->DeployAwait{ return { *this, id, move(graph), move(comment), move(deployer), sl }; }
+		α Deploy( FlowPK id, jvalue graph, string comment, optional<uint32> read, QL::Creds deployer, SRCE )ι->DeployAwait{ return { *this, id, move(graph), move(comment), read, move(deployer), sl }; }
 		//injectFlow's:  the inject node's message, or `message` in its place.  Refused for a flow that is not running and
 		//for a node that is not an inject of it.
 		α Inject( FlowPK id, sv node, const jobject* message, SRCE )ε->void;

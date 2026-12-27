@@ -9,6 +9,7 @@ on:
     paths: &paths
       - web/**
       - '**/*.proto' # generated into jde-proto (web/framework/scripts/generate-protos.sh)
+      - apps/OpcGateway/src/types/ServerCnnctn.cpp # its reserved slugs, which web/opc/site/app/reserved-slugs.spec.ts reads
       - build/common.sh
       - build/common-error.sh
       - CMakePresets.common.json # JDE_VERSION, stamped onto the workspace by setup.sh

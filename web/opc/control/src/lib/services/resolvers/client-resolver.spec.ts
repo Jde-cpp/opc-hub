@@ -122,11 +122,11 @@ describe( 'ClientResolver.load on a connection described before', ()=>{
 //router reports as a NavigationCancel, not the NavigationError RecentVisits drops a page on.  It forgets the page itself, for
 //a connection the gateway does not have;  a failed query is transient.
 describe( 'ClientResolver on a connection that is gone', ()=>{
-	const open = ( querySingle:()=>Promise<unknown> )=>openRoute( {routes: [{ path: 'gateways/:gateway', children: [
+	const open = ( querySingle:()=>Promise<unknown>, gatewayDown=false )=>openRoute( {routes: [{ path: 'gateways/:gateway', children: [
 		{ path: ':connection', component: Blank, providers: [ClientResolver], resolve: {pageData: ClientResolver} },
 		{ path: '', component: Blank }
 	]}], providers: [
-		{ provide: GATEWAY_SERVICE, useValue: {gateway: async ()=>slugQl( querySingle, {collection: 'serverConnections', type: 'ServerConnection', slug: 'gw', query: async ()=>({})} )} },
+		{ provide: GATEWAY_SERVICE, useValue: {gateway: async ()=>{ if( gatewayDown ) throw new Error( "Failed to fetch" ); return slugQl( querySingle, {collection: 'serverConnections', type: 'ServerConnection', slug: 'gw', query: async ()=>({})} ); }} },
 		{ provide: OpcStore, useValue: {getConnection: async ()=>({})} }
 	], url: '/gateways/gw/plc1'} );
 
@@ -139,5 +139,13 @@ describe( 'ClientResolver on a connection that is gone', ()=>{
 	it( 'keeps the page when the query merely failed', async ()=>{
 		const { forget } = await open( async ()=>{ throw new Error( "(500)gateway error" ); } );
 		expect( forget ).not.toHaveBeenCalled();
+	} );
+	//reviews/angular-review4.md #22:  the gateway was looked up ahead of the `try`, so the click did nothing, and as a
+	//NavigationError it took the page off Recently visited
+	it( 'says so when the gateway does not answer, and goes back to its page', async ()=>{
+		const { router, forget, snackbar } = await open( async ()=>null, true );
+		expect( snackbar.exception ).toHaveBeenCalledWith( "Could not load 'plc1'", expect.any(Error) );
+		expect( forget ).not.toHaveBeenCalled();
+		expect( router.url ).toBe( '/gateways/gw' );
 	} );
 } );

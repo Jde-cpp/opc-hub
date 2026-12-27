@@ -1,7 +1,7 @@
 import { inject, Injectable } from '@angular/core';
-import { ActivatedRouteSnapshot, Resolve, Router, RouterStateSnapshot } from '@angular/router';
-import { RecentVisits, RouteItem, RouteStore } from 'jde-spa';
-import { SnackbarService } from 'jde-framework';
+import { ActivatedRouteSnapshot, Resolve, RouterStateSnapshot } from '@angular/router';
+import { RouteItem, RouteStore } from 'jde-spa';
+import { ResolverExits, SlugNotFoundError } from 'jde-framework';
 import { Resource } from '../model/resource';
 import { AccessService } from './access-service';
 
@@ -15,19 +15,14 @@ export type ResourcePageData = { resource:Resource; routing:RouteItem; accessUrl
 @Injectable()
 export class ResourceResolver implements Resolve<ResourcePageData>{
 	#access = inject( AccessService );
-	#router = inject( Router );
-	#snackbar = inject( SnackbarService );
-	#recentVisits = inject( RecentVisits );
+	#exits = inject( ResolverExits );
 	#routeStore = inject( RouteStore );
 
 	async resolve( route:ActivatedRouteSnapshot, state:RouterStateSnapshot ):Promise<ResourcePageData>{
+		const exit = this.#exits.start( state.url );
 		const schema = route.paramMap.get( "schema" )!, slug = route.paramMap.get( "slug" )!;
 		const accessUrl = `/${route.parent!.url.map( s=>s.path ).join( '/' )}`;
 		const listUrl = `${accessUrl}/resources`;
-		const back = ()=>{//not '..', which takes off one segment - '<list>/<schema>' is no page
-			this.#router.navigateByUrl( listUrl ).catch( e=>console.warn("The redirect failed.", e) );
-			return null as unknown as ResourcePageData;
-		};
 		const find = ( list:Resource[] )=>list.find( r=>r.schema==schema && r.slug==slug );
 		let resources:Resource[], resource:Resource|undefined;
 		try{
@@ -36,15 +31,11 @@ export class ResourceResolver implements Resolve<ResourcePageData>{
 				resources = await this.#access.loadResources( true );
 				resource = find( resources );
 			}
+			if( !resource )
+				throw new SlugNotFoundError( slug, `There is no resource '${schema}/${slug}'.` );
 		}
 		catch( e ){
-			this.#snackbar.exception( `Could not load '${schema}/${slug}'.`, e );
-			return back();
-		}
-		if( !resource ){
-			this.#snackbar.error( `There is no resource '${schema}/${slug}'.` );
-			this.#recentVisits.forget( RecentVisits.bare(state.url) );//the redirect is a NavigationCancel, so RecentVisits never sees the failure
-			return back();
+			return exit.failed( e, `Could not load '${schema}/${slug}'.`, listUrl );//not '..', which takes off one segment - '<list>/<schema>' is no page
 		}
 		const siblings = ResourceResolver.siblings( resources );
 		this.#routeStore.setChildren( listUrl, siblings );//the crumb's name - the list's own entry holds only the page it showed

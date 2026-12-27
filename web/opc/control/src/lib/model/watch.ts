@@ -16,8 +16,8 @@ export type WatchFilter = { trigger?:EDataChangeTrigger; deadbandType:EDeadbandT
 export type WatchParameters = { samplingInterval?:number; queueSize?:number; discardOldest?:boolean; filter?:WatchFilter };
 //What the ack, or a MonitoredItemModified push, says the item runs at:  the server's revised values, and the status of a modify
 //it refused - the item then stands as it was, at the values given.  No values where a request to change them failed before the
-//server answered:  the item runs at the ones held.
-export type Revised = { samplingInterval?:number; queueSize?:number; sc:StatusCode };
+//server answered:  the item runs at the ones held.  `why` in words, where the status is only the general one.
+export type Revised = { samplingInterval?:number; queueSize?:number; sc:StatusCode; why?:string };
 
 //A row as the profile store keeps it (spec *Open questions* #13, per user):  the connection, the node and what it asks.  What the
 //node is - its name, type, value - is read again each time the list opens.
@@ -94,6 +94,7 @@ export class WatchRow{
 	setReading( r:Reading ){
 		const shown = this.#shown;
 		this.sc = r.sc ?? 0;
+		this.refused = r.value instanceof OpcError ? r.value.cause : undefined;
 		const usable = r.value instanceof OpcError ? undefined : r.value;
 		if( usable!==undefined || !isBad( this.sc ) )
 			this.value = usable;
@@ -105,7 +106,7 @@ export class WatchRow{
 	}
 	get #shown():string{ return `${this.sc ?? ""}:${valueString( <any>this.value )}`; }
 	revise( r:Revised ){
-		this.revised = { samplingInterval: r.samplingInterval ?? this.revised?.samplingInterval, queueSize: r.queueSize ?? this.revised?.queueSize, sc: r.sc };
+		this.revised = { samplingInterval: r.samplingInterval ?? this.revised?.samplingInterval, queueSize: r.queueSize ?? this.revised?.queueSize, sc: r.sc, why: r.why };
 	}
 	readonly opc:CnnctnSlug;
 	readonly node:NodeId;
@@ -113,7 +114,10 @@ export class WatchRow{
 	uaNode?:UaNode;
 	path?:string;//the node's page path from Root, as the gateway places it - none for a node it cannot place
 	value?:unknown;
+	get stale():boolean{ return isBad( this.sc ) || !!this.dropped; }//`value` is the last one known, not a current reading:  shown dimmed
+	dropped?:string;//why its subscription brings no readings just now (SubscriptionResult)
 	sc?:StatusCode;//the reading's quality;  undefined = no reading yet
+	refused?:string;//why the gateway refused its subscription, where `sc` is only the general Bad
 	sourceTime?:Date;
 	serverTime?:Date;
 	revised?:Revised;//none until the ack

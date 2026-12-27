@@ -5,7 +5,7 @@
 		<ng-template mat-tab-label>Editor</ng-template>
 		<ng-template matTabContent>
 			@if( source(); as s ){
-				<flow-editor [gateway]="gateway" [flow]="row" [source]="s" [refusals]="refusals()" (deployed)="onDeployed($event)" (enabledChange)="onEnabled($event)"></flow-editor>
+				<flow-editor [gateway]="gateway" [flow]="row" [source]="s" [versions]="versions()" [refusals]="refusals()" (deployed)="onDeployed($event)" (enabledChange)="onEnabled($event)" (outdated)="refreshVersions()" (open)="openVersion($event)"></flow-editor>
 			}
 			@else if( versionsError(); as e ){
 				<div class="jde-empty" role="alert">

@@ -13,19 +13,16 @@ survives. The tracked sources are linked in:
 | tracked source | appears in the workspace as | link |
 |---|---|---|
 | `web/<lib>/control/src/{lib,public-api.ts,styles,assets}` | `my-workspace/projects/jde-<lib>/src/…` | symlink |
-| `web/opc/site/**` (except `assets`) | `my-workspace/src/**` | **hard link** (`web/opc/scripts/setup.sh`) |
-| `web/opc/site/assets` | `my-workspace/src/assets` | symlink (`setup.sh`) |
+| `web/opc/site` | `my-workspace/src` | symlink (`web/opc/scripts/setup.sh`) |
 | `web/proto` | `my-workspace/proto`, mapped as the `jde-proto/*` tsconfig path | symlink |
 
-Editing **through a symlink is fine** — the write lands in the tracked file under
-`web/<lib>/control`, and `ng serve` picks it up without a restart.
+Editing **through a symlink is fine** — the write lands in the tracked file, and `ng serve` picks it up without a restart.
+Never hard-link a source in: an editor's save, a git switch and a pull each replace the file, which splits the link, and the
+build then runs the old copy.  Link a folder, not a file, where the build copies what is in it: a file's symlink under `public/`
+is copied to the dist as a symlink, so the site's icons come from `src` by an `assets` entry `setup.sh` writes.
 
-Editing a **hard-linked** `my-workspace/src` file is not: any tool that replaces the file rather
-than writing it in place (most editors, and the Edit tool) breaks the link, and the change
-silently stops being tracked. Prefer editing `web/opc/site/…` directly; if you did edit the
-workspace copy, re-link it with `ln -f <site-file> <workspace-file>` or re-run
-`web/opc/scripts/setup.sh`.  Its `ng build` keeps unhashed output names (`main.js`) unless run as
-`setup.sh --release`, which the workflows' tag runs do; the installers never pack the `*.map` files.
+`setup.sh`'s `ng build` keeps unhashed output names (`main.js`) unless run as `setup.sh --release`, which the workflows' tag
+runs do; the installers never pack the `*.map` files.
 
 `preserveSymlinks` is set in both `angular.json` and `tsconfig.json` and must stay — without it
 tsc and esbuild resolve the library sources to their real paths outside the workspace, which
@@ -77,6 +74,14 @@ signal, which the History toolbar and the OEE pages' notices read too. Specs sub
 URL import: with literal `import('highcharts/esm/…')` specifiers, which esbuild bundles into the test only (`BundledHighcharts`
 of `jde-framework/testing`), or with a rejection and `fetch` stubbed (`stubFetch` and `fetchAnswer`, beside it) for the absent
 and failed cases. A component that only reads the state gets `{state: signal(…)}`.
+
+## The fonts
+
+The site serves its own fonts and asks Google Fonts for nothing, since a plant's network may not reach it:  without the icon font every
+icon is its name in letters.  `jde-spa.sh` installs `@fontsource/roboto` and `material-icons` at exact versions, and jde-spa's
+`styles/_fonts.scss`, which `_general.scss` uses, takes from them the weights 400 and 500 and the `material-icons` class.  The build
+lays the files in `media/`.  A site's `index.html` has no font `<link>`, and one that comes back is a silent fetch at every visit.
+An icon is one of Material Icons, by `mat-icon`, never Material Symbols, which has names the font lacks (`monitoring`).
 
 ## The flow editor's canvas
 
@@ -160,17 +165,55 @@ Four libraries plus the `my-workspace` application. Dependencies run one way:
 jde-spa  →  jde-framework  →  jde-access  →  jde-opc
 ```
 
-with `jde-proto` (generated, `web/proto`) consumed by `jde-framework` and `jde-opc`.
+with `jde-proto` (generated, `web/proto`) consumed by `jde-framework` and `jde-opc`.  What a library may import, its specs included,
+is what its `control/package.json` declares, and nothing by a path that leaves its `control/src`.  The site's build and `ng test`
+compile an import against the order, so `create-workspace.sh`, which every `setup.sh` runs, holds the libraries to it with
+`web/framework/scripts/check-order.mjs`.
 `jde-proto` is a plain package, not an Angular library — it has no `dist`, is imported by bare
 specifier (`jde-proto/App.FromServer`) so ng-packagr externalizes it, and must never be copied
 back inside a library.
+
+## The session
+
+`AuthStore` (jde-framework) owns who is signed in and their session, for every service of the page;  a service only carries the
+credential.  A request waits for its `settled()`, which checks the stored session or opens one, and a refused one, a REST 401 or a
+handshake's, goes to its `replace()`, which renews a Google user's and signs any other out:  one of each at a time for the whole
+page, so no service keeps a queue, a renewal or a copy of the user of its own.  Both read the store again after each step, and what
+another window or a sign-in stored meanwhile stands.  Sessions are opened, checked and ended at the application server alone
+(`ISessionServer`, which `AppService` registers), since it refuses one that a stand-alone gateway or an OpcServer opens itself.  A
+password goes to the gateway's `/login`, which answers with the application server's session, and a sign-out is `AppService.logout`
+for every provider.  A sign-in is stored whole by `signIn`, never `append`ed over the last user.
+
+What is kept for one user - a cache of rows' names, the profile's rows, the rights - is keyed by `AuthStore.identity`, undefined for
+nobody and the guest, never by the session's id, which changes under the one user.  The browsed route names go as it changes.  A
+mutation is sent only as whoever made it:  `postRaw` refuses it, a 401, once their session is found ended or another has signed in.
+
+## The socket
+
+`ProtoService` (jde-framework) binds its socket to the stored session and sends nothing on it before that:  a request waits in the
+backlog until the server has taken the handshake.  A protocol's service handles no `ack` of its own.  `AuthStore.onChange` tells it of
+every change of the stored user:  a session renewed is bound on the same socket, and another user, a sign-out included, takes a new
+one.  A socket it can't bind is closed, never used unbound.
+
+A page keeps no retry timer for a subscription.  `Gateway` holds what each owner asked for and asks again `histRetryDelay` after a
+drop, until the gateway is back, and the stream stays open meanwhile:  a value's and an event's say `dropped` with the reason, the
+historian's, OEE's and a flow's by an event of that kind.  The page marks what it shows stale and says why.  A stream ends only where
+the gateway or the server refused it.
+
+## The profile
+
+`ProfileStore` (jde-spa) keeps a signed-in user's settings on the server, a row per key.  A page changes its row with
+`update( key, default, change )` as the user makes the change, never on the way out:  `change` is given the value the server holds,
+so a row the page could not read, or another tab has written since, is not lost.  `load` answers its default for a failed read.  So
+`save`, which writes a row whole, refuses a key that was not read, and is for `ViewSet` alone:  a list's views are several rows, so it
+reads them again before each change's writes and puts over them only what its own tab changed.  A key for something of a node is made with `nodePath` (`opc/control/src/lib/model/node-id.ts`), which names the gateway and the
+connection:  a NodeId alone is another node's too, on the next connection.
 
 ## Routed pages are loaders, not barrel exports
 
 `app.routes.ts` imports every library barrel statically (resolvers, services, table settings), so
 `loadComponent: ()=>import('jde-opc').then( m=>m.Page )` splits nothing off: a dynamic import of a barrel needs its whole
-namespace, and every page the barrel exports lands in the initial bundle (#351 - 1.99 MB against a 2 MB budget; the
-budget now errors at 1.4 MB, so a page sliding back into `main` fails the build). Each library instead exports its routed
+namespace, and every page the barrel exports lands in the initial bundle (#351 - 1.99 MB against a 2 MB budget). Each library instead exports its routed
 pages as loaders from one file, `lib/pages/<lib>-pages.ts` (`opc-pages.ts`, `access-pages.ts`, `framework-pages.ts`,
 `spa-pages.ts`), and the barrel does not export the page class:
 
@@ -188,10 +231,27 @@ imports the page's *file*, so:
 - a component another library embeds by name (`QLList`, in jde-opc's gateway page) keeps its export, and still splits as long as
   every importer is itself lazy.
 
-Check with the metafile: `ng build my-workspace --stats-json` writes `dist/my-workspace/browser-stats.json`; a page's `.ts`
-must be an input of a lazy output, not of `main` or of a chunk `main` imports statically (`imports[].kind ==
-"import-statement"`). A build that fails the budget writes no metafile - raise `maximumError` in the generated `angular.json`
-from a backup and restore it afterwards.
+`setup.sh` holds the build to this with `web/framework/scripts/check-lazy.mjs`, so a pull request's CI run does too.  It reads the
+metafile, `dist/my-workspace/browser-stats.json`, which `ng build my-workspace --stats-json` writes, and fails where the initial
+bundle holds a component of a `lib/pages` folder or a file that is imported dynamically, or where a page's chunks hold what a page
+loads on demand:  the flow editor's canvas, the block editor, the floor's editor, the assistant's panel and `marked`.  What comes
+with each of those alone - its package, its model - is in the script's `onDemand` table, by library, and a file made, renamed or
+moved behind one is named there.  By hand, from the workspace: `node ../../framework/scripts/check-lazy.mjs
+dist/my-workspace/browser-stats.json`.  The budget is for what grows in the initial bundle:  1.31 MB, with a warning at 1.35 and an
+error at 1.4.  A build that fails it writes no metafile - raise `maximumError` in the generated `angular.json` from a backup and
+restore it afterwards.
+
+## Resolvers
+
+A resolver with no page to show leaves through a `ResolverExit` (jde-framework), taken as `resolve()` starts,
+`inject( ResolverExits ).start( state.url )`:  its `failed`, `error`, `forget` and `to` hold the toast, the page dropped from Recently
+visited and the redirect.  The router drops what a superseded resolver answers but not what it does, so the exit says nothing and
+goes nowhere once its navigation is over;  a resolver that writes to a store the page shares asks `exit.current` first.  A row the url
+names and no table has, `$new` where none can be added included, is a `SlugNotFoundError`.
+
+A route whose resolver reads a parent's params is resolved again by the default policy or `paramsOrQueryParamsChange`, never a
+`pathParams…` one, which compares the route's own segments alone.  The node page's route is jde-opc's `nodePageRoute`, which the
+site takes whole.
 
 ## Route rights
 
@@ -210,10 +270,10 @@ navigated as its tree, never as a string. A route that is a page and no place to
 The rights are `RightsStore`'s:  the `resources` list for what is enforced and `userRights` with no id for the caller's own,
 joined by `canRead`, which answers false only where the server would refuse, and undefined - open - for what it can not know.
 It reads when a guard asks, never from an effect on the user:  a password sign-in signs out and then posts, and a request
-between the two opens a session whose late answer replaces the sign-in. It asks `userRights` only of a session the server knows
-a user for (`isLoggedIn()`, or `readActive()` for the guest's):  an anonymous one's 401 signs it out through `handle401`.  An
-anonymous session refused the `resources` list, the same 401, is not asked it again until No access' Try again.  A mutation
-through any `AppService` reads the rights again, one `MutationCount` for them all, not `AccessService`'s alone.
+between the two opens a session for nobody. It asks `userRights` only of a session the server knows a user for (`AuthStore`'s
+`isLoggedIn()`, or `isActive()` for the guest's):  an anonymous one's 401 has it replaced for nothing.  An anonymous session refused the `resources` list, the same 401, is not asked it again until No access' Try again.  A mutation
+through any `AppService` reads the rights again, one `MutationCount` for them all, not `AccessService`'s alone.  A write that changes
+no right and comes often, as the profile's do with each page visited, is sent by `postQL`, which counts nothing.
 
 A page's actions ask the same store (#760):  `held( key, criteria? )` gives the table's rights, the row's (its own resource where
 that is enforced, else the table's, as `Authorize` resolves it) and whether the caller administers the row;  `may` tests one right.
@@ -273,6 +333,9 @@ are the rules of it the repo holds, and where the repo differs.
 - A dependency is `#x = inject( T )`, with no type repeated - `inject` infers it from the class or the typed token.  One a
   template, a spec or another class reads is a plain field, `x = inject( T )`, and one a subclass reads is `protected`.
 - Indent with tabs, in `.ts`, `.html` and `.scss` alike.
+- A component that is not routed - a tab's content, a list inside a page - takes what it shows as an input, since the route outlives
+  it.  One that has to read the route ends its subscription with `takeUntilDestroyed( this.#destroyRef )`.  What it awaits before it
+  subscribes, saves or emits is checked after against a `Latest` ticket, which its `ngOnDestroy` moves on.
 - A resolver is a class implementing `Resolve<T>`, provided on its route;  `helpTopicResolver` is the one `ResolveFn`.
 
 ## Commands
@@ -293,8 +356,9 @@ Run `ng` from `web/opc/my-workspace`.
   the folders for. They are never exported from a public-api, and the library builds exclude `src/testing/**`. A spec imports
   its own library's helpers and those below it:  the route, router, title, profile and `screenSize` stubs, `flush`/`stable`
   and `Blank` from jde-spa;  the detail-page harness, `openRoute`, `snackbarStub`, `dialogStub`, `qlAnswering`, the schema
-  builders, `BundledHighcharts` and the `fetch` stubs from jde-framework;  `TestGateway`, `fakeGateway` and the node and
-  historian fixtures from jde-opc.
+  builders, `BundledHighcharts`, `SocketProtoService` (a ProtoService on sockets the test answers), `sessionServer` (an HttpClient before a server that holds
+    sessions) and the `fetch` stubs from
+  jde-framework;  `TestGateway`, `fakeGateway` and the node and historian fixtures from jde-opc.
 - **A spec is written one way:**
   - `describe`, `it`, `expect` and `vi` are vitest globals, so nothing imports from `'vitest'`.  A mock's type is
     `ReturnType<typeof vi.fn>` or its helper's.

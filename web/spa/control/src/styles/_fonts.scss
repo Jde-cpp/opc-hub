@@ -1,0 +1,6 @@
+// The site's fonts, from their npm packages (jde-spa.sh), which the build lays in media/ and the site serves itself:  a plant's
+// network may not reach Google Fonts, and without the icon font every icon is its name in letters.  Roboto in the two weights
+// Material's typography and ours use, the bold drawn from the 500, and the class mat-icon draws with.
+@use '@fontsource/roboto/400.css' as roboto-regular;
+@use '@fontsource/roboto/500.css' as roboto-medium;
+@use 'material-icons/iconfont/filled.css' as material-icons;

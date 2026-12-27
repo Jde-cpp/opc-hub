@@ -1,6 +1,7 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
+import { AUTH_STORE } from 'jde-framework';
 import { User as SignedIn } from 'jde-spa';
 import { flush } from 'jde-spa/testing';
 import { UserRightsRow } from '../model/effective-right';
@@ -106,15 +107,15 @@ describe( 'RightsStore', ()=>{
 		const signedIn = ()=>!!( stored()?.jwt || stored()?.id );
 		const answer = <T>( x:T|HttpErrorResponse )=>x instanceof HttpErrorResponse ? Promise.reject( x ) : Promise.resolve( x );
 		const access = {
-			user: stored, isLoggedIn: signedIn, isGuest: ()=>guest && !signedIn(), changes: signal( 0 ),
+			changes: signal( 0 ),
 			loadResources: vi.fn( ( _refresh?:boolean )=>answer( server.resources ) ),
-			readActive: vi.fn( async ()=>guest = server.active ),
 			ownRights: vi.fn( ()=>answer( server.rows ) ),
 			queryArray: vi.fn( ( _ql:string, _vars?:object )=>answer( server.slug ) )
 		};
 		let guest = false;
-		TestBed.configureTestingModule( {providers: [{ provide: AccessService, useValue: access }]} );
-		return { store: TestBed.inject( RightsStore ), server, access, stored };
+		const auth = { identity: ()=>stored()?.id, isLoggedIn: signedIn, isGuest: ()=>guest && !signedIn(), isActive: vi.fn<()=>Promise<boolean|undefined>>( async ()=>guest = server.active ) };
+		TestBed.configureTestingModule( {providers: [{ provide: AccessService, useValue: access }, { provide: AUTH_STORE, useValue: auth }]} );
+		return { store: TestBed.inject( RightsStore ), server, access, auth, stored };
 	};
 	//the windows the store holds an answer for, for one test
 	const within = async ( ages:{refusalAge?:number; passAge?:number}, test:()=>Promise<void> )=>{
@@ -125,7 +126,7 @@ describe( 'RightsStore', ()=>{
 	};
 
 	it( 'reads the tables, then the rights of who is signed in, once for everyone asking', async ()=>{
-		const { store, server, access } = create( {user: {id: 'opc\\alice'}} );
+		const { store, server, access, auth } = create( {user: {id: 'opc\\alice'}} );
 		server.rows = [own(groups, Rights.Read)];
 		const answers = await Promise.all( [store.missing({all: [groups]}), store.missing({all: [groups]})] );
 		expect( answers ).toEqual( [[], []] );
@@ -133,13 +134,13 @@ describe( 'RightsStore', ()=>{
 		expect( access.loadResources ).toHaveBeenCalledTimes( 1 );
 		expect( access.loadResources ).toHaveBeenCalledWith( true );//the page's own list may be from before an Enforced toggle
 		expect( access.ownRights ).toHaveBeenCalledTimes( 1 );
-		expect( access.readActive ).not.toHaveBeenCalled();
+		expect( auth.isActive ).not.toHaveBeenCalled();
 	} );
 	it( 'asks no rights of a session nobody signed in to, and refuses it what is enforced', async ()=>{
-		const { store, access } = create();
+		const { store, access, auth } = create();
 		expect( await store.missing({all: [groups, 'gateway/flows']}) ).toEqual( [groups] );
-		expect( access.readActive ).toHaveBeenCalledTimes( 1 );
-		expect( access.ownRights ).not.toHaveBeenCalled();//a 401, which would sign the session out
+		expect( auth.isActive ).toHaveBeenCalledTimes( 1 );
+		expect( access.ownRights ).not.toHaveBeenCalled();//a 401, for which the session would be replaced
 	} );
 	it( "asks the guest's, whose session the server knows a user for", async ()=>{
 		const { store, server, access } = create( {active: true} );
@@ -148,8 +149,8 @@ describe( 'RightsStore', ()=>{
 		expect( access.ownRights ).toHaveBeenCalledTimes( 1 );
 	} );
 	it( 'passes where /serverSettings did not answer, which is no session nobody signed in to', async ()=>{
-		const { store, access } = create( {active: true} );
-		access.readActive.mockResolvedValueOnce( undefined );
+		const { store, access, auth } = create( {active: true} );
+		auth.isActive.mockResolvedValueOnce( undefined );
 		expect( await store.missing({all: [groups]}) ).toEqual( [] );
 		expect( access.ownRights ).not.toHaveBeenCalled();
 	} );
@@ -229,6 +230,16 @@ describe( 'RightsStore', ()=>{
 		expect( await store.missing({all: [groups]}) ).toEqual( [] );
 		expect( access.loadResources ).toHaveBeenCalledTimes( 2 );
 	} ) );
+	it( "reads an old answer again before it says what is held, once for a page's several asks", async ()=>{
+		const { store, server, access } = create( {user: {id: 'opc\\alice'}} );
+		server.rows = [own(groups, Rights.Read)];
+		expect( await store.may( groups, undefined, Rights.Create ) ).toBe( false );
+		server.rows = [own(groups, Rights.Read | Rights.Create)];
+		expect( await store.may( groups, undefined, Rights.Create ) ).toBe( false );
+		expect( access.loadResources ).toHaveBeenCalledTimes( 1 );
+		await within( {passAge: -1}, async ()=>expect( await Promise.all( [store.may( groups, undefined, Rights.Create ), store.may( groups, undefined, Rights.Read )] ) ).toEqual( [true, true] ) );
+		expect( access.loadResources ).toHaveBeenCalledTimes( 2 );
+	} );
 	it( 'reads now where it is asked to', async ()=>{
 		const { store, server, access } = create( {user: {id: 'opc\\alice'}} );
 		await store.missing( {all: [groups]} );
@@ -244,7 +255,7 @@ describe( 'RightsStore', ()=>{
 	} );
 	it( 'asks a session nobody signed in to for the tables once they are refused, again only where it is asked to', ()=>within( {refusalAge: -1, passAge: -1}, async ()=>{
 		const { store, server, access } = create();
-		server.resources = refusal( 401 );//which signs the session out
+		server.resources = refusal( 401 );//which replaces the session
 		expect( await store.missing({all: ['access/resources']}) ).toEqual( ['access/resources'] );
 		expect( await store.missing({all: [groups]}) ).toEqual( [] );
 		await flush();

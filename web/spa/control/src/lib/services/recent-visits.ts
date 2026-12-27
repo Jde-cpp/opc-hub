@@ -42,7 +42,7 @@ export class RecentVisits{
 		const sectionIcon = this.#router.config.find( r=>r.path==section && r.data?.['icon'] )?.data!['icon'];
 		const visit:RecentVisit = { url, title: titles.at(-1) ?? url, path: titles.slice(-3, -1).join(' › '), section, icon: crumbs.at(-1)?.icon ?? sectionIcon, at: Date.now() };
 		await this.#ready();//so a visit made while the history loads lands on top of it rather than being overwritten by it
-		this.#set( [visit, ...this.visits().filter(v=>v.url!=url)].slice(0, RecentVisits.max) );
+		this.#change( url, visit );
 	}
 	//A page that no longer opens:  its resolver says so (DetailResolver and the rest catch and redirect, which the router reports
 	//as a NavigationCancel), or the navigation errors.  After the load - a deep link to a deleted page fails before anything
@@ -50,9 +50,14 @@ export class RecentVisits{
 	async forget( url:string ):Promise<void>{
 		await this.#ready();
 		if( this.visits().some(v=>v.url==url) )
-			this.#set( this.visits().filter(v=>v.url!=url) );
+			this.#change( url );
 	}
-	clear():void{ this.#set( [] ); }
+	clear():void{
+		this.#changes.clear();
+		this.#cleared = true;
+		this.visits.set( [] );
+		this.#saveLater();
+	}
 
 	static bare( url:string ):string{ return url.split( /[?#]/ )[0]; }
 	//the history saved before this session, behind anything already opened in it
@@ -67,6 +72,10 @@ export class RecentVisits{
 		if( user!==this.#user || !this.#loading ){
 			const previous = this.#user;
 			this.#user = user;
+			if( previous ){//theirs, not the next user's
+				this.#changes.clear();
+				this.#cleared = false;
+			}
 			this.#loading = this.#store.load<RecentVisit[]>( RecentVisits.key, [] )
 				.catch( e=>{ console.warn( 'Could not load the recently visited pages.', e ); return [] as RecentVisit[]; } )
 				.then( saved=>this.visits.update( mine=>RecentVisits.merge(previous ? [] : mine, Array.isArray(saved) ? saved.map(v=>this.#rename(v)) : []) ) );
@@ -85,12 +94,43 @@ export class RecentVisits{
 		const first = segments.length-1-parts.length;
 		return { ...visit, title: name(segments.length-1) ?? visit.title, path: parts.map( (p, k)=>name(first+k) ?? p ).join(' › ') };
 	}
-	#set( visits:RecentVisit[] ):void{
-		this.visits.set( visits );
-		clearTimeout( this.#saveTimer );
-		this.#saveTimer = setTimeout( ()=>this.#store.save( RecentVisits.key, this.visits() )
-			.catch( e=>console.warn('Could not save the recently visited pages.', e) ), RecentVisits.saveDelay );
+	#change( url:string, visit?:RecentVisit ):void{
+		this.#changes.delete( url );//the latest is last
+		this.#changes.set( url, visit );
+		this.visits.update( visits=>this.#changed(visits) );
+		this.#saveLater();
 	}
+	//`visits` with what this tab has changed since its last write
+	#changed( visits:RecentVisit[] ):RecentVisit[]{
+		const opened = [...this.#changes.values()].filter( v=>v!=undefined ).reverse();
+		return [...opened, ...( this.#cleared ? [] : visits.filter(v=>!this.#changes.has(v.url)) )].slice( 0, RecentVisits.max );
+	}
+	#saveLater():void{
+		clearTimeout( this.#saveTimer );
+		this.#saveTimer = setTimeout( ()=>this.#save(), RecentVisits.saveDelay );
+	}
+	//The changes made to the list the server holds, which another tab adds to and a failed load never saw.  They are kept until a
+	//read lets them be made.
+	async #save():Promise<void>{
+		const user = this.#user;
+		if( user!==( this.#profile?.userKey() ?? null ) )
+			return;
+		try{
+			const saved = await this.#store.update<RecentVisit[]>( RecentVisits.key, [], held=>{
+				const visits = this.#changed( Array.isArray(held) ? held : [] );
+				this.#changes.clear();
+				this.#cleared = false;
+				return visits;
+			} );
+			if( saved && this.#user===user )
+				this.visits.set( this.#changed(saved.map(v=>this.#rename(v))) );
+		}
+		catch( e ){
+			console.warn( 'Could not save the recently visited pages.', e );
+		}
+	}
+	#changes = new Map<string,RecentVisit|undefined>();//by url, since the last write:  a page opened, or undefined for one forgotten
+	#cleared = false;//the list emptied since the last write, before the changes
 	#loading?:Promise<void>;
 	#user:string|null = null;
 	#saveTimer?:ReturnType<typeof setTimeout>;

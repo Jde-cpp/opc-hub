@@ -235,7 +235,7 @@ Each view has its own unsaved changes, and they stay while you look at another t
 
 **Rename** names the view at once, whether or not it has unsaved changes. **New view** copies the view as it shows, unsaved changes included, and **Duplicate** as it was saved.
 
-Saved views are kept with your profile, so they follow you between browsers. Unsaved changes do not.
+Saved views are kept with your profile, so they follow you between browsers. Unsaved changes do not. What you save, rename or delete in one browser tab shows in another when you next change a view there, or reload it.
 
 ## Records
 

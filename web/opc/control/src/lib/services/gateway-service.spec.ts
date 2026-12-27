@@ -1,9 +1,10 @@
 import { TestBed } from '@angular/core/testing';
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
-import { AppService, AUTH_STORE, ETransport } from 'jde-framework';
-import { GatewayService } from './gateway-service';
-import { OPC_STORE } from './opc-store';
-import { anonymousAuthStore } from 'jde-framework/testing';
+import { AppService, AUTH_STORE, AuthStore, ETransport } from 'jde-framework';
+import { EProvider } from 'jde-spa';
+import { Gateway, GatewayService } from './gateway-service';
+import { OPC_STORE, OpcStore } from './opc-store';
+import { anonymousAuthStore, sessionServer } from 'jde-framework/testing';
 import { TestGateway } from 'jde-opc/testing';
 import { ENodeClass, Variable } from '../model/node';
 import { NodeId } from '../model/node-id';
@@ -76,27 +77,31 @@ describe( 'GatewayService.gateway', ()=>{
 		expect( [gateways.length, b.slug, a.slug] ).toEqual( [2, 'B', 'A'] );
 	});
 });
-//reviews/install-issues.md #54:  the OPC sign-out passed options of its own, and postRaw attaches the stored session only when
-//a caller passes none - so /logout went without an Authorization header, the hub ended a session made for that request, and
-//the signed-in one lived on.  It now names the session, as AppService.logout does, and still drops the local one.
-describe( 'Gateway.logout', ()=>{
-	it( 'names the signed-in session and clears the local one', async ()=>{
-		TestBed.configureTestingModule({ providers: [
-			provideHttpClient(),
-			{ provide: AUTH_STORE, useValue: anonymousAuthStore() },
-			{ provide: OPC_STORE, useValue: {} },
-			{ provide: AppService, useValue: {transport: ETransport.Unsecure, gatewayInstances: ()=>Promise.resolve(instances)} }
-		]});
-		const gateway = await TestBed.inject( GatewayService ).gateway( 'B' );
-		const logout = vi.fn();
-		(gateway as any).authStore = { user: ()=>({authorization: "d10c90aa"}), logout };
-		const postRaw = vi.fn( async ( _target:string, _body:any, _options:any )=>{} );
-		(gateway as any).postRaw = postRaw;
-		await gateway.logout();
-		expect( postRaw ).toHaveBeenCalledTimes( 1 );
-		expect( postRaw.mock.calls[0][0] ).toBe( 'logout' );
-		expect( postRaw.mock.calls[0][2]?.headers?.Authorization ).toBe( "d10c90aa" );
-		expect( logout ).toHaveBeenCalledTimes( 1 );
+//The session a password opens is stored with who it is, in one change.  A sign-in the gateway refuses says so, and is no session's 401.
+describe( 'Gateway.login', ()=>{
+	const create = ()=>{
+		localStorage.clear();
+		const authStore = TestBed.inject( AuthStore ), server = sessionServer();
+		const gateway = new Gateway( {host: location.hostname, port: 1968, instanceName: 'B'} as any, ETransport.Unsecure, server.http, authStore, {} as OpcStore );
+		return { authStore, gateway, server };
+	};
+	afterEach( ()=>localStorage.clear() );
+
+	it( 'stores the user with the session it opened', async ()=>{
+		const { authStore, gateway, server } = create();
+		const changes:( string|undefined )[] = [];
+		authStore.onChange( ()=>changes.push( authStore.identity() ) );
+		await gateway.login( 'local', 'operator', 'secret' );
+		expect( server.sent() ).toEqual( ['POST login -'] );
+		expect( changes ).toEqual( ['local\\operator'] );
+		expect( authStore.user() ).toMatchObject( {id: 'local\\operator', domain: 'local', name: 'operator', provider: EProvider.OpcServer, sessionId: 'opened1'} );
+	} );
+	it( 'rejects a password the server refuses, and asks once', async ()=>{
+		const { authStore, gateway, server } = create();
+		server.logins = false;
+		await expect( gateway.login('local', 'operator', 'wrong') ).rejects.toMatchObject( {status: 401} );
+		expect( server.sent() ).toEqual( ['POST login -'] );
+		expect( authStore.isLoggedIn() ).toBe( false );
 	} );
 } );
 

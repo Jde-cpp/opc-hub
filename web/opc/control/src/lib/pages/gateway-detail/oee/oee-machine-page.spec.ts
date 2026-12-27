@@ -357,13 +357,13 @@ describe( 'OeeMachinePage', ()=>{
 		expect( p.page.factors()[3].hint ).toBe( 'Not measured on every machine:  a machine needs a Good or Reject signal.  Coverage says how many it is over.' );//the line's words, not a machine's
 		const trend = p.charts().map( c=>c.spec() ).find( c=>c.title.startsWith( 'OEE of' ) )!;
 		expect( trend.kind=='columns' && trend.points[0].custom.text ).not.toContain( 'good of' );//its machines' counts don't add
-		expect( p.text( '.period-bar a' ) ).toEqual( ['mapFloor', 'monitoringDashboard', 'settingsLine'] );//each with its icon's name;  the line has a floor (#481)
+		expect( p.text( '.period-bar a' ) ).toEqual( ['mapFloor', 'dashboardDashboard', 'settingsLine'] );//each with its icon's name;  the line has a floor (#481)
 		expect( p.floors.lineFloor.mock.calls ).toEqual( [[p.gateway, 10]] );
 		expect( p.floors.rights ).not.toHaveBeenCalled();//asked only of a line with no floor
 	} );
 	it( 'offers a line with no floor its making, to a caller who may, and opens the new floor in its editor', async ()=>{
 		const p = await create( {line: true, floored: false} );
-		expect( p.text( '.period-bar a' ) ).toEqual( ['monitoringDashboard', 'settingsLine'] );//no floor to link
+		expect( p.text( '.period-bar a' ) ).toEqual( ['dashboardDashboard', 'settingsLine'] );//no floor to link
 		const button = ()=><HTMLButtonElement>p.fixture.nativeElement.querySelector( 'button.new-floor' );
 		const navigate = vi.spyOn( TestBed.inject( Router ), 'navigate' ).mockResolvedValue( true );
 		button().click();
@@ -381,7 +381,7 @@ describe( 'OeeMachinePage', ()=>{
 		button().click();
 		await stable( p.fixture );
 		expect( button() ).toBeNull();//the floor read again:  its link in the offer's place
-		expect( p.text( '.period-bar a' ) ).toEqual( ['mapFloor', 'monitoringDashboard', 'settingsLine'] );
+		expect( p.text( '.period-bar a' ) ).toEqual( ['mapFloor', 'dashboardDashboard', 'settingsLine'] );
 		expect( navigate ).toHaveBeenCalledTimes( 1 );
 		TestBed.resetTestingModule();//built twice:  a caller who may not make one
 		const viewer = await create( {line: true, floored: false, createFloor: false} );

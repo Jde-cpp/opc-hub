@@ -122,24 +122,25 @@ function mklink {
 #existence tests differ.  /D is a real symlink, matching the file mklink above and the workspace's preserveSymlinks;
 #swap to /J (junction) if creating links without Developer Mode/elevation turns out to matter.
 #Only an existing *symlink* is replaced - a real directory is left for the caller, so this never deletes a source
-#tree through a link.
+#tree through a link.  The link has the directory's name unless $3 gives it another.
 function mklinkDir {
 	local dir=$1;
 	local fetchLocation=$2;
-	if [ -L $dir ]; then rm $dir; fi;
+	local link=${3:-$dir};
+	if [ -L $link ]; then rm $link; fi;
 	if windows; then
 		#test the bash-side path - the converted one is only good as an argument to cmd, not to test.
 		if [ ! -d "$fetchLocation/$dir" ]; then echo $PS4 $fetchLocation/$dir not found; exit 1; fi;
 		toWinDir "$fetchLocation" _source;
 		toWinDir "`pwd`" _destination;
-		cmd <<< "mklink /D \"$_destination\\$dir\" \"$_source\\$dir\" " > /dev/null;  #"
+		cmd <<< "mklink /D \"$_destination\\$link\" \"$_source\\$dir\" " > /dev/null;  #"
 		if [ $? -ne 0 ]; then
 			echo `pwd`;
-			echo mklink /D "$_destination\\$dir" "$_source\\$dir";
+			echo mklink /D "$_destination\\$link" "$_source\\$dir";
 			exit 1;
 		fi;
 	else
-		ln -s $fetchLocation/$dir .;
+		ln -s $fetchLocation/$dir $link;
 	fi;
 }
 

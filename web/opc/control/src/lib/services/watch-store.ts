@@ -15,9 +15,10 @@ export class WatchStore{
 	async load( gateway:string ):Promise<WatchItemJson[]>{
 		return itemsOf( await this.#profileStore.load<WatchListJson>( watchProfileKey( gateway ), {items: []}, true ) );
 	}
-	//rows appended with their parameters, each one the list has not got.  Answers how many were new.
-	async append( gateway:string, rows:WatchItemJson[] ):Promise<number>{
-		let added = 0;
+	//rows appended with their parameters, each one the list has not got.  Answers how many were new, undefined where nobody is signed
+	//in to keep a list for.
+	async append( gateway:string, rows:WatchItemJson[] ):Promise<number|undefined>{
+		let added:number|undefined;
 		await this.#update( gateway, items=>{
 			const keys = new Set( items.map( i=>itemKey( i ) ) ), fresh:WatchItemJson[] = [];
 			for( const row of rows ){
@@ -33,9 +34,10 @@ export class WatchStore{
 		return added;
 	}
 	//a row added from a node page:  appended with the defaults, or left as it is when the list has it - the page is where its
-	//parameters are set.  Answers whether it was new.
-	async add( gateway:string, opc:CnnctnSlug, node:NodeId, parameters:WatchParameters={} ):Promise<boolean>{
-		return await this.append( gateway, [{opc, node: node.toJson(), parameters}] )>0;
+	//parameters are set.  Answers whether it was new, undefined as append does.
+	async add( gateway:string, opc:CnnctnSlug, node:NodeId, parameters:WatchParameters={} ):Promise<boolean|undefined>{
+		const added = await this.append( gateway, [{opc, node: node.toJson(), parameters}] );
+		return added===undefined ? undefined : added>0;
 	}
 	remove( gateway:string, opc:CnnctnSlug, node:NodeId ):Promise<void>{
 		const key = WatchRow.keyOf( opc, node );
@@ -48,8 +50,8 @@ export class WatchStore{
 			? items.map( i=>itemKey( i )==key ? {...i, parameters} : i )
 			: [...items, {opc, node: node.toJson(), parameters}] );
 	}
-	#update( gateway:string, change:( items:WatchItemJson[] )=>WatchItemJson[] ):Promise<void>{
-		return this.#profileStore.update<WatchListJson>( watchProfileKey( gateway ), {items: []}, json=>({items: change( itemsOf( json ) )}) );
+	async #update( gateway:string, change:( items:WatchItemJson[] )=>WatchItemJson[] ):Promise<void>{
+		await this.#profileStore.update<WatchListJson>( watchProfileKey( gateway ), {items: []}, json=>({items: change( itemsOf( json ) )}) );
 	}
 }
 function itemsOf( json:WatchListJson|undefined ):WatchItemJson[]{ return Array.isArray( json?.items ) ? json.items.filter( i=>i && typeof i.opc=='string' && i.node ) : []; }

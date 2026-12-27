@@ -1,12 +1,12 @@
 //Spec helpers, imported as `jde-framework/testing` - see jde-spa/testing.
-import { HttpClient, provideHttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse, HttpHeaders, HttpResponse, provideHttpClient } from '@angular/common/http';
 import { Component, EnvironmentProviders, inject, InjectionToken, input, OnInit, Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, provideRouter, Router, Routes } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { BehaviorSubject, Observable, of } from 'rxjs';
+import { BehaviorSubject, defer, Observable, of, Subject } from 'rxjs';
 import { IENVIRONMENT, RecentVisits } from 'jde-spa';
-import { pageTitleStub, routerStub } from 'jde-spa/testing';
+import { flush, pageTitleStub, routerStub } from 'jde-spa/testing';
 import { TableSchema } from '../lib/model/ql/schema/table-schema';
 import { SlugRow } from '../lib/model/ql/slug-row';
 import { InstanceTabs } from '../lib/pages/apps/instance-tabs/instance-tabs';
@@ -15,7 +15,6 @@ import { LogSettingsPanel } from '../lib/pages/logs/settings/log-settings-panel'
 import { AUTH_STORE, AuthStore } from '../lib/services/auth-store';
 import { ETransport, MessageCodec, ProtoService } from '../lib/services/proto-service';
 import { SnackbarService } from '../lib/shared/snackbar/snackbar-service';
-import { GoogleAuthService } from '../lib/services/google-auth-service';
 import { HighchartsLoader } from '../lib/services/highcharts-loader';
 
 //SnackbarService, every level recorded.
@@ -49,12 +48,74 @@ export function configureDetailPage( row:unknown, {gateway, data, providers=[]}:
 
 //A ProtoService with no socket and no http, for the base class's own logic.
 export const stubCodec = ( create:()=>object = ()=>({}) ):MessageCodec<any>=>({ create, encode: ()=>({finish: ()=>new Uint8Array()}) } as unknown as MessageCodec<any>);
-export const anonymousAuthStore = ()=>({ user: ()=>undefined, logout: vi.fn() }) as unknown as AuthStore;
+//An AuthStore nobody signed in to, whose session is always as it should be.
+export const anonymousAuthStore = ()=>({ user: ()=>undefined, isLoggedIn: ()=>false, isGuest: ()=>false, identity: ()=>undefined, isActive: async ()=>false,
+	sessionsFrom: ()=>{}, settled: async ()=>{}, used: ()=>{}, replace: vi.fn( async ()=>false ), signIn: vi.fn(), logout: vi.fn(), onChange: ()=>()=>{} }) as unknown as AuthStore;
 export class TestProtoService extends ProtoService<any,any>{
-	constructor( authStore:AuthStore=anonymousAuthStore(), {http={} as HttpClient, codec=stubCodec(), googleAuth}:{http?:HttpClient; codec?:MessageCodec<any>; googleAuth?:GoogleAuthService}={} ){
-		super( codec, http, ETransport.Unsecure, authStore, googleAuth );
+	constructor( authStore:AuthStore=anonymousAuthStore(), {http={} as HttpClient, codec=stubCodec()}:{http?:HttpClient; codec?:MessageCodec<any>}={} ){
+		super( codec, http, ETransport.Unsecure, authStore );
+		authStore.sessionsFrom( this );
 	}
 	protected override processMessage():void{}
+}
+//A ProtoService on sockets a test holds in the server's place:  `wire( n )` is what was put on the nth, in order and without the
+//request ids;  `acked` is the server's first message on the latest, and `answer` and `refuse` its reply to the last request sent
+//with that field;  `downs` is told each time one is lost.
+export class SocketProtoService extends TestProtoService{
+	constructor( authStore?:AuthStore, options:{http?:HttpClient}={} ){
+		super( authStore, {...options, codec: { create: ()=>({messages: []}), encode: t=>({finish: ()=>new TextEncoder().encode( JSON.stringify(t) )}) } as MessageCodec<any>} );
+		this.instances = [{host: 'hub', port: 1} as any];
+	}
+	sockets:Subject<Uint8Array>[] = [];
+	#sent:{socket:number; m:any}[] = [];
+	protected override openSocket():Subject<Uint8Array>{
+		const wire = new Subject<Uint8Array>(), socket = this.sockets.push( wire );
+		wire.subscribe( {next: bytes=>this.#sent.push( ...JSON.parse( new TextDecoder().decode(bytes) ).messages.map( ( m:any )=>({socket, m}) ) ), error: ()=>{}} );//an error is the service's to hear
+		return wire;
+	}
+	wire( socket:number ):any[]{ return this.#sent.filter( s=>s.socket==socket ).map( ( {m: {requestId, ...m}} )=>m ); }
+	#requestOf( field:string ):number{ return this.#sent.filter( s=>field in s.m ).at( -1 )!.m.requestId; }
+	acked( socketId:number ):void{ this.processCommonMessage( {requestId: 0, ack: socketId}, 0 ); }
+	async answer( field:string ):Promise<void>{ const requestId = this.#requestOf( field ); this.processCommonMessage( {requestId}, requestId ); await flush(); }
+	async refuse( field:string, statusCode:number ):Promise<void>{ this.processError( {what: 'refused', code: 0, statusCode} as any, this.#requestOf( field ) ); await flush(); }
+	downs = vi.fn<()=>void>();
+	protected override handleConnectionError():void{ this.downs(); }
+}
+//HttpClient before a server that holds sessions:  `live`, each with whether it knows a user for it.  It opens one for a /serverSettings
+//that gives none, the guest's where `guest`, and one for each /login that `logins` does not refuse, named opened1, opened2, ….  Any other
+//request is refused with a 401 for a session it does not hold, else is `answer`'s, by default its path.  `sent` is each request in
+//order, as `<method> <path> <authorization>`, or those to one path.
+export function sessionServer( live:Record<string,boolean>={}, guest=false ){
+	const sessions = new Map( Object.entries(live) ), requests:{path:string; text:string}[] = [];
+	let opened = 0;
+	const open = ( active:boolean )=>{ const id = `opened${++opened}`; sessions.set( id, active ); return id; };
+	const refused = ( status:number, path:string )=>new HttpErrorResponse( {status, error: "refused", url: path} );
+	const server = {
+		sessions, logins: true, answer: vi.fn( async ( path:string, _authorization?:string ):Promise<unknown>=>path ),
+		sent: ( path?:string )=>requests.filter( r=>!path || r.path==path ).map( r=>r.text ),
+		http: {} as HttpClient
+	};
+	const request = ( method:string, url:string, options?:{headers?:Record<string,string>; observe?:string} )=>defer( async ()=>{
+		const path = new URL( url ).pathname.substring( 1 ), authorization = options?.headers?.['Authorization'];
+		requests.push( {path, text: `${method} ${path} ${authorization ?? '-'}`} );
+		let body:unknown, session:string|undefined;
+		if( path=='serverSettings' ){
+			session = authorization ? undefined : open( guest );
+			body = { restSessionTimeout: "PT30M", active: sessions.get( session ?? authorization! )===true };
+		}
+		else if( path=='login' ){
+			if( !server.logins )
+				throw refused( 401, path );
+			session = open( true );
+		}
+		else if( authorization && !sessions.has(authorization) )
+			throw refused( 401, path );
+		else
+			body = await server.answer( path, authorization );
+		return options?.observe=='response' ? new HttpResponse( {body, headers: new HttpHeaders( session ? {Authorization: session} : {} )} ) : body;
+	} );
+	server.http = <any>{ get: ( url:string, options?:any )=>request( 'GET', url, options ), post: ( url:string, _body:unknown, options?:any )=>request( 'POST', url, options ) };
+	return server;
 }
 //What a service built on ProtoService injects:  http, no environment settings and no one signed in.
 export const protoServiceProviders = ():(Provider|EnvironmentProviders)[]=>[

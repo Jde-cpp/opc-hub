@@ -16,7 +16,7 @@ describe( 'RecentVisits', ()=>{
 		const user = signal<string|undefined>( 'alice' );
 		const store = {
 			load: vi.fn( async ( _key:string, fallback:RecentVisit[] )=>history[user()!] ?? fallback ),
-			save: vi.fn( async ( _key:string, value:RecentVisit[] )=>{ history[user()!] = value; } )
+			update: vi.fn( async ( _key:string, fallback:RecentVisit[], change:( held:RecentVisit[] )=>RecentVisit[] )=>user() ? history[user()!] = change( history[user()!] ?? fallback ) : undefined )
 		};
 		TestBed.configureTestingModule( {providers: [
 			provideRouter( [
@@ -105,14 +105,72 @@ describe( 'RecentVisits', ()=>{
 			const { recent, store, history } = create();
 			for( const gw of ['a', 'b', 'c'] )
 				await recent.visit( `/gateways/${gw}`, crumbs('Gateways', gw) );
-			expect( store.save ).not.toHaveBeenCalled();
+			expect( store.update ).not.toHaveBeenCalled();
 			await vi.advanceTimersByTimeAsync( RecentVisits.saveDelay );
-			expect( store.save ).toHaveBeenCalledTimes( 1 );
+			expect( store.update ).toHaveBeenCalledTimes( 1 );
 			expect( history['alice'].map(v=>v.url) ).toEqual( ['/gateways/c', '/gateways/b', '/gateways/a'] );
 		}finally{
 			vi.useRealTimers();
 		}
 	});
+
+	//reviews/angular-review4.md #6:  the list was written whole, over one that could not be read or that another tab had added to
+	describe( 'changes the list the server holds', ()=>{
+		beforeEach( ()=>{ vi.useFakeTimers(); } );
+		afterEach( ()=>{ vi.useRealTimers(); vi.restoreAllMocks(); } );
+		const written = ()=>vi.advanceTimersByTimeAsync( RecentVisits.saveDelay );
+		const open = ( recent:RecentVisits, gw:string )=>recent.visit( `/gateways/${gw}`, crumbs('Gateways', gw) );
+		const urls = ( visits:RecentVisit[] )=>visits.map( v=>v.url );
+
+		it( 'after a load that failed, which it then shows', async ()=>{
+			const { recent, store, history } = create( {alice: [ saved('/gateways/a'), saved('/gateways/b') ]} );
+			store.load.mockResolvedValueOnce( [] );//what ProfileStore answers a failed read
+			await open( recent, 'c' );
+			await written();
+			expect( urls(history['alice']) ).toEqual( ['/gateways/c', '/gateways/a', '/gateways/b'] );
+			expect( urls(recent.visits()) ).toEqual( urls(history['alice']) );
+		} );
+		it( "keeping what another tab opened, and dropping what this one forgot", async ()=>{
+			const { recent, history } = create( {alice: [ saved('/gateways/a'), saved('/gateways/b') ]} );
+			await open( recent, 'c' );
+			await recent.forget( '/gateways/a' );
+			history['alice'] = [ saved('/gateways/other'), ...history['alice'] ];
+			await written();
+			expect( urls(history['alice']) ).toEqual( ['/gateways/c', '/gateways/other', '/gateways/b'] );
+		} );
+		it( 'emptied, with what was opened since alone', async ()=>{
+			const { recent, history } = create( {alice: [ saved('/gateways/a') ]} );
+			await open( recent, 'b' );
+			recent.clear();
+			await open( recent, 'c' );
+			expect( urls(recent.visits()) ).toEqual( ['/gateways/c'] );
+			await written();
+			expect( urls(history['alice']) ).toEqual( ['/gateways/c'] );
+			await open( recent, 'd' );
+			await written();
+			expect( urls(history['alice']) ).toEqual( ['/gateways/d', '/gateways/c'] );
+		} );
+		it( 'with the next change, where the read failed', async ()=>{
+			const { recent, store, history } = create();
+			vi.spyOn( console, 'warn' ).mockImplementation( ()=>{} );
+			store.update.mockRejectedValueOnce( new Error('down') );
+			await open( recent, 'a' );
+			await written();
+			await open( recent, 'b' );
+			await written();
+			expect( urls(history['alice']) ).toEqual( ['/gateways/b', '/gateways/a'] );
+		} );
+		it( "and never another user's", async ()=>{
+			const { recent, user, history } = create( {bob: [ saved('/gateways/bobs') ]} );
+			await open( recent, 'alices' );
+			user.set( 'bob' );//before the write
+			await written();
+			await recent.load();
+			await open( recent, 'c' );
+			await written();
+			expect( urls(history['bob']) ).toEqual( ['/gateways/c', '/gateways/bobs'] );
+		} );
+	} );
 });
 
 describe( 'timeAgo', ()=>{

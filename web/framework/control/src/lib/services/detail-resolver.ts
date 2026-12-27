@@ -1,11 +1,11 @@
-import { ActivatedRouteSnapshot, Resolve, Router, RouterStateSnapshot } from '@angular/router';
+import { ActivatedRouteSnapshot, createUrlTreeFromSnapshot, Resolve, RouterStateSnapshot } from '@angular/router';
 import { inject, Injectable } from '@angular/core';
-import { SnackbarService } from '../shared/snackbar/snackbar-service';
 import { TableSchema } from '../model/ql/schema/table-schema';
 import { IGRAPHQL, IGraphQL } from './graphql';
-import { ListRoute, QLListResolver, TableSettings } from './ql-list-resolver';
+import { ListRoute, TableSettings } from './ql-list-resolver';
+import { ResolverExit, ResolverExits, SlugNotFoundError } from './resolvers/resolver-exit';
 import { MetaObject } from '../model/ql/schema/meta-object';
-import { RecentVisits, RouteItem, RouteStore } from 'jde-spa';
+import { RouteItem, RouteStore } from 'jde-spa';
 
 export class DetailRoute extends RouteItem{
 	constructor( slug:string, title:string|undefined, siblings:RouteItem[], parent:RouteItem ){
@@ -22,30 +22,17 @@ export type DetailResolverData<T>={
 	routing:DetailRoute;
 };
 
-//A slug the server does not have, told apart from a query that failed.  Both used to arrive here as the same throw - the
-//server answers {"data":{"role":null}} for a missing row and the null then TypeError'd on obj["id"] in the subQueries loop -
-//so a malformed query (an unknown column, a 500) was reported as "Slug not found" and the real error never left the log.
-export class SlugNotFoundError extends Error{
-	constructor( readonly slug:string ){
-		super( `Slug not found:  '${slug}'` );
-		this.name = "SlugNotFoundError";
-	}
-}
-
 @Injectable()
 export class DetailResolver<T> implements Resolve<DetailResolverData<T>> {
-	#router = inject( Router );
-	#snackbar = inject( SnackbarService );
 	#ql = inject( IGRAPHQL );
-	#recentVisits = inject( RecentVisits );
+	#exits = inject( ResolverExits );
 
 	resolve(route: ActivatedRouteSnapshot, state: RouterStateSnapshot):Promise<DetailResolverData<T>>{
 		let collectionDisplay = route.url.length>1 ? route.url[route.url.length-2].path : route.data["collectionName"]; //users
 		let slug = route.paramMap.get( "slug" )!;
-		return this.loadProfile( route, state.url, collectionDisplay, slug );
+		return this.loadProfile( route, this.#exits.start(state.url), collectionDisplay, slug );
 	}
-	//The absolute list url the breadcrumb needs is rebuilt from the route below;  `url` is only for Recently visited.
-	private async loadProfile( route: ActivatedRouteSnapshot, url:string, collectionDisplay:string, slug:string ):Promise<DetailResolverData<T>>{
+	private async loadProfile( route: ActivatedRouteSnapshot, exit:ResolverExit, collectionDisplay:string, slug:string ):Promise<DetailResolverData<T>>{
 		//ComponentNav renders each sibling as parent.path + '/' + sibling.path, so the parent must be the absolute list url
 		//('/access/users') and the siblings bare targets — the relative ListRoute path resolved against the sidenav route
 		//('/access/users/users/<slug>'), breaking sibling navigation and the routerLinkActive highlight.
@@ -53,23 +40,11 @@ export class DetailResolver<T> implements Resolve<DetailResolverData<T>> {
 		parent.path = `/${[...route.parent!.url.map(s=>s.path), collectionDisplay].join('/')}`;
 		const siblings = this.routeStore.getChildren( parent.path ).map( s=>new RouteItem({path: s.path, title: s.title}) );//the list's rows, under its url
 		const routing = new DetailRoute( slug, siblings.find(s=>s.path==slug)?.title, siblings, parent );
-		if( slug=="$new" && routing.tableSettings.canAdd===false ){//a typed or bookmarked '$new' on a list with no Add
-			this.#snackbar.error( `There is no Add for ${collectionDisplay}.` );
-			QLListResolver.redirectUp( this.#router, route );
-			return null as unknown as DetailResolverData<T>;
-		}
 		try{
 			return await DetailResolver.load<T>( this.#ql, this.#ql.toCollectionName(collectionDisplay), slug, routing );//await inside try — without it, async failures skip the catch entirely
 		}
 		catch( e ){
-			if( e instanceof SlugNotFoundError ){
-				this.#snackbar.error( e.message );
-				this.#recentVisits.forget( RecentVisits.bare(url) );//the redirect below is a NavigationCancel, not the NavigationError RecentVisits drops a page on (reviews/m3-closing.md #25);  only a missing row - a failed query is transient
-			}
-			else
-				this.#snackbar.exception( `Could not load '${slug}'`, e );//whatever actually failed - a 500 from a malformed query used to be indistinguishable from a missing row
-			QLListResolver.redirectUp( this.#router, route );//an injected ActivatedRoute is the ROOT route inside a resolver, so relativeTo sent this to '/';  the snapshot is this route.
-			return null as unknown as DetailResolverData<T>;
+			return exit.failed( e, `Could not load '${slug}'`, createUrlTreeFromSnapshot(route, ['..']) );
 		}
 	}
 
@@ -78,6 +53,8 @@ export class DetailResolver<T> implements Resolve<DetailResolverData<T>> {
 	//the null the gateway has always had, and the two talk to different servers.  Neither behaviour is proven on the other.
 	//`excluded`:  columns the row leaves out beside the route's, which stays as it came.
 	static async load<T>( ql:IGraphQL, collectionName:string, slug:string, routing:DetailRoute, vars:any={}, excluded:string[]=[] ):Promise<DetailResolverData<T>>{
+		if( slug=="$new" && routing.tableSettings.canAdd===false )//a typed or bookmarked '$new' on a list with no Add:  no page of a row can hold it
+			throw new SlugNotFoundError( slug, `There is no Add for ${routing.tableSettings.noun ?? collectionName}.` );
 		const schema = await ql.schemaWithEnums( MetaObject.toTypeFromCollection(collectionName) );
 		let obj:any = {};
 		if( slug && slug!="$new" ){//`slug &&`: a missing route param must not query for the row named 'undefined'

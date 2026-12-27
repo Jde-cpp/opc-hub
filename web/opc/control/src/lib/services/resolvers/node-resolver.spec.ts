@@ -3,8 +3,8 @@ import { ProfileStore } from 'jde-spa';
 import { ENodeClass, Method, nodeColumns, OpcObject, UaNode, Variable, variableColumns } from '../../model/node';
 import { GATEWAY_SERVICE } from '../gateway-service';
 import { OPC_STORE, OpcStore } from '../opc-store';
-import { NodeResolver } from './node-resolver';
-import { Blank, profileStoreStub } from 'jde-spa/testing';
+import { nodePageRoute } from '../routes/node-page-route';
+import { Blank, flush, profileStoreStub } from 'jde-spa/testing';
 import { openRoute } from 'jde-framework/testing';
 import { fakeGateway } from 'jde-opc/testing';
 
@@ -46,8 +46,8 @@ async function open( url:string, browsed:boolean, gatewayDown = false, groups:an
 	} );
 	const querySingle = vi.fn( async ( _ql:string, _vars:any )=>({ value: 7, historizing: true }) );//the id form's read of a Variable's own columns
 	const gateway = Object.assign( fakeGateway( 'gw' ), { browseObjectsFolder, postQL, errorCodeText: async ()=>"", query, querySingle } );
-	const { router, snackbar, forget, leaf } = await openRoute( {routes: [{ path: 'gateways/:gateway', component: Blank }, { path: 'gateways/:gateway/:connection', children: [
-		{ path: '**', component: Blank, providers: [NodeResolver], resolve: {pageData: NodeResolver}, runGuardsAndResolvers: "pathParamsOrQueryParamsChange" }
+	const { harness, router, snackbar, forget, leaf } = await openRoute( {routes: [{ path: 'gateways/:gateway', component: Blank }, { path: 'gateways/:gateway/:connection', children: [
+		{ ...nodePageRoute, loadComponent: undefined, component: Blank, canActivate: [] }//the site's own, with no page to draw and no rights to ask for
 	]}], providers: [
 		{ provide: GATEWAY_SERVICE, useValue: {gateway: async ()=>{ if( gatewayDown ) throw new Error( "Failed to fetch" ); return gateway; }} },
 		{ provide: OPC_STORE, useExisting: OpcStore },
@@ -61,8 +61,14 @@ async function open( url:string, browsed:boolean, gatewayDown = false, groups:an
 			store.setNodes( 'gw', 'cn', pump1, [flow(), toHertz()] );
 		}
 	}} );
-	return { router, exception: snackbar.exception, browseObjectsFolder, query, querySingle, forget, postQL, resolveEnum: gateway.resolveEnum, pageData: leaf().data['pageData'] };
+	return { harness, router, leaf, exception: snackbar.exception, browseObjectsFolder, query, querySingle, forget, postQL, resolveEnum: gateway.resolveEnum, pageData: leaf().data['pageData'] };
 }
+
+//reviews/angular-review4.md #9:  the key was the NodeId alone, and a tick on one PLC was a tick on the next one's node of that id
+it( "keeps a node's ticks under its gateway and its connection", async ()=>{
+	const { pageData } = await open( '/gateways/gw/cn/Objects/2~pump1', true );
+	expect( pageData.route.profileKey ).toBe( 'gateways/gw/cn/ns=2;i=10' );
+} );
 
 //Phase 4 (#416, clients spec *Address space*):  a Variable has a page of its own - its value, status and tick first, then its
 //HasProperty children - where reviews/m3-closing.md #9 sent it to its parent.  The url runs from Root, `Objects/…`, which the
@@ -168,5 +174,56 @@ describe( 'NodeResolver on a node that is gone', ()=>{
 		expect( exception ).toHaveBeenCalled();
 		expect( forget ).not.toHaveBeenCalled();
 		expect( router.url ).toBe( '/gateways/gw' );//each level above resolves and fails the same way, down to the gateway's page, which the test's routes have to know of, or the redirect is an unhandled rejection
+	} );
+} );
+
+//reviews/angular-review4.md #1:  the route compared its own segments alone, so a link to the same path on another connection
+//kept the page's data - the rows, the live values and the Write - under the new url
+describe( "the node page's route", ()=>{
+	const at = ( leaf:()=>any )=>{ const {route, server} = leaf().data['pageData']; return [route.gatewaySlug, route.cnnctnSlug, route.profileKey, !!server]; };
+	it( 'resolves again when only the connection or the gateway changes', async ()=>{
+		const { harness, leaf } = await open( '/gateways/gw/cn/Objects/2~pump1', false );
+		await harness.navigateByUrl( '/gateways/gw/cn2/Objects/2~pump1' );
+		expect( at(leaf) ).toEqual( ['gw', 'cn2', 'gateways/gw/cn2/ns=2;i=10', true] );
+		await harness.navigateByUrl( '/gateways/gw2/cn2/Objects/2~pump1' );
+		expect( at(leaf) ).toEqual( ['gw2', 'cn2', 'gateways/gw2/cn2/ns=2;i=10', true] );
+	} );
+	it( "resolves again from one connection's own page to another's", async ()=>{
+		const { harness, leaf, browseObjectsFolder } = await open( '/gateways/gw/cn', false );
+		await harness.navigateByUrl( '/gateways/gw/cn2' );
+		expect( at(leaf).slice( 0, 2 ) ).toEqual( ['gw', 'cn2'] );
+		expect( browseObjectsFolder.mock.calls.map( c=>c[0] ) ).toEqual( ['cn', 'cn2'] );
+	} );
+	it( 'keeps its data where only the fragment changes', async ()=>{
+		const { harness, browseObjectsFolder } = await open( '/gateways/gw/cn', false );
+		await harness.navigateByUrl( '/gateways/gw/cn#rows' );
+		expect( browseObjectsFolder ).toHaveBeenCalledTimes( 1 );
+	} );
+} );
+
+//reviews/angular-review4.md #18:  a browse that settles after the user went on
+describe( 'NodeResolver once another navigation has begun', ()=>{
+	const leave = async ()=>{
+		const opened = await open( '/gateways/gw/cn/Objects/2~pump1', true );
+		let answer!:( nodes:UaNode[] )=>void, fail!:( e:Error )=>void;
+		const setRoute = vi.spyOn( TestBed.inject( OpcStore ), 'setRoute' );
+		opened.browseObjectsFolder.mockReturnValueOnce( new Promise<any>( (resolve, reject)=>{ answer = resolve; fail = reject; } ) );
+		opened.router.navigateByUrl( '/gateways/gw/cn/Objects/2~pump1/2~flow' );
+		await flush();
+		await opened.harness.navigateByUrl( '/gateways/gw/cn/Objects' );
+		return { ...opened, answer, fail, setRoute };
+	};
+	it( 'says nothing of its failure, and leaves the user where they are', async ()=>{
+		const { router, exception, fail } = await leave();
+		fail( new Error("BadTimeout") );
+		await flush( 3 );
+		expect( exception ).not.toHaveBeenCalled();
+		expect( router.url ).toBe( '/gateways/gw/cn/Objects' );
+	} );
+	it( "leaves the store's route the page's own", async ()=>{
+		const { answer, setRoute } = await leave();
+		answer( [] );
+		await flush( 3 );
+		expect( setRoute.mock.calls.map( ([route])=>route.browsePath ) ).toEqual( ['Objects'] );
 	} );
 } );

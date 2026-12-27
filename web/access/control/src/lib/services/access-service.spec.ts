@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
+import { AUTH_STORE } from 'jde-framework';
 import { AccessService } from './access-service';
 import { EffectiveRight } from '../model/effective-right';
 import { Rights } from '../model/permission';
@@ -56,6 +57,14 @@ describe( 'AccessService resources', ()=>{
 		const { service, queries } = create();
 		await Promise.all( [service.loadResources(), service.loadResources()] );
 		expect( queries().filter(q=>q=="resources") ).toHaveLength( 1 );
+	} );
+
+	it( 'loads again for whoever comes next', async ()=>{//the names were the last one's to read (reviews/angular-review4.md #16)
+		const { service, queries } = create();
+		await service.loadResources();
+		vi.spyOn( TestBed.inject( AUTH_STORE ), 'identity' ).mockReturnValue( 'bob' );
+		await service.loadResources();
+		expect( queries().filter(q=>q=="resources") ).toHaveLength( 2 );
 	} );
 
 	it( 'never keeps a failed load, fresh or not', async ()=>{//angular-review2 #14 / angular-review3 L5

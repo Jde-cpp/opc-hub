@@ -138,8 +138,8 @@ describe( 'ServerDiagnostics', ()=>{
 
 	//the first view of a connection with no client:  the server's reads build it, after the client query beside them answered null
 	it( 'asks for the client again once the server read has connected it', async ()=>{
-		let asked = 0;
-		const { fixture, query } = createWith( async ( ql, _vars )=>ql==clientDiagnosticsQuery ? { serverConnection: {clientDiagnostics: asked++ ? client : null} } : { nodes: rows({}) } );
+		const read = vi.fn().mockReturnValueOnce( null ).mockReturnValue( client );
+		const { fixture, query } = createWith( async ( ql, _vars )=>ql==clientDiagnosticsQuery ? { serverConnection: {clientDiagnostics: read()} } : { nodes: rows({}) } );
 		const page = await render( fixture );
 		expect( query.mock.calls.filter( ([ql])=>ql==clientDiagnosticsQuery ) ).toHaveLength( 2 );
 		expect( page.querySelector("section.client .no-client") ).toBeNull();

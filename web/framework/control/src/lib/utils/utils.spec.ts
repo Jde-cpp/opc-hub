@@ -9,7 +9,7 @@ const thrown = ( str:string ):string|undefined=>{
 };
 
 //The client's half of restSessionTimeout:  libs/web/server/SettingQL.cpp sends Chrono::ToString( Sessions::RestSessionTimeout() ),
-//and ProtoService.loginWait reads it back with this - a throw here fails every login.
+//and ProtoService.sessionSettings reads it back with this - a throw here fails every page's first request.
 describe( 'fromIsoDuration', ()=>{
 	it( 'reads an empty string, and a bare P - Chrono::ToString of zero - as no time', ()=>{
 		expect( fromIsoDuration("") ).toBe( 0 );

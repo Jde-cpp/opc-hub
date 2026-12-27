@@ -120,9 +120,11 @@ export class FlowDetail extends DetailPage<Flow>{
 			const versions = await this.#flows.versions( this.gateway, this.row.id );
 			if( !this.#reads.is( read ) )
 				return;
+			if( (versions[0]?.version ?? 0)>(this.row.version ?? 0) )//deployed since the row was read, by another:  the flow's current one
+				this.#changed( {version: versions[0].version} );
 			this.versions.set( versions );
 			if( this.#opening ){
-				this.source.set( { deployed: this.#current( versions, this.row.version ) ?? {nodes: []}, draft: this.#opening.draft } );
+				this.source.set( { deployed: this.#current( versions, this.row.version ) ?? {nodes: []}, version: this.row.version, draft: this.#opening.draft } );
 				this.#opening = undefined;
 			}
 		}
@@ -149,7 +151,7 @@ export class FlowDetail extends DetailPage<Flow>{
 	async openVersion( version:FlowVersion ):Promise<void>{
 		if( !await (this.editor()?.mayReplace( `Open version ${version.version} on the canvas?` ) ?? true) )
 			return;
-		this.source.set( { deployed: this.#current( this.versions(), this.row.version ) ?? {nodes: []}, draft: version.version==this.row.version ? undefined : version.graph } );
+		this.source.set( { deployed: this.#current( this.versions(), this.row.version ) ?? {nodes: []}, version: this.row.version, draft: version.version==this.row.version ? undefined : version.graph } );
 		this.selectTab( 'Editor' );
 		this.snackbar.info( version.version==this.row.version ? `Version ${version.version}, the current one, is on the canvas.` : this.refusals().deploy ? `Version ${version.version} is on the canvas.` : `Version ${version.version} is on the canvas, not deployed:  Deploy makes it the next version.` );
 	}

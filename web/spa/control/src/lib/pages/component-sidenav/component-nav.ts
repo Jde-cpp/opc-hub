@@ -1,14 +1,15 @@
-import {Component, computed, effect, input, output, signal, inject } from '@angular/core';
+import {Component, computed, DestroyRef, effect, input, output, signal, inject } from '@angular/core';
 import {MatIconModule} from '@angular/material/icon';
 import {MatListModule} from '@angular/material/list';
+import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {ActivatedRoute, Router, RouterLink, RouterLinkActive} from '@angular/router';
 
 import {matchConfig} from '../../services/route-utils';
 import {RouteItem} from './route-item';
 
 @Component({
-  selector: 'app-component-nav',
-  templateUrl: './component-nav.html',
+	selector: 'app-component-nav',
+	templateUrl: './component-nav.html',
 	styles: [`
 		.parent-nav {
 			--mat-list-list-item-one-line-container-height: 32px;
@@ -20,12 +21,13 @@ import {RouteItem} from './route-item';
 			margin-bottom: 4px;
 		}
 	`],
-  imports: [ MatIconModule, MatListModule, RouterLinkActive, RouterLink ],
+	imports: [ MatIconModule, MatListModule, RouterLinkActive, RouterLink ],
 })
 export class ComponentNav {
-  #route = inject( ActivatedRoute );
+	#route = inject( ActivatedRoute );
 	#router = inject( Router );
-  constructor(){
+	#destroyRef = inject( DestroyRef );
+	constructor(){
 		effect(() => {
 			let loaded = this.item()!=null;
 			if( loaded ){
@@ -42,14 +44,14 @@ export class ComponentNav {
 			this.isLoading.set( !loaded );
 		});
 	}
-  ngOnInit(){
-		this.#route.url.subscribe( (urlSegments) => {
+	ngOnInit(){
+		this.#route.url.pipe( takeUntilDestroyed(this.#destroyRef) ).subscribe( (urlSegments) => {//a crossing of the small breakpoint swaps this for another under the one route
 			if( urlSegments.length==1 )
 				this.parentUrl = '/'+urlSegments[0].path; //access/users
 			else
 				this.parentUrl = '/'+urlSegments.slice(0, -1).map(segment => segment.path).join('/');
 		});
- 	};
+	};
 	//a plain click on an item, the one routerLink navigates on - not a Ctrl/Cmd/Shift-click, which opens it elsewhere and leaves
 	//this page where it is
 	onItemClick( event:MouseEvent ){

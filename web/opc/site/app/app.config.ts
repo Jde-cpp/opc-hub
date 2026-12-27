@@ -25,7 +25,7 @@ const dateFormats:MatDateFormats = {
 };
 
 export const appConfig: ApplicationConfig = {
-  providers: [
+	providers: [
 		provideHttpClient(),
 		//every page is its own chunk (#351):  once the first page is up the rest load in the background, so a click doesn't wait on
 		//one, and a page whose chunk still fails to load - a tab from before an upgrade - reloads (reviews-issue/lazy-routes.md #2, #3)
@@ -44,7 +44,7 @@ export const appConfig: ApplicationConfig = {
 		{provide: ACCESS_SERVICE, useExisting: AccessService},
 		{provide: APP_SERVICE, useExisting: AppService},
 		{provide: IAUTH, useClass: OpcAuthService},
-		{provide: AUTH_STORE, useClass: AuthStore},
+		{provide: AUTH_STORE, useExisting: AuthStore},
 		{provide: IENVIRONMENT, useClass: EnvironmentService},
 		//config.json beside the page, over the build's environment, read before the first service is made:  AppService takes its
 		//port in its constructor, the empty path its redirect, and the router the routes of the sections it leaves open, before

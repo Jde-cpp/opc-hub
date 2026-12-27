@@ -1,4 +1,4 @@
-import { Component, effect, inject, model, OnDestroy, signal, untracked, viewChild } from '@angular/core';
+import { Component, effect, inject, model, signal, untracked, viewChild } from '@angular/core';
 import { MatCheckbox, MatCheckboxChange } from "@angular/material/checkbox";
 import { MatSortModule, Sort } from "@angular/material/sort";
 import { MatTable, MatTableModule } from "@angular/material/table";
@@ -14,7 +14,7 @@ import { Resource } from "../../model/resource";
 		styleUrls: ['permission-table.scss'],
 		imports: [MatTableModule, MatCheckbox, EnumKeysPipe, MatSortModule],
 })
-export class PermissionTable implements OnDestroy{
+export class PermissionTable{
 	#cnsle = inject( SnackbarService );
 	#accessService = inject( ACCESS_SERVICE );
 
@@ -62,15 +62,11 @@ export class PermissionTable implements OnDestroy{
 			this.#cnsle.exception( "Could not load the permissions.", e );//the load used to be an unawaited ngOnInit, so a failure left the spinner up with nothing said
 		}
 	}
-	ngOnDestroy(){
-		//the component is already going away, so a snackbar would follow the user to the next page:  warn, but never leave the
-		//rejection unhandled - save() reports failures now instead of swallowing them.
-		this.profileStore.save<Profile>( 'permissionTable', { sort: this.sort } )
-			.catch( e=>console.warn("Could not save the permission table settings.", e) );
-	}
 	sortData($event:Sort){
-		this.#sort = $event;//remember what the user clicked; ngOnDestroy used to persist the hardcoded getter instead, so the choice was thrown away
+		this.#sort = $event;
 		this.#applySort( $event );
+		this.profileStore.update<Profile>( 'permissionTable', PermissionTable.defaultProfile, held=>({...held, sort: $event}) )
+			.catch( e=>this.#cnsle.exception("Could not save the permission table's sort.", e) );
 	}
 	#applySort($event:Sort){
 		this.availablePermissions = this.availablePermissions.sort((a:Permission,b:Permission)=>{

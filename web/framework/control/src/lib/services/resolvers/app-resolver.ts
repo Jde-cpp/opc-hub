@@ -4,7 +4,7 @@ import { matchConfig, plural, RouteItem, RouteStore, uncapitalize } from 'jde-sp
 import { APP_SERVICE } from '../app/app-service';
 import { resolveInstanceHost } from '../app/app-service-types';
 import { TableSettings } from '../ql-list-resolver';
-import { SnackbarService } from '../../shared/snackbar/snackbar-service';
+import { ResolverExits } from './resolver-exit';
 
 
 export type Connection = { id: number, instanceId: number, programName: string, displayName: string, instanceName: string, hostName: string, created: Date, status: { memory: number, values: any[] }, urlSegments:string[], linked:boolean };//linked:  the site has a page for it (the PLC emulator has none)
@@ -32,12 +32,13 @@ export function instanceRouteItem( programSegment:string, instanceName:string, r
 export class AppResolver implements Resolve<Connection[]> {
 	#appService = inject( APP_SERVICE );
 	async resolve(route: ActivatedRouteSnapshot, state: RouterStateSnapshot):Promise<Connection[]>{
+		const exit = this.#exits.start();
 		let connections:Connection[];
 		try{
 			connections = await this.#appService.queryArray<Connection>( "connections(deleted:null){id instanceId programName instanceName hostName created status{memory values}}" );
 		}
 		catch( e ){//a rejected resolve reaches only the console - the Applications link would do nothing, silently (reviews/m3-closing.md #6)
-			this.#snackbar.exception( "Could not load the applications.", e );
+			exit.exception( "Could not load the applications.", e );
 			throw e;
 		}
 		let urlMap:any = {};
@@ -78,5 +79,5 @@ export class AppResolver implements Resolve<Connection[]> {
 
 	routeStore = inject( RouteStore );
 	#router = inject( Router );
-	#snackbar = inject( SnackbarService );
+	#exits = inject( ResolverExits );
 }

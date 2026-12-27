@@ -1,7 +1,7 @@
 import { inject, Injectable } from '@angular/core';
-import { ActivatedRouteSnapshot, createUrlTreeFromSnapshot, Resolve, Router, RouterStateSnapshot } from '@angular/router';
-import { RecentVisits, RouteItem, RouteStore } from 'jde-spa';
-import { DetailResolver, DetailRoute, SlugNotFoundError, SnackbarService } from 'jde-framework';
+import { ActivatedRouteSnapshot, createUrlTreeFromSnapshot, Resolve, RouterStateSnapshot } from '@angular/router';
+import { RouteItem, RouteStore } from 'jde-spa';
+import { DetailResolver, DetailRoute, ResolverExit, ResolverExits, SlugNotFoundError } from 'jde-framework';
 import { GATEWAY_SERVICE } from '../gateway-service';
 import { GatewayDetailData } from './client-resolver';
 import { GatewayListKind, gatewayListRoute } from '../../pages/gateway-detail/gateway-list-route';
@@ -15,38 +15,31 @@ import { GatewayListKind, gatewayListRoute } from '../../pages/gateway-detail/ga
 //rows' pages of that segment.
 @Injectable()
 export class HistAdminResolver implements Resolve<GatewayDetailData<any>>{
-	#router = inject( Router );
 	#gatewayService = inject( GATEWAY_SERVICE );
 	#routeStore = inject( RouteStore );
-	#snackbar = inject( SnackbarService );
-	#recentVisits = inject( RecentVisits );
+	#exits = inject( ResolverExits );
 
-	resolve( route:ActivatedRouteSnapshot, state:RouterStateSnapshot ):Promise<GatewayDetailData<any>>{ return this.#load( route, state.url ); }
+	resolve( route:ActivatedRouteSnapshot, state:RouterStateSnapshot ):Promise<GatewayDetailData<any>>{ return this.#load( route, this.#exits.start(state.url) ); }
 
-	async #load( route:ActivatedRouteSnapshot, url:string ):Promise<GatewayDetailData<any>>{
+	async #load( route:ActivatedRouteSnapshot, exit:ResolverExit ):Promise<GatewayDetailData<any>>{
 		const kind = <GatewayListKind>route.data['kind'];
 		const slug = route.paramMap.get( 'slug' )!;
 		const parent = route.parent!;
 		const instance = parent.url[parent.url.length-1].path;
 		const parentUrl = parent.url.map( s=>s.path ).join( '/' );
+		const suffix = route.data['suffix'] ? `/${route.data['suffix']}` : '';
 		try{
+			if( suffix && slug=='$new' )
+				throw new SlugNotFoundError( slug );//a page of a row's figures, not of the row:  a new one has none (reviews/angular-review4.md #23)
 			const gateway = await this.#gatewayService.gateway( instance );
 			const list = gatewayListRoute( kind );
-			const suffix = route.data['suffix'] ? `/${route.data['suffix']}` : '';
 			const siblings = this.#routeStore.getChildren( `${parentUrl}/${kind}` ).map( s=>new RouteItem( {path: `${kind}/${s.path}${suffix}`, title: s.title} ) );
 			const routing = new DetailRoute( `${kind}/${slug}${suffix}`, siblings.find( s=>s.path==`${kind}/${slug}${suffix}` )?.title, siblings, new RouteItem( {path: '.', title: instance} ) );
 			routing.tableSettings = list.tableSettings;
 			return { ...await DetailResolver.load( gateway, list.collectionName, slug, routing, null ), gateway };//null vars, as the gateway's other detail sends
 		}
 		catch( e ){
-			if( e instanceof SlugNotFoundError ){
-				this.#snackbar.error( e.message );
-				this.#recentVisits.forget( RecentVisits.bare( url ) );//the redirect is a NavigationCancel, so RecentVisits never sees the failure
-			}
-			else
-				this.#snackbar.exception( `Could not load '${slug}'`, e );
-			this.#router.navigateByUrl( createUrlTreeFromSnapshot( route, route.data['suffix'] ? ['../..'] : ['..'] ) );//<page>/<kind>, which redirects to the page:  '..' drops one segment, the suffix's under a row's own
-			return null as unknown as GatewayDetailData<any>;
+			return exit.failed( e, `Could not load '${slug}'`, createUrlTreeFromSnapshot(route, suffix ? ['../..'] : ['..']) );//<page>/<kind>, which redirects to the page:  '..' drops one segment, the suffix's under a row's own
 		}
 	}
 }
