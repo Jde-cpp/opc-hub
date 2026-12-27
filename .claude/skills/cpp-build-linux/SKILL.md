@@ -67,6 +67,9 @@ per-suite kill, default 450), `-DJDE_FUZZ=ON` (the libFuzzer target `Jde.Opc.Ope
 run by hand: its run lines head `libs/opc/openProtocol/tests/fuzz/CMakeLists.txt`; the cache keeps the knob, so turn
 it back `OFF` after). `compileOptions()` adds `-Wall -Wextra -pedantic -Werror -Wthread-safety` to every
 target, so **warnings are errors**; an `OPTIMIZATION_LEVEL` env var (e.g. `O1`) adds `-O<level>` to every target.
+It also compiles every target `-ffunction-sections` and links each exe, `.so` and module `--gc-sections` (#783), so a
+function nothing calls is not in the binary: `nm` won't find a test-only helper in a service, and a symbol a debugger
+can't find may simply be unused. The third-party tree doesn't get these flags; the presets it shares don't set them.
 
 ## The helpers — `build/buildFunctions.sh`
 

@@ -146,6 +146,15 @@ if( WIN32 )
 endif()
 
 function(compileOptions)
+	get_target_property( type ${ARGV0} TYPE )
+	#783: each function in a section of its own, so the link drops one nothing calls.  Here rather than in the presets, which
+	#the third-party tree shares.
+	if( CMAKE_SYSTEM_NAME STREQUAL "Linux" )
+		target_compile_options( ${ARGV0} PRIVATE -ffunction-sections )
+		if( type MATCHES "^(EXECUTABLE|SHARED_LIBRARY|MODULE_LIBRARY)$" )
+			target_link_options( ${ARGV0} PRIVATE LINKER:--gc-sections )
+		endif()
+	endif()
 	if( NOT MSVC )
 		message( VERBOSE "compileOptions: ${ARGV0} -Wall -Wextra -pedantic -Werror ${EXCLUDED_WARNINGS}" )
 		target_compile_options( ${ARGV0} PRIVATE -Wall -Wextra -pedantic -Werror ${EXCLUDED_WARNINGS} )
@@ -161,7 +170,6 @@ function(compileOptions)
 	#_dupenv_s, fs::path::string(), the A functions - hand back and take UTF-8, the encoding the rest of the code and the
 	#logs assume.  Under cp1252 a profile path wrote 'ë' as byte EB into every log, and a letter outside the code page
 	#became '?' (reviews/install-issues.md #45).  A .manifest source is merged into the linker's own (/MANIFESTINPUT).
-	get_target_property( type ${ARGV0} TYPE )
 	if( WIN32 AND type STREQUAL "EXECUTABLE" )
 		target_sources( ${ARGV0} PRIVATE ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/utf8.manifest )
 	endif()
