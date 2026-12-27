@@ -17,6 +17,8 @@ class StoreNode{
 	node:UaNode;
 	children:UaNode[] = [];
 }
+//a row of serverConnections( deleted: null ){ name slug }, the gateway page's tiles' query
+export type CnnctnRow = { name:string|null; slug:CnnctnSlug };
 
 @Injectable({providedIn: 'root'})
 export class OpcStore{
@@ -168,16 +170,13 @@ export class OpcStore{
 		}
 	}
 
-	//The gateway's connections, the siblings of a connection's root page, as the gateway page's tiles list them.  Read again at each
-	//visit to a root page, so an added or deleted connection shows, and kept for refreshRoute.  Not read, the page's own is listed alone.
-	async loadCnnctns( gateway:Gateway ):Promise<void>{
-		try{
-			this.#cnnctnRows.set( gateway.slug, await gateway.queryArray<{name:string|null, slug:CnnctnSlug}>(`serverConnections( deleted: null ){ name slug }`) );
-		}
-		catch( e ){
-			this.#cnnctnRows.delete( gateway.slug );
-			console.warn( `Could not list ${gateway.slug}'s connections.`, e );
-		}
+	//The gateway's connections, the siblings of a connection's root page, kept for refreshRoute.  NodeResolver reads them again at each
+	//visit to a root page, so an added or deleted connection shows.  undefined, the list could not be read:  the page's own is listed alone.
+	setCnnctns( gateway:GatewaySlug, rows:CnnctnRow[]|undefined ):void{
+		if( rows )
+			this.#cnnctnRows.set( gateway, rows );
+		else
+			this.#cnnctnRows.delete( gateway );
 	}
 	cnnctnName( gateway:GatewaySlug, cnnctn:CnnctnSlug ):string{
 		return this.#connections.get( gateway )?.get( cnnctn )?.connection.name ?? cnnctn;
@@ -251,7 +250,7 @@ export class OpcStore{
 
 	#nodes = new Map<GatewaySlug,Map<CnnctnSlug, Map<NodeKey,StoreNode>>>();
 	#connections = new Map<GatewaySlug,Map<CnnctnSlug, Server>>();
-	#cnnctnRows = new Map<GatewaySlug,{name:string|null, slug:CnnctnSlug}[]>();
+	#cnnctnRows = new Map<GatewaySlug,CnnctnRow[]>();
 }
 //angular-review3 C13: a typed token in place of the string one - a typo now fails the build instead of resolving to nothing at runtime, and inject() can take it.
 export const OPC_STORE = new InjectionToken<OpcStore>( 'OpcStore' );

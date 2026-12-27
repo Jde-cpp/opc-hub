@@ -146,27 +146,21 @@ describe( 'OpcStore.setRoute', ()=>{
 	//A connection's root page:  its siblings are the gateway's connections, as the gateway page's tiles list them.  They were the
 	//page's own alone, so the sidenav had nothing to go to.
 	const rootRoute = ( cnnctnSlug:string )=>(<unknown>{ gatewaySlug: gateway, cnnctnSlug, node: OpcObject.rootNode, gatewayUrl: `/gateways/${gateway}` }) as NodeRoute;
-	const gatewayListing = ( queryArray:ReturnType<typeof vi.fn> )=>(<unknown>{ slug: gateway, queryArray }) as Gateway;
-	it( "lists the gateway's connections beside a connection's root page", async ()=>{
+	it( "lists the gateway's connections beside a connection's root page", ()=>{
 		const store = TestBed.inject( OpcStore );
-		const queryArray = vi.fn().mockResolvedValue( [{name: 'PLC 1', slug: 'plc1'}, {name: null, slug: 'plc2'}] );
-		await store.loadCnnctns( gatewayListing(queryArray) );
+		store.setCnnctns( gateway, [{name: 'PLC 1', slug: 'plc1'}, {name: null, slug: 'plc2'}] );
 		const r = rootRoute( 'plc2' );
 		store.setRoute( r, 2 );
-		expect( queryArray.mock.calls[0][0] ).toBe( 'serverConnections( deleted: null ){ name slug }' );
 		expect( r.siblings!.map( s=>[s.path, s.title] ) ).toEqual( [['plc1', 'PLC 1'], ['plc2', 'plc2']] );
 		expect( r.parent.path ).toBe( `/gateways/${gateway}` );
 	} );
-	it( "keeps the page's own connection among them when the list lacks it, and lists it alone when the list can't be read", async ()=>{
+	it( "keeps the page's own connection among them when the list lacks it, and lists it alone when the list can't be read", ()=>{
 		const store = TestBed.inject( OpcStore );
-		await store.loadCnnctns( gatewayListing(vi.fn().mockResolvedValue( [{name: 'PLC 1', slug: 'plc1'}] )) );
+		store.setCnnctns( gateway, [{name: 'PLC 1', slug: 'plc1'}] );
 		const r = rootRoute( 'plc2' );
 		store.setRoute( r, 2 );
 		expect( r.siblings!.map( s=>s.path ) ).toEqual( ['plc1', 'plc2'] );
-		const warn = vi.spyOn( console, 'warn' ).mockImplementation( ()=>{} );
-		await store.loadCnnctns( gatewayListing(vi.fn().mockRejectedValue( new Error('(403)No Read on serverConnections.') )) );
-		expect( warn ).toHaveBeenCalledTimes( 1 );
-		warn.mockRestore();
+		store.setCnnctns( gateway, undefined );
 		store.setRoute( r, 2 );
 		expect( r.siblings!.map( s=>s.path ) ).toEqual( ['plc2'] );//not the earlier list, which may name one since deleted
 	} );
