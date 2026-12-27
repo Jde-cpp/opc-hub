@@ -1,5 +1,6 @@
 import { Component, signal } from '@angular/core';
 import { Routes, RouterOutlet } from '@angular/router';
+import { AUTH_STORE } from 'jde-framework';
 import { IENVIRONMENT } from 'jde-spa';
 import { Blank, silence } from 'jde-spa/testing';
 import { openRoute } from 'jde-framework/testing';
@@ -120,11 +121,11 @@ describe( 'AuthGuard', ()=>{
 	it( 'keeps the stored user on the page they reload, through the real store', async ()=>{
 		const groups = { resource: {id: 1, schemaName: 'access', slug: 'roles', deleted: null}, allowed: Rights.Read, denied: 0, effective: Rights.Read, sources: [] };
 		const access = {
-			user: signal( {id: 'opc\\alice'} ), isLoggedIn: ()=>true, isGuest: ()=>false, changes: signal( 0 ), readActive: vi.fn(),
+			isLoggedIn: ()=>true, changes: signal( 0 ),
 			loadResources: vi.fn( async ()=>[new Resource( {id: 1, schemaName: 'access', slug: 'roles', allowed: Rights.All, deleted: null} )] ),
 			ownRights: vi.fn( async ()=>[groups] )
 		};
-		const y = await openRoute( {routes, providers: [{ provide: AccessService, useValue: access }, { provide: IENVIRONMENT, useValue: {get: ()=>undefined} }], url: '/access/roles'} );
+		const y = await openRoute( {routes, providers: [{ provide: AccessService, useValue: access }, { provide: AUTH_STORE, useValue: {isLoggedIn: ()=>true, identity: ()=>'opc\\alice'} }, { provide: IENVIRONMENT, useValue: {get: ()=>undefined} }], url: '/access/roles'} );
 		expect( y.router.url ).toBe( '/access/roles' );
 		expect( access.ownRights ).toHaveBeenCalledTimes( 1 );
 	} );

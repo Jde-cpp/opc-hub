@@ -34,25 +34,24 @@ class Host{
 }
 
 describe( 'InstanceTabs', ()=>{
-	let fixture:ComponentFixture<Host>;
 	//`before`:  what to do once TestBed is set up, ahead of the tabs
 	const create = async ( index:number, instanceId?:number, service=true, providers:(Provider|EnvironmentProviders)[]=[], before?:()=>Promise<unknown> )=>{
 		TestBed.resetTestingModule();//a test builds two
 		TestBed.configureTestingModule({ providers: [{ provide: AppService, useValue: {} }, ...providers] });
 		TestBed.overrideComponent( InstanceTabs, {remove: {imports: [LogDetail, LogSettingsPanel, WebSessions]}, add: {imports: [LogsStub, SettingsStub, SessionsStub]}} );
 		await before?.();
-		fixture = TestBed.createComponent( Host );
+		const fixture = TestBed.createComponent( Host );
 		fixture.componentInstance.index.set( index );
 		fixture.componentInstance.instanceId.set( instanceId );
 		fixture.componentInstance.logs.set( service ? {} as IGraphQL : undefined );
 		await stable( fixture );
-		return fixture.nativeElement as HTMLElement;
+		return fixture;
 	};
-	const body = ( root:HTMLElement )=>root.querySelector( '.mat-mdc-tab-body-active' )!.textContent!.trim();
+	const body = ( fixture:ComponentFixture<Host> )=>( fixture.nativeElement as HTMLElement ).querySelector( '.mat-mdc-tab-body-active' )!.textContent!.trim();
 
 	//#396:  a tab only some instances have goes after the shared three, where it moves none of the others
 	it( "puts the page's tabs ahead of the shared three, and one marked after them last", async ()=>{
-		const root = await create( 0, 7 );
+		const root = ( await create( 0, 7 ) ).nativeElement as HTMLElement;
 		expect( [...root.querySelectorAll('.mdc-tab__text-label')].map( l=>l.textContent!.trim() ) ).toEqual( ["Connections", "Templates", "Logs", "Log Settings", "Web Sessions", "Calendars"] );
 		expect( root.querySelector( '.mat-mdc-tab-body-active .mine' )?.textContent ).toBe( "the page's own" );//rendered in the page's context
 		expect( body(await create( 5, 7 )) ).toBe( "calendars" );
@@ -67,7 +66,7 @@ describe( 'InstanceTabs', ()=>{
 
 	//the navbar's ? button opens the selected tab's section of the page's help topic
 	it( "names the selected tab's help section, and none for a tab without one", async ()=>{
-		await create( 1, 7 );
+		const fixture = await create( 1, 7 );
 		const anchor = TestBed.inject( HelpAnchor );
 		expect( anchor.fragment() ).toBe( "historian" );
 		fixture.componentInstance.index.set( 0 );
@@ -98,7 +97,7 @@ describe( 'InstanceTabs', ()=>{
 	//the tab it was left on, for a new visitor the first
 	it( "opens the tab a list's url names, where its redirect brought the page", async ()=>{
 		const page = { path: 'apps/x', children: [{ path: '', component: Blank }, { path: 'templates', pathMatch: 'full' as const, redirectTo: '' }, { path: 'calendars', pathMatch: 'full' as const, redirectTo: '' }] };
-		await create( 0, 7, true, [provideRouter( [page] )], ()=>TestBed.inject( Router ).navigateByUrl( '/apps/x/templates' ) );//ahead of the tabs, which a page draws once its instance is read
+		const fixture = await create( 0, 7, true, [provideRouter( [page] )], ()=>TestBed.inject( Router ).navigateByUrl( '/apps/x/templates' ) );//ahead of the tabs, which a page draws once its instance is read
 		const router = TestBed.inject( Router ), index = fixture.componentInstance.index;
 		expect( index() ).toBe( 1 );
 		const go = async ( url:string )=>{ await router.navigateByUrl( url ); await stable( fixture ); return index(); };

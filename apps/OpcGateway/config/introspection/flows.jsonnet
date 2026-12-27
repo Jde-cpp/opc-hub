@@ -1,9 +1,10 @@
 //The flows' system mutations (docs/flows/spec.md *Flows*, *Sources*, *Rights*), registered by their whole names, so the schema
 //introspects neither itself.  Config-only types - no view behind them, so __type(name:...) is answered from here alone.
-//deployFlow( flow, graph, comment ){ flow version deployed userName running dropped fault{ node message } } (ql/FlowMAwait.cpp,
+//deployFlow( flow, graph, comment, flowVersion ){ flow version deployed userName running dropped fault{ node message } } (ql/FlowMAwait.cpp,
 //flows/FlowHost.cpp):  the graph, as json or its text, read and admitted for the caller, stored as the flow's next version and,
 //for an enabled flow, started in place of the one running.  Update on the flow.  A graph that does not read, or that its
-//deployer's rights do not admit, is refused with `Node '<id>':  <why>`, and nothing is written.
+//deployer's rights do not admit, is refused with `Node '<id>':  <why>`, and nothing is written.  `flowVersion` is the flow's newest
+//version as the caller read it, null for a flow not deployed yet:  a 409, nothing written, where one has been deployed since.
 //injectFlow( flow, node, message ){ flow node }:  the inject node's message sent, or `message` in its place.  Update on the flow.
 //setFlowContext( flow, node, name, value ){ flow node name value }:  a context value set, in a running flow's store and as its
 //flow_contexts row, or taken away by a null `value`.  No `flow` is the gateway's scope, no `node` the flow's.  Update on the
@@ -24,7 +25,8 @@ local mutations = [//each Update on the flow.
 	{ name: "deployFlow", description: "Stores the graph as the flow's next version and, for an enabled flow, starts it", type: Object("DeployFlow"), args: [
 		flow,
 		{ name: "graph", type: NonNull(Json), description: "The graph, or its text" },
-		{ name: "comment", type: String }
+		{ name: "comment", type: String },
+		{ name: "flowVersion", type: UInt, description: "The flow's newest version as it was read, null for none:  a 409 where it has been deployed since" }
 	] },
 	{ name: "injectFlow", description: "Sends an inject node's message, or `message` in its place", type: Object("InjectFlow"), args: [
 		flow,

@@ -181,10 +181,7 @@ describe( 'ServerProperties certificate panels', ()=>{
 	//reviews-issue/415-clients-trust.md #7:  a detached anchor, and its url revoked under the click - Firefox and Safari read the url
 	//after click() returns, and saved nothing.
 	it( 'downloads the gateway certificate as a .pem named for its file', ()=>{
-		const created:Blob[] = [];
-		vi.spyOn( URL, 'createObjectURL' ).mockImplementation( (b)=>{ created.push(b as Blob); return 'blob:x'; } );
-		const revoked:string[] = [];
-		vi.spyOn( URL, 'revokeObjectURL' ).mockImplementation( (u)=>{ revoked.push(u); } );
+		const created = vi.spyOn( URL, 'createObjectURL' ).mockReturnValue( 'blob:x' ), revoked = vi.spyOn( URL, 'revokeObjectURL' ).mockImplementation( ()=>{} );
 		const clicks:{ name:string; attached:boolean; anchor:HTMLAnchorElement }[] = [];
 		vi.spyOn( HTMLAnchorElement.prototype, 'click' ).mockImplementation( function( this:HTMLAnchorElement ){ clicks.push( {name: this.download, attached: this.isConnected, anchor: this} ); } );
 		const root = render( {client} ).nativeElement as HTMLElement;
@@ -192,12 +189,12 @@ describe( 'ServerProperties certificate panels', ()=>{
 		vi.useFakeTimers();
 		try{
 			(root.querySelector('.certificate.client button') as HTMLButtonElement).click();
-			expect( created.length ).toBe( 1 );
+			expect( created ).toHaveBeenCalledTimes( 1 );
 			expect( clicks.map( ({name, attached})=>({name, attached}) ) ).toEqual( [{name: "OpcHub.plc.pem", attached: true}] );
 			expect( clicks[0].anchor.isConnected ).toBe( false );//and taken out again
-			expect( revoked ).toEqual( [] );//not under the click
+			expect( revoked ).not.toHaveBeenCalled();//not under the click
 			vi.runAllTimers();
-			expect( revoked ).toEqual( ["blob:x"] );
+			expect( revoked.mock.calls ).toEqual( [["blob:x"]] );
 		}
 		finally{
 			vi.useRealTimers();

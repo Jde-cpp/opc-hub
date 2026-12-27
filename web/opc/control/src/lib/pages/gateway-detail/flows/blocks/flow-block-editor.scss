@@ -1,4 +1,4 @@
-/* not encapsulated:  the blocks are Blockly's elements, and its menus and editors are the document's */
+/* not encapsulated:  the blocks, the menus and the tooltip are Blockly's elements */
 flow-block-editor{
 	display: flex;
 	flex-direction: column;
@@ -74,17 +74,20 @@ flow-block-editor{
 		stroke: var(--mat-sys-on-surface);
 		stroke-width: 2px;
 	}
+	/* a field's dropdown, the context menu and the tooltip, which Blockly puts in the workspace as it shows each:  in the page's
+	   colours */
+	.blocklyDropDownDiv, .blocklyWidgetDiv .blocklyMenu, .blocklyTooltipDiv{
+		color: var(--mat-sys-on-surface);
+		background: var(--mat-sys-surface-container-high);
+		border: 1px solid var(--mat-sys-outline-variant);
+		border-radius: 4px;
+		box-shadow: var(--mat-sys-level2);
+		font: var(--mat-sys-body-medium);
+	}
+	.blocklyDropDownArrow{ background: inherit; border-color: var(--mat-sys-outline-variant); }
+	.blocklyMenuItem{ color: inherit; }
+	.blocklyMenuItemDisabled{ color: color-mix( in srgb, var(--mat-sys-on-surface) 38%, transparent ); }/* as Material's menu has it */
+	.blocklyMenuItemContent .blocklyShortcutContainer .blocklyShortcut{ color: inherit; }/* its item's, over a grey of Blockly's that is one for light and dark */
+	.blocklyMenuItemHighlight{ background: var(--mat-sys-surface-container-highest); }
+	.blocklyTooltipDiv{ padding: 4px 8px; opacity: 1; font: var(--mat-sys-body-small); }
 }
-/* a field's dropdown is the workspace's, and Blockly's context menu and tooltip the document's:  each in the page's colours */
-flow-block-editor .blocklyDropDownDiv, .blocklyWidgetDiv .blocklyMenu, .blocklyTooltipDiv{
-	color: var(--mat-sys-on-surface);
-	background: var(--mat-sys-surface-container-high);
-	border: 1px solid var(--mat-sys-outline-variant);
-	border-radius: 4px;
-	box-shadow: var(--mat-sys-level2);
-	font: var(--mat-sys-body-medium);
-}
-flow-block-editor .blocklyDropDownArrow{ background: inherit; border-color: var(--mat-sys-outline-variant); }
-.blocklyMenuItem.blocklyMenuItem{ color: inherit; }
-.blocklyMenuItemHighlight.blocklyMenuItemHighlight{ background: var(--mat-sys-surface-container-highest); }
-.blocklyTooltipDiv{ padding: 4px 8px; opacity: 1; font: var(--mat-sys-body-small); }

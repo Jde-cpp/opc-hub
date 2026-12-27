@@ -534,7 +534,7 @@ namespace Jde::Opc::Gateway::Tests{
 		EXPECT_TRUE( has("testConnection", {"opc", "url", "securityMode", "ttl"}) );
 		EXPECT_EQ( Json::AsSV(mutations["testConnection"]["url"], "kind"), "NON_NULL" );
 		EXPECT_TRUE( has("purgeHistory", {"opc", "group", "nodes", "times", "start", "end"}) );
-		EXPECT_TRUE( has("deployFlow", {"flow", "graph", "comment"}) );
+		EXPECT_TRUE( has("deployFlow", {"flow", "graph", "comment", "flowVersion"}) );
 		EXPECT_TRUE( has("updateVariable", {"opc", "id", "value", "indexRange"}) ) << "variable is no table, so no schema has its verb";
 		EXPECT_TRUE( has("updateNode", {"opc", "id", "attributes"}) );
 		//extend:  the table's own args, and the one of no column.

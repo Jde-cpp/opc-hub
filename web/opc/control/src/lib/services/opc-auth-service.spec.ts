@@ -3,35 +3,31 @@ import { AppService } from 'jde-framework';
 import { GATEWAY_SERVICE } from './gateway-service';
 import { OpcAuthService } from './opc-auth-service';
 
-//reviews/angular-refactor.md B3:  the OPC sign-out went to whichever gateway the url named, falling back to the first - not
-//necessarily the one signed into.  It goes to the one the sign-in used.
-describe( 'OpcAuthService.logout', ()=>{
-	const gateway = ()=>({ login: vi.fn( async ()=>{} ), logout: vi.fn( async ()=>{} ) });
+describe( 'OpcAuthService', ()=>{
 	const create = ()=>{
-		const a = gateway(), b = gateway(), app = { login: vi.fn( async ()=>{} ), logout: vi.fn( async ()=>{} ) };
+		const gateway = { login: vi.fn( async ()=>{} ) }, app = { login: vi.fn( async ()=>{} ), logout: vi.fn( async ()=>{} ) };
 		TestBed.configureTestingModule({ providers: [
 			OpcAuthService,
 			{ provide: AppService, useValue: app },
-			{ provide: GATEWAY_SERVICE, useValue: {gateways: async ()=>[a, b]} }
+			{ provide: GATEWAY_SERVICE, useValue: {gateways: async ()=>[gateway]} }
 		]});
-		return { auth: TestBed.inject( OpcAuthService ), a, b, app };
+		return { auth: TestBed.inject( OpcAuthService ), app, gateway };
 	};
 
-	it( 'signs out of the gateway it signed into', async ()=>{
-		const { auth, a, b, app } = create();
-		await auth.loginPassword( "operator", "secret", undefined );
-		await auth.logout();
-		expect( a.logout ).toHaveBeenCalledTimes( 1 );
-		expect( b.logout ).not.toHaveBeenCalled();
-		expect( app.logout ).not.toHaveBeenCalled();
-		expect( auth.isOpc() ).toBeUndefined();
-	} );
-
-	it( 'signs out of the app server after a Google sign-in', async ()=>{
-		const { auth, a, app } = create();
-		await auth.login( <any>{} );
+	//reviews/angular-review4.md #12:  it went by what the page load had signed into, so after a reload a password user's went elsewhere
+	it( 'signs out at the application server, whichever load signed in', async ()=>{
+		const { auth, app, gateway } = create();
 		await auth.logout();
 		expect( app.logout ).toHaveBeenCalledTimes( 1 );
-		expect( a.logout ).not.toHaveBeenCalled();
+		expect( [...app.login.mock.calls, ...gateway.login.mock.calls] ).toEqual( [] );
+	} );
+
+	it( 'ends whoever is signed in before a password signs in', async ()=>{
+		const { auth, app, gateway } = create();
+		await auth.loginPassword( "operator", "secret", undefined );
+		expect( gateway.login.mock.calls ).toEqual( [["", "operator", "secret"]] );
+		expect( app.logout ).toHaveBeenCalledTimes( 1 );
+		expect( app.logout ).toHaveBeenCalledBefore( gateway.login );
+		expect( app.login ).not.toHaveBeenCalled();
 	} );
 } );

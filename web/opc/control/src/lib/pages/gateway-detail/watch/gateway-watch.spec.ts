@@ -212,6 +212,8 @@ describe( 'GatewayWatch', ()=>{
 		values.next( {opcId: 'local', node: A, revised: {sc: 0x80AE0000}} );//the request failed before the server answered (419-watch #4)
 		expect( a.revised ).toEqual( {samplingInterval: 500, queueSize: 1, sc: 0x80AE0000} );
 		expect( page.revisedTooltip( a ) ).toContain( 'the item runs as it was' );
+		values.next( {opcId: 'local', node: A, revised: {sc: 0x80010000, why: "No 'Read' access."}} );
+		expect( page.revisedTooltip( a ) ).toBe( "The last change failed (No 'Read' access.):  the item runs as it was." );
 		dialog.answers.set( WatchParametersDialog, undefined );//a cancel changes nothing
 		await page.onParameters( a );
 		expect( gateway.addToSubscription ).toHaveBeenCalledTimes( 1 );
@@ -242,45 +244,25 @@ describe( 'GatewayWatch', ()=>{
 		expect( gateway.addToSubscription ).toHaveBeenCalledTimes( 1 );
 	} );
 
-	it( 'asks for its rows again once the stream errors', async ()=>{
-		const { page, gateway, values, snackbar } = await create( [item( 'local', A ), item( 'plc', B )], pumps() );
-		vi.useFakeTimers();
-		try{
-			values.error( {message: "Connection to the gateway was lost."} );
-			expect( snackbar.exception ).toHaveBeenCalledTimes( 1 );
-			expect( page.subscription ).toBeUndefined();
-			vi.advanceTimersByTime( 5_000 );
-		}
-		finally{
-			vi.useRealTimers();
-		}
-		await flush();
-		expect( gateway.subscribe ).toHaveBeenCalledTimes( 2 );
-		expect( gateway.subscribe.mock.calls[1][3] ).toEqual( [{}] );
-		expect( gateway.addToSubscription ).toHaveBeenCalledTimes( 2 );
-		expect( values.subscribers ).toHaveLength( 1 );
-	} );
-
-	//each retry while the gateway is down errored the stream again, and each error showed the snackbar again (419-watch #8)
-	it( 'says once that the stream ended, however many retries fail', async ()=>{
-		const { values, snackbar } = await create( [item( 'local', A )], pumps() );
-		const lost = {message: "Connection to the gateway was lost."};
-		vi.useFakeTimers();
-		try{
-			values.error( lost );
-			for( let i=0; i<3; ++i ){
-				vi.advanceTimersByTime( 5_000 );
-				values.error( lost );
-			}
-			expect( snackbar.exception ).toHaveBeenCalledTimes( 1 );
-			vi.advanceTimersByTime( 5_000 );
-			values.next( {opcId: 'local', node: A, revised: {samplingInterval: 500, queueSize: 1, sc: 0}} );//back:  the ack
-			values.error( lost );
-			expect( snackbar.exception ).toHaveBeenCalledTimes( 2 );
-		}
-		finally{
-			vi.useRealTimers();
-		}
+	//reviews/angular-review4.md #4:  the page kept a retry of its own, one of several each shaped differently.  The gateway service asks
+	//again, and the page says which values are no longer current.
+	it( 'marks its rows stale while the socket is gone, and says why once, until each is back', async ()=>{
+		const { page, fixture, gateway, values, snackbar, row } = await create( [item( 'local', A ), item( 'plc', B )], pumps() );
+		const notice = ()=>{ fixture.detectChanges(); return fixture.nativeElement.querySelector( '.dropped' )?.textContent; };
+		values.next( {opcId: 'local', node: A, value: 7, sc: 0} );
+		expect( notice() ).toBeUndefined();
+		values.next( {opcId: 'local', node: A, dropped: "Connection lost."} );
+		values.next( {opcId: 'plc', node: B, dropped: "Connection lost."} );
+		expect( row( 'local', A ) ).toMatchObject( {value: 7, stale: true} );
+		expect( notice() ).toContain( "Connection lost." );
+		expect( page.subscription ).toBeDefined();
+		expect( snackbar.exception ).not.toHaveBeenCalled();
+		values.next( {opcId: 'local', node: A, revised: {samplingInterval: 500, queueSize: 1, sc: 0}} );
+		expect( row( 'local', A ).stale ).toBe( false );
+		expect( notice() ).toContain( "Connection lost." );//B's is still out
+		values.next( {opcId: 'plc', node: B, revised: {samplingInterval: 500, queueSize: 1, sc: 0}} );
+		expect( notice() ).toBeUndefined();
+		expect( gateway.subscribe ).toHaveBeenCalledTimes( 1 );
 	} );
 
 	//names, readings and edits change the rows in place, and `shown` kept the order and filters of the rows as they first were (419-watch #7)
@@ -363,6 +345,16 @@ describe( 'GatewayWatch', ()=>{
 		expect( page.tickTooltip( row( 'plc', B ) ) ).toMatch( /^No value to trend:  / );
 		values.next( {opcId: 'plc', node: B, value: 2, sc: 0, source: new Date( 1000 )} );//a value at last
 		expect( page.canTick( row( 'plc', B ) ) ).toBe( true );
+	} );
+	//reviews/angular-review4.md #20:  a 403 read as Good
+	it( 'says why the gateway refused a subscribe, in words where it gave no status', async ()=>{
+		const { page, values, row } = await create( [item( 'plc', B )], pumps() );
+		const b = row( 'plc', B ), why = "No 'Read' access.";
+		values.next( {opcId: 'plc', node: B, value: new OpcError( 0x80010000, "Subscribe", "", why ), sc: 0x80010000} );
+		expect( [page.status( b ), page.cell( b, 'status' ), page.statusTooltip( b ), page.qualityIcon( b ), b.stale] ).toEqual( [why, why, "", 'error', true] );//no tooltip of its own:  the cell's is the text
+		expect( page.tickTooltip( b ) ).toBe( `No value to trend:  ${why}` );
+		values.next( {opcId: 'plc', node: B, value: 2, sc: 0} );
+		expect( [page.status( b ), page.qualityIcon( b )] ).toEqual( ["Good", undefined] );
 	} );
 	//the ticked rows are session state:  a page reopened on Trend showed none (420 #9)
 	it( 'opens on the list, and again for the next gateway', async ()=>{

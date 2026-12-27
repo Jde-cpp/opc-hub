@@ -1,7 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import { provideRouter, Router } from '@angular/router';
+import { ActivatedRoute, provideRouter, Router } from '@angular/router';
+import { BehaviorSubject } from 'rxjs';
 import { MatSidenav } from '@angular/material/sidenav';
+import { ComponentNav } from './component-nav';
 import { ComponentSidenav } from './component-sidenav';
 import { RouteItem } from './route-item';
 import { Blank, flush, pageTitleStub, screenSize, silence } from 'jde-spa/testing';
@@ -68,6 +70,18 @@ describe( 'ComponentSidenav', ()=>{
 		expect( fixture.nativeElement.querySelector('main app-component-nav a[href="/closed/y"]') ).not.toBeNull();//the pages beside it stay
 		under( '.' );//the page's own, which is routed
 		expect( up() ).not.toBeNull();
+	} );
+
+	//a crossing of the breakpoint swaps one nav for the other under a route that stays (reviews/angular-review4.md #10)
+	it( 'lets go of the route with the nav', ()=>{
+		const url = new BehaviorSubject( [{path: 'x'}] );
+		TestBed.configureTestingModule( {providers: [provideRouter( [] ), {provide: ActivatedRoute, useValue: {url}}]} );
+		const fixture = TestBed.createComponent( ComponentNav );
+		fixture.componentRef.setInput( 'item', new RouteItem({path: 'x', title: 'X', siblings: []}) );
+		fixture.detectChanges();
+		expect( url.observed ).toBe( true );
+		fixture.destroy();
+		expect( url.observed ).toBe( false );
 	} );
 
 	it( 'puts the nav beside the page on a wide one', async ()=>{

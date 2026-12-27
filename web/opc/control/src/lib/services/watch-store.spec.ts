@@ -39,6 +39,13 @@ describe( 'WatchStore', ()=>{
 		expect( held( service ) ).toEqual( ['ns=2;i=1', 'ns=2;i=2'] );
 	} );
 
+	it( 'answers neither new nor there already where nobody is signed in to keep a list for', async ()=>{
+		const service = new MockProfileService();
+		service.setUser( undefined );
+		expect( await tab( service ).add( 'g', 'local', A ) ).toBeUndefined();
+		expect( service.save ).not.toHaveBeenCalled();
+	} );
+
 	it( 'appends only the rows the list has not got', async ()=>{
 		const service = new MockProfileService();
 		service.rows.set( watchProfileKey( 'g' ), JSON.stringify( {items: [item( A )]} ) );

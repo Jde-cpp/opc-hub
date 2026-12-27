@@ -1,17 +1,16 @@
 import { webSocket } from 'rxjs/webSocket';
 import { firstValueFrom, Subject } from 'rxjs';
-import { HttpClient, HttpErrorResponse, HttpEvent, HttpResponse } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { FieldKind } from '../model/ql/schema/field';
 import { fromIsoDuration, verify } from '../utils/utils';
 import { TableSchema } from '../model/ql/schema/table-schema';
 import { EnumValue, Query } from './graphql';
 import { Instance, resolveInstance } from './app/app-service-types';
 import { Exception as IException } from 'jde-proto/Common';
-import { AuthStore } from './auth-store';
-import { errorText, httpStatus } from '../utils/errors';
-import { GoogleAuthService } from './google-auth-service';
+import { AuthStore, ISessionServer, SessionSettings } from './auth-store';
+import { errorText, httpStatus, isCredentialRefused } from '../utils/errors';
 import { Mutation } from '../model/ql/mutation';
-import { computed, signal, Signal } from '@angular/core';
+import { Signal } from '@angular/core';
 import { EProvider, User } from 'jde-spa';
 import { StringUtils } from '../utils/string-utils';
 
@@ -60,15 +59,27 @@ export interface MessageCodec<T>{
 //to catch them wherever in the message tree they sit.
 const redactCredentials = ( key:string, value:any ):any=>key=="sessionId" || key=="jwt" ? "<redacted>" : value;
 
-export abstract class ProtoService<Transmission,ResultMessage>{
-	constructor( private TCreator: MessageCodec<Transmission>, protected http: HttpClient, public readonly transport:ETransport, protected authStore:AuthStore, protected googleAuth?:GoogleAuthService )
+//A service's open socket, a new one each connect:  unbound until the server takes a handshake, then bound to `sessionId` as the
+//user in `as`.  Only a bound one is sent a request;  the rest wait in the backlog.
+type Connection = {
+	wire:Subject<Uint8Array>;
+	sessionId?:string;//none until bound, nor while it is bound again to a session renewed
+	as?:User;//who it was first bound as:  what was asked on it was allowed them, so another user takes another socket
+	binding?:boolean;
+	forget?:()=>void;//stops the store's word of its changes
+};
+const sameUser = ( a:User|undefined, b:User|undefined ):boolean=>a?.id==b?.id && a?.email==b?.email;
+
+export abstract class ProtoService<Transmission,ResultMessage> implements ISessionServer{
+	constructor( private TCreator: MessageCodec<Transmission>, protected http: HttpClient, public readonly transport:ETransport, protected authStore:AuthStore )
 	{}
 
 	connect():void{
 		ProtoService.#listenToPageCache();
-		this.#socket = this.openSocket();
+		const socket:Connection = this.#socket = { wire: this.openSocket() };
 		ProtoService.#open.add( this );
-		this.#socket.subscribe( {error: err=>this.socketDown( err ), complete: ()=>this.socketDown( "the server closed the connection" )} );//the deserializer handles each message;  a clean close strands pending requests exactly like an error does
+		const down = ( why:unknown )=>{ if( this.#socket===socket ) this.socketDown( why ); };//else one #close has done with
+		socket.wire.subscribe( {error: down, complete: ()=>down( "the server closed the connection" )} );//the deserializer handles each message;  a clean close strands pending requests exactly like an error does
 	}
 	//the websocket, each message to onMessage - a spec's is a Subject of its own
 	protected openSocket():Subject<Uint8Array>{
@@ -97,7 +108,7 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 		if( !this.#socket )
 			return;
 		ProtoService.#closedForCache = true;
-		this.#socket.complete();//a close frame:  the server's OnClose drops what it holds for this socket
+		this.#socket.wire.complete();//a close frame:  the server's OnClose drops what it holds for this socket
 	}
 	static reloadPage = ()=>location.reload();//a spec's spy stands in
 	static #listening = false;
@@ -127,14 +138,21 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 	//a socket that is gone can never answer what was already sent or queued, so both teardown paths must settle everything: an unsettled promise is an await that never returns.
 	private socketDown( why:unknown ):void{
 		console.log( "No longer connected to Server.", why );
+		this.#socket?.forget?.();
 		this.#socket = undefined;//drop the dead socket so the next send reconnects
 		ProtoService.#open.delete( this );
-		this.#socketId = 0;//NOT setSocketId(0): that flushes the backlog, and with the socket already dropped every queued transmission would go to `#socket?.next` and vanish
 		this.rejectPending();
 		this.handleConnectionError( why );
 	}
+	//This end's close, a drop to all who use the socket.  Done with before the close is, so what they send next opens another.
+	#close( why:unknown ):void{
+		const wire = this.#socket?.wire;
+		this.socketDown( why );
+		wire?.complete();
+	}
+	get #serverName():string{ return this.instances?.length ? `'${this.socketUrl}'` : "the server"; }//socketUrl throws with no instances, and this is read in the socket's complete:  an uncaught throw there
 	protected rejectPending():void{
-		const message = `Connection to ${this.instances?.length ? `'${this.socketUrl}'` : "the server"} was lost.`;//socketUrl throws with no instances, and this runs in the socket's complete:  an uncaught throw there
+		const message = `Connection to ${this.#serverName} was lost.`;
 		this.backlog.length = 0;//sendPromise registers its callback whether or not the message actually went out, so the backlog's promises are in _callbacks and reject below - resending them after a reconnect would arrive with no callback left to take the answer
 		const pending = [...this._callbacks];
 		this._callbacks.clear();//clear before rejecting: a reject handler may send again and register new callbacks
@@ -148,7 +166,7 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 	}
 	#transmit( t:Transmission, bytes:Uint8Array ):void{
 		if( this.log.sockRequests ) console.log( JSON.stringify(t, redactCredentials).substring(0, this.log.maxLength) );
-		this.#socket?.next( bytes );
+		this.#socket?.wire.next( bytes );
 	}
 	send( m:any, log:string ):RequestId{
 		const requestId = this.getRequestId();
@@ -163,39 +181,94 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 		//caller, as it does with the socket up.  The backlog was encoded as it was flushed, and a throw there stopped the flush
 		//partway:  the request never settled, and every one queued after it stayed unsent (tws-reviews/m4-web.md #4).
 		const bytes = this.TCreator.encode( t ).finish();
-		const isAuthorization = Object.hasOwn( m, 'sessionId' );//the handshake message that releases the backlog; must go out before socketId is set
-		if( this.#socket && (this.socketId || isAuthorization) )
+		const isAuthorization = Object.hasOwn( m, 'sessionId' );//the handshake, which binds the socket and so releases the backlog
+		if( this.#socket && (this.#socket.sessionId || isAuthorization) )
 			this.#transmit( t, bytes );
 		else{
 			this.backlog.push( {transmission: t, bytes} );
-			if( !this.#socket )//open exactly one socket; sends before the ack queue rather than each opening a new connection
+			if( !this.#socket )//open exactly one socket; sends before it is bound queue rather than each opening a new connection
 				this.connect();
 		}
 	}
 
-	//The handshake message for THIS proto, or undefined when the credential in hand cannot make one.  Opc.FromClient declares
-	//`string session_id`, so the base sends the authorization as it stands;  App.FromClient declares `uint32 session_id` and
-	//AppService overrides.  Sending the string into the uint32 field threw @bufbuild's assertUInt32 out of sendPromise, and
-	//the catch below released the backlog anyway - the socket then ran unauthenticated for the rest of its life.
-	protected authorizationMessage( authorization:string ):any|undefined{ return {sessionId: authorization}; }
+	//The handshake message for THIS proto, or undefined when the session in hand cannot make one.  Opc.FromClient declares
+	//`string session_id`, so the base sends it as it stands;  App.FromClient declares `uint32 session_id` and AppService overrides.
+	protected authorizationMessage( sessionId:string ):any|undefined{ return {sessionId}; }
 
-	//the socketId MUST end up set on every path: setSocketId is what flushes the backlog, so an unsent/failed handshake would otherwise strand every queued send forever.
-	protected async sendAuthorization( socketId:number ):Promise<void>{
-		const socket = this.#socket, authorization = this.user()?.authorization;
-		//logout() leaves a truthy serverInstances-only User whose authorization is null; protobufjs omits the null field, so this used to put an *empty* handshake on the wire that the server never acks
-		const message = authorization ? this.authorizationMessage( authorization ) : undefined;
-		if( !message )
-			console.warn( `sendAuthorization: ${authorization ? "the credential cannot authenticate this socket" : "no authorization"} - releasing the backlog unauthenticated.` );
-		else{
-			try{
-				await this.sendPromise( message, `sendAuthorization: ${authorization}` );
+	//The server's first message on a socket, naming it by its id there - 0 is one, the first since the server began.  The socket is
+	//then bound, and again to a session stored later.
+	#acked( socketId:number ):void{
+		console.log( `Connected to ${this.#serverName}, socketId: ${socketId}` );//to match with the server's logs
+		const socket = this.#socket;
+		if( !socket )
+			return;
+		socket.forget = this.authStore.onChange( ()=>this.#onStored( socket ) );
+		this.#bind( socket );
+	}
+	//The stored user changed, by a renewal, a sign-in or a sign-out, here or in another window.  The same user's new session is bound
+	//on the socket as it is;  another user's takes a new one, as what this one carries was asked as the last.  A session cleared is
+	//waited out:  the call that cleared it stores the next.
+	#onStored( socket:Connection ):void{
+		const user = this.user();
+		if( !socket.as )
+			return;//not bound yet:  #bind ends on what is stored by then
+		if( !sameUser(socket.as, user) )
+			this.#close( "the user changed" );
+		else if( user?.sessionId && user.sessionId!=socket.sessionId && this.authorizationMessage(user.sessionId) )
+			this.#bind( socket );
+	}
+	//Binds the socket to the stored session, then releases what waits for it.  With none stored one is opened over http, which tells
+	//the page its id as a handshake does not.  A session the server refuses, as a restart ends every one, is replaced as a REST 401's
+	//is, once.  A socket that can't be bound - the server could not check the session, say - is closed and the session kept:
+	//the requests waiting are rejected, and whoever wants the socket still opens the next.  It used to release the backlog all the
+	//same, and every subscribe in it was refused for want of a session (reviews/angular-review4.md #2).
+	async #bind( socket:Connection ):Promise<void>{
+		if( socket.binding )
+			return;
+		socket.binding = true;
+		socket.sessionId = undefined;
+		try{
+			let bound:string|undefined, refused = false;
+			while( this.#socket===socket && (!bound || bound!=this.user()?.sessionId) ){//the store read again after each step:  another window, or a REST call's renewal, may have changed it
+				const sessionId = this.user()?.sessionId;
+				const message = sessionId ? this.authorizationMessage( sessionId ) : undefined;
+				try{
+					if( message ){
+						await this.sendPromise( message, "sessionId" );
+						bound = sessionId!;
+					}
+					else
+						await this.#ensureSession();
+				}
+				catch( e ){
+					if( this.#socket!==socket )
+						return;//lost meanwhile:  the handshake was rejected with the rest
+					if( !sessionId || refused || !isCredentialRefused(e) )
+						throw e;
+					refused = true;
+					await this.authStore.replace( sessionId );
+				}
 			}
-			catch( e ){//callers never await this (it is fired from the ack handler), so swallowing here is what keeps the rejection from floating
-				console.error( "sendAuthorization failed - releasing the backlog anyway so queued requests fail against the server instead of hanging.", e );
-			}
+			if( this.#socket!==socket )
+				return;
+			socket.as ??= this.user();
+			socket.sessionId = bound;
+			for( const {transmission, bytes} of this.backlog.splice(0) )
+				this.#transmit( transmission, bytes );
 		}
-		if( this.#socket===socket )//else this one was lost meanwhile, and the buffer is the next one's, which its own handshake releases.
-			this.setSocketId( socketId );//release buffer.
+		catch( e ){
+			console.error( `Could not bind the socket to a session:  ${errorText(e)}` );
+			if( this.#socket===socket )
+				this.#close( e );
+		}
+		finally{ socket.binding = false; }
+	}
+	//a session where none is stored:  a jwt's, or for nobody the one the server opens for a call without
+	async #ensureSession():Promise<void>{
+		await this.authStore.settled();
+		const opened = this.user()?.sessionId;
+		if( !opened || !this.authorizationMessage(opened) )
+			throw new Error( "The server opened no session." );
 	}
 
 	//A message that cannot be sent rejects the promise, not throws:  a caller that only `.catch`es it, as an unsubscribe does, would
@@ -218,264 +291,77 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 		await p;
 	}
 
-	async loginWait<Y>( target:string ):Promise<Y>{
-		let p = new Promise<Y>( (resolve,reject)=>{
-			this.#loginCallbacks.push( {target: target, resolve:resolve, reject:reject} );
-		});
-		if( this.#loginCallbacks.length==1 ){
-			let url = this.urlWithTarget( "serverSettings" );
-			if( this.log.restRequests ) console.log( `get: ${url}` );
-			try{
-				const authorization = this.user()?.authorization;
-				let asked = authorization;//the session `active` is of
-				//no session yet, a first visit:  the answer's Authorization header carries the one the server opened for the call - the
-				//guest's where the install has one (#483) - kept as authGet keeps one, so `active` below is that session's.
-				let args = authorization ? {headers:{"Authorization":authorization}} : {observe: "response", transferCache: {includeHeaders: ["Authorization"]}} as any;
-				const answer:any = await firstValueFrom( this.http.get<any>(url, args) );//`any`, deliberately: HttpClient picks its return type from the option LITERAL, and `args` above is already widened, so a typed body here resolves to HttpEvent<T>
-				let settings:any = answer;
-				if( !authorization ){
-					settings = answer.body;
-					const newAuth = answer.headers.get( "Authorization" );
-					if( newAuth ){
-						this.authStore.append( {sessionId:newAuth} );
-						asked = newAuth;
-					}
-				}
-				if( this.log.restResults ) console.log( JSON.stringify(settings) );
-				this.timeoutSeconds = fromIsoDuration( settings["restSessionTimeout"] );
-				let active = settings["active"];
-				this.sessionActive.set( !!active );
-				//The per-server "instance" comparison that used to gate this is gone: it read settings["serverInstance"],
-				//a key Server::SendServerSettings never emits (it sends restSessionTimeout, connectionId and active), so
-				//parseInt gave NaN, `NaN != previousInstance` was always true, and on the AppServer path reset() fired on
-				//EVERY load - wiping the stored user down to the jwt each time.  Instance tracking lives in AuthStore now.
-				//`active` is the server's answer for the session, expiry included.  A guess from this window's own last REST call also
-				//replaced it:  an idle window opened a session while another window kept the first alive.
-				//Only the session asked about is dropped, not one another window or service has stored since.
-				if( !active && this.isLoggedIn() && this.user()?.authorization==asked )//`active` is a signed-in session, so an anonymous one never is - dropping it opened another on every page load.  A dead anonymous one 401s, and handle401 replaces it.
-					this.authStore.reset( this.user()?.jwt );
-				for( let callback of this.#loginCallbacks ){
-					let y = await this.authGet<any>( callback.target, this.user()?.authorization ?? undefined );//no user at all on a first visit - the reset above no longer makes one
-					callback.resolve( y );
-				}
-			}
-			catch( e ){
-				for( let callback of this.#loginCallbacks )
-					callback.reject( e );
-			}
-			this.#loginCallbacks.length=0;
-		}
-		return p;
-	}
-
 	urlWithTarget( suffix:string ):string{ return `${this.restUrl}/${suffix}`; }
 
-	private async authGet<Y>( target:string, authorization?:string, renew:boolean=true ):Promise<Y>{
-		if( target.indexOf("undefined")>=0 )
-			console.error( `authGet - target contains 'undefined': ${target}` );
-		if( this.log.restRequests )	console.log( `get: ${decodeURIComponent(target).substring(0,this.log.maxLength)}` );
-		const url = this.urlWithTarget(target);
-		let options:any = {};//`any`, deliberately: HttpClient's overloads key off the object LITERAL's `observe`, which a bag built up field by field cannot express
-		if( authorization )
-			options["headers"] = { "Authorization": authorization };
-		const observe = !authorization || authorization.startsWith("Bearer ");//no session yet:  the answer's Authorization header carries the one the server opened
-		if( observe ){
-			options["observe"] = "response";
-			options["transferCache"] = { includeHeaders: ["Authorization"] };
-		}
-		let y:Y;
-		try{
-			const answer = await firstValueFrom( this.http.get<Y>(url, options) );
-			if( observe ){
-				const response = <HttpResponse<Y>>answer;
-				const newAuth = response.headers.get( "Authorization" );
-				if( newAuth ){
-					this.authStore.append( {sessionId:newAuth} );
-					if( !authorization )
-						await this.readActive();
-				}
-				y = response.body as Y;
-			}
-			else
-				y = answer as Y;
-		}
-		catch( e:unknown ){
-			y = await this.handle401<Y>( e, target, authorization, url, renew );
-		}
-		if( this.log.restResults ) console.log( JSON.stringify(y).substring(0,this.log.maxLength) );
-		this.lastRestCall = new Date();
-		return y;
+	//ISessionServer, for AuthStore
+	async sessionSettings( sessionId?:string ):Promise<SessionSettings & { opened?:string }>{
+		const url = this.urlWithTarget( "serverSettings" );
+		if( this.log.restRequests ) console.log( `get: ${url}` );
+		const response = await firstValueFrom( this.http.get<any>(url, {observe: "response", ...(sessionId ? {headers: {Authorization: sessionId}} : {})}) );
+		if( this.log.restResults ) console.log( JSON.stringify(response.body) );
+		return { active: !!response.body["active"], timeout: fromIsoDuration( response.body["restSessionTimeout"] ), opened: response.headers.get( "Authorization" ) ?? undefined };
 	}
-
-	//A 401 with a credential means the session/jwt went stale. A Google user can mint a fresh credential without leaving
-	//the page, so try that first and retry authenticated; otherwise retry anonymously — an anonymous 401 must throw, or
-	//this recurses forever.  One that another window or service stored since the request went out is retried with instead:  a
-	//sign-out here would undo their renewal.
-	private async handle401<Y>( e:unknown, target:string, authorization:string|undefined, url:string, renew:boolean ):Promise<Y>{
-		const status = httpStatus( e );//`e["status"]` off an `any` compiled whatever it was spelled; this narrows once and names it
-		if( status!=401 || !authorization ){
-			if( status==0 )
-				describeFetchError( url, e ).then( m=>console.log(m) );//async probe; the rethrow keeps the original error for callers
-			throw e;
-		}
-		console.log( `(${status})${errorText(e)}` );
-		const stored = ()=>this.user()?.authorization ?? authorization;
-		if( renew && stored()==authorization ){//false on the once-renewed retry: a second 401 against the fresh session must fall through to the anonymous retry, not loop into another prompt
-			const renewed = await this.renewGoogleSession();
-			if( renewed )
-				return await this.authGet<Y>( target, renewed, false );
-			renew = false;
-		}
-		if( stored()!=authorization )//asked again:  the prompt can be up for 15 s
-			return await this.authGet<Y>( target, stored(), renew );
-		this.authStore.logout();
-		return await this.authGet<Y>( target );
-	}
-
-	//handle401's policy for a mutation (reviews/m3-closing.md #22):  the session the POST carried is gone - a hub restart, an idle
-	//past /http/timeout, a changed client address - and a POST used to report the 401 and keep the stale session, so every Save
-	//repeated it until some unrelated GET renewed it.  A Google session is renewed and the POST retried once with it;  an
-	//anonymous one retries anonymously - it has no identity to lose;  a signed-in user who cannot be renewed is signed out and
-	//the 401 stands, so the navbar says so and the mutation is never re-run as somebody else.  Nor is it where the stored user
-	//changed since the POST went out as `sender`:  a session renewed for the same one is retried with, any other is left as it is.
-	async #post401<Y>( e:unknown, target:string, body:any, renew:boolean, sender:User ):Promise<Y>{
-		console.log( `(401)${errorText(e)}` );
-		const changed = ()=>this.user()?.authorization!=sender.authorization;
-		const prompt = renew && !changed();
-		if( prompt ){
-			const renewed = await this.renewGoogleSession();
-			if( renewed )
-				return await this.postRaw<Y>( target, body, undefined, false );//carries the renewed session, now stored
-		}
-		if( changed() ){
-			const user = this.user();
-			if( user?.id!=sender.id || user?.email!=sender.email )
-				throw e;
-			return await this.postRaw<Y>( target, body, undefined, renew && !prompt );
-		}
-		const anonymous = !this.isLoggedIn();
-		this.authStore.logout();
-		if( anonymous && renew )
-			return await this.postRaw<Y>( target, body, undefined, false );
-		throw e;
-	}
-
-	//A session minted for a call that sent none - after a 401 dropped a stale one, or a sign-out - is the guest's where the install has
-	//one (#483), which only /serverSettings' `active` says:  asked again, so isGuest follows the session, not the page load's.
-	//Public for a reader that must know whose the stored session is now (jde-access' RightsStore, #232):  `sessionActive` is this
-	//instance's last answer, and a sign-in or a sign-out made through another service leaves it as it was.  Undefined where no
-	//answer came, which is not a session nobody signed in to.
-	async readActive():Promise<boolean|undefined>{
-		const authorization = this.user()?.authorization;
-		if( !authorization ){
-			this.sessionActive.set( false );
-			return false;
-		}
-		try{
-			const settings:any = await firstValueFrom( this.http.get<any>(this.urlWithTarget("serverSettings"), {headers:{"Authorization":authorization}}) );
-			this.sessionActive.set( !!settings?.["active"] );
-		}
-		catch( e ){
-			console.warn( "serverSettings did not say whose the session is.", e );
-			this.sessionActive.set( false );
-			return undefined;
-		}
-		return this.sessionActive();
-	}
-
-	//Silent Google re-login (reviews/todo.md §7): renew the lapsed session in place instead of degrading to anonymous.
-	//Resolves the fresh authorization, or null when the silent path has nothing to offer — password/OpcServer users have
-	//no silent-renewal primitive, and a prompt that produced no credential is a normal outcome (FedCM cooldown, multiple
-	//Google sessions, a dismissal), not an error. Concurrent 401s coalesce into one renewal round-trip.
-	protected async renewGoogleSession():Promise<string|null>{
-		if( this.user()?.provider!=EProvider.Google || !this.googleAuth )
-			return null;
-		return this.#renewal ??= this.renewGoogleSessionOnce().finally( ()=>this.#renewal=null );
-	}
-	private async renewGoogleSessionOnce():Promise<string|null>{
-		try{
-			const credential = await this.googleAuth!.renewCredential();
-			if( !credential )
-				return null;
-			const user = new User( credential );
-			this.authStore.append( user );//identity/jwt FIRST: it keeps the lapsed sessionId, so the fresh one loginJwt appends must land last
-			await this.loginJwt( user.authorization! );//"Bearer <jwt>", the same shape AppService.login sends; the fresh sessionId arrives in the response Authorization header and postRaw appends it
-			if( this.socketId )
-				this.sendAuthorization( this.socketId );//the socket authenticated with the stale session; move it to the fresh one (not awaited — it settles its handshake internally)
-			console.log( "silent Google re-login renewed the session." );
-			return this.user()?.authorization ?? null;
-		}
-		catch( e ){
-			console.warn( "silent Google re-login failed - falling back to the anonymous retry.", e );
-			return null;
-		}
-	}
-	#renewal:Promise<string|null>|null = null;
-
-	async get<Y>( target:string ):Promise<Y>{
+	openSession( jwt:string ):Promise<string>{ return this.postLogin( null, {Authorization: `Bearer ${jwt}`} ); }
+	//A sign-in:  the session it opens is in the answer's Authorization header, its body only says when it ends.
+	protected async postLogin( body:any, headers:Record<string,string>={} ):Promise<string>{
 		if( !this.#instances )
 			await this.initWait();
-		let isActive = this.lastRestCall && (this.lastRestCall.getTime() > Date.now() - this.timeoutSeconds*1000);
-		let y = !this.user()?.authorization || !isActive
-			? await this.loginWait<Y>( target )
-			: await this.authGet<Y>( target, this.user()!.authorization! );
+		const response = await firstValueFrom( this.http.post<any>(this.urlWithTarget( "login" ), body, {observe: "response", headers}) );
+		const sessionId = response.headers.get( "Authorization" );
+		if( !sessionId )
+			throw new Error( "The server opened no session." );
+		return sessionId;
+	}
+
+	//Sends a request with the stored session, and again with what replaced one the server refused (AuthStore.replace):  a hub restart,
+	//an idle past /http/timeout and a changed client address each end one.  Each request settles by itself, whatever another's comes to.
+	//One sent again as nobody stands refused, as there is no identity left to lose.  `asCaller`:  a mutation, sent only as whoever
+	//made it, never as nobody once their session is found ended, nor as another who signed in meanwhile (reviews/m3-closing.md #22).
+	async #send<Y>( url:string, request:( headers:Record<string,string> )=>Promise<Y>, asCaller=false ):Promise<Y>{
+		const caller = this.user(), isCaller = ()=>!asCaller || sameUser( caller, this.user() );
+		for( let renew = true, last = false;; ){
+			await this.authStore.settled();
+			if( !isCaller() )
+				throw new HttpErrorResponse( {status: 401, url, error: {message: "Your session has ended.  Sign in and try again."}} );
+			const authorization = this.user()?.authorization;
+			try{
+				const y = await request( authorization ? {Authorization: authorization} : {} );
+				if( authorization )
+					this.authStore.used( authorization );
+				return y;
+			}
+			catch( e ){
+				const status = httpStatus( e );
+				if( status==0 )
+					describeFetchError( url, e ).then( m=>console.log(m) );//async probe; the rethrow keeps the original error for callers
+				if( status!=401 || !authorization || last )
+					throw e;
+				console.log( `(401)${errorText(e)}` );
+				renew = await this.authStore.replace( authorization, renew );
+				if( !isCaller() )
+					throw e;
+				last = !this.isLoggedIn();
+			}
+		}
+	}
+
+	async get<Y>( target:string ):Promise<Y>{
+		if( target.indexOf("undefined")>=0 )
+			console.error( `get - target contains 'undefined': ${target}` );
+		if( !this.#instances )
+			await this.initWait();
+		if( this.log.restRequests )	console.log( `get: ${decodeURIComponent(target).substring(0,this.log.maxLength)}` );
+		const url = this.urlWithTarget( target );
+		const y = await this.#send( url, headers=>firstValueFrom( this.http.get<Y>(url, {headers}) ) );
+		if( this.log.restResults ) console.log( JSON.stringify(y).substring(0,this.log.maxLength) );
 		return y;
 	}
 
-	async loginJwt( credential:string ):Promise<string>{
-		let options:any = {};//as authGet - the HttpClient overload needs the literal
-		options["headers"] = { "Authorization": `${credential}` };
-		options["observe"] = "response";
-		options["transferCache"] = { includeHeaders: ["Authorization"] };
-		return await this.postRaw<string>( 'login', null, options );
-	}
-
-	async postRaw<Y>( target:string, body:any, options?:any, renew:boolean=true ):Promise<Y>{
+	async postRaw<Y>( target:string, body:any ):Promise<Y>{
 		if( !this.#instances )
 			await this.initWait();
 		const url = this.urlWithTarget( target );
-		const sender = this.user();
-		const sentAuth = options ? undefined : sender?.authorization;//only the stored session this call attached is renewable - a caller's own options (login, logout) are theirs to handle, and a wrong-password 401 must stay one
-		const minting = !options && !sentAuth;//no session to send:  the answer carries the one the server mints for the call
-		if( !options ){
-			if( !this.user()?.authorization )
-				options = {observe: "response", transferCache:{includeHeaders:["Authorization"]}};
-			else{
-				let authorization = this.user()?.authorization;
-				if( authorization ){
-					options = { headers:{"Authorization":authorization} };
-					this.lastRestCall = new Date();
-				}
-			}
-		}
-
-		let event:HttpEvent<Y>|any;
-		try{
-			event = await firstValueFrom( this.http.post<Y>(url, body, options) );
-		}
-		catch( e:unknown ){
-			if( httpStatus(e)!=401 || !sentAuth )
-				throw e;
-			return await this.#post401<Y>( e, target, body, renew, sender! );
-		}
-		let y:Y;
-		if( options.observe=="response" ){
-			let response:HttpResponse<Y> = <HttpResponse<Y>>( event instanceof HttpResponse ? event : null );
-			verify( response!=null, "response==null" );
-			if( options?.transferCache?.includeHeaders.includes("Authorization") ){
-				let authorization = response.headers.get( "Authorization" );
-				verify( authorization!=null, "no authorization" );
-				if( authorization ){
-					this.authStore.append( {sessionId:authorization} );
-					if( minting )
-						await this.readActive();
-				}
-			}
-			y = <Y>response?.body;
-		}
-		else
-			y = <Y>event;
-		return y;
+		return await this.#send( url, headers=>firstValueFrom( this.http.post<Y>(url, body, {headers}) ), true );
 	}
 
 	async postQL<Y>( q:string, vars?:any ):Promise<Y>{
@@ -488,7 +374,7 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 		return y ? y["data"] : null as unknown as Y;
 	}
 	async ql<Y>( q:Query ):Promise<Y>{
-		let target = `graphql?query={${q.text}}`;
+		let target = `graphql?query=${encodeURIComponent( `{${q.text}}` )}`;//a slug or a NodeId spliced into the text may hold a `#`, `&`, `+` or `%`
 		if( q.vars )
 			target += `&variables=${encodeURIComponent( JSON.stringify(q.vars))}`;
 		const y:any = await this.get( target );
@@ -586,21 +472,18 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 
 	getRequestId():RequestId{ return ++this.#requestId;} #requestId:RequestId=0;
 
-	protected setSocketId( id:number ){
-		this.#socketId = id;
-		if( !this.#socket )
-			return;//#transmit is `#socket?.next(...)`, so flushing without a socket would silently destroy the backlog rather than leave it for the next connect
-		for( const {transmission, bytes} of this.backlog )
-			this.#transmit( transmission, bytes );
-		this.backlog.length=0;
-	}
 	private onMessage( event:MessageEvent ):Uint8Array{
 		const m = new Uint8Array( event.data );
 		this.processMessage( m );
 		return m;
 	}
 
+	//What every protocol's messages share:  the socket's ack, and the answer to a request that carries none of the subclass's own.
 	processCommonMessage( m:any, requestId:RequestId ):boolean{
+		if( m["ack"]!==undefined ){//not its truth:  the first socket of a server's run is 0
+			this.#acked( m["ack"] );
+			return true;
+		}
 		let handled = true;
 		let c = this._callbacks.get( requestId );
 		if( c ){
@@ -628,8 +511,11 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 	}
 	processError( e:IException, requestId:RequestId ):boolean{
 		const handled = this._callbacks.has( requestId );
-		if( e.statusCode==401 )
-			this.authStore.logout();//same policy as authGet's http 401: the credential is stale - a retry with it can only repeat the 401.
+		if( e.statusCode==401 && !this.#socket?.binding ){//a handshake's is #bind's to answer
+			const refused = this.#socket?.sessionId ?? this.user()?.sessionId;
+			if( refused )
+				this.authStore.replace( refused );//as an http 401's:  the credential is stale, and a retry with it can only repeat the 401.
+		}
 		if( handled ){
 			let p:RequestPromise<ResultMessage> = this._callbacks.get( requestId )!;
 			p.reject( {error: {requestId:requestId, message:e.what as string, sc:e.code as number, httpStatus:e.statusCode as number}} );
@@ -646,8 +532,6 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 	//Off in every build:  turn one on here, or from the debugger, to log each request.  DevTools anchors the lines at this file;
 	//ignore-list it (see snackbar-service.ts) to see the caller instead.
 	protected log = { sockRequests:false, restRequests:false, restResults:false, subRequest:false, maxLength:255 };
-	//Informational purposes only to match with server logs.
-	protected get socketId():number{ return this.#socketId; } #socketId!:number;
 	protected get product():string{ return "Server"; }//what the host-mismatch warning calls it
 	get instances(){return this.#instances;} set instances(x){
 		this.#instances = x.map( instance=>resolveInstance(instance) );//an empty or loopback host is the page's - resolveInstanceHost (install-issues #2)
@@ -663,10 +547,9 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 		}
 	} #instances!:Instance[];
 	#initCallbacks:{resolve:()=>void, reject:Reject}[]=[];
-	#loginCallbacks:{target:string, resolve:(result:any)=>void, reject:( e:unknown )=>void}[]=[];
 
 	//abstract get queryId():number;
-	#socket:Subject<Uint8Array>|undefined;
+	#socket:Connection|undefined;
 	protected _callbacks = new Map<number, RequestPromise<ResultMessage>>();
 	#tables = new Map<string,TableSchema>();
 	private get url(){
@@ -678,13 +561,7 @@ export abstract class ProtoService<Transmission,ResultMessage>{
 	protected get socketUrl(){ return `${this.transport==ETransport.Secure ? "wss" : "ws"}://${this.url}${this.socketPath}`; }
 	private get restUrl(){ return `${this.transport==ETransport.Secure ? "https" : "http"}://${this.url}`; }
 
-	isLoggedIn = computed( () => { const u = this.user(); return !!(u && (u.jwt || u.id)); } );//not `!=null`: logout() keeps a serverInstances-only User, and anonymous REST gets a sessionId — only jwt (Google) or id (password/OpcServer) means logged in
-	//The stored session is live on the server, as /serverSettings answered on this page load:  a signed-in user's, or the guest's
-	//where the install has one (#483), never an anonymous one's.
-	sessionActive = signal<boolean>( false );
-	//A guest's session:  live on the server with no identity stored here - the install's guest user, named Guest by the navbar.
-	isGuest = computed( ()=>this.sessionActive() && !this.isLoggedIn() && !!this.user()?.sessionId );
+	get isLoggedIn():Signal<boolean>{ return this.authStore.isLoggedIn; }
+	get isGuest():Signal<boolean>{ return this.authStore.isGuest; }
 	get user():Signal<User|undefined>{return this.authStore.user; }
-	lastRestCall!:Date;
-	timeoutSeconds!:number;
 }

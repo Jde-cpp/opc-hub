@@ -207,6 +207,11 @@ A deploy restarts this flow alone. Its nodes stop, the messages in flight are dr
 
 A deploy the gateway refuses says why above the canvas, and marks and selects the node it names.
 
+If someone else deploys while you have the canvas open, your next deploy is refused, and nothing of it is stored. The page then says who deployed which version:
+
+- **Open version** puts their version on the canvas in place of yours.
+- **Deploy** again stores yours over theirs, once its dialog has said so. What they changed goes out of the flow. It stays in **Versions**, where **Compare** shows it.
+
 An **inject** node's button sends its message. It is live for the nodes of the version that is running.
 
 ### Activity

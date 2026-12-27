@@ -83,12 +83,13 @@ export class FlowService{
 		await poster.postQL<any>( `mutation updateFlow( id: $id${keys.map( k=>`, ${k}: $${k}` ).join( '' )} )`, { id, ...changes } );
 	}
 	setEnabled( poster:HistPoster, id:number, enabled:boolean ):Promise<void>{ return this.update( poster, id, {enabled} ); }
-	//the graph stored as the flow's next version and, for an enabled flow, started in place of the one running
-	async deploy( poster:HistPoster, flowId:number, graph:FlowGraph, comment?:string ):Promise<FlowDeployed>{
-		const data = await poster.postQL<any>( FlowService.deployMutation, { flow: flowId, graph, comment: comment?.trim() || null } );
+	//The graph stored as the flow's next version and, for an enabled flow, started in place of the one running.  `version`:  the
+	//flow's newest as the caller was shown it, none before the first deploy.  The gateway refuses, a 409, where one was deployed since.
+	async deploy( poster:HistPoster, flowId:number, graph:FlowGraph, version:number|undefined, comment?:string ):Promise<FlowDeployed>{
+		const data = await poster.postQL<any>( FlowService.deployMutation, { flow: flowId, graph, comment: comment?.trim() || null, flowVersion: version ?? null } );
 		return toFlowDeployed( data?.deployFlow );
 	}
-	static readonly deployMutation = 'mutation deployFlow( flow: $flow, graph: $graph, comment: $comment ){ flow version deployed userName running dropped fault{ node message } }';
+	static readonly deployMutation = 'mutation deployFlow( flow: $flow, graph: $graph, comment: $comment, flowVersion: $flowVersion ){ flow version deployed userName running dropped fault{ node message } }';
 	//an inject node's message sent, or `message` in its place
 	async inject( poster:HistPoster, flowId:number, node:string, message?:Record<string,unknown> ):Promise<void>{
 		await poster.postQL<any>( FlowService.injectMutation, { flow: flowId, node, message: message ?? null } );

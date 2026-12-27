@@ -5,7 +5,7 @@ import type { EnvironmentService } from './services/environment-service';
 import{ CalendarResolver, DetailResolver, IGRAPHQL, QLListResolver, QLListRouteService, HomeRouteService, AppResolver, loadApps, loadAppServerDetail, loadCalendarDetail, loadCards, loadLoginPage, loadQLList } from 'jde-framework';
 import { HelpRouteService, helpTopicResolver, IENVIRONMENT, IROUTE_SERVICE, isSection, loadComponentSidenav, loadHelpPage, loadNoAccess, loadNotFound } from 'jde-spa';
 import { AccessService, AuthGuard, Group, groupTableSettings, loadGroupDetail, loadResourceDetail, loadRoleDetail, loadUserDetail, ResourceResolver, resourceTableSettings, Role, roleTableSettings, User, userTableSettings } from 'jde-access';
-import{ ClientResolver, GatewayRouteService, gatewayTableSettings, GatewayCnnctnRouteService, HistAdminResolver, loadClientDetail, loadFlowDetail, loadGatewayDetail, loadGatewayWatch, loadHistGroupDetail, loadHistTemplateDetail, loadNodeDetail, loadOeeDashboard, loadOeeFloorPage, loadOeeLineDetail, loadOeeMachineDetail, loadOeeMachinePage, loadOeeReasonDetail, loadOpcServerDetail, NodeResolver, OeeFloorResolver, GatewayResolver, WatchResolver } from 'jde-opc';
+import{ ClientResolver, GatewayRouteService, gatewayTableSettings, GatewayCnnctnRouteService, HistAdminResolver, loadClientDetail, loadFlowDetail, loadGatewayDetail, loadGatewayWatch, loadHistGroupDetail, loadHistTemplateDetail, loadOeeDashboard, loadOeeFloorPage, loadOeeLineDetail, loadOeeMachineDetail, loadOeeMachinePage, loadOeeReasonDetail, loadOpcServerDetail, nodePageRoute, OeeFloorResolver, GatewayResolver, WatchResolver } from 'jde-opc';
 
 const accessProvider = { provide: IGRAPHQL, useExisting: AccessService };//route-scoped token, but aliases the single providedIn:'root' instance instead of constructing a per-route one
 const qlListProvider = { provide: IROUTE_SERVICE, useClass: QLListRouteService };
@@ -78,15 +78,7 @@ export const routes: Routes = [
 	{
 		path: 'gateways/:gateway/:connection', loadComponent: loadComponentSidenav, canActivate: [AuthGuard],
 		children :[
-			{
-				path: '**',
-				loadComponent: loadNodeDetail,
-				providers: [ NodeResolver ],
-				canActivate: [AuthGuard],
-				data: { summary: "Opc Gateway Detail", collectionName: "serverConnections", view: ['gateway/serverConnections'] },
-				resolve: { pageData: NodeResolver },
-				runGuardsAndResolvers: "pathParamsOrQueryParamsChange"
-			}
+			nodePageRoute
 		]
 	},
 	{ path: 'access', title: "Access", loadComponent: loadCards, providers: [qlListProvider], canActivate: [AuthGuard], data: {
@@ -165,7 +157,7 @@ export const routes: Routes = [
 			//The historian's templates and groups (#337) and the flows (#455):  their lists are tabs of the gateway's page, so the bare
 			//list urls - Back and Cancel from a detail land on them - redirect to it, ahead of ':connection', which would take the segment
 			//for a connection.  A segment added ahead of ':connection' joins ServerCnnctn.reservedSlugs and ServerCnnctn::SlugError, which
-			//refuse it as a slug.
+			//refuse it as a slug;  reserved-slugs.spec.ts holds the three alike.
 			{ path: 'templates', pathMatch: 'full', redirectTo: '' },
 			{ path: 'groups', pathMatch: 'full', redirectTo: '' },
 			{ path: 'flows', pathMatch: 'full', redirectTo: '' },

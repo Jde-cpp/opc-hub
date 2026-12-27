@@ -1,5 +1,5 @@
 import { RouteItem } from "jde-spa";
-import {NodeId} from './node-id';
+import { NodeId, nodePath } from './node-id';
 import { ActivatedRouteSnapshot, Params } from "@angular/router";
 import { OpcStore } from "../services/opc-store";
 import { OpcObject, UaNode } from "./node";
@@ -28,7 +28,8 @@ export class NodeRoute extends RouteItem{
 	get browsePath():string{
 		return this.route.url.map(seg=>seg.path).join("/");
 	}
-	get profileKey():string{ return this.nodeId?.toString(); }
+	//the profile row of the node's ticks, and the owner of its page's subscriptions
+	get profileKey():string{ return `gateways/${nodePath( this.gatewaySlug, this.cnnctnSlug, this.nodeId )}`; }
 	cnnctnSlug:string;
 	gatewaySlug:GatewaySlug;
 }

@@ -348,7 +348,7 @@ Three milestones, each merged to the `views` branch end to end before the next s
 - **Dragging inside Material's tab header.** The header scrolls its links with a transform of its own, and CDK drag-drop inside it is untested. `Move left` and `Move right` cover the function if the drag proves awkward.
 - **AXE.** The chevron is the one accepted failure, and the header's menu button and handle sit beside the sort button so that they are not a second. No AXE harness is installed in the workspace, so WCAG AA on everything else rests on review until one is.
 - **Nullable metadata.** A QL view column that does not set `nullable` still drops nulls on `nin`. The audit in 3a settles it; the fallback is to emit the `or` on every column but a primary key.
-- **Two browser tabs.** They share one set of drafts, and the later write wins, as the saved views already do. A fresh read replaces the cached rows, so a tab that reloads sees what the other saved.
+- **Two browser tabs.** They share one set of drafts, and the later write wins. The saved views are read again before each change's writes, so a tab that saves or reloads sees what the other saved.
 - **The initial bundle.** The filter module is imported by `View`, which the resolvers load statically, so it lands in `main`. It has to stay small, and the budget fails the build if it does not.
 
 [#586]: https://github.com/Jde-cpp/opc-hub/issues/586

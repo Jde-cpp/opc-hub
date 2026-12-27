@@ -17,8 +17,9 @@ export function routeStub( {data, params, snapshot={}, parent, routeConfig={}}:R
 }
 export const provideRoute = ( shape?:RouteShape ):Provider=>({ provide: ActivatedRoute, useValue: routeStub( shape ) });
 
-//Router, for a page that navigates:  `url` is what it reads, and navigate/navigateByUrl record their calls and succeed.
-export const routerStub = ( url='/', config:Routes=[] )=>({ url, config, navigate: vi.fn().mockResolvedValue( true ), navigateByUrl: vi.fn().mockResolvedValue( true ) });
+//Router, for a page that navigates:  `url` is what it reads, navigate/navigateByUrl record their calls and succeed, and no
+//navigation is under way.
+export const routerStub = ( url='/', config:Routes=[] )=>({ url, config, currentNavigation: ()=>null, navigate: vi.fn().mockResolvedValue( true ), navigateByUrl: vi.fn().mockResolvedValue( true ) });
 
 export const pageTitleStub:Provider = { provide: ComponentPageTitle, useValue: {} };
 
@@ -72,6 +73,7 @@ export const profileStoreStub = ( rows:Record<string,unknown>={} )=>{
 			const value = change( (key in rows ? rows[key] : dflt) as T );
 			rows[key] = value;
 			await stub.save( key, value );
+			return value;
 		} )
 	};
 	return stub;

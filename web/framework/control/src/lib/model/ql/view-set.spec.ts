@@ -26,14 +26,18 @@ describe( 'ViewSet', ()=>{
 	//the profile rows of a saved set:  the views by key, and the index in their order unless it is given
 	const stored = ( views:ThingView[], index:unknown[]=views.map( v=>v.key ) )=>
 			Object.fromEntries( [["things/views", index], ...views.map( view=>[`things/views/${view.key}`, view.toJson(undefined)] )] );
+	//a set over the profile, by a store of its own, as a tab has
+	const over = ( service:MockProfileService, options:Partial<ViewSetOptions<ThingView>>={} )=>{
+		const profileStore = runInInjectionContext( Injector.create({providers: [{provide: IPROFILE_SERVICE, useValue: service}]}), ()=>new ProfileStore() );
+		return new ViewSet( {type: ThingView, key: "things", profileStore, prefs: new LocalPrefs(), ...options} );
+	};
 	//A set over a profile holding `rows`.  writes:  the keys written since it was last asked, in order, a deletion as `-key`.
 	//held:  the index and the keys that have a row.
 	const create = ( rows:Record<string,unknown>={}, options:Partial<ViewSetOptions<ThingView>>={} )=>{
 		const service = new MockProfileService();
 		for( const [key, value] of Object.entries(rows) )
 			service.rows.set( key, JSON.stringify(value) );
-		const profileStore = runInInjectionContext( Injector.create({providers: [{provide: IPROFILE_SERVICE, useValue: service}]}), ()=>new ProfileStore() );
-		const set = new ViewSet( {type: ThingView, key: "things", profileStore, prefs: new LocalPrefs(), ...options} );
+		const set = over( service, options );
 		const writes = ()=>{
 			const keys = service.save.mock.calls.map( ([key, value])=>value==null ? `-${key}` : key );
 			service.save.mockClear();
@@ -418,7 +422,7 @@ describe( 'ViewSet', ()=>{
 			expect( writes() ).toEqual( ["things/views/view%203"] );
 			expect( held() ).toEqual( {index: ["a", "b"], rows: ["a", "b"]} );//the index never named the row that is not there
 			await set.move( set.views()[0], 1 );
-			expect( writes() ).toEqual( ["things/views/b", "things/views/a", "things/views/view%203", "things/views"] );//in the new order:  the store no longer knows what the server holds
+			expect( writes() ).toEqual( ["things/views/view%203", "things/views"] );//the others are as the profile, read again, has them
 			expect( held() ).toEqual( {index: ["b", "a", "view%203"], rows: ["a", "b", "view%203"]} );
 		} );
 
@@ -447,6 +451,199 @@ describe( 'ViewSet', ()=>{
 			release();
 			await renamed;
 			expect( writes() ).toEqual( ["things/views/default", "things/views/mine", "things/views"] );
+		} );
+	} );
+
+	//reviews/angular-review4.md #27:  a change wrote the set as its tab had read it, over what another had written since
+	describe( 'another tab', ()=>{
+		//two tabs that have read a profile holding `rows`
+		const tabs = async ( rows:Record<string,unknown>={} )=>{
+			const made = await load( rows ), other = over( made.service );
+			await other.load( route(), schema );
+			return { ...made, other };
+		};
+		const at = ( set:ViewSet<ThingView>, name:string )=>set.views().find( v=>v.name==name )!;
+		//`change` saved as the view `name`'s
+		const save = ( set:ViewSet<ThingView>, name:string, change:( view:ThingView )=>void, shown?:()=>void )=>{
+			set.select( set.views().indexOf( at(set, name) ) );
+			set.edit( change );
+			return set.saveDraft( set.current(), shown );
+		};
+		const limits = ( set:ViewSet<ThingView> )=>set.views().map( v=>v.limit );
+
+		it( 'keeps the view it added, and shows it', async ()=>{
+			const { set, other, writes, held } = await tabs( stored([make("A"), make("B")]) );
+			await other.add();
+			writes();
+			await save( set, "A", v=>{ v.limit = 50; } );
+			expect( names(set) ).toEqual( ["A", "B", "View 3"] );
+			expect( writes() ).toEqual( ["things/views/a"] );
+			expect( held() ).toEqual( {index: ["a", "b", "view%203"], rows: ["a", "b", "view%203"]} );
+		} );
+
+		it( 'does not bring back the view it deleted, or the one it renamed', async ()=>{
+			const { set, other, held } = await tabs( stored([make("A"), make("B"), make("C")]) );
+			set.select( 1 );
+			await other.remove( at(other, "B") );
+			await other.rename( at(other, "C"), "Z" );
+			const shown = vi.fn();
+			await set.move( at(set, "C"), 0, shown );
+			expect( names(set) ).toEqual( ["A", "Z"] );
+			expect( set.current().name ).toBe( "A" );//the one on screen is gone
+			expect( shown ).toHaveBeenCalledTimes( 1 );
+			expect( held() ).toEqual( {index: ["a", "z"], rows: ["a", "z"]} );
+		} );
+
+		it( 'shows a view as it saved it, the host told where that is the one on screen', async ()=>{
+			const { set, other } = await tabs( stored([make("A"), make("B")]) );
+			const a = at( set, "A" );
+			await save( other, "B", v=>{ v.limit = 50; } );
+			set.select( 1 );
+			const shown = vi.fn();
+			await set.move( a, 1, shown );
+			expect( names(set) ).toEqual( ["B", "A"] );
+			expect( limits(set) ).toEqual( [50, 25] );
+			expect( set.current().name ).toBe( "B" );
+			expect( shown ).toHaveBeenCalledTimes( 1 );
+			expect( at(set, "A") ).toBe( a );//no other tab's:  the object it was
+			await set.move( a, 0, shown );
+			expect( shown ).toHaveBeenCalledTimes( 1 );
+		} );
+
+		//its row reads back without them, and read as another tab's change it would have the host read its rows again
+		it( 'is not taken to have changed a view whose row reads back as other than was written', async ()=>{
+			const { set } = await load( stored([make("A"), make("B")]) );
+			await save( set, "A", v=>{ v.sums = ["name"]; } );//no number to add up
+			const a = set.current(), shown = vi.fn();
+			await set.move( at(set, "B"), 0, shown );
+			expect( set.current() ).toBe( a );
+			expect( shown ).not.toHaveBeenCalled();
+		} );
+
+		it( 'stands beside it where each saved a view, and as the later has it where both saved the one', async ()=>{
+			const { set, other, service } = await tabs( stored([make("A"), make("B")]) );
+			await save( other, "A", v=>{ v.limit = 50; } );
+			await save( set, "B", v=>{ v.limit = 75; } );
+			expect( limits(set) ).toEqual( [50, 75] );
+			await save( other, "B", v=>{ v.filter = "x"; } );
+			expect( limits(other) ).toEqual( [50, 25] );
+			expect( JSON.parse(service.rows.get("things/views/b")!) ).toMatchObject( {filter: "x", limit: 25} );
+		} );
+
+		it( 'keeps a view changed here that it deleted', async ()=>{
+			const { set, other, held } = await tabs( stored([make("A"), make("B"), make("C")]) );
+			await other.remove( at(other, "B") );
+			await save( set, "B", v=>{ v.limit = 50; } );
+			expect( names(set) ).toEqual( ["A", "B", "C"] );
+			expect( held() ).toEqual( {index: ["a", "b", "c"], rows: ["a", "b", "c"]} );
+		} );
+
+		it( 'keeps the order it left, but where a view was moved here', async ()=>{
+			const { set, other, held } = await tabs( stored([make("A"), make("B"), make("C")]) );
+			await other.move( at(other, "C"), 0 );
+			await set.duplicate( at(set, "A") );
+			expect( held().index ).toEqual( ["c", "a", "a%202", "b"] );
+			await other.duplicate( at(other, "C") );
+			expect( names(other) ).toEqual( ["C", "C 2", "A", "A 2", "B"] );
+			await set.move( at(set, "B"), 0 );
+			expect( names(set) ).toEqual( ["B", "C", "C 2", "A", "A 2"] );
+		} );
+
+		//both named it View 3, one row, and the later write won
+		it( 'names a new view of this one apart from its of the same name, with its draft and what is kept beside it', async ()=>{
+			const { set, other, service, held } = await tabs( stored([make("A"), make("B")]) );
+			other.select( 1 );
+			other.edit( v=>{ v.limit = 50; } );
+			await other.add();
+			set.edit( v=>{ v.sliceBy = "kind"; } );
+			const adding = set.add();
+			set.setSlice( "x" );
+			set.edit( v=>{ v.limit = 75; } );
+			await adding;
+			expect( names(set) ).toEqual( ["A*", "B", "View 3", "View 4*"] );
+			expect( [set.current().name, set.current().limit, set.slice()] ).toEqual( ["View 4", 75, "x"] );
+			expect( held() ).toEqual( {index: ["a", "b", "view%203", "view%204"], rows: ["a", "b", "view%203", "view%204"]} );
+			expect( JSON.parse(service.rows.get("things/views/view%203")!).limit ).toBe( 50 );
+			expect( Object.keys( JSON.parse(localStorage.getItem("u1/things/drafts")!) ).sort() ).toEqual( ["a", "b", "view%204"] );
+			expect( Object.keys( JSON.parse(localStorage.getItem("u1/things/slices")!) ) ).toEqual( ["view%204"] );
+			expect( remembered() ).toBe( "view%204" );
+		} );
+
+		it( 'takes a view of its own, whose write failed and landed all the same, for its own', async ()=>{
+			const { set, service, held } = await load( stored([make("A")]) );
+			const write = service.save.getMockImplementation()!;
+			service.save.mockImplementationOnce( write ).mockImplementationOnce( async ( key:string, value:string|null )=>{ await write( key, value );  throw new Error( 'down' ); } );
+			await expect( set.add() ).rejects.toThrow( 'down' );
+			await save( set, "View 2", v=>{ v.limit = 50; } );
+			expect( names(set) ).toEqual( ["A", "View 2"] );
+			expect( held() ).toEqual( {index: ["a", "view%202"], rows: ["a", "view%202"]} );
+			expect( JSON.parse(service.rows.get("things/views/view%202")!).limit ).toBe( 50 );
+		} );
+
+		it( "adds to its first save, and leaves out the route's view it deleted", async ()=>{
+			const { set, other, held } = await tabs();
+			await other.rename( at(other, "Users"), "Mine" );
+			await set.add();
+			expect( names(set) ).toEqual( ["Default", "Mine", "View 3"] );
+			expect( held() ).toEqual( {index: ["default", "mine", "view%203"], rows: ["default", "mine", "view%203"]} );
+		} );
+
+		it( "shows its views where the last was deleted here, and the route's where it deleted them all", async ()=>{
+			const { set, other, held } = await tabs( stored([make("A")]) );
+			await other.add();
+			await set.remove( at(set, "A") );
+			expect( names(set) ).toEqual( ["View 2"] );
+			expect( held() ).toEqual( {index: ["view%202"], rows: ["view%202"]} );
+			await set.remove( set.current() );
+			expect( held() ).toEqual( {index: null, rows: []} );
+			await other.move( at(other, "A"), 1 );
+			expect( names(other) ).toEqual( ["Default", "Users"] );
+			expect( held() ).toEqual( {index: null, rows: []} );
+		} );
+
+		it( 'keeps the draft of a view it changed, and drops that of one it deleted and what is kept beside it', async ()=>{
+			const { set, other } = await tabs( stored([make("A"), make("B"), make("C")]) );
+			await save( other, "A", v=>{ v.limit = 75; } );
+			set.edit( v=>{ v.limit = 50; } );
+			set.select( 1 );
+			set.edit( v=>{ v.sliceBy = "kind"; } );
+			set.setSlice( "x" );
+			const browser = { ...localStorage };
+			await other.remove( at(other, "B") );
+			for( const [key, value] of Object.entries(browser) )//deleted in another browser, which leaves this one's as it was
+				localStorage.setItem( key, value );
+			await set.move( at(set, "C"), 0 );
+			expect( names(set) ).toEqual( ["C", "A*"] );
+			expect( Object.keys( JSON.parse(localStorage.getItem("u1/things/drafts")!) ) ).toEqual( ["a"] );
+			expect( localStorage.getItem("u1/things/slices") ).toBeNull();
+			set.discard( at(set, "A") );
+			expect( limits(set) ).toEqual( [25, 75] );
+		} );
+
+		it( 'does not have the view it added and then deleted back, where the write that followed the read of it failed', async ()=>{
+			const { set, other, service, held } = await tabs( stored([make("A"), make("B")]) );
+			await other.add();
+			service.save.mockRejectedValueOnce( new Error('down') );
+			await expect( save( set, "A", v=>{ v.limit = 50; } ) ).rejects.toThrow( 'down' );
+			expect( names(set) ).toEqual( ["A", "B", "View 3"] );
+			await other.remove( at(other, "View 3") );
+			await set.move( at(set, "B"), 0 );
+			expect( names(set) ).toEqual( ["B", "A"] );
+			expect( limits(set) ).toEqual( [25, 50] );
+			expect( held() ).toEqual( {index: ["b", "a"], rows: ["a", "b"]} );
+		} );
+
+		it( 'may have written what a failed read keeps this one from seeing, so nothing is written until the next change reads', async ()=>{
+			const { set, other, service, writes, held } = await tabs( stored([make("A")]) );
+			await other.rename( at(other, "A"), "Z" );
+			writes();
+			service.loadRows.mockRejectedValueOnce( new Error('down') );
+			await expect( set.duplicate( at(set, "A") ) ).rejects.toThrow( 'down' );
+			expect( names(set) ).toEqual( ["A", "A 2"] );
+			expect( writes() ).toEqual( [] );
+			await save( set, "A 2", v=>{ v.limit = 50; } );
+			expect( names(set) ).toEqual( ["Z", "A 2"] );
+			expect( held() ).toEqual( {index: ["z", "a%202"], rows: ["a%202", "z"]} );
 		} );
 	} );
 
@@ -485,7 +682,7 @@ describe( 'ViewSet', ()=>{
 			await set.move( set.views()[1], 0 );
 			expect( names(set) ).toEqual( ["View 3", "B"] );
 			expect( held() ).toEqual( {index: ["view%203", "b"], rows: ["b", "view%203"]} );
-			expect( service.loadRows ).toHaveBeenCalledTimes( 1 );//the same user's:  no read
+			expect( service.loadRows ).toHaveBeenCalledTimes( 2 );//the same user's:  no read but the one its writes are made over
 		} );
 
 		it( "does not carry one user's views over to another who has none", async ()=>{

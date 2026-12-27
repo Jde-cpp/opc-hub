@@ -1,5 +1,6 @@
 import { Injectable, InjectionToken, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
+import { firstValueFrom } from 'rxjs';
 import {AppServerEnvironment, Instance, pagePort, resolveInstance, setFront} from './app-service-types'
 import { MutationCount } from './mutation-count';
 
@@ -20,7 +21,7 @@ const stripProgram = ( p:string )=>p?.startsWith( "Jde." ) ? p.substring( 4 ) : 
 export class AppService extends ProtoService<FromClient.Transmission,FromServer.Message> implements IGraphQL, IAuth{
 	constructor(){
 		const environment:IEnvironment = inject( IENVIRONMENT );
-		super( FromClient.Transmission, inject(HttpClient), pageTransport(), inject(AUTH_STORE), inject(GoogleAuthService) );
+		super( FromClient.Transmission, inject(HttpClient), pageTransport(), inject(AUTH_STORE) );
 		let appServer = environment.get<AppServerEnvironment>( 'applicationServer' );
 		if( !appServer ){
 			console.log( "No Application Server set in environment" );
@@ -31,11 +32,13 @@ export class AppService extends ProtoService<FromClient.Transmission,FromServer.
 		const page = port===null ? pagePort() : undefined;
 		setFront( page ? {listener, page} : undefined );
 		super.instances = [{ ...instance, port: listener }];//the setter resolves an empty or loopback host to the page's, and behind a front the port
+		this.authStore.sessionsFrom( this );
 	}
 	protected override get product(){ return "The application server"; }
+	#googleAuth = inject( GoogleAuthService );
 	#mutations = inject( MutationCount ).count;
-	//Counts the mutations landed through any AppService, any of which may change who reads what:  jde-access' RightsStore reads
-	//the rights again once it has moved.
+	//Counts the mutations mutate() landed through any AppService, any of which may change who reads what:  jde-access' RightsStore
+	//reads the rights again once it has moved.
 	readonly changes = this.#mutations.asReadonly();
 	override async mutate<Y>( ql:Parameters<ProtoService<FromClient.Transmission,FromServer.Message>["mutate"]>[0] ):Promise<Y>{
 		const y = await super.mutate<Y>( ql );
@@ -49,12 +52,10 @@ export class AppService extends ProtoService<FromClient.Transmission,FromServer.
 	//App.FromClient's session_id is a `uint32` - a session PK the AppServer turns straight back into the session key with
 	//{:x} - while the browser holds it as the hex string the Authorization response header carried.  So it has to go back as
 	//a NUMBER;  the raw string threw @bufbuild's assertUInt32 and left the socket unauthenticated (see the base method).
-	//A user holding only a jwt has no session to adopt yet:  Message.jwt is a DELEGATED validation (ServerSocketSession::Login
-	//echoes the answer and installs nothing on the socket), not a handshake, so there is nothing to send.
-	protected override authorizationMessage( authorization:string ):any|undefined{
-		const sessionId = /^[0-9a-fA-F]+$/.test( authorization ) ? parseInt( authorization, 16 ) : NaN;//parseInt alone stops at the first bad digit, so "Bearer ey..." would have become NaN but "1a2bZZ" a plausible-looking 6699
+	protected override authorizationMessage( id:string ):any|undefined{
+		const sessionId = /^[0-9a-fA-F]+$/.test( id ) ? parseInt( id, 16 ) : NaN;//parseInt alone stops at the first bad digit, so "1a2bZZ" would have become a plausible-looking 6699
 		if( !Number.isSafeInteger(sessionId) || sessionId<=0 || sessionId>0xFFFFFFFF ){
-			console.warn( `AppService.authorizationMessage: '${authorization}' is not a uint32 hex session id.` );
+			console.warn( `AppService.authorizationMessage: '${id}' is not a uint32 hex session id.` );
 			return undefined;
 		}
 		return { sessionId };
@@ -88,24 +89,21 @@ export class AppService extends ProtoService<FromClient.Transmission,FromServer.
 		return connections.map( c=>({...c, programName: stripProgram( c.programName )}) );
 	}
 
-	async login( user:User ):Promise<void>{
-		console.assert( !user.sessionId );
-		await super.loginJwt( user.authorization! );//the sessionId arrives in the response Authorization header — postRaw already appended it to authStore; the /login body is metadata ({expiration}), NOT the sessionId
-		this.authStore.append( user );//persist the jwt/identity fields; user.sessionId stays undefined so append() keeps the header-derived sessionId instead of clobbering it with the body
-	}
+	async login( user:User ):Promise<void>{ this.authStore.signIn( user, await this.openSession(user.jwt!) ); }
+	//A sign-out of any provider's user, wherever they signed in:  the application server holds the session, and tells each gateway and
+	//OpcServer with a copy that it has ended, which drops the credentials kept for it and closes its sockets.
 	async logout():Promise<void>{
 		if( this.log.restRequests )	console.log( `logout()` );
-		const isGoogle = this.user()?.provider==EProvider.Google;
-		const options = { observe: "response", headers:{"Authorization":this.user()?.authorization} };
+		const { provider, sessionId } = this.user() ?? {};
 		try{
-			const result = await this.postRaw<string>( 'logout', {}, options );
-			if( this.log.restResults ) console.log( `logout=>${result}` );
+			if( sessionId )
+				await firstValueFrom( this.http.post(this.urlWithTarget( "logout" ), {}, {headers: {Authorization: sessionId}}) );
 		}
 		catch( e:unknown ){
-			console.log( `logout failed:  ${errorMessage(e)}` );//angular-review3 C12/L8: the local session goes regardless, as GatewayService.logout already does - a failed round trip must not leave the user logged in with no way out.
+			console.log( `logout failed:  ${errorMessage(e)}` );//angular-review3 C12/L8: the local session goes regardless - a failed round trip must not leave the user logged in with no way out.
 		}
-		if( isGoogle )
-			this.googleAuth?.signOut();
+		if( provider==EProvider.Google )
+			this.#googleAuth.signOut();
 		this.authStore.logout();
 	}
 
@@ -134,17 +132,7 @@ export class AppService extends ProtoService<FromClient.Transmission,FromServer.
 				const requestId = message.requestId as number;
 				if( super.processCommonMessage(message, requestId) )
 					continue;
-				if( message.ack ){//first message after handshake
-					console.log( `[App.${requestId}]Connected to '${super.socketUrl}', socketId: ${message.ack}` );
-					let socketId = message.ack;
-					if( this.user()?.authorization )//not `this.user()`: logout() leaves a truthy serverInstances-only User whose authorization is null
-						super.sendAuthorization( socketId );
-					else{
-						console.warn( `no authorization` );
-						this.setSocketId( socketId );
-					}
-				}
-				else if( message.exception ){
+				if( message.exception ){
 					if( !requestId || !super.processError(message.exception, requestId) )
 						throw new Error( `[App.${requestId}]Error:  (${message.exception.statusCode})(${message.exception.code!.toString(16)})${message.exception.what}` );
 				}

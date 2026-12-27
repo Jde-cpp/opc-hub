@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { config } from 'rxjs';
 import { GroupHeader, isGroupHeader, SnackbarService } from 'jde-framework';
-import { ProfileStore } from 'jde-spa';
+import { IPROFILE_SERVICE, ProfileStore } from 'jde-spa';
 import { GATEWAY_SERVICE } from '../../../services/gateway-service';
 import { Enum } from '../../../model/enum';
 import { NodeId } from '../../../model/node-id';
@@ -14,7 +14,7 @@ import { NodeChildren } from './node-children';
 import { WriteDialog } from './write-dialog';
 import { OpcStore } from '../../../services/opc-store';
 import { WatchStore } from '../../../services/watch-store';
-import { flush, pageTitleStub, provideRoute, screenSize } from 'jde-spa/testing';
+import { flush, MockProfileService, pageTitleStub, profileStoreStub, provideRoute, screenSize, silence, stable } from 'jde-spa/testing';
 import { snackbarStub } from 'jde-framework/testing';
 import { fakeGateway, TestGateway, variable } from 'jde-opc/testing';
 
@@ -31,21 +31,21 @@ describe( 'NodeChildren subscription values', ()=>{
 			addToSubscription: vi.fn(),
 			unsubscribe: vi.fn( async ( _cnnctn:string, _nodes:NodeId[], _owner?:string )=>{} )
 		} );
-		const snackbar = snackbarStub();
+		const snackbar = snackbarStub(), store = profileStoreStub();
 		TestBed.configureTestingModule({ providers: [
 			screenSize(),
-			provideRoute(),//no ngOnInit load - the state is set by hand below
+			provideRoute(),
 			{ provide: GATEWAY_SERVICE, useValue: {} },
+			{ provide: ProfileStore, useValue: store },
 			{ provide: SnackbarService, useValue: snackbar },
 			pageTitleStub
 		]});
 		const fixture = TestBed.createComponent( NodeChildren );
 		const page = fixture.componentInstance;
-		const save = vi.spyOn( TestBed.inject(ProfileStore), 'save' ).mockResolvedValue();
-		page.pageData = { gateway, route: {profileKey: 'k'}, server: {connection: {slug: 'local', defaultBrowseNs: 2}}, nodes: [] } as any;
+		fixture.componentRef.setInput( 'pageData', { gateway, route: {profileKey: 'k'}, server: {connection: {slug: 'local', defaultBrowseNs: 2}}, nodes: [] } );
 		page.profile = { subscriptions: [] } as any;
 		return {
-			page, fixture, gateway, snackbar, save,
+			page, fixture, gateway, snackbar, save: store.save,
 			setNodes: ( nodes:Variable[], resubscribe:boolean )=>(<any>page).setNodes( nodes, resubscribe ),
 			unsubscribed: ()=>gateway.unsubscribe.mock.calls.map( c=>c[1] ),
 			answer: ( reading:any )=>{ written = reading; }
@@ -55,13 +55,15 @@ describe( 'NodeChildren subscription values', ()=>{
 	//a tick was saved only on the way to the next node, and destroying the page unticked every row:  a switch to the History tab
 	//and back came to none ticked
 	describe( 'the ticks', ()=>{
-		it( 'are saved as they are made', ()=>{
+		it( 'are saved as they are made', async ()=>{
 			const { page, setNodes, save } = create();
 			setNodes( [X, Y], true );
 			page.selections.select( X );
+			await flush();
 			expect( save ).toHaveBeenCalledTimes( 1 );
 			expect( (save.mock.calls[0][1] as any).subscriptions.map( (s:NodeId)=>s.key ) ).toEqual( [X.key] );
 			page.selections.deselect( X );
+			await flush();
 			expect( save ).toHaveBeenCalledTimes( 2 );
 			expect( (save.mock.calls[1][1] as any).subscriptions ).toEqual( [] );
 		} );
@@ -72,11 +74,12 @@ describe( 'NodeChildren subscription values', ()=>{
 			expect( page.selections.isSelected(X) ).toBe( true );
 			expect( save ).not.toHaveBeenCalled();
 		} );
-		it( 'outlive the tab', ()=>{
+		it( 'outlive the tab', async ()=>{
 			const { page, fixture, setNodes, save } = create();
 			setNodes( [X, Y], true );
 			page.selections.select( X );
 			fixture.destroy();
+			await flush();
 			expect( save ).toHaveBeenCalledTimes( 1 );
 			expect( page.profile.subscriptions.map( s=>s.key ) ).toEqual( [X.key] );
 		} );
@@ -89,6 +92,42 @@ describe( 'NodeChildren subscription values', ()=>{
 			expect( page.checkboxLabel() ).toBe( 'select all' );
 			page.selections.select( Y );
 			expect( page.checkboxLabel() ).toBe( 'deselect all' );
+		} );
+		//reviews/angular-review4.md #6:  a read that failed came up as nothing ticked, and the next tick was saved over the rest
+		it( 'are added to those the server holds, which the page could not read or another tab made', async ()=>{
+			const service = new MockProfileService(), snackbar = snackbarStub();
+			const pageData = { gateway: Object.assign( fakeGateway( 'local' ), {addToSubscription: vi.fn(), unsubscribe: vi.fn( async ()=>{} )} ), route: {profileKey: 'k'}, server: {connection: {slug: 'local', defaultBrowseNs: 2}}, nodes: [X, Y] };
+			TestBed.configureTestingModule({ providers: [
+				screenSize(),
+				provideRoute(),
+				{ provide: GATEWAY_SERVICE, useValue: {} },
+				{ provide: SnackbarService, useValue: snackbar },
+				{ provide: IPROFILE_SERVICE, useValue: service },
+				pageTitleStub
+			]});
+			const hold = ( ...nodes:NodeId[] )=>service.rows.set( 'k', JSON.stringify({subscriptions: nodes}) );
+			const held = ()=>JSON.parse( service.rows.get('k')! ).subscriptions.map( (s:any)=>new NodeId(s).key );
+			hold( Y.nodeId );
+			silence();
+			service.load.mockRejectedValue( new Error('down') );
+			const fixture = TestBed.createComponent( NodeChildren ), page = fixture.componentInstance;
+			fixture.componentRef.setInput( 'node', OpcObject.objectsNode );
+			fixture.componentRef.setInput( 'pageData', pageData );
+			await stable( fixture );
+			expect( page.selections.selected ).toEqual( [] );
+			service.load.mockReset();
+			page.selections.select( X );
+			await flush();
+			expect( held() ).toEqual( [Y.key, X.key] );
+			page.selections.deselect( X );
+			await flush();
+			expect( held() ).toEqual( [Y.key] );
+			service.load.mockRejectedValueOnce( new Error('down') );//the tick's own read
+			page.selections.select( X );
+			await flush();
+			expect( held() ).toEqual( [Y.key] );
+			expect( snackbar.exception ).toHaveBeenCalledWith( "Could not save the subscriptions.", expect.any(Error) );
+			vi.restoreAllMocks();
 		} );
 	} );
 
@@ -136,31 +175,38 @@ describe( 'NodeChildren subscription values', ()=>{
 		expect( unsubscribed() ).toHaveLength( 0 );
 	} );
 
-	//angular-review3 #13: an errored Subscription is dead but still truthy, so the next tick took the addToSubscription
-	//branch - which builds a fresh gateway Subject with NO observer.  Values were dropped while the rows showed as live.
-	it( 'drops the dead subscription when the socket errors it', ()=>{
+	//reviews/angular-review4.md #4:  a lost socket ended the stream with a toast, and the ticked rows showed their last values as current
+	//until ticked again.  The gateway service asks again, and the page says which are not.
+	it( 'marks its rows stale while the socket is gone, and says why, until each is back', ()=>{
 		const { page, gateway, setNodes } = create();
-		setNodes( [X, Y], true );
-		page.onSubscriptionChange( {added: [X], removed: []} as any );
+		const row = variable( 8, "r", {value: 5, userAccessLevel: EAccess.Read | EAccess.Write} );
+		const push = ( result:object )=>gateway.values.next( {opcId: 'local', node: row.nodeId, ...result} as any );
+		setNodes( [row], true );
+		page.onSubscriptionChange( {added: [row], removed: []} as any );
+		push( {dropped: "Connection lost."} );
+		expect( row ).toMatchObject( {value: 5, stale: true} );
+		expect( page.dropped() ).toBe( "Connection lost." );
+		expect( page.readOnly( row ) ).toBe( false );//REST may well be up, and a write says if it isn't
 		expect( page.subscription ).toBeDefined();
-		gateway.values.error( {message: "Connection to the gateway was lost."} );//Gateway.handleConnectionError
-		expect( page.subscription ).toBeUndefined();
+		push( {revised: {sc: 0x80AF0000}} );//not back
+		expect( row.stale ).toBe( true );
+		push( {revised: {samplingInterval: 500, queueSize: 1, sc: 0}} );
+		expect( row.stale ).toBe( false );
+		expect( page.dropped() ).toBeUndefined();
 	} );
 
-	it( 're-subscribes rather than adding to an observer-less Subject after a drop', ()=>{
+	it( 'clears the mark of a row unticked meanwhile', ()=>{
 		const { page, gateway, setNodes } = create();
-		setNodes( [X, Y], true );
-		page.onSubscriptionChange( {added: [X], removed: []} as any );
-		gateway.values.error( {message: "Connection to the gateway was lost."} );
-		gateway.subscribe.mockClear();
-		page.onSubscriptionChange( {added: [Y], removed: []} as any );//the user re-ticks a row
-		expect( gateway.subscribe ).toHaveBeenCalledTimes( 1 );
-		expect( gateway.addToSubscription ).not.toHaveBeenCalled();
-		gateway.values.next( {opcId: 'local', node: Y.nodeId, value: 9} as any );
-		expect( Y.value ).toBe( 9 );//the values actually arrive now
+		const row = variable( 9, "s", {value: 5} );
+		setNodes( [row], true );
+		page.onSubscriptionChange( {added: [row], removed: []} as any );
+		gateway.values.next( {opcId: 'local', node: row.nodeId, dropped: "Connection lost."} as any );
+		page.onSubscriptionChange( {added: [], removed: [row]} as any );
+		expect( row.stale ).toBe( false );
+		expect( page.dropped() ).toBeUndefined();
 	} );
 
-	it( 'drops it on complete too', ()=>{
+	it( 'drops the subscription on complete', ()=>{
 		const { page, gateway, setNodes } = create();
 		setNodes( [X], true );
 		page.onSubscriptionChange( {added: [X], removed: []} as any );
@@ -283,6 +329,15 @@ describe( 'NodeChildren subscription values', ()=>{
 			push( {value: new OpcError(0x80340000, "Subscribe", "", undefined), sc: 0x80340000} );
 			expect( row.value ).toBe( 5 );
 			expect( row.sc ).toBe( 0x80340000 );
+		} );
+
+		//reviews/angular-review4.md #20:  a 403 read as Good
+		it( 'says why the gateway refused the subscribe, in words where it gave no status', ()=>{
+			const { page, row, push } = subscribed(), why = "No 'Read' access.";
+			push( {value: new OpcError(0x80010000, "Subscribe", "", why), sc: 0x80010000} );
+			expect( [page.status( row ), page.statusTooltip( row ), page.qualityIcon( row ), row.stale, row.value] ).toEqual( [why, why, "error", true, 5] );
+			push( {value: 6, sc: 0} );
+			expect( [page.status( row ), page.statusTooltip( row )] ).toEqual( ["Good", ""] );
 		} );
 
 		it( 'unlocks on the next good reading', ()=>{
@@ -408,11 +463,10 @@ describe( 'NodeChildren subscription values', ()=>{
 	} );
 } );
 
-//A Refresh assigns pageData.nodes, which NodeDetail's History tab gate never saw (historian-web-trend #10):  it hands them up.
 //Clients 6b (#419, spec *Watch list*):  a Variable row's menu adds it to the gateway's watch list, and a `revised` result on the
 //stream - what the server runs the node's item at - is the watch list's to show, no reading for the row.
 describe( 'NodeChildren watch', ()=>{
-	const create = ( added=true )=>{
+	const create = ( added:boolean|undefined=true )=>{
 		const gateway = Object.assign( fakeGateway( 'gw' ), { addToSubscription: vi.fn(), unsubscribe: vi.fn( async ()=>{} ) } );
 		const snackbar = snackbarStub();
 		const add = vi.fn( async ( _gateway:string, _opc:string, _node:NodeId )=>added );
@@ -422,11 +476,11 @@ describe( 'NodeChildren watch', ()=>{
 			{ provide: GATEWAY_SERVICE, useValue: {} },
 			{ provide: SnackbarService, useValue: snackbar },
 			{ provide: WatchStore, useValue: {add} },
+			{ provide: ProfileStore, useValue: {...profileStoreStub(), userKey: 'u1'} },
 			pageTitleStub
 		]} );
-		const page = TestBed.createComponent( NodeChildren ).componentInstance;
-		vi.spyOn( TestBed.inject( ProfileStore ), 'save' ).mockResolvedValue();
-		page.pageData = { gateway, route: {profileKey: 'k'}, server: {connection: {slug: 'local', defaultBrowseNs: 2}}, nodes: [] } as any;
+		const fixture = TestBed.createComponent( NodeChildren ), page = fixture.componentInstance;
+		fixture.componentRef.setInput( 'pageData', { gateway, route: {profileKey: 'k'}, server: {connection: {slug: 'local', defaultBrowseNs: 2}}, nodes: [] } );
 		page.profile = { subscriptions: [] } as any;
 		return { page, gateway, snackbar, add };
 	};
@@ -443,6 +497,49 @@ describe( 'NodeChildren watch', ()=>{
 		const { page, snackbar } = create( false );
 		await page.watch( X );
 		expect( snackbar.info ).toHaveBeenCalledWith( 'x is on the watch list already.' );
+	} );
+
+	//reviews/angular-review4.md #28:  nothing could be saved, and the row was said to be on the list already
+	it( 'greys Watch, saying why, for a visitor who is not signed in', async ()=>{
+		const service = new MockProfileService();
+		service.setUser( undefined );
+		const gateway = Object.assign( fakeGateway( 'gw' ), {addToSubscription: vi.fn(), unsubscribe: vi.fn( async ()=>{} )} ), snackbar = snackbarStub();
+		TestBed.configureTestingModule( {providers: [
+			screenSize(),
+			provideRoute(),
+			{ provide: GATEWAY_SERVICE, useValue: {} },
+			{ provide: SnackbarService, useValue: snackbar },
+			{ provide: IPROFILE_SERVICE, useValue: service },
+			pageTitleStub
+		]} );
+		const fixture = TestBed.createComponent( NodeChildren );
+		fixture.componentRef.setInput( 'pageData', { gateway, route: {profileKey: 'k'}, server: {connection: {slug: 'local', defaultBrowseNs: 2}}, nodes: [X] } );
+		await stable( fixture );
+		const open = async ()=>{
+			fixture.nativeElement.querySelector( '.row-menu' ).click();
+			await stable( fixture );
+			return [...document.querySelectorAll<HTMLButtonElement>( '[mat-menu-item]' )].find( b=>b.textContent!.includes('Watch') )!;
+		};
+		const item = await open();
+		expect( item.getAttribute( 'aria-disabled' ) ).toBe( 'true' );
+		expect( fixture.componentInstance.watchRefusal() ).toBe( 'The watch list is kept with your profile, and you are not signed in.' );
+		item.click();
+		await flush();
+		expect( [snackbar.info, snackbar.warn].flatMap( s=>s.mock.calls ) ).toEqual( [] );
+		service.setUser( 'u1' );
+		await stable( fixture );
+		expect( item.getAttribute( 'aria-disabled' ) ).toBeNull();
+		item.click();
+		await flush();
+		expect( snackbar.info ).toHaveBeenCalledWith( 'Watching x.' );
+	} );
+
+	it( 'says so where the sign-in ended while the list was read', async ()=>{
+		const { page, snackbar, add } = create();
+		add.mockResolvedValueOnce( undefined );
+		await page.watch( X );
+		expect( snackbar.info ).not.toHaveBeenCalled();
+		expect( snackbar.warn ).toHaveBeenCalledWith( 'Could not watch x.  The watch list is kept with your profile, and you are not signed in.' );
 	} );
 
 	it( 'takes a revised result as no reading', async ()=>{
@@ -464,6 +561,71 @@ describe( 'NodeChildren watch', ()=>{
 	} );
 } );
 
+//reviews/angular-review4.md #10:  the router reuses the tab from node to node, and a tab switch or a leave can come before an answer
+describe( 'NodeChildren from node to node', ()=>{
+	const create = ()=>{
+		const answers = new Map<string,()=>void>(), snackbar = snackbarStub();
+		const store = Object.assign( profileStoreStub(), {//each node's ticks, its one row, once the test lets them come
+			load: vi.fn( ( key:string )=>new Promise( resolve=>answers.set( key, ()=>resolve( {subscriptions: [key=='a' ? X.nodeId : Y.nodeId]} ) ) ) )
+		} );
+		TestBed.configureTestingModule({ providers: [
+			screenSize(), provideRoute(), pageTitleStub,
+			{ provide: GATEWAY_SERVICE, useValue: {} },
+			{ provide: SnackbarService, useValue: snackbar },
+			{ provide: ProfileStore, useValue: store }
+		]});
+		const gateway = Object.assign( fakeGateway( 'gw' ), {unsubscribe: vi.fn( async ()=>{} )} );
+		const fixture = TestBed.createComponent( NodeChildren ), page = fixture.componentInstance;
+		const nodes = { a: new OpcObject( <any>{ns: 2, i: 10, name: 'A', browse: {ns: 2, name: 'A'}} ), b: new OpcObject( <any>{ns: 2, i: 11, name: 'B', browse: {ns: 2, name: 'B'}} ) };
+		return {
+			fixture, page, gateway, snackbar,
+			open: async ( key:'a'|'b' )=>{
+				fixture.componentRef.setInput( 'node', nodes[key] );
+				fixture.componentRef.setInput( 'pageData', {gateway, route: {profileKey: key, node: nodes[key]}, server: {connection: {slug: 'local', defaultBrowseNs: 2}}, nodes: [key=='a' ? X : Y]} );
+				await stable( fixture );
+			},
+			answer: async ( key:'a'|'b' )=>{ answers.get( key )!(); await stable( fixture ); },
+			rows: ()=>page.nodes().map( n=>n.name ),
+			live: ()=>gateway.values.subscribers.map( s=>s.args.map( n=>n.key ) )
+		};
+	};
+	it( 'shows the node it is on where the last one\'s ticks come late', async ()=>{
+		const { open, answer, rows, live } = create();
+		await open( 'a' );
+		await open( 'b' );
+		await answer( 'b' );
+		await answer( 'a' );
+		expect( rows() ).toEqual( ['y'] );
+		expect( live() ).toEqual( [[Y.key]] );
+	} );
+	it( 'subscribes nothing once it is left with its ticks on their way', async ()=>{
+		const { fixture, open, answer, live } = create();
+		await open( 'a' );
+		fixture.destroy();
+		await answer( 'a' );
+		expect( live() ).toEqual( [] );
+	} );
+	it.each( [['on another node', false], ['left', true]] )( 'drops a Refresh that answers once the tab is %s', async ( _, left )=>{
+		const { fixture, page, gateway, snackbar, open, answer, rows } = create();
+		await open( 'a' );
+		await answer( 'a' );
+		let browsed!:( nodes:UaNode[] )=>void;
+		gateway.browseObjectsFolder.mockReturnValueOnce( new Promise( resolve=>browsed = resolve ) );
+		const refreshed = page.onRefresh();
+		if( left )
+			fixture.destroy();
+		else{
+			await open( 'b' );
+			await answer( 'b' );
+		}
+		browsed( [variable( 3, 'z' )] );
+		await refreshed;
+		expect( rows() ).toEqual( [left ? 'x' : 'y'] );
+		expect( snackbar.exception ).not.toHaveBeenCalled();
+	} );
+} );
+
+//A Refresh assigns pageData.nodes, which NodeDetail's History tab gate never saw (historian-web-trend #10):  it hands them up.
 describe( 'NodeChildren refresh', ()=>{
 	it( 'hands the refreshed nodes up', async ()=>{
 		const fresh = [ variable( 3, "z" ) ];
@@ -477,7 +639,7 @@ describe( 'NodeChildren refresh', ()=>{
 		const fixture = TestBed.createComponent( NodeChildren );
 		fixture.componentRef.setInput( 'node', X );
 		const page = fixture.componentInstance;
-		page.pageData = { gateway: fakeGateway( 'local', {}, new Map([[X.key, fresh]]) ), route: {profileKey: 'k'}, server: {connection: {slug: 'local'}}, nodes: [] } as any;
+		fixture.componentRef.setInput( 'pageData', { gateway: fakeGateway( 'local', {}, new Map([[X.key, fresh]]) ), route: {profileKey: 'k'}, server: {connection: {slug: 'local'}}, nodes: [] } );
 		page.profile = { subscriptions: [] } as any;
 		const handed:UaNode[][] = [];
 		page.refreshed.subscribe( nodes=>handed.push(nodes) );
@@ -496,7 +658,7 @@ describe( 'NodeChildren a Method\'s Call', ()=>{
 		TestBed.configureTestingModule({ providers: [screenSize(), provideRoute(), { provide: GATEWAY_SERVICE, useValue: {} }, { provide: SnackbarService, useValue: snackbarStub() }, pageTitleStub] });
 		const fixture = TestBed.createComponent( NodeChildren );
 		const page = fixture.componentInstance;
-		page.pageData = { gateway, route: {profileKey: 'k'}, server: {connection: {slug: 'local', defaultBrowseNs: 2}}, nodes: [] } as any;
+		fixture.componentRef.setInput( 'pageData', { gateway, route: {profileKey: 'k'}, server: {connection: {slug: 'local', defaultBrowseNs: 2}}, nodes: [] } );
 		const pump = new OpcObject( <any>{ns: 2, i: 5005, name: 'pumpManual', browse: {ns: 2, name: 'pumpManual'}} );
 		fixture.componentRef.setInput( 'node', pump );
 		const open = vi.spyOn( MethodCallDialog, 'open' ).mockResolvedValue( undefined );
@@ -517,11 +679,11 @@ describe( 'NodeChildren a Method\'s Call button', ()=>{
 		const page = fixture.componentInstance;
 		const pump = new OpcObject( <any>{ns: 2, i: 5005, name: 'pumpManual', browse: {ns: 2, name: 'pumpManual'}} );
 		const toHertz = new Method( <any>{ns: 2, i: 6055, name: 'toHertz', browse: {ns: 2, name: 'toHertz'}, description: {text: 'Converts rpm to Hz.'}}, pump );
-		page.pageData = { gateway: fakeGateway( 'local' ), route: {profileKey: 'k'}, server: {connection: {slug: 'local', defaultBrowseNs: 2}}, nodes: [] } as any;
+		fixture.componentRef.setInput( 'pageData', { gateway: fakeGateway( 'local' ), route: {profileKey: 'k'}, server: {connection: {slug: 'local', defaultBrowseNs: 2}}, nodes: [] } );
 		page.profile = { subscriptions: [] } as any;
 		fixture.componentRef.setInput( 'node', pump );
 		(<any>page).setNodes( [toHertz], false );
-		page.isLoading.set( false );//the route's load, which provideRoute() leaves out
+		page.isLoading.set( false );//ahead of the open, which awaits the views and the ticks
 		const views = [NodeView.default(), NodeView.fromConfig({name: "no snapshot", configColumns: ["id", "name", "description"], sort: []}, NodeView.schema)];
 		const cell = ( b:Element )=>b.closest( 'mat-cell' )?.classList.contains( 'mat-column-name' ) ? 'name' : b.closest( 'mat-cell' )?.classList.contains( 'mat-column-snapshot' ) ? 'snapshot' : '?';
 		const calls = ()=>[...fixture.nativeElement.querySelectorAll( 'button[aria-label="Call toHertz"]' )].map( cell );
@@ -554,11 +716,11 @@ describe( 'NodeChildren a value of the server\'s own type', ()=>{
 		const opaque = variable( 3, "legacy", {dataType: {ns: 2, i: 3009}, value: {typeId: {ns: 2, i: 3010}, body: "AAAA"}} );
 		const any = variable( 4, "any", {dataType: {i: ETypes.BaseDataType}, value: {Rpm: 7}} );
 		const args = variable( 5, "args", {dataType: {i: 296}, valueRank: 1, value: [{Name: "a"}, {Name: "b"}]} );
-		page.pageData = { gateway: fakeGateway( 'local' ), route: {profileKey: 'k'}, server: {connection: {slug: 'local', defaultBrowseNs: 2}}, nodes: [] } as any;
+		fixture.componentRef.setInput( 'pageData', { gateway: fakeGateway( 'local' ), route: {profileKey: 'k'}, server: {connection: {slug: 'local', defaultBrowseNs: 2}}, nodes: [] } );
 		page.profile = { subscriptions: [] } as any;
 		fixture.componentRef.setInput( 'node', new OpcObject(<any>{ns: 2, i: 5010, name: '_Test', browse: {ns: 2, name: '_Test'}}) );
 		(<any>page).setNodes( [health, sample, opaque, any, args], false );
-		page.isLoading.set( false );//the route's load, which provideRoute() leaves out
+		page.isLoading.set( false );//ahead of the open, which awaits the views and the ticks
 		page.viewSet.reset( [NodeView.default()], NodeView.schema );
 		fixture.detectChanges();
 		const snapshot = ( name:string ):Element=>[...fixture.nativeElement.querySelectorAll( 'mat-row' )]
@@ -589,7 +751,7 @@ describe( 'NodeChildren the System nodes toggle', ()=>{
 		const page = fixture.componentInstance;
 		const self = new Variable( <any>{ns: 0, i: 2258, name: 'CurrentTime', browse: {ns: 0, name: 'CurrentTime'}} );
 		const route = { profileKey: 'k', node: self };
-		page.pageData = { gateway: fakeGateway( 'local' ), route, server: {connection: {slug: 'local', defaultBrowseNs: 2}}, nodes: [] } as any;
+		fixture.componentRef.setInput( 'pageData', { gateway: fakeGateway( 'local' ), route, server: {connection: {slug: 'local', defaultBrowseNs: 2}}, nodes: [] } );
 		page.profile = { subscriptions: [] } as any;
 		fixture.componentRef.setInput( 'node', self );
 		page.viewSet.reset( [NodeView.default()], NodeView.schema );

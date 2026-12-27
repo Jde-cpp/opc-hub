@@ -3,6 +3,9 @@
 		<mat-slide-toggle left class="system-toggle" [checked]="showSystem()" (change)="setShowSystem($event.checked)" matTooltip="Show the nodes of the OPC UA standard's own namespace - the Server object and the type trees">System nodes</mat-slide-toggle>
 		<a left matIconButton [routerLink]="watchLink" aria-label="Open the watch list" matTooltip="Watch list - the variables watched from any connection of this gateway, with their sampling"><mat-icon aria-hidden="true" fontIcon="visibility"></mat-icon></a>
 	</view-toolbar>
+	@if( dropped(); as why ){
+		<p class="dropped" role="status"><mat-icon aria-hidden="true" fontIcon="cloud_off"></mat-icon>{{ why }}</p>
+	}
 	<mat-tab-nav-panel #panel>
 		<slice-panel [views]="viewSet" [columns]="columns" [counts]="sliceCounts()">
 		<div style="align-content: center; margin: auto; text-align: center">
@@ -166,6 +169,6 @@
 		@if( !readOnly(row) ){
 			<button mat-menu-item type="button" (click)="write(row)"><mat-icon aria-hidden="true" fontIcon="edit"></mat-icon>Write…</button>
 		}
-		<button mat-menu-item type="button" (click)="watch(row)"><mat-icon aria-hidden="true" fontIcon="visibility"></mat-icon>Watch</button>
+		<button mat-menu-item type="button" (click)="watch(row)" [disabled]="!!watchRefusal()" [disabledInteractive]="!!watchRefusal()" [matTooltip]="watchRefusal() ?? ''"><mat-icon aria-hidden="true" fontIcon="visibility"></mat-icon>Watch</button>
 	</ng-template>
 </mat-menu>

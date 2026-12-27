@@ -1,7 +1,7 @@
 import { inject, Injectable } from '@angular/core';
-import { ActivatedRouteSnapshot, createUrlTreeFromSnapshot, Resolve, Router, RouterStateSnapshot } from '@angular/router';
-import { SnackbarService } from 'jde-framework';
-import { LocalPrefs, ProfileStore, RecentVisits } from 'jde-spa';
+import { ActivatedRouteSnapshot, createUrlTreeFromSnapshot, Resolve, RouterStateSnapshot } from '@angular/router';
+import { ResolverExit, ResolverExits } from 'jde-framework';
+import { LocalPrefs, ProfileStore } from 'jde-spa';
 import { Gateway, GATEWAY_SERVICE } from '../gateway-service';
 import { ENodeClass, nodeColumns, OpcObject, UaNode, Variable, variableColumns } from '../../model/node';
 import { NodeRoute } from '../../model/node-route';
@@ -24,22 +24,20 @@ export type NodePageData = {
 };
 @Injectable()
 export class NodeResolver implements Resolve<NodePageData> {
-	#router = inject( Router );
-	#snackbar = inject( SnackbarService );
+	#exits = inject( ResolverExits );
 	#gatewayService = inject( GATEWAY_SERVICE );
 	#opcStore = inject( OPC_STORE );
 	#profileStore = inject( ProfileStore );
 	#prefs = inject( LocalPrefs );
-	#recentVisits = inject( RecentVisits );
 	#history = inject( HistoryService );
 
-	async load( route:NodeRoute, url:string ):Promise<NodePageData>{
+	async load( route:NodeRoute, exit:ResolverExit ):Promise<NodePageData>{
 		try{
 			let gateway = await this.#gatewayService.gateway( route.gatewaySlug );
 			const server = await this.#opcStore.getConnection( gateway, route.cnnctnSlug );
 			const defaultBrowseNs = server.connection.defaultBrowseNs;
 			if( route.node?.isMethod )//browsed already, so the store knows what it is:  a Call on its object's row, no page
-				return this.#showParent( route );
+				return this.#showParent( route, exit );
 			if( !route.node ){
 				//the url's path from Root (clients spec *Address space*):  the node, and its parents, each with the browse name the server
 				//spells, since a bare segment may be namespace 0's.  Each parent with its class and a Variable's own columns - read for
@@ -51,7 +49,7 @@ export class NodeResolver implements Resolve<NodePageData> {
 				if( node.sc )
 					throw new NodeNotFoundError( (await gateway.errorCodeText(node.sc)), {cause:"Opc Interface"} );
 				if( node.nodeClass==ENodeClass.Method )
-					return this.#showParent( route );
+					return this.#showParent( route, exit );
 				route.node = UaNode.fromJson( node ) ?? new OpcObject( node );//a class the model does not spell is browsed as an object
 				this.#opcStore.insertNode( route, node.parents, defaultBrowseNs );
 			}
@@ -65,15 +63,15 @@ export class NodeResolver implements Resolve<NodePageData> {
 				await NodeView.loadViews( views );
 				this.#opcStore.nodeView.set( views.current() );
 			}
+			if( !exit.current )
+				return undefined as unknown as NodePageData;//the store's route is the page's, which another navigation has since set
 			this.#opcStore.setRoute( route, defaultBrowseNs );
 			const groups = await this.#groups( gateway, route.cnnctnSlug, nodes );
 			return { route: route, nodes, gateway: gateway, server: server, groups };
 		}catch( e ){
-			this.#snackbar.exception( "Not found.", e );
-			if( e instanceof NodeNotFoundError )//a removed or renamed node:  the redirect is a NavigationCancel, so RecentVisits never sees it (reviews/m3-closing.md #25).  Not on an outage, or every node tile would go.
-				this.#recentVisits.forget( RecentVisits.bare(url) );
-			this.#router.navigateByUrl( createUrlTreeFromSnapshot(route.route, ['..']) );//an injected ActivatedRoute is the ROOT route inside a resolver, so relativeTo sent this to '/';  NodeRoute keeps this route's snapshot.
-			return undefined as unknown as NodePageData;
+			if( e instanceof NodeNotFoundError )//a removed or renamed node.  Not on an outage, or every node tile would go.
+				exit.forget();
+			return exit.failed( e, "Not found.", createUrlTreeFromSnapshot(route.route, ['..']) );
 		}
 	}
 	//The gateway's groups that hold any of the page's variables (HistoryService.groups), with the page rather than after it, so the
@@ -91,11 +89,8 @@ export class NodeResolver implements Resolve<NodePageData> {
 	//A node with no page of its own - a Method is a Call on its object's row (reviews-issue/318-opc-calls.md #7) - reached by a
 	//search hit, a bookmark or a typed url.  Not an error:  the page to show is the parent's.  A Variable had none either
 	//(reviews/m3-closing.md #9) until Phase 4 gave it one (#416).
-	#showParent( route:NodeRoute ):NodePageData{
-		this.#router.navigateByUrl( createUrlTreeFromSnapshot(route.route, ['..']) );
-		return undefined as unknown as NodePageData;
-	}
+	#showParent( route:NodeRoute, exit:ResolverExit ):NodePageData{ return exit.to( createUrlTreeFromSnapshot(route.route, ['..']) ); }
 	resolve(route: ActivatedRouteSnapshot, state: RouterStateSnapshot):Promise<NodePageData>{
-		return this.load( new NodeRoute(route, this.#opcStore), state.url );
+		return this.load( new NodeRoute(route, this.#opcStore), this.#exits.start(state.url) );
 	}
 }

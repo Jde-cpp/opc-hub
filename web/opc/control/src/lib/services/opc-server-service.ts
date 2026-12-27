@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { AppService, AUTH_STORE, AuthStore, ETransport, GoogleAuthService, Instance, ProtoService } from 'jde-framework';
+import { AppService, AUTH_STORE, AuthStore, ETransport, Instance, ProtoService } from 'jde-framework';
 
 import * as FromClient from 'jde-proto/Opc.FromClient';
 import * as FromServer from 'jde-proto/Opc.FromServer';
@@ -15,7 +15,7 @@ export class OpcServerService{
 	//the promise is the cache, so concurrent callers share one round trip instead of racing to build duplicate services.
 	servers():Promise<OpcServer[]>{
 		return this.#servers ??= this.appService.opcServerInstances().then(
-			instances=>instances.map( instance=>new OpcServer(instance, this.appService.transport, this.http, this.#authStore, this.googleAuth) ) )
+			instances=>instances.map( instance=>new OpcServer(instance, this.appService.transport, this.http, this.#authStore) ) )
 			.catch( (e)=>{ this.#servers = undefined; throw e; } );
 	} #servers:Promise<OpcServer[]>|undefined;
 
@@ -27,15 +27,14 @@ export class OpcServerService{
 	}
 
 	appService = inject( AppService );
-	googleAuth = inject( GoogleAuthService );//OpcServer is built by hand below, so the silent-renewal service is threaded through rather than injected there
 	http = inject( HttpClient );
 }
 
 //REST only:  Opc::Server::RequestHandler::WebsocketSession asserts, so neither socket hook below can fire - every
 //IGraphQL entry point ProtoService offers reaches the server over http.
 export class OpcServer extends ProtoService<FromClient.Transmission,FromServer.Message>{
-	constructor( instance:Instance, transport:ETransport, http:HttpClient, authStore:AuthStore, googleAuth?:GoogleAuthService ){
-		super( FromClient.Transmission, http, transport, authStore, googleAuth );
+	constructor( instance:Instance, transport:ETransport, http:HttpClient, authStore:AuthStore ){
+		super( FromClient.Transmission, http, transport, authStore );
 		super.instances = [instance];
 	}
 	protected override get product(){ return "OpcServer"; }

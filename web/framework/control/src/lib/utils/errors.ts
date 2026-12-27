@@ -54,6 +54,11 @@ export function isRefusal( e:unknown ):boolean{
 	const status = httpStatus( e );
 	return status==401 || status==403;
 }
+//The server read the credential and would not have it, over the socket or http - not one it could not check, or never answered.
+export function isCredentialRefused( e:unknown ):boolean{
+	const status = (<{error?:{httpStatus?:number}}>e)?.error?.httpStatus ?? httpStatus( e ) ?? 0;
+	return status>=400 && status<500;
+}
 export type Failure = { kind:"forbidden"|"failed", title:string, detail:string };
 //What a page says instead of what it could not load (FailureState renders it):  "No access" for a 403, with what to ask for,
 //else "Could not load" - each with the throw's own words.  `noun` names what was being read; `ask` replaces the

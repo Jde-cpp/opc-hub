@@ -12,7 +12,6 @@ export * from './lib/pages/resources/resource-table-settings';
 export * from './lib/services/access-service';
 export * from './lib/services/access-card-status';
 export * from './lib/services/resource-resolver';
-export * from './lib/shared/permissions/permission-table';
 export * from './lib/services/auth-guard';
 export * from './lib/services/rights-store';
 export * from './lib/services/access-search-provider';

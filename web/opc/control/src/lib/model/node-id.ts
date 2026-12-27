@@ -120,3 +120,5 @@ export class NodeId implements INodeId{
 	}
 	protected _key:NodeKey|undefined; //for Map
 }
+//A node among every gateway's, for a key that keeps something of it:  the id alone is another node's too, on the next connection.
+export function nodePath( gateway:string, connection:string, node:NodeId ):string{ return `${gateway}/${connection}/${node.uaString()}`; }

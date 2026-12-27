@@ -212,7 +212,7 @@ Issue [#701]. After Phase 1, for the walk. Its specs need nothing of it.
 
 Then two checks by hand:
 
-- **The bundle.** `ng build my-workspace --stats-json`: `chat-panel.ts` and `marked` are inputs of a lazy output alone, and `main` is under its budget ([`setup.sh:63`](../../web/opc/scripts/setup.sh#L63)).
+- **The bundle.** `ng build my-workspace --stats-json`: `chat-panel.ts` and `marked` are inputs of a lazy output alone, and `main` is under its budget ([`setup.sh:35`](../../web/opc/scripts/setup.sh#L35)).
 - **The walk**, in Chrome, on `ng serve` with a `config.json` naming `/chat` and a proxy sending that path to Phase 1's `--port`: the notice and the suggestions; a question about the plant streaming with its tool line; a link that navigates with the panel still open; Stop; New conversation; a turn cap of one and a budget of nothing, each giving its sentence; the panel at a phone's width; and both themes.
 
 Size M.

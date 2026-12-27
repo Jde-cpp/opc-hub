@@ -106,7 +106,7 @@ export class NodeView extends View{
 	//the reading's quality (OPC 10000-4 7.38) as the Status cell words it - "Good", "BadSensorFailure", "UncertainEngineeringUnitsExceeded+High".
 	//Blank where there is no reading to qualify:  an object, a denied read, a variable the browse brought no value for.
 	static status( variable:Variable|undefined ):string|undefined{
-		return !variable || NodeView.readDenied( variable ) || ( variable.value==null && !variable.sc ) ? undefined : OpcError.text( variable.sc ?? 0 );
+		return !variable || NodeView.readDenied( variable ) || ( variable.value==null && !variable.sc ) ? undefined : variable.refused || OpcError.text( variable.sc ?? 0 );
 	}
 	static access( variable:Variable|undefined ):string|undefined{
 		return variable ? NodeView.accessList( variable ).join( ", " ) : undefined;

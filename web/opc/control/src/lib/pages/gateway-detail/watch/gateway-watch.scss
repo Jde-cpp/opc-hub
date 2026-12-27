@@ -109,7 +109,11 @@ mat-cell.mat-column-filter > span{
 .refused{
 	color: var(--mat-sys-error);
 }
-//a value kept from before a Bad reading:  the last one known.  Muted by colour, never opacity
+//the subscription lost with the socket, until it is back
+.dropped{
+	@include status.refused( .5rem 1rem 0, var(--mat-sys-on-surface-variant) );
+}
+//a value kept from before a Bad reading, or a lost subscription's:  the last one known.  Muted by colour, never opacity
 .stale{
 	color: var(--mat-sys-on-surface-variant);
 	font-style: italic;

@@ -55,7 +55,6 @@ describe( 'DetailPage', ()=>{
 	//reviews-issue/web-refactor-review.md #7:  the clamp was stored, and a stored 0 is no entry, so Add then Cancel lost the tab every
 	//existing record opened on
 	it( 'stores nothing for a new record, and opens the next existing one on the stored tab', ()=>{
-		TestBed.resetTestingModule();
 		localStorage.setItem( 'testDetail/tabIndex', '3' );
 		const { data } = configureDetailPage( {id: 3, name: 'w', slug: 'w'} );
 		const fixture = TestBed.createComponent( TestPage );
@@ -190,7 +189,6 @@ describe( 'DetailPage', ()=>{
 		expect( deleted.asked()[0].message ).toBe( 'w will be permanently removed. This cannot be undone - a purged row has no Restore.  Its children go too.' );
 	} );
 	it( 'deletes at once, and purges with its own words alone, where the page gives none', async ()=>{
-		TestBed.resetTestingModule();
 		const dialog = dialogStub( true );
 		configureDetailPage( {id: 3, name: 'w', slug: 'w', deleted: '2026-01-01T00:00:00Z'}, {providers: [{ provide: MatDialog, useValue: dialog }]} );
 		const page = TestBed.createComponent( TestPage ).componentInstance;

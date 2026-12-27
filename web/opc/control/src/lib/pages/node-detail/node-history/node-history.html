@@ -65,12 +65,12 @@
 @for( r of refused(); track r.node.key ){
 	<p class="refused" role="status"><mat-icon aria-hidden="true" fontIcon="error"></mat-icon>{{ nodeName(r.node) }}: {{ answerer() }} answered {{ statusText(r.status) }}.</p>
 }
-<!--a group's subscription:  ended by the gateway, or lost with the socket until it is back-->
+<!--the live tail:  a group's ended by the gateway, or either source's lost with the socket until it is back-->
 @if( ended(); as why ){
 	<p class="refused live-state" role="status"><mat-icon aria-hidden="true" fontIcon="error"></mat-icon>{{ why }}</p>
 }
-@if( dropped() ){
-	<p class="refused live-state" role="status"><mat-icon aria-hidden="true" fontIcon="cloud_off"></mat-icon>Connection to the gateway lost.  The subscription resumes once it is back, with the values stored meanwhile.</p>
+@if( dropped(); as why ){
+	<p class="refused live-state" role="status"><mat-icon aria-hidden="true" fontIcon="cloud_off"></mat-icon>{{ why }}  The values stored meanwhile come then.</p>
 }
 @if( mode()=='values' ){
 	<hist-trend [values]="values()" [series]="trendSeries()" [stepped]="stepped()" [loading]="loading()" [hasEarlier]="hasEarlier()" (loadEarlier)="loadEarlier()"></hist-trend>

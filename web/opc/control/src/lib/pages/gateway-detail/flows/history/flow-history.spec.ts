@@ -323,6 +323,26 @@ describe( 'FlowHistory', ()=>{
 		await stable( fixture );
 		expect( [tab.run(), flows.counts.mock.lastCall![1]] ).toMatchObject( [undefined, {run: undefined}] );
 	} );
+	//reviews/angular-review4.md #19:  the page moves on to another flow, whose runs are the select's whichever read answers last
+	it( "offers the flow's own runs when an earlier flow's answer last", async ()=>{
+		const { tab, fixture, flows } = await create();
+		const reads:{ resolve:( runs:FlowRun[] )=>void, reject:( e:Error )=>void }[] = [];
+		flows.runs.mockImplementation( ()=>new Promise( ( resolve, reject )=>reads.push( {resolve, reject} ) ) );
+		const show = async ( id:number )=>{ fixture.componentRef.setInput( 'flow', new Flow( {id, name: `Flow ${id}`, slug: `flow${id}`, guid: `g${id}`, enabled: true, version: 2} ) ); await stable( fixture ); };
+		for( const id of [8, 9, 10] )
+			await show( id );
+		reads[2].resolve( [{...run, id: 10}] );
+		await stable( fixture );
+		reads[0].resolve( [{...run, id: 8}] );
+		reads[1].reject( new Error('offline') );
+		await stable( fixture );
+		expect( flows.runs.mock.calls.map( c=>c[1] ) ).toEqual( [7, 8, 9, 10] );
+		expect( tab.runs().map( r=>r.id ) ).toEqual( [10] );
+		await show( 11 );
+		reads[3].reject( new Error('offline') );
+		await stable( fixture );
+		expect( tab.runs() ).toEqual( [] );//its own failed:  the live trace alone
+	} );
 	//a range that is no range:  nothing of the last trace's kept under another's arguments, and nothing read
 	it( 'keeps nothing of the last trace over a range that is no range', async ()=>{
 		const { tab, fixture, flows, element } = await create();

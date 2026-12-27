@@ -43,34 +43,34 @@ export type Favorite={
 export type LinkedFavorite = Favorite & { link:UrlTree };//the menu's form of a favorite - see favoriteMenus
 export type Folder = { folderName:string, items:LinkedFavorite[] };
 @Component({
-  selector: 'app-navbar',
-  templateUrl: './navbar.html',
-  styleUrls: ['./navbar.scss'],
-  host: {
-    '(document:keydown)': 'onKeydown($event)',
-  },
-  imports: [
-    Authorization,
+	selector: 'app-navbar',
+	templateUrl: './navbar.html',
+	styleUrls: ['./navbar.scss'],
+	host: {
+		'(document:keydown)': 'onKeydown($event)',
+	},
+	imports: [
+		Authorization,
 		Breadcrumbs,
 		ChatButton,
-    Favorites,
+		Favorites,
 		MatAutocompleteModule,
-    MatButtonModule,
+		MatButtonModule,
 		MatFormFieldModule,
-    MatIconModule,
+		MatIconModule,
 		MatInputModule,
-    MatMenuModule,
+		MatMenuModule,
 		MatTooltipModule,
 		NgTemplateOutlet,
 		ReactiveFormsModule,
-    RouterLink,
-    RouterLinkActive,
-    ThemePicker
+		RouterLink,
+		RouterLinkActive,
+		ThemePicker
 ]
 })
 export class NavBar implements OnInit {
-  constructor() {
-    this.defaultFavorites = this.router.config.filter( x=>
+	constructor() {
+		this.defaultFavorites = this.router.config.filter( x=>
 			!isUnlisted( x )
 			&& !isHelp( x )
 			&& x.path!.indexOf(':slug')==-1
@@ -106,7 +106,7 @@ export class NavBar implements OnInit {
 				observer.observe( element!.nativeElement );
 			destroyRef.onDestroy( ()=>observer.disconnect() );
 		});
-  }
+	}
 	async ngOnInit(){
 		this.router.events.pipe(//subscribe before the await:  the load defers the rest of ngOnInit past the initial NavigationEnd.
 			filter( (e)=> e instanceof NavigationEnd )
@@ -128,12 +128,13 @@ export class NavBar implements OnInit {
 		this.#loadingFor = user;
 		const generation = this.#favoritesLoad.next();
 		this.favorites.set( null as any );//not the previous user's list while the next one loads
-		//beside a rail a new profile's bar has no favorites:  the sections it would start with are the rail's
-		this.#favoritesLoading = this.#profileStore.load<Favorite[]>( "favorites", this.#overflow.hasRail() ? [] : this.defaultFavorites ).then( list=>{
+		this.#favoritesLoading = this.#profileStore.load<Favorite[]>( "favorites", this.#newFavorites() ).then( list=>{
 			if( this.#favoritesLoad.is(generation) )
 				this.favorites.set( list );
 		});
 	}
+	//a new profile's.  Beside a rail there are none:  the sections it would start with are the rail's.
+	#newFavorites():Favorite[]{ return this.#overflow.hasRail() ? [] : this.defaultFavorites; }
 	asFolder(item:LinkedFavorite|Folder):Folder{
 		return item as Folder;
 	}
@@ -147,21 +148,25 @@ export class NavBar implements OnInit {
 				break;
 		}
 		const route = this.route();
-		let favs;
-		if( !change ) //delete
-			favs = this.favorites().filter( fav=>fav.route!=route );
-		else{
-			favs = [ ...this.favorites() ];
-			const index = favs.findIndex( fav=>fav.route==route );
-			if( index==-1 ){ //add
-				const icon = this.crumbs().at( -1 )?.icon ?? matchConfig( this.router.config, route.split('/').filter( s=>s.length ) )?.data?.['icon'];
-				favs.push( { ...change, route, ...(icon ? {icon} : {}) } );
-			}
-			else //edit
-				favs[index] = { ...favs[index], name: change.name, folderName: change.folderName };
+		const icon = this.crumbs().at( -1 )?.icon ?? matchConfig( this.router.config, route.split('/').filter( s=>s.length ) )?.data?.['icon'];
+		const changed = ( favorites:Favorite[] ):Favorite[]=>{
+			if( !change )
+				return favorites.filter( fav=>fav.route!=route );
+			return favorites.some( fav=>fav.route==route )
+				? favorites.map( fav=>fav.route==route ? { ...fav, name: change.name, folderName: change.folderName } : fav )
+				: [...favorites, { ...change, route, ...(icon ? {icon} : {}) }];
+		};
+		const generation = this.#favoritesLoad.next();
+		this.favorites.set( changed(this.favorites()) );
+		//Made to the list the server holds, which the bar then shows:  the one it had may be a failed read's, or another tab's by now.
+		try{
+			const saved = await this.#profileStore.update<Favorite[]>( "favorites", this.#newFavorites(), changed );
+			if( saved && this.#favoritesLoad.is(generation) )
+				this.favorites.set( saved );
 		}
-		this.favorites.set( favs );
-		this.#profileStore.save( "favorites", favs ).catch( e=>console.warn("Could not save favorites.", e) );
+		catch( e ){
+			console.warn( "Could not save favorites.", e );
+		}
 	}
 	//How many favorites the row holds beside the brand, the icons and the search at its narrowest, on its own row below the small
 	//breakpoint.  The widths are the laid out ones:  a favorite the bar does not show is out of the row, not gone (.overflowed).

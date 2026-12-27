@@ -91,7 +91,8 @@ const open = ( options:{candidates?:Variable[]; groups?:HistGroupMembers[]; high
 		answer: async ( page:Partial<HistPage>={} )=>{ reads().at( -1 )!.answer( {values: [], continuation: null, nodes: [], ...page} ); await flush(); },
 		subscribed: ()=>gateway.values.subscribers.length,
 		push: ( source:Date )=>gateway.values.next( {opcId: 'opc', node: node.nodeId, value: 1, sc: 0, source} ),
-		drop: ()=>gateway.values.error( {message: "Connection to the gateway was lost."} ),//as Gateway.handleConnectionError does
+		drop: ()=>gateway.values.next( {opcId: 'opc', node: node.nodeId, dropped: "Connection lost."} ),//as Gateway does
+		restored: ()=>gateway.values.next( {opcId: 'opc', node: node.nodeId, revised: {samplingInterval: 500, queueSize: 1, sc: 0}} ),
 		histSubscribed: ()=>gateway.histEvents.subscribers.length,
 		histArgs: ()=>gateway.histEvents.latest!.args,
 		emit: ( e:HistEvent )=>{ gateway.histEvents.next( e ); fixture.detectChanges(); },
@@ -140,18 +141,24 @@ describe( 'NodeHistory', ()=>{
 		expect( tab.reads.length ).toBe( 2 );
 		tab.fixture.destroy();
 	} );
-	//A dropped connection errors the tail, and nothing subscribes again:  Live stayed on with nothing arriving
-	//(historian-web-trend #12).  It turns off, and turning it on subscribes again.
-	it( 'turns Live off when the connection drops', async ()=>{
+	//A dropped connection ended the tail and turned Live off (historian-web-trend #12), where a group's came back by itself.  The gateway
+	//service asks for both again, and the values the server stored meanwhile, which aren't pushed, are read (reviews/angular-review4.md #4).
+	it( 'says the connection dropped, and reads what it missed once the tail is back', async ()=>{
 		const tab = open();
-		await tab.answer();
+		await tab.answer( {values: [at(tab.node, 5000)]} );
+		const notice = ()=>{ tab.fixture.detectChanges(); return tab.fixture.nativeElement.querySelector( '.live-state' )?.textContent; };
 		tab.drop();
-		tab.fixture.detectChanges();
-		expect( tab.tab.live() ).toBe( false );
-		expect( tab.subscribed() ).toBe( 0 );
-		expect( tab.fixture.nativeElement.querySelector('mat-slide-toggle [role="switch"]')?.getAttribute('aria-checked') ).toBe( 'false' );
-		tab.tab.onLiveChange( true );
+		expect( notice() ).toContain( "Connection lost." );
+		expect( tab.tab.live() ).toBe( true );
 		expect( tab.subscribed() ).toBe( 1 );
+		expect( tab.reads ).toHaveLength( 1 );
+		tab.restored();
+		expect( notice() ).toBeUndefined();
+		expect( tab.reads ).toHaveLength( 2 );
+		await tab.answer( {values: [at(tab.node, 5000), at(tab.node, 6000)]} );
+		expect( tab.tab.values() ).toHaveLength( 2 );
+		tab.restored();//a change of parameters, not a return
+		expect( tab.reads ).toHaveLength( 2 );
 		tab.fixture.destroy();
 	} );
 	//Modifications is the same reverse read with `modified`, paged the same way, with no live tail:  an edit isn't published

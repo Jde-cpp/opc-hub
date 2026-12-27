@@ -541,6 +541,22 @@ describe( 'QLList paging', ()=>{
 		expect( page.displayedFields().map( f=>f.name ) ).toEqual( ["name", "email"] );
 	} );
 
+	//reviews/angular-review4.md #10:  a gateway's Connections tab that was left took the next gateway's rows, and its title
+	it( 'stops at the end of the tab it is in, which the route outlives', async ()=>{
+		const resolved = new Subject<object>();
+		configure( undefined, provideRoute( {data: resolved} ) );
+		const profile = viewSet( [View.fromTable( {columns: ["name"], sort: "name"}, schema )] );
+		const fixture = TestBed.createComponent( QLList ), page = fixture.componentInstance;
+		await page.ngOnInit();
+		const next = ( count:number )=>resolved.next( {data: {routing: new ListRoute({path:'users'}), schema, profile, results: {users: rows(count)}}} );
+		next( 3 );
+		expect( page.data() ).toHaveLength( 3 );
+		fixture.destroy();
+		next( 5 );
+		expect( page.data() ).toHaveLength( 3 );
+		expect( resolved.observed ).toBe( false );
+	} );
+
 	//#592:  the Fields checklist's Select, where the rows on screen stay
 	it( 'lets its rows be ticked once the view shows the selector, those ticked kept', async ()=>{
 		const { page, load } = create( rows(3) );

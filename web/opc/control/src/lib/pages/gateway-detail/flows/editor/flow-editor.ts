@@ -4,8 +4,8 @@ import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { confirm, errorMessage, saveFile, SnackbarService } from 'jde-framework';
-import { exportFlow, Flow, FlowDeployed, FlowFault, flowFaultText, FlowGraph, FlowNode, sameFlowGraph, toFlowFault } from '../../../../model/flow';
+import { confirm, errorMessage, httpStatus, saveFile, SnackbarService } from 'jde-framework';
+import { exportFlow, Flow, FlowDeployed, FlowFault, flowFaultText, FlowGraph, FlowNode, FlowVersion, sameFlowGraph, toFlowFault } from '../../../../model/flow';
 import { flowGraphFault, flowNodeFaults, FlowNodePatch, isFlowBlocks, normalizeFlowGraph } from '../../../../model/flow-nodes';
 import { flowOffers, FlowRefusals } from '../../../../model/flow-rights';
 import { FlowService } from '../../../../services/flow-service';
@@ -16,9 +16,9 @@ import type { FlowCanvas } from '../canvas/flow-canvas';
 import { FlowDeployDialog } from './flow-deploy-dialog';
 import { FlowNodeForm } from './flow-node-form';
 
-//What the editor opens with:  the graph deployed, none before the first deploy, and a draft over it where there is one, an
-//import's or a version opened from Versions.  A new object is another load.
-export type FlowEditorSource = { deployed:FlowGraph; draft?:FlowGraph };
+//What the editor opens with:  the graph deployed and its version, none before the first deploy, and a draft over it where there is
+//one, an import's or a version opened from Versions.  A new object is another load.
+export type FlowEditorSource = { deployed:FlowGraph; version?:number; draft?:FlowGraph };
 
 //A flow's Editor tab (#455, docs/flows/spec.md *Web*):  the canvas with its palette, the selected node's side form, and the
 //flow's own actions - Deploy with a comment, which stores the graph as the next version and marks the node a refusal names,
@@ -30,6 +30,9 @@ export type FlowEditorSource = { deployed:FlowGraph; draft?:FlowGraph };
 //it (#760):  the canvas and the form locked, the palette, Deploy and Inject greyed with that reason, Enable and Disable with
 //theirs;  Revert and Export stay, the one only putting back the version deployed and the other a read.  A node built from
 //blocks shows that caller its workspace (#777), to be read as the history shows it, with no block lit.
+//A deploy names the flow's version as the page has it, and the gateway refuses one over a version deployed since, for which the page
+//reads the versions again (outdated).  Once it has another's, the editor says so over the canvas and offers it, and Deploy's dialog
+//names what it would take out of the flow.
 @Component({
 	selector: 'flow-editor',
 	templateUrl: './flow-editor.html',
@@ -40,14 +43,22 @@ export class FlowEditor{
 	gateway = input.required<HistPoster>();
 	flow = input.required<Flow>();
 	source = input.required<FlowEditorSource>();
+	versions = input<FlowVersion[]>( [] );//as the page last read them
 	refusals = input<FlowRefusals>( flowOffers );//what the caller may not do, and why
 	deployed = output<FlowDeployed>();
 	enabledChange = output<boolean>();
+	outdated = output<void>();//a deploy refused for a version the page hasn't read
+	open = output<FlowVersion>();//onto the canvas, once what it holds may go
 	slot = viewChild.required( 'slot', {read: ViewContainerRef} );
 	blocksSlot = viewChild.required( 'blocksSlot', {read: ViewContainerRef} );
 
 	graph = signal<FlowGraph>( {nodes: []} );//what the canvas holds
-	base = signal<FlowGraph>( {nodes: []} );//what is deployed
+	base = signal<FlowGraph>( {nodes: []} );//what is deployed, or was when the canvas was opened
+	from = signal<number|undefined>( undefined );//base's version
+	//the version deployed after the canvas was opened, by another
+	newer = computed<FlowVersion|undefined>( ()=>{ const now = this.flow().version ?? 0; return now>(this.from() ?? 0) ? this.versions().find( v=>v.version==now ) : undefined; } );
+	newerText = computed( ()=>{ const v = this.newer(), from = this.from(); return v ? `${v.userName || 'Someone'} deployed version ${v.version} after this canvas was opened${from ? ` on version ${from}` : ''}.` : undefined; } );
+	revertTo = computed( ()=>!this.newer() ? 'the version deployed' : this.from() ? `version ${this.from()}` : 'an empty canvas' );
 	selected = signal<string|undefined>( undefined );
 	refusal = signal<FlowFault|undefined>( undefined );//the last deploy's, or why the version it wrote did not start
 	busy = signal( false );
@@ -58,7 +69,7 @@ export class FlowEditor{
 	faults = computed( ()=>flowNodeFaults( this.graph() ) );
 	selectedNode = computed( ()=>this.graph().nodes.find( n=>n.id==this.selected() ) );
 	//the inject nodes of the version running:  one drawn since is not there to send
-	injectable = computed( ()=>new Set( this.flow().enabled && this.flow().version ? this.base().nodes.filter( n=>n.type=='inject' ).map( n=>n.id ) : [] ) );
+	injectable = computed( ()=>new Set( this.flow().enabled && this.flow().version ? (this.newer()?.graph ?? this.base()).nodes.filter( n=>n.type=='inject' ).map( n=>n.id ) : [] ) );
 	canDeploy = computed( ()=>this.ready() && !this.busy() && !this.blocksOf() && (this.dirty() || !this.flow().version) && !this.refusals().deploy );
 	#canvas?:ComponentRef<FlowCanvas>;
 	#blocks?:ComponentRef<FlowBlockEditor>;
@@ -103,6 +114,7 @@ export class FlowEditor{
 	}
 	#open( source:FlowEditorSource ):void{
 		this.base.set( normalizeFlowGraph( source.deployed ) );
+		this.from.set( source.version );
 		this.#load( source.draft ? normalizeFlowGraph( source.draft ) : this.base() );
 		this.refusal.set( undefined );
 	}
@@ -164,24 +176,26 @@ export class FlowEditor{
 		return !this.dirty() || confirm( this.#dialog, {title, message: "What is on the canvas isn't deployed, and Undo won't bring it back.", confirm: 'Replace', destructive: true} );
 	}
 	async revert():Promise<void>{
-		if( this.blocksOf() || !await this.mayReplace( 'Revert to the version deployed?' ) )
+		if( this.blocksOf() || !await this.mayReplace( `Revert to ${this.revertTo()}?` ) )
 			return;
 		this.#load( this.base() );
 		this.refusal.set( undefined );
 	}
-	//deployFlow:  the graph as the flow's next version.  A refusal names its node, which the canvas marks and selects.
+	//deployFlow:  the graph as the flow's next version, over the one the dialog was opened on.  A refusal names its node, which the
+	//canvas marks and selects.
 	async deploy():Promise<void>{
 		if( !this.canDeploy() )//disabledInteractive for a refusal:  the disabled button still takes clicks
 			return;
 		const flow = this.flow(), graph = this.graph();
 		const fault = flowGraphFault( graph );
-		const comment = await FlowDeployDialog.open( this.#dialog, { name: flow.name, version: (flow.version ?? 0)+1, enabled: flow.enabled, fault: fault ? flowFaultText( fault, graph ) : undefined } );
+		const comment = await FlowDeployDialog.open( this.#dialog, { name: flow.name, version: (flow.version ?? 0)+1, enabled: flow.enabled, fault: fault ? flowFaultText( fault, graph ) : undefined, newer: this.newerText() } );
 		if( comment===undefined )
 			return;
 		this.busy.set( true );
 		try{
-			const y = await this.#flows.deploy( this.gateway(), flow.id, graph, comment );
+			const y = await this.#flows.deploy( this.gateway(), flow.id, graph, flow.version, comment );
 			this.base.set( graph );
+			this.from.set( y.version );
 			this.refusal.set( y.fault );
 			if( y.fault?.node )
 				this.show( y.fault.node );
@@ -193,6 +207,8 @@ export class FlowEditor{
 			this.refusal.set( refusal );
 			if( refusal.node )
 				this.show( refusal.node );
+			if( httpStatus( e )==409 )
+				this.outdated.emit();
 		}
 		finally{
 			this.busy.set( false );

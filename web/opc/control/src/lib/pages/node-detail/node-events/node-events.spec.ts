@@ -186,33 +186,11 @@ describe( 'NodeEvents', ()=>{
 		fixture.detectChanges();
 		expect( cells() ).toHaveLength( 1 );
 	} );
-	it( 'shows what the gateway said when it refuses, and does not retry', async ()=>{
-		vi.useFakeTimers();
-		try{
-			const { tab, gateway } = open();
-			gateway.events.error( {error: {requestId: 1, message: "The event field 'Foo:Bar' has a bad index.", sc: 0, httpStatus: 400}} );
-			expect( tab.error() ).toContain( 'Foo:Bar' );
-			expect( tab.error() ).not.toContain( 'lost' );
-			await vi.advanceTimersByTimeAsync( 6_000 );
-			expect( gateway.subscribeEvents ).toHaveBeenCalledTimes( 1 );
-		}
-		finally{
-			vi.useRealTimers();
-		}
-	} );
-	it( 'shows what the gateway said when it could not subscribe yet, and tries again', async ()=>{
-		vi.useFakeTimers();
-		try{
-			const { tab, gateway } = open();
-			gateway.events.error( {error: {requestId: 1, message: "Send sessionId before subscribing.", sc: 2083611259, httpStatus: 500}} );
-			expect( tab.error() ).toContain( 'Send sessionId' );
-			expect( tab.error() ).toContain( 'Trying again' );
-			await vi.advanceTimersByTimeAsync( 6_000 );
-			expect( gateway.subscribeEvents ).toHaveBeenCalledTimes( 2 );
-		}
-		finally{
-			vi.useRealTimers();
-		}
+	it( 'shows what the gateway said when it refuses', ()=>{
+		const { tab, gateway } = open();
+		gateway.events.error( {error: {requestId: 1, message: "The event field 'Foo:Bar' has a bad index.", sc: 0, httpStatus: 400}} );
+		expect( tab.error() ).toContain( 'Foo:Bar' );
+		expect( tab.live() ).toBe( false );
 	} );
 	it( 'shows the status a refused subscription ends with, and no empty-table notice', async ()=>{
 		const { fixture, tab, gateway } = open();
@@ -224,21 +202,20 @@ describe( 'NodeEvents', ()=>{
 		expect( fixture.nativeElement.querySelector( '.jde-empty' ) ).toBeNull();
 		expect( gateway.subscribeEvents ).toHaveBeenCalledTimes( 1 );//a refusal is not retried
 	} );
-	it( 'subscribes again after the socket went', async ()=>{
-		vi.useFakeTimers();
-		try{
-			const { tab, gateway } = open();
-			gateway.events.error( new Error( 'Connection to the gateway was lost.' ) );
-			expect( tab.error() ).toContain( 'lost' );
-			await vi.advanceTimersByTimeAsync( 6_000 );
-			expect( gateway.subscribeEvents ).toHaveBeenCalledTimes( 2 );
-			expect( tab.live() ).toBe( false );
-			gateway.events.next( {opcId: 'cn', node: tab.node().nodeId, fields: [], acked: true} );
-			expect( tab.live() ).toBe( true );
-		}
-		finally{
-			vi.useRealTimers();
-		}
+	it( 'says why the item is down, and is live again at the next ack', ()=>{
+		const { tab, gateway } = open();
+		const next = ( push:object )=>gateway.events.next( {opcId: 'cn', node: tab.node().nodeId, fields: [], ...push} );
+		next( {acked: true} );
+		next( {dropped: "Connection lost."} );
+		expect( tab.error() ).toBe( "Connection lost." );
+		expect( tab.live() ).toBe( false );
+		expect( tab.rows() ).toEqual( [] );//the marker is no event
+		next( {dropped: "The gateway could not subscribe."} );
+		expect( tab.error() ).toBe( "The gateway could not subscribe." );
+		next( {acked: true} );
+		expect( tab.error() ).toBeUndefined();
+		expect( tab.live() ).toBe( true );
+		expect( gateway.subscribeEvents ).toHaveBeenCalledTimes( 1 );//the gateway service asks again, not the tab
 	} );
 	it( 'starts over on another node', async ()=>{
 		const { fixture, tab, gateway, push } = open();

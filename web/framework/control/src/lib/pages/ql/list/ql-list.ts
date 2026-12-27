@@ -1,4 +1,5 @@
-import { Component, ElementRef, OnInit, input, signal, model, computed, inject, viewChild } from '@angular/core';
+import { Component, DestroyRef, ElementRef, OnInit, input, signal, model, computed, inject, viewChild } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {ActivatedRoute, Router, RouterLink} from '@angular/router';
 import {Sort} from '@angular/material/sort';
 import {SnackbarService} from '../../../shared/snackbar/snackbar-service'
@@ -43,12 +44,13 @@ export class QLList implements OnInit{
 	#snackbar = inject( SnackbarService );
 	#dialog = inject( MatDialog );
 	#el = inject( ElementRef );
+	#destroyRef = inject( DestroyRef );
 
 	async ngOnInit(){
 		if( this.listData() )//embedded (QLSelector):  the host resolved the data itself, there is no route resolver to subscribe to
 			this.#resolved( {data: this.listData()} );
 		else
-			this.#route.data.subscribe( (data)=>this.#resolved(data) );
+			this.#route.data.pipe( takeUntilDestroyed(this.#destroyRef) ).subscribe( (data)=>this.#resolved(data) );//in a gateway's Connections tab the route is the page's, which outlives the tab
 	}
 	//the rows resolved are the view's
 	#resolved( data:Record<string,unknown> ){

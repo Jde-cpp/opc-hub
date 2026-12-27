@@ -1,7 +1,7 @@
-import { ActivatedRouteSnapshot, createUrlTreeFromSnapshot, Resolve, Router, RouterStateSnapshot } from '@angular/router';
+import { ActivatedRouteSnapshot, createUrlTreeFromSnapshot, Resolve, RouterStateSnapshot } from '@angular/router';
 import { inject, Injectable } from '@angular/core';
-import { RecentVisits, RouteItem, RouteStore } from 'jde-spa';
-import { DetailResolver, DetailResolverData, DetailRoute, errorMessage, SnackbarService, SlugNotFoundError } from 'jde-framework';
+import { RouteItem, RouteStore } from 'jde-spa';
+import { DetailResolver, DetailResolverData, DetailRoute, errorMessage, ResolverExit, ResolverExits, SnackbarService } from 'jde-framework';
 import { Gateway, GATEWAY_SERVICE } from '../gateway-service';
 import { ServerCnnctn } from '../../model/server-cnnctn';
 import { OpcStore } from '../opc-store';
@@ -12,20 +12,19 @@ export type GatewayDetailData<T> = DetailResolverData<T> & { gateway:Gateway };
 
 @Injectable()
 export class ClientResolver implements Resolve<GatewayDetailData<ServerCnnctn>> {
-	#router = inject( Router );
+	#exits = inject( ResolverExits );
 	#gatewayService = inject( GATEWAY_SERVICE );
 
 	resolve(route: ActivatedRouteSnapshot, state: RouterStateSnapshot):Promise<GatewayDetailData<ServerCnnctn>>{
-		return this.loadProfile( route, state.url, route.paramMap.get("connection")! );
+		return this.loadProfile( route, this.#exits.start(state.url), route.paramMap.get("connection")! );
 	}
 
 	//The route is the only input:  everything user-facing calls one of these rows a connection ("Connections" tab,
 	//"<name> - Connection" title, the serverConnections collection), and the sibling titles come from the RouteStore, so
-	//there was nothing for the collection-display name this used to carry to feed.  `url` is only for Recently visited.
-	private async loadProfile( route: ActivatedRouteSnapshot, url:string, slug:string ):Promise<GatewayDetailData<ServerCnnctn>>{
+	//there was nothing for the collection-display name this used to carry to feed.
+	private async loadProfile( route: ActivatedRouteSnapshot, exit:ResolverExit, slug:string ):Promise<GatewayDetailData<ServerCnnctn>>{
 		const parent = route.parent!;
 		let gatewaySlug = parent.url[parent.url.length-1].path;
-		const ql = await this.#gatewayService.gateway( gatewaySlug );
 		let siblings = this.routeStore.getChildren( parent.url ).map( s=>new RouteItem({path:`${s.path}`, title:s.title}) );
 		const routing = new DetailRoute(
 			slug,
@@ -34,20 +33,11 @@ export class ClientResolver implements Resolve<GatewayDetailData<ServerCnnctn>> 
 			new RouteItem({path:'.', title:parent.params["instance"]})
 		);
 		try{
-			return { ...await ClientResolver.load( ql, this.opcStore, slug, routing, this.snackbar ), gateway: ql };//await inside try — without it, async failures skip the catch entirely
+			const ql = await this.#gatewayService.gateway( gatewaySlug );
+			return { ...await ClientResolver.load( ql, this.opcStore, slug, routing, exit ), gateway: ql };//await inside try — without it, async failures skip the catch entirely
 		}
 		catch( e:unknown ){
-			//As DetailResolver:  a missing row and a failed query used to arrive here as the same throw - the server answers
-			//{"data":{"serverConnection":null}} for a slug it does not have, and the null then TypeError'd on obj["id"] -
-			//so a malformed query or a 500 was reported as "Slug not found." and the real error never left the log.
-			if( e instanceof SlugNotFoundError ){
-				this.snackbar.error( e.message );
-				this.recentVisits.forget( RecentVisits.bare(url) );//as DetailResolver:  the redirect is a NavigationCancel, so RecentVisits never sees the failure (reviews/m3-closing.md #25)
-			}
-			else
-				this.snackbar.exception( `Could not load '${slug}'`, e );
-			this.#router.navigateByUrl( createUrlTreeFromSnapshot(route, ['..']) );//an injected ActivatedRoute is the ROOT route inside a resolver, so relativeTo sent this to '/';  the snapshot is this route.
-			return null as unknown as GatewayDetailData<ServerCnnctn>;
+			return exit.failed( e, `Could not load '${slug}'`, createUrlTreeFromSnapshot(route, ['..']) );
 		}
 	}
 
@@ -56,7 +46,7 @@ export class ClientResolver implements Resolve<GatewayDetailData<ServerCnnctn>> 
 	//`null` vars, not the default {}: that is what this query has always sent to the gateway.
 	//The row leaves out the caller's client, which takes gateway/sessions Read beyond the connection's own and is refused without
 	//it:  the demo's visitor had no connection's page.  The Server tab reads it by a query of its own (ServerDiagnostics).
-	static async load( ql:Gateway, opcStore:OpcStore, slug:string, routing:DetailRoute, snackbar:SnackbarService ):Promise<DetailResolverData<ServerCnnctn>>{//snackbar is passed in:  inject() needs an injection context, which a static method never has.
+	static async load( ql:Gateway, opcStore:OpcStore, slug:string, routing:DetailRoute, snackbar:Pick<SnackbarService,'exception'> ):Promise<DetailResolverData<ServerCnnctn>>{//snackbar:  the resolver's exit, so a connect that times out after the user went on says nothing
 		const y = await DetailResolver.load<ServerCnnctn>( ql, "serverConnections", slug, routing, null, ["clientDiagnostics"] );
 		if( slug && slug!="$new" ){
 			try{
@@ -70,7 +60,5 @@ export class ClientResolver implements Resolve<GatewayDetailData<ServerCnnctn>> 
 		return y;
 	}
 	opcStore = inject( OpcStore );
-	recentVisits = inject( RecentVisits );
 	routeStore = inject( RouteStore );
-	snackbar = inject( SnackbarService );
 }

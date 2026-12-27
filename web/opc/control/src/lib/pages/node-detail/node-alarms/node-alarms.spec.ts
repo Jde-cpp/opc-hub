@@ -37,7 +37,8 @@ describe( 'NodeAlarms', ()=>{
 		const push = ( f:EventFields )=>gateway.events.next( {opcId: 'cn', node: node.nodeId, fields: f} );
 		const acked = ()=>gateway.events.next( {opcId: 'cn', node: node.nodeId, fields: [], acked: true} );
 		const restored = ()=>gateway.events.next( {opcId: 'cn', node: node.nodeId, fields: [], restored: true} );
-		return { fixture, tab, gateway, snackbar, dialog, cells, push, acked, restored };
+		const dropped = ()=>gateway.events.next( {opcId: 'cn', node: node.nodeId, fields: [], dropped: "Connection lost."} );
+		return { fixture, tab, gateway, snackbar, dialog, cells, push, acked, restored, dropped };
 	};
 
 	it( 'subscribes the node\'s events with the condition fields, and refreshes once the ack comes', async ()=>{
@@ -125,34 +126,20 @@ describe( 'NodeAlarms', ()=>{
 		expect( snackbar.exception ).toHaveBeenCalledWith( 'Could not refresh the conditions.', expect.any( Error ) );
 		expect( tab.busy() ).toBe( false );
 	} );
-	it( 'shows the status a refused subscription ends with, and subscribes again after the socket went', async ()=>{
-		vi.useFakeTimers();
-		try{
-			const { tab, gateway } = open();
-			gateway.events.error( new OpcError( 0x80450000, 'SubscribeEvents', '', undefined ) );
-			expect( tab.error() ).toContain( '0x80450000' );
-			expect( tab.live() ).toBe( false );
-			await vi.advanceTimersByTimeAsync( 6_000 );
-			expect( gateway.subscribeEvents ).toHaveBeenCalledTimes( 1 );//a refusal is not retried
-		}
-		finally{
-			vi.useRealTimers();
-		}
-		vi.useFakeTimers();
-		try{
-			TestBed.resetTestingModule();//a second tab, whose socket goes
-			const { tab, gateway, acked } = open();
-			gateway.events.error( new Error( 'Connection to the gateway was lost.' ) );
-			expect( tab.error() ).toContain( 'lost' );
-			await vi.advanceTimersByTimeAsync( 6_000 );
-			expect( gateway.subscribeEvents ).toHaveBeenCalledTimes( 2 );
-			expect( tab.live() ).toBe( false );
-			acked();
-			expect( tab.live() ).toBe( true );
-		}
-		finally{
-			vi.useRealTimers();
-		}
+	it( 'shows the status a refused subscription ends with', ()=>{
+		const { tab, gateway } = open();
+		gateway.events.error( new OpcError( 0x80450000, 'SubscribeEvents', '', undefined ) );
+		expect( tab.error() ).toContain( '0x80450000' );
+		expect( tab.live() ).toBe( false );
+	} );
+	it( 'says the socket is gone until the item is back', ()=>{
+		const { tab, acked, dropped } = open();
+		dropped();
+		expect( tab.error() ).toBe( "Connection lost." );
+		expect( tab.live() ).toBe( false );
+		acked();
+		expect( tab.error() ).toBeUndefined();
+		expect( tab.live() ).toBe( true );
 	} );
 	it( 'is live once the ack comes, and Refresh waits for it', async ()=>{
 		const { fixture, tab, acked } = open();
@@ -169,13 +156,13 @@ describe( 'NodeAlarms', ()=>{
 	it( 'keeps the rows through a lost socket and starts over from the refresh when the item is back', async ()=>{
 		vi.useFakeTimers();
 		try{
-			const { tab, gateway, push, acked } = open();
+			const { tab, gateway, push, acked, dropped } = open();
 			acked();
 			await vi.advanceTimersByTimeAsync( 0 );
 			push( condition( 1, 1_700_000_000_000 ) );
 			push( bracket( 2787, 1_700_000_001_000 ) );
 			expect( tab.refreshing() ).toBe( true );
-			gateway.events.error( new Error( 'Connection to the gateway was lost.' ) );
+			dropped();
 			expect( tab.refreshing() ).toBe( false );
 			await vi.advanceTimersByTimeAsync( 6_000 );
 			expect( tab.rows() ).toHaveLength( 1 );

@@ -1,6 +1,7 @@
-import { inject, Injectable } from '@angular/core';
+import { inject, Injectable, untracked } from '@angular/core';
 import { Router } from '@angular/router';
 import { ISearchProvider, matchConfig, searchRank, SearchResult } from 'jde-spa';
+import { AUTH_STORE } from 'jde-framework';
 import { AccessService } from './access-service';
 
 type Kind = 'user'|'group'|'role'|'resource';
@@ -19,9 +20,11 @@ export class AccessSearchProvider implements ISearchProvider{
 	readonly prefixes:Kind[] = [ 'user', 'group', 'role', 'resource' ];
 	#access = inject( AccessService );
 	#router = inject( Router );
+	#identity = inject( AUTH_STORE ).identity;
 	#entities?:Promise<Entity[]>;
 	#loadedAt = 0;
-	static readonly ttl = 60_000;//ms - re-fetch after this so additions (and a re-login as someone else) show up without a reload.
+	#loadedFor?:string;//whose rows they are:  another who signs in, or nobody after a sign-out, has the server asked again
+	static readonly ttl = 60_000;//ms - re-fetch after this so additions show up without a reload.
 
 	async search( text:string, scope:string|undefined, limit:number ):Promise<SearchResult[]>{
 		if( !text.length && !scope || !matchConfig(this.#router.config, ['access']) )//a site with no Access section has no page for a result, and its visitor no right to the rows
@@ -46,10 +49,17 @@ export class AccessSearchProvider implements ISearchProvider{
 	invalidate():void{ this.#entities = undefined; }
 
 	#load():Promise<Entity[]>{
-		if( this.#entities && Date.now()-this.#loadedAt<AccessSearchProvider.ttl )
+		const identity = untracked( this.#identity );
+		if( this.#entities && this.#loadedFor==identity && Date.now()-this.#loadedAt<AccessSearchProvider.ttl )
 			return this.#entities;
 		this.#loadedAt = Date.now();
-		return this.#entities = this.#query().catch( e=>{ this.#entities = undefined; throw e; } );//never cache a failure.
+		this.#loadedFor = identity;
+		const entities:Promise<Entity[]> = this.#query().catch( e=>{
+			if( this.#entities===entities )
+				this.#entities = undefined;//never cache a failure.
+			throw e;
+		} );
+		return this.#entities = entities;
 	}
 	async #query():Promise<Entity[]>{
 		const list = async ( kind:Kind )=>(await this.#access.queryArray<Row>( `${collections[kind]}(deleted:null){ id name slug }` )).map( r=>({ kind, name: r.name, slug: r.slug }) as Entity );

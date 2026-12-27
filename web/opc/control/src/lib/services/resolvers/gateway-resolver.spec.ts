@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRouteSnapshot, Router, Routes, RouterStateSnapshot } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
-import { LocalPrefs, ProfileStore, RouteStore } from 'jde-spa';
+import { LocalPrefs, ProfileStore, RecentVisits, RouteStore } from 'jde-spa';
 import { AppInstanceRoute, QLListResolver, SnackbarService, View } from 'jde-framework';
 import { Gateway, GATEWAY_SERVICE } from '../gateway-service';
 import { gatewayTableSettings } from '../../pages/gateway-detail/gateway-table-settings';
@@ -78,6 +78,7 @@ describe( 'GatewayResolver', ()=>{
 			provideRoute(),
 			{ provide: Router, useValue: router },
 			{ provide: SnackbarService, useValue: snackbar },
+			{ provide: RecentVisits, useValue: {forget: vi.fn()} },
 			{ provide: GATEWAY_SERVICE, useValue: {gateway: async ( name:string )=>{ throw new Error(`Gateway '${name}' not found.`); }} },
 			{ provide: RouteStore, useValue: routeStore() },
 			{ provide: ProfileStore, useValue: profileStoreStub() }

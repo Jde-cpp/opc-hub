@@ -14,6 +14,7 @@ import { DateUtils, SnackbarService } from 'jde-framework';
 import { LocalPrefs } from 'jde-spa';
 import { eventColumns, eventFieldText, EventFields, EventRow, eventTime, isLocalizedText, keepsNoEvents, keptSelect, repeatsField, selectProblem, toEventRow } from '../../../model/event';
 import { UaNode } from '../../../model/node';
+import { nodePath } from '../../../model/node-id';
 import { OpcError } from '../../../model/opc-error';
 import { isBad, scHex } from '../../../model/status-code';
 import { StatusCode } from '../../../model/types';
@@ -53,7 +54,6 @@ export class NodeEvents implements OnDestroy{
 	#stream = new EventStream( {
 		gateway: ()=>this.pageData().gateway,
 		connection: ()=>this.cnnctnSlug,
-		node: ()=>this.node(),
 		select: ()=>this.select(),
 		owner: `nodeEvents/${Math.random().toString( 36 ).slice( 2 )}`,
 		onEvent: fields=>this.#onEvent( fields )
@@ -81,7 +81,7 @@ export class NodeEvents implements OnDestroy{
 			: `The server answered the history read with ${scHex( sc )} ${OpcError.text( sc )}.`;//again once the name arrives
 	} );
 
-	#prefsName( node:UaNode ):string{ return `${this.pageData().gateway.slug}/${this.cnnctnSlug}/${node.uaString()}/select`; }
+	#prefsName( node:UaNode ):string{ return `${nodePath( this.pageData().gateway.slug, this.cnnctnSlug, node )}/select`; }
 	#restart( node:UaNode, select:string[] ){
 		this.#stream.close();
 		this.rows.set( [] );

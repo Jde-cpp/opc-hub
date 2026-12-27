@@ -108,8 +108,9 @@ export class NodeHistory implements OnDestroy{
 	canLive = computed( ()=>this.mode()=='values' && !this.aggregated() );
 	//a group's subscription ended by the gateway:  the group removed, or the historian stopped (spec *Subscriptions*)
 	ended = signal<string|undefined>( undefined );
-	//a group's subscription lost with the socket:  the gateway subscribes again once it is back, from where the records it delivered leave off
-	dropped = signal( false );
+	//why the live tail brings nothing just now, its subscription lost with the socket:  the gateway service asks again once the gateway
+	//is back - a group's from where the records it delivered leave off, and a server's is read again
+	dropped = signal<string|undefined>( undefined );
 	answerer = computed( ()=>this.isGroup() ? "the gateway" : "the server" );
 	canSelect( v:Variable ):boolean{ return this.selectedKeys().has( v.key ) || this.selectedKeys().size<NodeHistory.maxSeries; }
 	toggle( v:Variable ){
@@ -282,7 +283,7 @@ export class NodeHistory implements OnDestroy{
 		if( this.#next && !this.loading() )
 			this.#read( this.#next, this.#generation.current );
 	}
-	//what the tab holds, read again after an edit:  one read as long as the pages loaded, since `limit` is outside the
+	//what the tab holds, read again after an edit or an outage:  one read as long as the pages loaded, since `limit` is outside the
 	//continuation's hash, so Load earlier still pages before it - or as the values held, where a group's snapshot or the live
 	//pushes, which count for no page, made them more (historian-live-trend #9).  A fresh list, not a merge - a merge keeps the
 	//record it holds at a time, which is the one the edit changed.  The live tail stays.  What is held stays shown until the
@@ -347,10 +348,21 @@ export class NodeHistory implements OnDestroy{
 		this.#subscription = this.gateway.subscribe( this.cnnctnSlug, nodes.map( n=>n.nodeId ), this.#owner ).subscribe({
 			next: ( r:SubscriptionResult )=>{
 				const node = byKey.get( r.node.key );
-				if( !node || r.revised )//a revised result is what the server runs the node's item at (spec *Watch list*), no reading
+				if( r.dropped )
+					return this.dropped.set( r.dropped );
+				if( r.revised ){//what the server runs the node's item at (spec *Watch list*), no reading:  the item is up
+					if( this.dropped() && !r.revised.sc ){
+						this.dropped.set( undefined );
+						this.#refresh();//what was recorded meanwhile isn't pushed
+					}
 					return;
-				if( r.value instanceof OpcError )//a refused subscription, not a reading
+				}
+				if( !node )
+					return;
+				if( r.value instanceof OpcError ){//a refused subscription, not a reading
+					this.dropped.set( undefined );
 					return this.snackbar.exception( `Could not subscribe to ${node.name}.`, r.value );
+				}
 				const pushed = [pushValue( node.nodeId, r, new Date() )];
 				this.values.update( v=>mergeHistValues( v, pushed ) );
 				if( this.#tail )
@@ -358,7 +370,6 @@ export class NodeHistory implements OnDestroy{
 				if( r.sc )
 					this.#fetchNames( [r.sc] );
 			},
-			error: ( e:Error )=>{ this.#subscription = undefined; this.live.set( false ); this.snackbar.exception( "Subscription error.", e ); },//nothing resubscribes:  the toggle says so
 			complete: ()=>{ this.#subscription = undefined; }
 		});
 	}
@@ -377,7 +388,7 @@ export class NodeHistory implements OnDestroy{
 			next: ( e:HistEvent )=>{
 				switch( e.kind ){
 					case 'ack':
-						this.dropped.set( false );
+						this.dropped.set( undefined );
 						this.#paging( true );
 						this.nodeStatuses.set( e.statuses.map( (status, i)=>({node: ids[i], status}) ) );
 						this.#fetchNames( e.statuses );
@@ -392,7 +403,7 @@ export class NodeHistory implements OnDestroy{
 						this.#modify( e.modifications );
 						break;
 					case 'dropped':
-						this.dropped.set( true );
+						this.dropped.set( Gateway.connectionLost );
 						this.#paging( false );//a snapshot cut short:  the rest comes with the next
 						break;
 				}
@@ -401,7 +412,7 @@ export class NodeHistory implements OnDestroy{
 				this.#subscription = undefined;
 				this.live.set( false );
 				this.#paging( false );
-				this.dropped.set( false );
+				this.dropped.set( undefined );
 				this.ended.set( `The subscription ended:  ${errorMessage(e)}` );
 			},
 			complete: ()=>{ this.#subscription = undefined; }
@@ -436,7 +447,7 @@ export class NodeHistory implements OnDestroy{
 		this.#subscription?.unsubscribe();
 		this.#subscription = undefined;
 		this.ended.set( undefined );
-		this.dropped.set( false );
+		this.dropped.set( undefined );
 		if( this.#snapshotting )
 			this.#paging( false );
 	}

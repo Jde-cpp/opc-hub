@@ -22,7 +22,7 @@ import { FlowHistory } from './history/flow-history';
 //the tabs' components, standing in for the real ones:  the page is what gives each its inputs.  The editor's is the page's query
 //of the editor, which asks it whether the canvas may be replaced.
 @Component( {selector: 'flow-editor', template: '', providers: [{ provide: FlowEditor, useExisting: forwardRef( ()=>EditorStub ) }]} )
-class EditorStub{ gateway = input<unknown>(); flow = input<unknown>(); source = input<unknown>(); refusals = input<FlowRefusals>(); deployed = output<unknown>(); enabledChange = output<boolean>(); mayReplace = vi.fn( async ( _title:string )=>true ); }
+class EditorStub{ gateway = input<unknown>(); flow = input<Flow>(); source = input<unknown>(); versions = input<unknown>(); outdated = output<void>(); open = output<FlowVersion>(); refusals = input<FlowRefusals>(); deployed = output<unknown>(); enabledChange = output<boolean>(); mayReplace = vi.fn( async ( _title:string )=>true ); }
 @Component( {selector: 'flow-activity', template: ''} )
 class ActivityStub{ gateway = input<unknown>(); flow = input<unknown>(); versions = input<unknown>(); active = input<boolean>(); refresh = output<void>(); }
 @Component( {selector: 'flow-history', template: ''} )
@@ -69,7 +69,7 @@ describe( 'FlowDetail', ()=>{
 	it( "opens the editor on the current version's graph", async ()=>{
 		const d = await create();
 		expect( d.flows.versions ).toHaveBeenCalledWith( d.gateway, 7 );
-		expect( d.page.source() ).toEqual( {deployed: graph( 'a', 'b' ), draft: undefined} );
+		expect( d.page.source() ).toEqual( {deployed: graph( 'a', 'b' ), version: 2, draft: undefined} );
 		expect( d.page.nodes().map( n=>n.id ) ).toEqual( ['a', 'b'] );
 		expect( d.page.versions().map( v=>v.version ) ).toEqual( [2, 1] );
 	} );
@@ -95,7 +95,7 @@ describe( 'FlowDetail', ()=>{
 		d.flows.versions.mockResolvedValue( [version( 2, graph( 'a' ) )] );
 		d.page.retry();
 		await flush( 3 );
-		expect( d.page.source() ).toEqual( {deployed: graph( 'a' ), draft: undefined} );
+		expect( d.page.source() ).toEqual( {deployed: graph( 'a' ), version: 2, draft: undefined} );
 		expect( d.page.versionsError() ).toBeUndefined();
 	} );
 	//the draft is the page's until the editor has it (reviews-issue/455-flows-web-editor.md #2)
@@ -136,15 +136,38 @@ describe( 'FlowDetail', ()=>{
 		expect( d.page.source() ).toBe( source );//the canvas is not loaded again:  it holds what was deployed
 		expect( d.page.nodes().map( n=>n.id ) ).toEqual( ['a', 'b', 'c'] );
 	} );
+	//reviews/angular-review4.md #11:  the editor deploys over the version the row has, so the row follows what the page reads
+	it( "takes another's deploy onto the row as it is read, and opens it over the canvas", async ()=>{
+		const d = await create();
+		await stable( d.fixture );
+		const editor = <EditorStub>d.fixture.debugElement.query( By.directive( EditorStub ) ).componentInstance, source = d.page.source();
+		const theirs = version( 3, graph( 'a', 'theirs' ) );
+		d.flows.versions.mockResolvedValue( [theirs, version( 2, graph( 'a', 'b' ) )] );
+		editor.outdated.emit();
+		await stable( d.fixture );
+		expect( [editor.flow()!.version, editor.versions(), d.page.properties().version] ).toEqual( [3, d.page.versions(), 3] );
+		expect( d.page.source() ).toBe( source );//what the canvas holds stays
+		expect( d.page.nodes().map( n=>n.id ) ).toEqual( ['a', 'theirs'] );
+		editor.open.emit( theirs );
+		await stable( d.fixture );
+		expect( editor.source() ).toEqual( {deployed: graph( 'a', 'theirs' ), version: 3, draft: undefined} );
+		d.flows.versions.mockResolvedValue( [version( 2, graph( 'a', 'b' ) )] );//read ahead of it
+		await d.page.refreshVersions();
+		expect( d.page.row.version ).toBe( 3 );
+	} );
+	it( 'opens the version deployed since the row was read', async ()=>{
+		const d = await create( row, {versions: [version( 3, graph( 'c' ) ), version( 2, graph( 'a', 'b' ) )]} );
+		expect( d.page.source() ).toEqual( {deployed: graph( 'c' ), version: 3, draft: undefined} );
+	} );
 	it( "puts a version's graph back on the canvas", async ()=>{
 		const d = await create();
 		d.page.tabIndex.set( 1 );
 		await d.page.openVersion( d.page.versions()[1] );
-		expect( d.page.source() ).toEqual( {deployed: graph( 'a', 'b' ), draft: graph( 'a' )} );
+		expect( d.page.source() ).toEqual( {deployed: graph( 'a', 'b' ), version: 2, draft: graph( 'a' )} );
 		expect( d.page.tabIndex() ).toBe( 0 );
 		expect( d.snackbar.info ).toHaveBeenCalledWith( 'Version 1 is on the canvas, not deployed:  Deploy makes it the next version.' );
 		await d.page.openVersion( d.page.versions()[0] );//the current one:  no draft
-		expect( d.page.source() ).toEqual( {deployed: graph( 'a', 'b' ), draft: undefined} );
+		expect( d.page.source() ).toEqual( {deployed: graph( 'a', 'b' ), version: 2, draft: undefined} );
 	} );
 	//a load begins the canvas's history again, so the editor asks first where it holds what isn't deployed (reviews-issue/455-flows-web-editor.md #3)
 	it( 'opens a version only once the editor lets what it holds go', async ()=>{
@@ -158,7 +181,7 @@ describe( 'FlowDetail', ()=>{
 		expect( d.page.source() ).toBe( source );
 		editor.mayReplace.mockResolvedValue( true );
 		await d.page.openVersion( d.page.versions()[1] );
-		expect( d.page.source() ).toEqual( {deployed: graph( 'a', 'b' ), draft: graph( 'a' )} );
+		expect( d.page.source() ).toEqual( {deployed: graph( 'a', 'b' ), version: 2, draft: graph( 'a' )} );
 	} );
 	//the Activity tab is live while it is the one shown;  a replay opened from Versions goes to History with it (#456)
 	it( 'subscribes the Activity tab while shown, and opens a replay in History', async ()=>{

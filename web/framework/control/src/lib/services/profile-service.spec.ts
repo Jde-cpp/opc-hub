@@ -2,26 +2,27 @@
 //strings against a mocked AppService, and the logged-in predicate behind userKey.
 
 import { TestBed } from '@angular/core/testing';
-import { signal } from '@angular/core';
 import { AppService } from './app/app-service';
+import { AUTH_STORE, AuthStore } from './auth-store';
 import { ProfileService } from './profile-service';
-import { User } from 'jde-spa';
+import { fakeJwt } from 'jde-spa/testing';
 
 describe( 'ProfileService', ()=>{
 	const create = ()=>{
-		const app = { user: signal<User|undefined>( undefined ), querySingle: vi.fn(), queryArray: vi.fn(), mutate: vi.fn() };
-		TestBed.configureTestingModule( { providers: [{provide: AppService, useValue: app}, ProfileService] } );
-		return { app, service: TestBed.inject( ProfileService ) };
+		localStorage.clear();
+		const app = { querySingle: vi.fn(), queryArray: vi.fn(), postQL: vi.fn() };
+		TestBed.configureTestingModule( { providers: [{provide: AppService, useValue: app}, {provide: AUTH_STORE, useExisting: AuthStore}, ProfileService] } );
+		return { app, authStore: TestBed.inject( AuthStore ), service: TestBed.inject( ProfileService ) };
 	};
 
 	it( 'userKey is undefined until a jwt or id marks the user logged in', ()=>{
-		const { app, service } = create();
+		const { authStore, service } = create();
 		expect( service.userKey() ).toBeUndefined();
-		app.user.set( {sessionId:'anon'} as User );//anonymous REST session: not logged in
+		authStore.append( {sessionId:'anon'} );//anonymous REST session: not logged in
 		expect( service.userKey() ).toBeUndefined();
-		app.user.set( {id:'bob'} as User );
+		authStore.signIn( {id:'bob'}, 'a1' );
 		expect( service.userKey() ).toBe( 'bob' );
-		app.user.set( {jwt:'j', email:'g@x.com'} as User );//Google login without an id
+		authStore.signIn( {jwt: fakeJwt( {email:'g@x.com', exp:2000000000} )}, 'b2' );//Google login without an id
 		expect( service.userKey() ).toBe( 'g@x.com' );
 	});
 
@@ -29,7 +30,7 @@ describe( 'ProfileService', ()=>{
 		const { app, service } = create();
 		app.querySingle.mockResolvedValue( {value:'{"a":1}'} );
 		await expect( service.load('qlList/users/views') ).resolves.toBe( '{"a":1}' );
-		expect( app.querySingle ).toHaveBeenCalledWith( 'profile( url:"qlList/users/views" ){ value }' );
+		expect( app.querySingle ).toHaveBeenCalledWith( 'profile( url:$url ){ value }', {url: 'qlList/users/views'} );//a variable, which the url encodes:  a node page's key is its NodeId, `#` and `+` included (reviews/angular-review4.md #8)
 	});
 
 	it( 'load returns null when the server has no row', async ()=>{
@@ -43,22 +44,19 @@ describe( 'ProfileService', ()=>{
 		const { app, service } = create();
 		app.queryArray.mockResolvedValue( [{url: 'qlList/users/views', value: '[2,1]'}, {url: 'qlList/users/views/1', value: '{"a":1}'}] );
 		const rows = await service.loadRows( 'qlList/users/views' );
-		expect( app.queryArray ).toHaveBeenCalledWith( 'profiles( url:{glob:"qlList/users/views*"} ){ url value }' );
+		expect( app.queryArray ).toHaveBeenCalledWith( 'profiles( url:{glob:$glob} ){ url value }', {glob: 'qlList/users/views*'} );
 		expect( [...rows] ).toEqual( [['qlList/users/views', '[2,1]'], ['qlList/users/views/1', '{"a":1}']] );
 	});
 
 	it( 'save mutates updateProfile with the escaped value', async ()=>{
 		const { app, service } = create();
-		app.mutate.mockResolvedValue( {} );
 		await service.save( 'favorites', '[{"name":"a b"}]' );
-		expect( app.mutate ).toHaveBeenCalledTimes( 1 );
-		expect( app.mutate.mock.calls[0][0].toString() ).toBe( 'updateProfile( url:"favorites", value:"[{\\"name\\":\\"a b\\"}]" )' );
+		expect( app.postQL.mock.calls ).toEqual( [['mutation updateProfile( url:"favorites", value:"[{\\"name\\":\\"a b\\"}]" )']] );
 	});
 
 	it( 'save with null deletes the row', async ()=>{
 		const { app, service } = create();
-		app.mutate.mockResolvedValue( {} );
 		await service.save( 'k', null );
-		expect( app.mutate.mock.calls[0][0].toString() ).toBe( 'updateProfile( url:"k", value:null )' );
+		expect( app.postQL.mock.calls ).toEqual( [['mutation updateProfile( url:"k", value:null )']] );
 	});
 });

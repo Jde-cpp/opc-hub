@@ -1,6 +1,6 @@
 <div class="actions" role="toolbar" aria-label="Flow">
 	<button matButton="filled" type="button" (click)="deploy()" [disabled]="!canDeploy()" [disabledInteractive]="!!refusals().deploy" [matTooltip]="refusals().deploy ?? 'Store the graph as the next version, and start it'"><mat-icon>rocket_launch</mat-icon>Deploy</button>
-	<button matButton="outlined" type="button" (click)="revert()" [disabled]="!dirty() || busy() || !!blocksOf()" matTooltip="Back to the version deployed"><mat-icon>undo</mat-icon>Revert</button>
+	<button matButton="outlined" type="button" (click)="revert()" [disabled]="!dirty() || busy() || !!blocksOf()" [matTooltip]="'Back to ' + revertTo()"><mat-icon>undo</mat-icon>Revert</button>
 	<button matButton="outlined" type="button" (click)="setEnabled( !flow().enabled )" [disabled]="busy() || !!refusals().update" [disabledInteractive]="!!refusals().update" [matTooltip]="refusals().update ?? (flow().enabled ? 'Stop the flow' : 'Start the flow from its current version')">
 		<mat-icon>{{ flow().enabled ? 'pause_circle' : 'play_circle' }}</mat-icon>{{ flow().enabled ? 'Disable' : 'Enable' }}
 	</button>
@@ -15,6 +15,12 @@
 		<mat-icon aria-hidden="true">error</mat-icon><span>{{ text }}</span>
 		@if( refusal()?.node; as id ){ <button matButton type="button" (click)="show(id)">Show the node</button> }
 		<button matIconButton type="button" (click)="refusal.set(undefined)" aria-label="Dismiss" matTooltip="Dismiss"><mat-icon>close</mat-icon></button>
+	</p>
+}
+@if( newer(); as v ){
+	<p class="newer" role="status">
+		<mat-icon aria-hidden="true">update</mat-icon><span>{{ newerText() }}</span>
+		<button matButton type="button" (click)="open.emit(v)" [disabled]="busy() || !!blocksOf() || !!v.unread">Open version {{ v.version }}</button>
 	</p>
 }
 @if( loadError(); as e ){

@@ -49,6 +49,8 @@ if [ ! -d $workspace ]; then
 	echo global @angular/cli $ngVersion - creating the workspace to match;
 	createApplication=true;
 	cmd="ng new $workspace --create-application=$createApplication --ai-config=none --defaults --routing=false --style=scss"
+	#a workspace half made is removed, however this stops:  the next run would take it for made and skip this block.
+	trap 'cd "$baseDir"; rm -rf "./$workspace"' EXIT;
 	$cmd || { echo $cmd; exit 1; };
 	echo -------------------- create workspace complete --------------------;
 	#ng new's launch, tasks and extension recommendations duplicate the site's .code-workspace, whose run menu would list both.
@@ -67,15 +69,16 @@ if [ ! -d $workspace ]; then
 	}
 	EOF
 	echo -------------------- npm install start --------------------;
-	#Material only.  What a library needs beyond it, its own script installs (jde-spa.sh: marked; generate-protos.sh:
-	#@bufbuild/protobuf, long, ts-proto, buf).  Not installed, on purpose: material-design-icons - the icon fonts come from
-	#Google Fonts (site/index.html); @types/long - long 5 ships its own types; chalk, jsdoc, uglify-js - pbjs's cli
-	#dependencies, gone with protobufjs.
+	#Material only.  What a library needs beyond it, its own script installs (jde-spa.sh: marked, the fonts; generate-protos.sh:
+	#@bufbuild/protobuf, long, ts-proto, buf).  Not installed, on purpose: @types/long - long 5 ships its own types; chalk,
+	#jsdoc, uglify-js - pbjs's cli dependencies, gone with protobufjs.
 	#@angular/animations is not installed: material 22 has no dependency on it, nothing here uses the animations
 	#metadata api, and the package is deprecated in v22 in favour of animate.enter/animate.leave.
 	#material/cdk have their own patch cadence (no @angular/material 22.0.8 exists when the cli is 22.0.8), so pin
 	#the major rather than $ngVersion.
-	ng add @angular/material@$ngMajor --defaults --skip-confirmation; #use skip-confirmation when interactive
+	#use skip-confirmation when interactive
+	ng add @angular/material@$ngMajor --defaults --skip-confirmation || { echo `pwd`; echo ng add @angular/material@$ngMajor failed; exit 1; };
+	trap - EXIT;
 	echo -------------------- material installed --------------------;
 	echo -------------------- npm install complete --------------------;
 	echo `pwd`;
@@ -123,6 +126,7 @@ declare -a libraryNames=();
 for libraryDir in "${libraries[@]}"; do
 	libraryNames+=( $( basename $(jq -er .name $libraryDir/control/package.json) ) ) || { echo `pwd`; echo no .name in $libraryDir/control/package.json; exit 1; };
 done;
+node $scriptDir/check-order.mjs "${libraries[@]}" || exit 1;
 #One version for the whole repo: the libraries carry the same JDE_VERSION the C++ targets are built with
 #(CMakePresets.common.json, read by jdeVersion in build/common.sh).  Stamped onto the generated
 #projects/<lib>/package.json below rather than into the tracked control/package.json, which stays the source of

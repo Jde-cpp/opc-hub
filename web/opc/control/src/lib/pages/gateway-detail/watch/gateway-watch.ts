@@ -66,8 +66,6 @@ export class GatewayWatch implements OnInit, OnDestroy{
 		this.#route.data.subscribe( async data=>{
 			const pageData = <WatchPageData>data['pageData'];
 			this.subscription = undefined;//the router reuses the page from one gateway to the next
-			clearTimeout( this.#retry );
-			this.#down = false;
 			this.rows.set( [] );
 			this.ticked.set( new Set() );
 			this.tabIndex.set( 0 );
@@ -80,7 +78,6 @@ export class GatewayWatch implements OnInit, OnDestroy{
 	}
 	ngOnDestroy(){
 		this.#destroyed = true;
-		clearTimeout( this.#retry );
 		this.subscription = undefined;
 	}
 	//still the page `gateway`'s load or add began on:  a describe out when the page was left, or moved to another gateway, would
@@ -182,16 +179,6 @@ export class GatewayWatch implements OnInit, OnDestroy{
 			else{
 				this.subscription = this.gateway.subscribe( opc, nodes, this.owner, parameters ).subscribe( {
 					next: r=>this.#onResult( r ),
-					//the socket went:  the gateway has forgotten the rows, so they are asked for again once it is back - every connection's,
-					//as the owner's stream carried them all
-					error: ( e:Error )=>{
-						this.subscription = undefined;
-						if( !this.#down )//once an outage:  each retry while the gateway is down errors the stream again (419-watch #8)
-							this.#snackbar.exception( "The watch subscription ended.", e );
-						this.#down = true;
-						clearTimeout( this.#retry );
-						this.#retry = setTimeout( ()=>this.#watch( this.rows() ), Gateway.histRetryDelay );
-					},
 					complete: ()=>{ this.subscription = undefined; }
 				} );
 			}
@@ -200,22 +187,22 @@ export class GatewayWatch implements OnInit, OnDestroy{
 			this.#snackbar.exception( "Could not subscribe.", e );
 		}
 	}
-	#retry:ReturnType<typeof setTimeout>|undefined;
-	#down = false;//the stream errored, and no result has come since
 	//a push is the row's reading, and goes to the trend's buffer under the row's own series key;  a `revised` result is what the server
 	//runs the item at - the ack's answer, or a later modify's - and a refused subscribe's OpcError is no reading, so neither is buffered.
+	//A `dropped` one says the item went with the socket, and the row keeps its value, stale, until the gateway has it up again.
 	//Only a CHANGE of code asks for its name, as the children table does.
 	#onResult( r:SubscriptionResult ):void{
-		this.#down = false;
 		const row = this.rows().find( x=>x.opc==r.opcId && x.node.equals( r.node ) );
 		if( !row )
 			return console.debug( `watch value for '${r.node}' on ${r.opcId}, which is no longer a row.` );
+		if( !r.revised?.sc )//a change of parameters refused:  the item runs on, or is still to come back
+			row.dropped = r.dropped;
 		if( r.revised ){
 			row.revise( r.revised );
 			if( r.revised.sc && !OpcError.statusCodeText( r.revised.sc ) )
 				this.gateway.updateErrorCodes().then( ()=>this.#repaint() );
 		}
-		else{
+		else if( !r.dropped ){
 			const previous = row.sc;
 			row.setReading( r );
 			if( !(r.value instanceof OpcError) )
@@ -317,7 +304,7 @@ export class GatewayWatch implements OnInit, OnDestroy{
 	tickTooltip( row:WatchRow ):string{
 		if( this.canTick( row ) )
 			return "Draw on the Trend tab";
-		return row.error ? "No value to trend." : noValue( row ) ? `No value to trend:  ${OpcError.text( row.sc! )}` : `At most ${GatewayWatch.maxSeries} rows at a time`;
+		return row.error ? "No value to trend." : noValue( row ) ? `No value to trend:  ${this.status( row )}` : `At most ${GatewayWatch.maxSeries} rows at a time`;
 	}
 	//the window picked on the Trend tab is the buffer's, and kept between visits;  the default is not written, as a tab index is not
 	setTrendWindow( minutes:number ){
@@ -339,11 +326,11 @@ export class GatewayWatch implements OnInit, OnDestroy{
 	cell( row:WatchRow, column:string ):string{ return WatchView.cellValue( row, column, this.names )?.toString() ?? ""; }
 	valueText( row:WatchRow ):string{ return row.valueName ?? valueString( <any>row.value ); }
 	readonly structured = StructureTable.shows;//a value the cell's StructureTable shows (clients spec *Structures*)
-	status( row:WatchRow ):string{ return row.error ? row.error : row.sc==undefined ? "" : OpcError.text( row.sc ); }
-	statusTooltip( row:WatchRow ):string{ return row.sc ? `${scHex( row.sc )} - ${OpcError.text( row.sc )}` : ""; }
+	status( row:WatchRow ):string{ return row.error || row.refused || ( row.sc==undefined ? "" : OpcError.text( row.sc ) ); }
+	statusTooltip( row:WatchRow ):string{ return row.sc && !row.refused ? `${scHex( row.sc )} - ${OpcError.text( row.sc )}` : ""; }
 	qualityIcon( row:WatchRow ){ return row.error ? "error" : statusIcon( row.sc ); }
 	//the revised values beside the request:  a modify the server refused keeps the item as it was, and the cell says so
-	revisedTooltip( row:WatchRow ):string{ return row.revised?.sc ? `The last change failed (${scHex( row.revised.sc )} ${OpcError.text( row.revised.sc )}):  the item runs as it was.` : ""; }
+	revisedTooltip( row:WatchRow ):string{ return row.revised?.sc ? `The last change failed (${row.revised.why || `${scHex( row.revised.sc )} ${OpcError.text( row.revised.sc )}`}):  the item runs as it was.` : ""; }
 	sampling( row:WatchRow ):string{ return samplingText( row.parameters ); }
 	queue( row:WatchRow ):string{ return queueText( row.parameters ); }
 	discard( row:WatchRow ):string{ return discardText( row.parameters ); }
@@ -367,6 +354,7 @@ export class GatewayWatch implements OnInit, OnDestroy{
 	viewSet = WatchView.viewSet( inject( ProfileStore ), inject( LocalPrefs ) );
 	view = this.viewSet.current;
 	columns = WatchView.columns;
+	dropped = computed<string|undefined>( ()=>{ this.#changes(); return this.rows().find( r=>r.dropped )?.dropped; } );//why rows bring no readings just now, said above the table
 	shown = computed<WatchRow[]>( ()=>{
 		this.#changes();
 		return this.view() ? this.viewSet.sliced().narrowed( this.#filtered(), this.names ) : [];

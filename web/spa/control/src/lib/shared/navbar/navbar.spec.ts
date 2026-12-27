@@ -15,7 +15,7 @@ import { ThemePicker } from '../theme-picker/theme-picker';
 import { Favorites } from './favorites/favorites-dialog';
 import { NavOverflow } from '../nav-rail/nav-overflow';
 import { APP_NAME } from '../../services/document-title';
-import { Blank, flush, screenSize, stable } from 'jde-spa/testing';
+import { Blank, flush, MockProfileService, screenSize, silence, stable } from 'jde-spa/testing';
 
 //The bar over the router `routes` builds, with no search and nothing to focus.
 const configure = ( routes:Routes, ...providers:Provider[] )=>{
@@ -145,6 +145,58 @@ describe( 'NavBar favorites follow the signed-in user', ()=>{
 		await navbar.onFavoriteChange( {name: "Apps", route: "/apps"} );
 		const saved = save.mock.calls.at( -1 ) as unknown as [string, string];
 		expect( JSON.parse(saved[1]).map((f:Favorite)=>f.name) ).toEqual( ["Bob's", "Apps"] );
+	} );
+} );
+
+//reviews/angular-review4.md #6:  the bar came up empty where the favorites could not be read, and the next star saved a list of one
+//over them
+describe( 'NavBar saves a star into the favorites the server holds', ()=>{
+	const favorite = ( name:string ):Favorite=>({ name, route: '/gateways/'+name });
+	const create = async ( ...held:Favorite[] )=>{
+		const service = new MockProfileService();
+		service.rows.set( 'favorites', JSON.stringify( held ) );
+		configure( [{path: 'x', children: [], title: 'X'}], { provide: IPROFILE_SERVICE, useValue: service } );
+		const navbar = TestBed.runInInjectionContext( ()=>new NavBar() );
+		const open = async ()=>{ navbar.ngOnInit(); TestBed.tick(); await flush(); };
+		const star = ( name:string, change:Favorite|undefined=favorite(name) )=>{ navbar.route.set( '/gateways/'+name ); return navbar.onFavoriteChange( change! ); };
+		const names = ()=>JSON.parse( service.rows.get('favorites')! ).map( (f:Favorite)=>f.name );
+		return { service, navbar, open, star, names, shown: ()=>navbar.favorites().map( f=>f.name ) };
+	};
+	afterEach( ()=>{ vi.restoreAllMocks(); } );
+
+	it( 'after a read of them that failed, and shows them', async ()=>{
+		const { service, open, star, names, shown } = await create( favorite('a'), favorite('b') );
+		silence();
+		service.load.mockRejectedValue( new Error('down') );
+		await open();
+		expect( shown() ).toEqual( [] );//a new profile's
+		service.load.mockReset();
+		await star( 'c' );
+		expect( names() ).toEqual( ['a', 'b', 'c'] );
+		expect( shown() ).toEqual( ['a', 'b', 'c'] );
+	} );
+
+	it( 'beside what another tab has starred, renamed or dropped since', async ()=>{
+		const { service, open, star, names, shown } = await create( favorite('a'), favorite('b') );
+		await open();
+		service.rows.set( 'favorites', JSON.stringify([favorite('b'), favorite('other')]) );
+		await star( 'c' );
+		expect( names() ).toEqual( ['b', 'other', 'c'] );
+		await star( 'b', {...favorite('b'), name: 'renamed', folderName: 'Plant'} );
+		expect( names() ).toEqual( ['renamed', 'other', 'c'] );
+		await star( 'other', null as any );
+		expect( names() ).toEqual( ['renamed', 'c'] );
+		expect( shown() ).toEqual( ['renamed', 'c'] );
+	} );
+
+	it( 'the last of two made together shown', async ()=>{
+		const { open, star, names, shown } = await create();
+		await open();
+		const first = star( 'a' );
+		await flush();
+		await Promise.all( [first, star( 'b' )] );
+		expect( names() ).toEqual( ['a', 'b'] );
+		expect( shown() ).toEqual( ['a', 'b'] );
 	} );
 } );
 
@@ -328,16 +380,15 @@ describe( 'NavBar beside a rail', ()=>{
 	} );
 
 	it( "saves a new favorite with its page's icon, for the rail to draw it by", async ()=>{
-		const save = vi.fn( async ()=>{} );
-		const { navbar } = create( true, { provide: IPROFILE_SERVICE, useValue: {userKey: signal( 'alice' ), save, load: async ()=>null} } );
+		const service = new MockProfileService();
+		const { navbar } = create( true, { provide: IPROFILE_SERVICE, useValue: service } );
 		navbar.ngOnInit();
 		await settle();
 		navbar.route.set( '/gateways/gw' );
 		await navbar.onFavoriteChange( {name: 'Lamp', route: '/gateways/gw'} );
 		navbar.route.set( '/access/users' );
 		await navbar.onFavoriteChange( {name: 'Users', route: '/access/users'} );
-		const saved = save.mock.calls.at( -1 ) as unknown as [string, string];
-		expect( JSON.parse(saved[1]) ).toEqual( [{name: 'Lamp', route: '/gateways/gw', icon: 'lan'}, {name: 'Users', route: '/access/users'}] );
+		expect( JSON.parse(service.rows.get('favorites')!) ).toEqual( [{name: 'Lamp', route: '/gateways/gw', icon: 'lan'}, {name: 'Users', route: '/access/users'}] );
 	} );
 
 	//a favorite there would be saved, its star gold, and drawn nowhere (reviews-issue/331-navigation-rail.md #1)

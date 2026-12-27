@@ -1,6 +1,6 @@
 #!/bin/bash
 if [ ! -d node_modules ]; then echo must run from angular dir; exit 1; fi;
-#the site's files are linked into src/ by setup.sh, after create-workspace.sh has run this:  on every run, so a broken link is repaired.
+#the site's folder is linked in as src by setup.sh, after create-workspace.sh has run this.
 #highcharts, which the history trend and the OEE charts are typed against, is installed by jde-framework.sh, the loader's library.
 #the flow editor's canvas (#455):  @foblex/flow, MIT, bundled, at the version the spike walked (#446, docs/flows/plan.md 0.4), which
 #the editor's records and sheet are written against.  A dependency, not a devDependency:  the page imports it, once its tab is shown.

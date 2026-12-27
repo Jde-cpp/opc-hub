@@ -91,11 +91,62 @@ describe( 'Gateway.subscribeEvents', ()=>{
 		other.unsubscribe();
 		expect( gateway.sentOf( 'unsubscribeEvents' ) ).toEqual( [{opcId, node: {namespaceIndex: 2, numeric: 5005}}] );
 	} );
-	it( 'ends the stream when the socket goes, so the tab subscribes again', async ()=>{
-		const s = await subscribed();
-		s.gateway.drop();
-		expect( s.errored ).toBeDefined();
-		expect( s.errored ).not.toBeInstanceOf( OpcError );
+	//reviews/angular-review4.md #4:  the stream ended when the socket went, and each tab subscribed again by a timer of its own
+	describe( 'over a lost socket', ()=>{
+		beforeEach( ()=>{ vi.useFakeTimers( {toFake: ['setTimeout', 'clearTimeout']} ); } );
+		afterEach( ()=>{ vi.useRealTimers(); } );
+		const settle = ()=>vi.advanceTimersByTimeAsync( 0 );
+		const retry = ()=>vi.advanceTimersByTimeAsync( Gateway.histRetryDelay );
+		const notYet = { error: {requestId: 1, message: "The session is not back.", httpStatus: 500} };
+		const listening = async ( rejectWith?:unknown )=>{
+			const gateway = new AckingGateway(), next = vi.fn<( e:EventPush )=>void>(), error = vi.fn();
+			gateway.statusCodes = [undefined];
+			gateway.rejectWith = rejectWith;
+			const subscription = gateway.subscribeEvents( opcId, pump, ['Rpm'], 'tab' ).subscribe( {next, error} );
+			await settle();
+			const said = ()=>next.mock.calls.map( ([e])=>e.acked ? 'acked' : e.dropped );
+			return { gateway, subscription, error, said };
+		};
+
+		it( 'says so once, and asks for the item again with its fields until the gateway is back', async ()=>{
+			const { gateway, error, said } = await listening();
+			gateway.drop();
+			gateway.drop();
+			expect( said() ).toEqual( ['acked', Gateway.connectionLost] );
+			gateway.acking = false;//the next ask is never answered
+			await retry();
+			expect( gateway.wire.mock.lastCall![1].subscribeEvents.select ).toEqual( ['Rpm'] );
+			gateway.drop();//the gateway is still down
+			gateway.acking = true;
+			await retry();
+			expect( said() ).toEqual( ['acked', Gateway.connectionLost, 'acked'] );
+			expect( error ).not.toHaveBeenCalled();
+		} );
+		it( 'keeps asking while the gateway can\'t do it yet, and says what it answered', async ()=>{
+			const { gateway, error, said } = await listening( notYet );
+			expect( said() ).toEqual( ["The gateway could not subscribe:  The session is not back.  Trying again."] );
+			await retry();
+			expect( said() ).toHaveLength( 1 );
+			gateway.rejectWith = undefined;
+			await retry();
+			expect( said().at( -1 ) ).toBe( 'acked' );
+			expect( gateway.sentOf( 'subscribeEvents' ) ).toHaveLength( 3 );
+			expect( error ).not.toHaveBeenCalled();
+		} );
+		it( 'ends on a request the gateway refuses, and asks no more', async ()=>{
+			const { gateway, error } = await listening( {error: {requestId: 1, message: "The event field 'Foo:Bar' has a bad index.", httpStatus: 400}} );
+			expect( error ).toHaveBeenCalledTimes( 1 );
+			await retry();
+			expect( gateway.sentOf( 'subscribeEvents' ) ).toHaveLength( 1 );
+		} );
+		it( 'sends nothing for a tab that left meanwhile', async ()=>{
+			const { gateway, subscription } = await listening();
+			gateway.drop();
+			subscription.unsubscribe();
+			await retry();
+			expect( gateway.sentOf( 'unsubscribeEvents' ) ).toEqual( [] );//it would have opened a socket to say so
+			expect( gateway.sentOf( 'subscribeEvents' ) ).toHaveLength( 1 );
+		} );
 	} );
 } );
 

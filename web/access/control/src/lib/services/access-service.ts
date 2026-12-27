@@ -1,4 +1,4 @@
-import { Injectable, InjectionToken } from '@angular/core';
+import { Injectable, InjectionToken, untracked } from '@angular/core';
 import { AppService, StringUtils, TableSchema } from 'jde-framework';
 import { Resource } from '../model/resource';
 import { EffectiveRight, Names, PathLists, RightsAnswer, UserRightsRow } from '../model/effective-right';
@@ -13,9 +13,12 @@ export class AccessService extends AppService{
 	//`refresh`, and every mutation (below), drop it:  each row carries its enforcement (`deleted`), and a list kept for the page's
 	//life left Effective rights saying "nothing restricts this user" about a table the Enforced toggle had just closed - or a
 	//lockout on one it had opened - until a reload (reviews/m3-closing.md #13).
+	//So does another who signs in, or a sign-out:  the names were the last one's to read.
 	async loadResources( refresh=false ):Promise<Resource[]>{
-		if( refresh )
+		const identity = untracked( this.authStore.identity );
+		if( refresh || this.#resourcesOf!=identity )
 			this.#resources = undefined;
+		this.#resourcesOf = identity;
 		return this.#resources ??= this.#queryResources().catch( (e)=>{ this.#resources = undefined; throw e; } );//never cache a failure: a rejected promise would be handed to every later caller
 	}
 	//Any mutation through this service may change a resource - the Enforced toggle's delete/restoreResource, a role grant that
@@ -149,6 +152,7 @@ export class AccessService extends AppService{
 
 
 	#resources:Promise<Resource[]>|undefined;
+	#resourcesOf?:string;
 };
 //angular-review3 C13: a typed token in place of the string one - a typo now fails the build instead of resolving to nothing at runtime, and inject() can take it.
 export const ACCESS_SERVICE = new InjectionToken<AccessService>( 'AccessService' );

@@ -9,6 +9,7 @@ import { Entry, LogView } from '../log-entry';
 import { flush, profileStoreStub, screenSize } from 'jde-spa/testing';
 import { logEntry, snackbarStub } from 'jde-framework/testing';
 import { Guid } from '../../../model/guid';
+import { ELogLevel } from 'jde-proto/Log';
 
 //review3 C3: the vestigial subscription machinery is gone - subscribe()/unsubscribe(), currentSubscription, the buffer,
 //onStrings, applications, connected, paused, start.  `subscription` was never assigned, so unsubscribe() was a permanent
@@ -25,7 +26,7 @@ describe( 'LogDetail after the subscription cull', ()=>{
 		]});
 		const fixture = TestBed.createComponent( LogDetail );
 		fixture.componentRef.setInput( 'service', <IGraphQL><unknown>ql );
-		return { page: fixture.componentInstance, ql, store, snackbar };
+		return { fixture, page: fixture.componentInstance, ql, store, snackbar };
 	};
 
 	it( 'loads its first page', async ()=>{
@@ -50,12 +51,25 @@ describe( 'LogDetail after the subscription cull', ()=>{
 		expect( ql.ql ).toHaveBeenCalledTimes( 2 );
 	} );
 
-	//ngOnDestroy used to call unsubscribe() first; only the profile save was ever doing anything.
-	it( 'still saves the log profile on the way out', ()=>{
-		const { page, store } = create();
-		page.profile = new LogSettings( new LogSettings() );
-		page.ngOnDestroy();
-		expect( store.save ).toHaveBeenCalledWith( "logs", page.profile );
+	//reviews/angular-review4.md #6:  it was written as the tab was left, the read landed or not
+	it( 'writes the profile as a setting is changed, to what the server holds, and nothing on the way out', async ()=>{
+		const { fixture, page, store } = create();
+		fixture.destroy();
+		expect( store.save ).not.toHaveBeenCalled();
+		await page.ngOnInit();
+		const [hidden, other] = ['12345678-1234-5678-1234-567812345678', '87654321-4321-8765-4321-876543218765'].map( id=>new Guid(id) );
+		await store.update( "logs", null, ()=>JSON.parse( JSON.stringify({level: ELogLevel.Error, hiddenMessages: [other]}) ) );//another tab
+		const saved = ()=>new LogSettings( store.save.mock.lastCall![1] );
+		page.onMinLevelChange( ELogLevel.Warning );
+		await flush();
+		expect( [saved().level, saved().hiddenMessages.length] ).toEqual( [ELogLevel.Warning, 1] );
+		Object.assign( page.data.allEntries[0], {selected: true, templateId: hidden} );
+		page.hideSelectedMessage();
+		await flush();
+		expect( [saved().level, saved().hiddenMessages.map( g=>g.toString() )] ).toEqual( [ELogLevel.Warning, [other.toString(), hidden.toString()]] );
+		page.clearHiddenMessages();
+		await flush();
+		expect( [saved().level, saved().hiddenMessages] ).toEqual( [ELogLevel.Warning, []] );
 	} );
 
 	it( 'no longer offers the subscription surface', ()=>{
@@ -139,6 +153,78 @@ describe( 'LogDetail paging', ()=>{
 		page.refresh();//a view change:  the toolbar selects the view, and the page re-reads
 		await tick();
 		expect( range(fixture) ).toBe( '1 – 21' );
+	} );
+
+	//reviews/angular-review4.md #19:  two reads mixed, and the next read's offset, the count of what is loaded, passed rows over
+	describe( 'a read overtaken by one from the top', ()=>{
+		//each read answers when it is told to, as the server would at the time
+		const held = async ()=>{
+			const p = await create( log(200) );
+			const reads:{ skip:number, land:( rows?:any[] )=>void, fail:( e:Error )=>void }[] = [];
+			p.ql.ql.mockImplementation( q=>new Promise<any>( (resolve, reject)=>reads.push( {skip: q.vars.skip, land: rows=>resolve( rows ? {logs: {entries: rows, strings: []}} : p.serve(q) ), fail: reject} ) ) );
+			return { ...p, reads };
+		};
+		const lines = ( page:LogDetail )=>page.data.allEntries.map( e=>e.line ).sort( (a, b)=>a-b );
+		const through = ( end:number )=>Array.from( {length: end}, (_, i)=>i );
+
+		it( 'adds nothing to the rows read since, landing after them or before', async ()=>{
+			for( const late of [true, false] ){
+				const { page, reads } = await held();
+				page.onPagerChange( {startIndex: 63, pageSize: 21} );
+				page.onSort( {active: 'level', direction: 'asc'} );
+				expect( reads.map( r=>r.skip ) ).toEqual( [63, 0] );
+				for( const read of late ? [reads[1], reads[0]] : [reads[0], reads[1]] ){
+					read.land();
+					await tick();
+				}
+				expect( lines(page) ).toEqual( through(63) );
+				page.onPagerChange( {startIndex: 63, pageSize: 21} );
+				expect( reads[2].skip ).toBe( 63 );
+				TestBed.resetTestingModule();//built twice:  the two orders
+			}
+		} );
+		it( 'does not end the log, nor say that it failed', async ()=>{
+			const { page, reads } = await held();
+			const snackbar = TestBed.inject( SnackbarService );
+			page.onMinLevelChange( ELogLevel.Error );
+			page.onMinLevelChange( ELogLevel.Warning );
+			page.refresh();
+			reads[0].fail( new Error('offline') );
+			reads[2].land();
+			await tick();
+			reads[1].land( [] );
+			await tick();
+			expect( page.data.length() ).toBeUndefined();
+			expect( snackbar.exception ).not.toHaveBeenCalled();
+			expect( lines(page) ).toEqual( through(63) );
+		} );
+		it( 'keeps the toolbar refreshing for the last read alone', async ()=>{
+			const { page, reads } = await held();
+			page.refresh();
+			page.refresh();
+			reads[1].land();
+			await tick();
+			expect( page.isRefreshing() ).toBe( false );
+			page.refresh();
+			reads[0].land();
+			await tick();
+			expect( page.isRefreshing() ).toBe( true );
+			reads[2].land();
+			await tick();
+			expect( page.isRefreshing() ).toBe( false );
+		} );
+		it( 'lets a page turned during it land beside it', async ()=>{
+			const { page, reads } = await held();
+			page.onPagerChange( {startIndex: 63, pageSize: 21} );
+			page.onPagerChange( {startIndex: 84, pageSize: 21} );
+			reads[0].land();
+			await tick();
+			expect( [lines(page).length, page.isRefreshing()] ).toEqual( [126, true] );
+			reads[1].land();
+			await tick();
+			expect( [lines(page), page.isRefreshing()] ).toEqual( [through(126), false] );
+			expect( shown(page)[0] ).toBe( 84 );
+		} );
 	} );
 
 	//reviews-issue/329-sticky-table-header.md #6:  from the page shown to the one asked for, which showFirstRow tells from a row step
@@ -310,6 +396,7 @@ describe( 'LogDetail message actions', ()=>{
 //reviews-issue/web-refactor-review.md #2:  the editor's Sort tab could remove every row, as `No sorting` does now, and the table's [matSortActive]="sort[0].active" - and
 //LogDataSource's ordering, which reads sort[0] too - threw on the empty sort;  saved, it threw on every later open.
 describe( 'LogDetail sort', ()=>{
+	beforeEach( ()=>localStorage.clear() );
 	const tick = ()=>flush( 2 );
 	const create = async ( saved:object[]=[] )=>{
 		const ql = { ql: vi.fn( async ()=>({logs: {entries: [logEntry(1), logEntry(2)], strings: []}}) ) };
@@ -317,7 +404,7 @@ describe( 'LogDetail sort', ()=>{
 		//the saved views as the profile holds them:  a row each, by its name's key, and the index
 		const keys = saved.map( view=>LogView.key( (view as {name:string}).name ) );
 		const rows:[string,string][] = saved.length ? [["logs/views", JSON.stringify( keys )], ...saved.map( (view, i):[string,string]=>[`logs/views/${keys[i]}`, JSON.stringify( view )] )] : [];
-		const profileStore = { ...profileStoreStub(), loadRows: async ()=>new Map( rows ) };
+		const profileStore = { ...profileStoreStub(), userKey: 'bob', loadRows: async ()=>new Map( rows ) };//signed in, or no view is written
 		TestBed.configureTestingModule({ providers: [
 			screenSize(),
 			{ provide: SnackbarService, useValue: snackbar },

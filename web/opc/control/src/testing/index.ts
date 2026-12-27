@@ -20,6 +20,8 @@ import { EventPush, Gateway, HistEvent, HistEventsArgs, HistEventsPage, HistSubs
 import { OpcStore } from '../lib/services/opc-store';
 import type { FlowBlocksResult } from '../lib/pages/gateway-detail/flows/blocks/flow-blocks-loader';
 
+export { ServerCnnctn } from '../lib/model/server-cnnctn';//for the site's reserved-slugs.spec.ts
+
 export const nodeA = new NodeId( {ns:2, i:1} ), nodeB = new NodeId( {ns:2, i:2} );
 //A Variable as a browse answers it:  ns 2, browsed by `name`, with `json` on top.
 export const variable = ( i:number, name:string, json:object={} )=>new Variable( <any>{ns:2, i, name, browse: {ns:2, name}, ...json} );

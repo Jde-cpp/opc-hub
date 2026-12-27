@@ -3,7 +3,7 @@
 	<mat-tab><!--a Variable's page lists its own value first, then its children:  its properties and any member variables (clients spec *Address space*)-->
 		<ng-template mat-tab-label>Children</ng-template>
 		<ng-template matTabContent>
-			<node-children [node]="node()" (refreshed)="nodes.set($event)"></node-children>
+			<node-children [pageData]="pageData()" [node]="node()" (refreshed)="nodes.set($event)"></node-children>
 		</ng-template>
 	</mat-tab>
 	<mat-tab><!--every attribute of the node's class, the Value with its timestamps, an edit where the UserWriteMask allows (clients spec *Attributes*)-->
