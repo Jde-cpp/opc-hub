@@ -1,4 +1,4 @@
-import { NodeKey, INodeId, NodeId, NodeIdJson } from "./node-id";
+import { INodeId, NodeId, NodeIdJson } from "./node-id";
 
 export type ExNodeIdJson = {nsu?:string,serverIndex?:number,serverindex?:number} & (NodeIdJson | Partial<INodeId>);//NodeId's constructor takes either form - the wire's {ns,i|s|g|b}, or {ns,id} with the identifier already built;  `serverindex` is the gateway's spelling (ExNodeId.cpp)
 
@@ -14,15 +14,12 @@ export class ExNodeId extends NodeId{
 		return super.equals(obj) && (this.serverIndex ?? 0)==(obj.serverIndex ?? 0) && (this.nsu ?? 0)==(obj.nsu ?? 0);
 	}
 
-	override get key():NodeKey{
-		if( !this._key ){
-			let j:any = this.toJson();
-			if( this.serverIndex )
-				j["serverIndex"] = this.serverIndex;
-			this._key = Symbol.for( JSON.stringify(j) );
-		}
-		return this._key;
-  }
+	protected override keyJson():object{
+		let j:any = this.toJson();
+		if( this.serverIndex )
+			j["serverIndex"] = this.serverIndex;
+		return j;
+	}
 	//the standard's spelling, as the gateway prints one (UA_ExpandedNodeId_print):  `svr=1;nsu=urn:x;i=5`, the index and the uri only
 	//where set, and the namespace index left out beside a uri
 	override uaString():string{
@@ -45,6 +42,5 @@ export class ExNodeId extends NodeId{
 	}
 	serverIndex:number;
 	nsu:string;
-//	#key:NodeKey; //for Map
 	static defaultNS:number = 0;
 }
