@@ -143,6 +143,28 @@ describe( 'OpcStore.setRoute', ()=>{
 		expect( titles() ).toEqual( ['Aliases', 'Server', 'pump1'].sort() );
 	} );
 
+	//A connection's root page:  its siblings are the gateway's connections, as the gateway page's tiles list them.  They were the
+	//page's own alone, so the sidenav had nothing to go to.
+	const rootRoute = ( cnnctnSlug:string )=>(<unknown>{ gatewaySlug: gateway, cnnctnSlug, node: OpcObject.rootNode, gatewayUrl: `/gateways/${gateway}` }) as NodeRoute;
+	it( "lists the gateway's connections beside a connection's root page", ()=>{
+		const store = TestBed.inject( OpcStore );
+		store.setCnnctns( gateway, [{name: 'PLC 1', slug: 'plc1'}, {name: null, slug: 'plc2'}] );
+		const r = rootRoute( 'plc2' );
+		store.setRoute( r, 2 );
+		expect( r.siblings!.map( s=>[s.path, s.title] ) ).toEqual( [['plc1', 'PLC 1'], ['plc2', 'plc2']] );
+		expect( r.parent.path ).toBe( `/gateways/${gateway}` );
+	} );
+	it( "keeps the page's own connection among them when the list lacks it, and lists it alone when the list can't be read", ()=>{
+		const store = TestBed.inject( OpcStore );
+		store.setCnnctns( gateway, [{name: 'PLC 1', slug: 'plc1'}] );
+		const r = rootRoute( 'plc2' );
+		store.setRoute( r, 2 );
+		expect( r.siblings!.map( s=>s.path ) ).toEqual( ['plc1', 'plc2'] );
+		store.setCnnctns( gateway, undefined );
+		store.setRoute( r, 2 );
+		expect( r.siblings!.map( s=>s.path ) ).toEqual( ['plc2'] );//not the earlier list, which may name one since deleted
+	} );
+
 	//reviews-issue/416-address-space.md #15:  the toggle's one copy, kept per browser
 	it( 'keeps the System nodes toggle per browser', ()=>{
 		const store = TestBed.inject( OpcStore );

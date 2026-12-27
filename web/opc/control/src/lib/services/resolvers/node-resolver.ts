@@ -5,7 +5,7 @@ import { LocalPrefs, ProfileStore } from 'jde-spa';
 import { Gateway, GATEWAY_SERVICE } from '../gateway-service';
 import { ENodeClass, nodeColumns, OpcObject, UaNode, Variable, variableColumns } from '../../model/node';
 import { NodeRoute } from '../../model/node-route';
-import { OPC_STORE } from '../opc-store';
+import { CnnctnRow, OPC_STORE } from '../opc-store';
 import { Server } from '../../model/server';
 import { NodeView } from '../../model/node-view';
 import { HistGroup } from '../../model/hist';
@@ -53,9 +53,11 @@ export class NodeResolver implements Resolve<NodePageData> {
 				route.node = UaNode.fromJson( node ) ?? new OpcObject( node );//a class the model does not spell is browsed as an object
 				this.#opcStore.insertNode( route, node.parents, defaultBrowseNs );
 			}
-			const [references] = await Promise.all( [//apart:  the one reads the children, the other the node's own DataType
+			const isRoot = route.node.equals( OpcObject.rootNode );
+			const [references, , cnnctns] = await Promise.all( [//apart:  the one reads the children, the other the node's own DataType
 				gateway.browseObjectsFolder( route.cnnctnSlug, route.node, true ),
-				route.node instanceof Variable ? gateway.resolveEnum( route.cnnctnSlug, route.node ) : undefined//its own row's select:  a deep link's node, or a parent the path query stored (#3), was never resolved
+				route.node instanceof Variable ? gateway.resolveEnum( route.cnnctnSlug, route.node ) : undefined,//its own row's select:  a deep link's node, or a parent the path query stored (#3), was never resolved
+				isRoot ? this.#cnnctns( gateway ) : undefined//the root page's sidenav lists the gateway's connections
 			] );
 			const nodes = route.node.isVariable ? [route.node, ...references] : references;//a Variable's page shows its own value, status and tick first, then its children
 			if( !this.#opcStore.nodeView() ){//a load straight onto a node page:  NodeChildren has not read the views yet, and the sidenav order is fixed here.  ProfileStore caches the row, so the component's own read is a hit.
@@ -65,6 +67,8 @@ export class NodeResolver implements Resolve<NodePageData> {
 			}
 			if( !exit.current )
 				return undefined as unknown as NodePageData;//the store's route is the page's, which another navigation has since set
+			if( isRoot )//after exit.current:  a superseded visit's list, or its failed read, replaced the one the shown page's sidenav reads (reviews-issue/791-connection-sidenav.md #1)
+				this.#opcStore.setCnnctns( gateway.slug, cnnctns );
 			this.#opcStore.setRoute( route, defaultBrowseNs );
 			const groups = await this.#groups( gateway, route.cnnctnSlug, nodes );
 			return { route: route, nodes, gateway: gateway, server: server, groups };
@@ -84,6 +88,16 @@ export class NodeResolver implements Resolve<NodePageData> {
 		catch( e ){
 			console.warn( `Could not list the gateway's history groups on ${cnnctn}.`, e );
 			return [];
+		}
+	}
+	//The gateway's connections, as the gateway page's tiles list them.  None when the gateway can't say:  the page's own is then listed alone.
+	async #cnnctns( gateway:Gateway ):Promise<CnnctnRow[]|undefined>{
+		try{
+			return await gateway.queryArray<CnnctnRow>( `serverConnections( deleted: null ){ name slug }` );
+		}
+		catch( e ){
+			console.warn( `Could not list ${gateway.slug}'s connections.`, e );
+			return undefined;
 		}
 	}
 	//A node with no page of its own - a Method is a Call on its object's row (reviews-issue/318-opc-calls.md #7) - reached by a
