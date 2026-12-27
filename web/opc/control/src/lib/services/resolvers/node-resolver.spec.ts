@@ -45,7 +45,7 @@ async function open( url:string, browsed:boolean, gatewayDown = false, groups:an
 		return { node: nodes[vars.path] ?? {sc: 0x806f0000} };
 	} );
 	const querySingle = vi.fn( async ( _ql:string, _vars:any )=>({ value: 7, historizing: true }) );//the id form's read of a Variable's own columns
-	const gateway = Object.assign( fakeGateway( 'gw' ), { browseObjectsFolder, postQL, errorCodeText: async ()=>"", query, querySingle } );
+	const gateway = Object.assign( fakeGateway( 'gw', {serverConnections: [{name: 'Line 1', slug: 'cn'}, {name: 'Line 2', slug: 'cn2'}]} ), { browseObjectsFolder, postQL, errorCodeText: async ()=>"", query, querySingle } );
 	const { harness, router, snackbar, forget, leaf } = await openRoute( {routes: [{ path: 'gateways/:gateway', component: Blank }, { path: 'gateways/:gateway/:connection', children: [
 		{ ...nodePageRoute, loadComponent: undefined, component: Blank, canActivate: [] }//the site's own, with no page to draw and no rights to ask for
 	]}], providers: [
@@ -193,6 +193,10 @@ describe( "the node page's route", ()=>{
 		await harness.navigateByUrl( '/gateways/gw/cn2' );
 		expect( at(leaf).slice( 0, 2 ) ).toEqual( ['gw', 'cn2'] );
 		expect( browseObjectsFolder.mock.calls.map( c=>c[0] ) ).toEqual( ['cn', 'cn2'] );
+	} );
+	it( "lists the gateway's connections beside a connection's own page", async ()=>{
+		const { pageData } = await open( '/gateways/gw/cn', false );
+		expect( pageData.route.siblings.map( (s:any)=>[s.path, s.title] ) ).toEqual( [['cn', 'Line 1'], ['cn2', 'Line 2']] );
 	} );
 	it( 'keeps its data where only the fragment changes', async ()=>{
 		const { harness, browseObjectsFolder } = await open( '/gateways/gw/cn', false );

@@ -168,6 +168,17 @@ export class OpcStore{
 		}
 	}
 
+	//The gateway's connections, the siblings of a connection's root page, as the gateway page's tiles list them.  Read again at each
+	//visit to a root page, so an added or deleted connection shows, and kept for refreshRoute.  Not read, the page's own is listed alone.
+	async loadCnnctns( gateway:Gateway ):Promise<void>{
+		try{
+			this.#cnnctnRows.set( gateway.slug, await gateway.queryArray<{name:string|null, slug:CnnctnSlug}>(`serverConnections( deleted: null ){ name slug }`) );
+		}
+		catch( e ){
+			this.#cnnctnRows.delete( gateway.slug );
+			console.warn( `Could not list ${gateway.slug}'s connections.`, e );
+		}
+	}
 	cnnctnName( gateway:GatewaySlug, cnnctn:CnnctnSlug ):string{
 		return this.#connections.get( gateway )?.get( cnnctn )?.connection.name ?? cnnctn;
 	}
@@ -184,7 +195,10 @@ export class OpcStore{
 		const cnnctnName = this.cnnctnName( route.gatewaySlug, route.cnnctnSlug );
 		if( route.node.equals(OpcObject.rootNode) ){
 			route.parent = new RouteItem( {path: route.gatewayUrl, title: route.gatewaySlug} );//set even here:  ComponentNav only recomputes parentUrl from the parent, so without one the connection page kept whatever the last node page left behind
-			route.siblings = [new RouteItem({title: cnnctnName, path: route.cnnctnSlug})]; //TODO add all connections.
+			const rows = this.#cnnctnRows.get( route.gatewaySlug ) ?? [];
+			route.siblings = rows.map( c=>new RouteItem({title: c.name ?? c.slug, path: c.slug}) );
+			if( !rows.some( c=>c.slug==route.cnnctnSlug ) )
+				route.siblings.push( new RouteItem({title: cnnctnName, path: route.cnnctnSlug}) );
 			return;
 		}
 		let findStore = (node:NodeId|undefined):StoreNode|undefined => {
@@ -237,6 +251,7 @@ export class OpcStore{
 
 	#nodes = new Map<GatewaySlug,Map<CnnctnSlug, Map<NodeKey,StoreNode>>>();
 	#connections = new Map<GatewaySlug,Map<CnnctnSlug, Server>>();
+	#cnnctnRows = new Map<GatewaySlug,{name:string|null, slug:CnnctnSlug}[]>();
 }
 //angular-review3 C13: a typed token in place of the string one - a typo now fails the build instead of resolving to nothing at runtime, and inject() can take it.
 export const OPC_STORE = new InjectionToken<OpcStore>( 'OpcStore' );

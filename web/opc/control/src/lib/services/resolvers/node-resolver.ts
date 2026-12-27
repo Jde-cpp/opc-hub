@@ -55,7 +55,8 @@ export class NodeResolver implements Resolve<NodePageData> {
 			}
 			const [references] = await Promise.all( [//apart:  the one reads the children, the other the node's own DataType
 				gateway.browseObjectsFolder( route.cnnctnSlug, route.node, true ),
-				route.node instanceof Variable ? gateway.resolveEnum( route.cnnctnSlug, route.node ) : undefined//its own row's select:  a deep link's node, or a parent the path query stored (#3), was never resolved
+				route.node instanceof Variable ? gateway.resolveEnum( route.cnnctnSlug, route.node ) : undefined,//its own row's select:  a deep link's node, or a parent the path query stored (#3), was never resolved
+				route.node.equals( OpcObject.rootNode ) ? this.#opcStore.loadCnnctns( gateway ) : undefined//the root page's sidenav lists the gateway's connections
 			] );
 			const nodes = route.node.isVariable ? [route.node, ...references] : references;//a Variable's page shows its own value, status and tick first, then its children
 			if( !this.#opcStore.nodeView() ){//a load straight onto a node page:  NodeChildren has not read the views yet, and the sidenav order is fixed here.  ProfileStore caches the row, so the component's own read is a hit.
