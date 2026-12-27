@@ -3,6 +3,9 @@
 Guidance for the Angular side of the repo:  its style (Angular style, Conventions) and what is specific to its layout.  Put
 durable frontend guidance here - this file is tracked, and the workspace has no CLAUDE.md of its own.
 
+A section of one line names the `.claude/rules/web-*.md` file that holds it.  The file loads by itself when you Read or Edit a
+file it names;  read it first if you work on that feature any other way.
+
 ## `my-workspace` is generated output, not source
 
 `web/opc/my-workspace/` is scaffolded by `web/framework/scripts/create-workspace.sh`
@@ -36,44 +39,13 @@ no `.proto` in them has the name of one in this repo's lists.
 
 ## Help content
 
-The `/help` section renders markdown at runtime. Each library keeps its own under `web/<lib>/control/src/assets/help/*.md`
-and the site keeps `overview.md`/`about.md` under `web/opc/site/assets/help/`. `create-workspace.sh` adds one angular.json
-`assets` entry per library that has an assets dir (`projects/jde-<lib>/src/assets` → `assets/jde-<lib>`) and `setup.sh` one
-for the site (`src/assets` → `assets/site`), so a file is served at `assets/<jde-lib|site>/help/<file>.md`. Topics are
-described by `HelpTopic` constants each library exports (`spaHelpTopics`, `frameworkHelpTopics`, …) and registered in
-`app.config.ts` under the `HELP_TOPICS` multi token, in display order; a topic's `routes` patterns are what the navbar's `?`
-button matches the current url against.  A page split out of another's has a two-segment id (`gateways/groups`, served at
-`/help/gateways/groups` by the `:topic/:subtopic` route), so a link to a topic is `helpTopicRoute( topic )`, never
-`['/help', topic.id]`, which would carry the `/` as `%2F`. `marked` renders the page and must only ever be imported dynamically
-(`await import('marked')`): a static import in a file `main` reaches would put it in the initial bundle, and even in
-`help-page.ts` it would join that page's chunk, which every tab preloads (`PreloadAllModules`) whether or not it opens help.
-`{{version}}` in the markdown is the `JDE_VERSION` constant setup.sh passes through the builder's `define` option, read via
-`IEnvironment.get('version')`.
+`.claude/rules/web-help.md`, loaded with a help file (`assets/help/*.md`, a `help-topics.ts`, the help page and services,
+`app.config.ts`):  where the markdown lives and is served, `HELP_TOPICS`, `helpTopicRoute`, and `marked`, imported dynamically alone.
 
 ## Add-ons load by URL
 
-Highcharts Stock (the History trend and the OEE charts) is an add-on the install never carries (#302): its licence is a
-commercial one. `highcharts` is a `devDependency` of jde-framework for the typings and the specs alone (`jde-framework.sh`
-installs it `--save-dev` at the exact version the demo's `highcharts.sh` lays); the runtime is imported by URL,
-`addons/highcharts/esm/{highstock,modules/accessibility}.js` under the site's base href, and `modules/xrange.js` beside them for
-the OEE Gantt chart, by jde-framework's `HighchartsLoader` (`services/highcharts-loader.ts`, exported, so jde-opc's charts and a
-site built outside this repo load the one add-on), which resolves `undefined` when the folder is absent - the trend then
-shows a notice and the tab works from the table - and rejects, uncached, when it is there and failed to load. A fetch of
-`highstock.js` after the failed import tells the two apart: a 404 or a page in its place is absent.
-
-Every site's `setup.sh` runs `web/framework/scripts/highcharts-addon.sh` on either side of its `ng build`, one outside this repo
-too, since jde-framework puts the package in its workspace. `lay` fills the workspace's `public/addons/highcharts/esm/` from
-node_modules, which `ng serve` and `ng build` serve at the root. It skips this when `$CI` is set, since a release workflow run by
-hand builds without `--release` and uploads the dist as a public artifact, and under `--release`. `check` fails the build if
-anything under `browser/` but `addons/` contains `Highsoft` (every Highcharts file header carries it, so never write that word in
-a source), so a pull request's CI run catches Highcharts bundled by mistake. `build-deb.sh` and the NSIS script exclude `addons/`
-besides.
-
-Each chart, or the page it is on, calls `load()`, the Gantt chart `xrange()`, and how the load settled is the loader's `state`
-signal, which the History toolbar and the OEE pages' notices read too. Specs subclass `HighchartsLoader` and override `importFile`, its
-URL import: with literal `import('highcharts/esm/…')` specifiers, which esbuild bundles into the test only (`BundledHighcharts`
-of `jde-framework/testing`), or with a rejection and `fetch` stubbed (`stubFetch` and `fetchAnswer`, beside it) for the absent
-and failed cases. A component that only reads the state gets `{state: signal(…)}`.
+`.claude/rules/web-highcharts.md`, loaded with a chart, a trend, `highcharts-loader.ts`, `highcharts-addon.sh` or a `setup.sh`:
+Highcharts Stock is never bundled, `HighchartsLoader` imports it by URL, and the build fails on a bundled copy.
 
 ## The fonts
 
@@ -85,77 +57,27 @@ An icon is one of Material Icons, by `mat-icon`, never Material Symbols, which h
 
 ## The flow editor's canvas
 
-`@foblex/flow` (MIT, bundled; `jde-opc.sh` installs it at the exact version the editor is written against) is imported only
-under `opc/control/src/lib/pages/gateway-detail/flows/canvas/`:  by `flow-canvas.ts`, which `flow-editor.ts` imports dynamically
-once its tab is shown, as `marked` is by the help page, and the Activity and History tabs through `flow-view.ts` the same way,
-read-only, and by `flow-node-view.ts`, which only the canvas imports.  Never import it
-statically from a file a page's chunk reaches, where every tab would preload its 400 kB (`import type` is fine, and
-`flow-canvas-state.ts` has no other). A spec that renders the canvas stubs
-`ResizeObserver`, which jsdom lacks and every node makes. The node types, the fields of their `props` and the deploy's rules,
-mirrored from `libs/flows` and `FlowNodes::Check`, are one catalog, `opc/control/src/lib/model/flow-nodes.ts`:  a type or a prop
-added in C++ is added there, and `flow-nodes.spec.ts` holds the type list against the library's.
+`.claude/rules/web-flows.md`, loaded with a file under `gateway-detail/flows/` or `model/flow-nodes.ts`:  `@foblex/flow` is imported
+only under `flows/canvas/`, dynamically, and the node catalog mirrors `libs/flows`.
 
 ## The block editor
 
-Blockly (Apache 2.0, bundled; `jde-opc.sh` installs it at the exact version the blocks, the toolbox and the sheet are written
-against) is imported only under `opc/control/src/lib/pages/gateway-detail/flows/blocks/`:  by `flow-blocks.ts`, the flow's own
-blocks, their generators and the toolbox, and through it by `flow-block-editor.ts`, the component.  Everything else reaches
-them through `flow-blocks-loader.ts`'s `FlowBlocksLoader`, a service whose `load` is a dynamic import, once a Function node's
-blocks are asked for - by the Editor tab's form or the History tab's lineage - so its 830 kB sit in a chunk of their own, in
-neither `main` nor the page's.  The component opens three ways:  to edit, with Done and Cancel;  `readonly` with `lit`, the
-History tab's, the blocks a message passed lit and the rest dimmed;  and `readonly` with no `lit`, the Editor tab's **View
-blocks** for a caller without Update on the flow (#777), none lit or dimmed, which a typed body does not offer.
-Never import either file statically from a file a page's chunk reaches (`import type` is fine).  Blockly's media, the cursors
-and the sprites of its trash can and zoom controls, ship from the package as `assets/jde-opc/blockly/`, an `angular.json` entry
-`jde-opc.sh` writes, since Blockly otherwise fetches them from a site of Google's;  its sounds are off.  The component's sheet is
-not encapsulated, since the blocks are Blockly's own elements, so every rule in it sits under `flow-block-editor`.  A Function
-body's code is the body of `async function( msg, node, __block )`:  the generator begins each statement with `__block( id )`,
-and a block added to the toolbox needs a generator in `flow-blocks.ts`, which `flow-blocks.spec.ts` checks for every entry.
-The blocks' own specs run Blockly for real under jsdom, which has no canvas and says so each time a text is measured, so
-`flow-block-editor.spec.ts` stubs `HTMLCanvasElement.prototype.getContext`;  a page's spec provides `flowBlocksLoader()` of
-`jde-opc/testing` for the loader, whose stub component stands in for the editor, and never loads Blockly.
+`.claude/rules/web-flows.md` too:  Blockly is imported only under `flows/blocks/`, and reached through `FlowBlocksLoader`.
 
 ## The floor's editor
 
-`oee-floor-editor.ts` and its model, `opc/control/src/lib/model/oee-floor-edit.ts`, load when Edit is pressed on a line's floor
-page, a dynamic import in `oee-floor-page.ts`, so a visitor's floor page never carries them.  Never import either statically from
-a file the page's chunk or `main` reaches (`import type` is fine):  what the resolver, the service or another page needs by name -
-the rights' type, a new floor's size - lives in `oee-floor-rows.ts`.  The map and the editor share the view, `FloorViewport`
-(`oee-floor-viewport.ts`), and the fixtures' rules, `_oee-floor-draw.scss`.  jsdom lays nothing out, so a spec that drives the
-editor's pointers gives the svg a `getBoundingClientRect` and sets `port.size`, and reads a client point in metres from them.
+`.claude/rules/web-oee-floor.md`, loaded with an `oee-floor*` file:  the editor and its model load when Edit is pressed, never
+statically.
 
 ## The assistant's panel
 
-The navbar's Assistant button, `spa/control/src/lib/shared/chat/chat-button.ts`, is there only where the environment has `chat`
-(docs/chat/spec.md), which the opc site takes from `config.json`, and it is all of the assistant that loads with the site.  Its
-first press imports `chat-panel.ts`, and with it `chat-session.ts`, `chat-client.ts`, `chat-events.ts` and `chat-markdown.ts`, a
-chunk of their own, and creates the panel in a CDK overlay over the routed page.  Never import one of those five statically from a
-file `main` reaches (`import type` is fine), and none is exported from the barrel.  `marked` is imported in `chat-markdown.ts`
-alone, dynamically, as the help page imports it.  An answer is a model's text, not the site's own:  it goes through
-`chatMarkdown`'s renderer, which drops raw HTML and images and keeps a link only to a route or to the environment's
-`repository`, and is bound to `innerHTML` as a string, never through `bypassSecurityTrustHtml`.  The panel's sheet is not
-encapsulated, since an answer's elements are marked's, so every rule in it sits under `chat-panel`.  Its box is a signal
-form's field, emptied with the field's `reset( value )`:  a `set` on the model alone leaves the box as typed where nothing was
-drawn since the last key.  A spec opens the panel through `ChatButton` over a stubbed `fetch`, after `await import(
-'./chat-panel' )`, so the press waits a turn and not a read of the disk, stubs `requestAnimationFrame`, which paces a growing
-answer, and runs `axe-core`, a devDependency `jde-spa.sh` installs, over the open panel with `color-contrast` off, jsdom laying
-nothing out.
+`.claude/rules/web-chat.md`, loaded with a file under `shared/chat/`:  the button is all that loads with the site, and an answer is
+rendered through `chatMarkdown`, never as trusted HTML.
 
 ## The rail
 
-`NavRail` (`spa/control/src/lib/shared/nav-rail/`, #331) is the sections down the left edge of every page:  `router.config`
-through `isSection`, each drawn by its route's `data.icon`, but `help` (`isHelp`), which is the navbar's `?` button on every page and no default favorite either.  A site places it in its shell beside the routed pane (`app.html`'s
-`.app-body`).  Angular Material has no rail, so it is drawn from Material's tokens:  80px, and 56px of icons alone below the
-extra-small breakpoint.  A section is the rail's and never the navbar's too:  beside a rail a new profile starts with no
-favorites, and a top-level favorite on a section's route, or on home, is not drawn, so that page has no star (`NavBar.starred`).
-
-The navbar hands the rail the favorites its row has no room for, the last first, through `NavOverflow`.  `NavBar`'s `#fit` counts
-what the row holds beside the brand, the icons and the search at `--jde-navbar-search-min`, after a render that could change the
-answer and on a `ResizeObserver` of the row and the group on either side of the search.  A favorite the rail shows stays in the
-bar's DOM, out of flow and `visibility: hidden` (`.pin.overflowed`), so it keeps a width to count:  no wider than the bar, and
-clipped, since an unseen box still widens the page.  With no rail in the shell, or no `ResizeObserver`, every favorite stays in
-the bar, which is every spec but the overflow's own:  that one stubs `ResizeObserver`, `clientWidth`, `getBoundingClientRect`
-and `getComputedStyle`, jsdom laying nothing out.
+`.claude/rules/web-nav-rail.md`, loaded with a file under `shared/nav-rail/` or `shared/navbar/`:  the sections down the left edge,
+drawn from Material's tokens, and the navbar's overflow into it.
 
 ## Libraries
 
