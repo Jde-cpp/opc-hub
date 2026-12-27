@@ -51,8 +51,10 @@ node $frameworkDir/scripts/check-lazy.mjs $dist/browser-stats.json || exit 1;
 #bundle - beside browser/, and browser/ is all the workflows upload and the installers pack, so it goes inside, with the
 #services' notices (build/third-party-notices.sh) next to it.
 cp $dist/3rdpartylicenses.txt $JDE_BASH/THIRD-PARTY-NOTICES.txt $dist/browser/ || { echo `pwd`; echo copying the license lists into $dist/browser failed; exit 1; };
-#ng lists the packages whose script it bundled:  the fonts (jde-spa.sh) come in through the sheet, and ship with theirs all the same.
+#ng lists the packages whose script it bundled:  the fonts (jde-spa.sh) come in through the sheet, and ship with theirs all
+#the same.  Each license is read before it is added, so that one not read stops the build.
 for font in @fontsource/roboto material-icons; do
-	printf 'Package: %s\nLicense: "%s"\n\n%s\n\n%s\n' $font "$(jq -r .license node_modules/$font/package.json)" "$(cat node_modules/$font/LICENSE)" "$(printf -- '-%.0s' {1..80})" >> $dist/browser/3rdpartylicenses.txt || { echo `pwd`; echo adding the license of $font failed; exit 1; };
+	license=$(jq -er .license node_modules/$font/package.json) && text=$(cat node_modules/$font/LICENSE) && [ -n "$text" ] || { echo `pwd`; echo the license of $font was not read; exit 1; };
+	printf 'Package: %s\nLicense: "%s"\n\n%s\n\n%s\n' $font "$license" "$text" "$(printf -- '-%.0s' {1..80})" >> $dist/browser/3rdpartylicenses.txt || { echo `pwd`; echo adding the license of $font failed; exit 1; };
 done;
 $frameworkDir/scripts/highcharts-addon.sh check $dist/browser || exit 1;
