@@ -192,6 +192,9 @@ Each check is a line, `ok` or `FAILED`, and the exit is 0 when none failed. It n
   every write tried.
 - **The plant.** Each line's figures by shift, each machine's engine live and its count's history, and the floor
   offering the guest no Edit.
+- **The floor**, in `--quick` too. The guest reads the plant's floor and its shapes by the columns the page asks. One the
+  database lacks, after an upgrade that did not add it, fails here: the hub starts without it, and the page a visit lands
+  on does not.
 - **The tools.** Each tool's group holding a result, a tightening id, and the guest's `EnableTool` refused by the
   tool's own server, `BadUserAccessDenied`: a command takes Execute on an enforced group's row, and the seed
   enforces none, so nobody on the box sends one.
@@ -210,8 +213,8 @@ Each check is a line, `ok` or `FAILED`, and the exit is 0 when none failed. It n
 - **The assistant**, where `config.json` names it: its status, which costs nothing, on. In `--quick` too, so the watch
   sees an assistant that turned itself off. `--chat` asks it a question, which costs a few cents
   ([The assistant](#the-assistant)).
-- `--quick` is the certificate, the page, `config.json` answering as JSON, the assistant's status and the socket
-  alone.
+- `--quick` is the certificate, the page, `config.json` answering as JSON, the assistant's status, the floor and the
+  socket alone.
 - `--url <site>` checks another site than `https://demo.opcuahub.com`, as the watch's `DEMO_URL` does.
 - `--resolve <address>` dials the name at an address, before the DNS records exist. `--insecure` takes any
   certificate, and says the certificate was not checked.
