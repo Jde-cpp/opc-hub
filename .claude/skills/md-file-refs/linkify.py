@@ -9,12 +9,12 @@ Ambiguous or unknown names are left untouched and reported.
 
 Usage:
 	linkify.py DOC [DOC...]            rewrite in place
-	linkify.py --check DOC [DOC...]    validate only, exit 1 on a broken link
+	linkify.py --check DOC [DOC...]    validate only, exit 1 on a broken link or a drifted anchor
 	linkify.py --dry-run DOC           report what would change
 	linkify.py --repo PATH DOC         repo to resolve against (default: the doc's
 	                                   git toplevel, else $JDE_DIR)
 """
-import argparse, collections, os, re, subprocess, sys
+import argparse, collections, difflib, os, re, subprocess, sys
 
 EXT = r"cpp|cc|c|h|hpp|sql|jsonnet|proto|json|cmake|ts|py|sh|yml|yaml|scss|html|md"
 SPEC = r"(?::\d+(?:[-,/]\d+)*)"
@@ -24,6 +24,10 @@ REF_RE = re.compile( r"`([A-Za-z0-9_./+-]+\.(?:" + EXT + r"))(" + SPEC + r"?)`"
 LINK_RE = re.compile(r"\[[^\]\n]*\]\([^)\n]*\)")
 FENCE_RE = re.compile(r"^\s*(```|~~~)")
 REL_LINK_RE = re.compile(r"\]\(([^)\s#]+)(?:#L(\d+))?\)")
+# a link's target, or a word - for aligning two versions of a paragraph whose line numbers differ
+WORD_RE = re.compile(r"\]\(([^)\s#]+)(?:#L(\d+))?\)|[^\s\]]+")
+HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+Hunk = collections.namedtuple( "Hunk", "old removed new added" )	# first line and text of each side
 
 
 def repo_root( doc, override )->str:
@@ -156,13 +160,123 @@ def linkify( doc, idx, prefix )->tuple:
 	return "\n".join(out), added, relabelled, problems
 
 
-def check( doc, idx, prefix )->list:
-	"""Validate links already in the doc."""
-	bad, n = [], 0
+class Drift:
+	"""Finds the anchors whose cited line has moved or gone.
+
+	An anchor is held to the commit that last wrote its doc line, so committing a line vouches for the anchors in it.
+	An uncommitted edit doesn't:  an anchor it leaves as it was keeps the baseline it has in HEAD, and one it adds or
+	re-points has none until the commit."""
+	def __init__( self, repo, doc ):
+		self.repo = repo
+		self.doc = os.path.relpath( os.path.realpath(doc), os.path.realpath(repo) ).replace( os.sep, "/" )
+		self.texts = {}
+		blame = self.git( "blame", "--line-porcelain", "HEAD", "--", self.doc )	# nothing for a doc HEAD hasn't, or outside the repo
+		self.shas = re.findall( r"^([0-9a-f]{40}) \d+ \d+", blame, re.M )
+		self.edits = self.diff( "HEAD", [self.doc] ).get( self.doc, [] ) if self.shas else []
+		self.kept = {}										# (doc line, anchor's place in it) -> HEAD's line, for the lines edited since
+		for h in self.edits:
+			was, now = self.words( h.old, h.removed ), self.words( h.new, h.added )
+			for i, j, size in difflib.SequenceMatcher( None, [w[0] for w in was], [w[0] for w in now], autojunk=False ).get_matching_blocks():
+				for (_, n, line, _), (_, m, at, place) in zip( was[i:i+size], now[j:j+size] ):
+					if m and n==m:
+						self.kept[at, place] = line
+
+	def git( self, *args )->str:
+		r = subprocess.run( ["git","-C",self.repo,*args], capture_output=True, encoding="utf-8", errors="replace" )
+		return r.stdout if r.returncode==0 else ""
+
+	@staticmethod
+	def words( first, lines )->list:
+		"""-> [(word, anchor's number, line, anchor's place in the line)], the numbers out of the words."""
+		y = []
+		for at, line in enumerate( lines, first ):
+			place = 0
+			for m in WORD_RE.finditer( line ):
+				y.append( (m.group(1) or re.sub(r":\d[\d,/-]*`", ":`", m.group(0)), m.group(2), at, place) )
+				place += bool( m.group(2) )
+		return y
+
+	def diff( self, sha, paths )->dict:
+		"""-> {path: [Hunk]} from sha to the working tree, less the files sha hasn't."""
+		y, hunks = {}, []
+		out = self.git( "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", sha, "--", *paths )
+		for line in out.split( "\n" ):
+			m = HUNK_RE.match( line )
+			if m:
+				old, removed, new, added = (int( x or 1 ) for x in m.groups())
+				hunks.append( Hunk(old+(not removed), [], new+(not added), []) )	# an empty side is numbered by the line before it
+			elif line.startswith( "diff --git " ):
+				hunks = []
+			elif not hunks and line.startswith( "--- a/" ):
+				y[line[6:].rstrip("\t")] = hunks
+			elif hunks and line.startswith( ("-","+") ):
+				(hunks[-1].removed if line[0]=="-" else hunks[-1].added).append( line[1:] )
+		return y
+
+	@staticmethod
+	def alike( was, now )->float:
+		"""1 for the same statement;  one that grew keeps its start, however long the rest."""
+		start = len( os.path.commonprefix([was, now]) )
+		return 1 if start>=40 else difflib.SequenceMatcher( None, was, now, autojunk=False ).ratio()
+
+	def moved( self, hunks, n, path )->int:
+		"""-> where line n of the old side is on the new one, None where it is gone."""
+		shift = 0
+		for h in hunks:
+			if n < h.old:
+				break
+			if n < h.old+len( h.removed ):
+				text = h.removed[n-h.old].strip()
+				near = {n: self.lines(path)[n-1], **{h.new+k: line for k, line in enumerate(h.added)}}
+				score, _, best = max( (self.alike(text, line.strip()), -abs(k-n), k) for k, line in near.items() )
+				if score>=.6:									# the same statement, edited
+					return best
+				same = [x.new+k for x in hunks for k, line in enumerate(x.added) if line.strip()==text]
+				return same[0] if len(same)==1 else None
+			shift += len( h.added )-len( h.removed )
+		return n+shift
+
+	def lines( self, path )->list:
+		if path not in self.texts:
+			with open( os.path.join(self.repo, path), encoding="utf-8", errors="replace" ) as f:
+				self.texts[path] = f.read().split( "\n" )
+		return self.texts[path]
+
+	def baseline( self, line, place )->str:
+		shift = 0
+		for h in self.edits:
+			if line < h.new:
+				break
+			if line < h.new+len( h.added ):
+				was = self.kept.get( (line, place) )
+				return self.shas[was-1] if was else None
+			shift += len( h.removed )-len( h.added )
+		return self.shas[line+shift-1] if line+shift<=len( self.shas ) else None
+
+	def find( self, anchors )->list:
+		"""anchors: [(doc line, place in it, repo path, number)] -> [(doc line, path, number, where it is now or None, sha)]"""
+		held = [(self.baseline(line, place), line, path, n) for line, place, path, n in anchors] if self.shas else []
+		paths = collections.defaultdict( set )
+		for sha, _, path, _ in held:
+			paths[sha].add( path )
+		diffs = {sha: self.diff( sha, sorted(p) ) for sha, p in paths.items() if sha}
+		y = []
+		for sha, line, path, n in held:
+			now = self.moved( diffs[sha].get(path, []), n, path ) if sha else n
+			if now!=n:
+				y.append( (line, path, n, now, sha) )
+		return y
+
+
+def check( doc, idx, prefix )->tuple:
+	"""Validate links already in the doc.  -> (broken, drifted, links)"""
+	bad, anchors, n = [], [], 0
 	base = os.path.dirname( os.path.abspath(doc) )
 	for lineno, line in enumerate( open(doc), 1 ):
+		place = -1
 		for m in REL_LINK_RE.finditer( line ):
 			t = m.group(1)
+			place += bool( m.group(2) )
 			if "://" in t or t.startswith("#"):
 				continue
 			n += 1
@@ -174,7 +288,11 @@ def check( doc, idx, prefix )->list:
 					total = sum( 1 for _ in fh )
 				if int(m.group(2)) > total:
 					bad.append( (lineno, f"{t}#L{m.group(2)}: past EOF ({total} lines)") )
-	return bad, n
+				else:
+					anchors.append( (lineno, place, os.path.relpath(p, idx.repo).replace(os.sep, "/"), int(m.group(2))) )
+	drift = [(lineno, f"{path}:{at} " + (f"is at :{now} now" if now else "is gone") + f" - cited at {sha[:8]}")
+		for lineno, path, at, now, sha in Drift( idx.repo, doc ).find( [a for a in anchors if a[2] in idx.fset] )]
+	return bad, drift, n
 
 
 def main():
@@ -194,11 +312,11 @@ def main():
 		prefix = "" if rel=="." else rel.replace(os.sep,"/") + "/"
 
 		if a.check:
-			bad, n = check( doc, idx, prefix )
-			print( f"{doc}: {n} links, {len(bad)} broken" )
-			for lineno, msg in bad:
+			bad, drift, n = check( doc, idx, prefix )
+			print( f"{doc}: {n} links, {len(bad)} broken, {len(drift)} drifted" )
+			for lineno, msg in sorted( bad+drift ):
 				print( f"  line {lineno}: {msg}" )
-			rc |= 1 if bad else 0
+			rc |= 1 if bad or drift else 0
 			continue
 
 		text, added, relabelled, problems = linkify( doc, idx, prefix )
