@@ -34,7 +34,7 @@ Converts every `` `path:line` `` ref in a doc. Paths resolve against `git ls-fil
 
 ```bash
 python3 .claude/skills/md-file-refs/linkify.py ../reviews/<doc>.md
-python3 .claude/skills/md-file-refs/linkify.py --check <doc>.md   # validate, exit 1 if broken
+python3 .claude/skills/md-file-refs/linkify.py --check <doc>.md   # validate, exit 1 if broken or drifted
 python3 .claude/skills/md-file-refs/linkify.py --dry-run <doc>.md
 ```
 
@@ -43,7 +43,11 @@ python3 .claude/skills/md-file-refs/linkify.py --dry-run <doc>.md
 - **Shortens labels on links already in the doc**, so prose may cite full paths and still come out short. A label is only rewritten when it resolves to the link's own target; hand-written labels (`[the login catch](…)`) are left alone.
 - **Fenced code blocks are skipped**, so sample output containing paths is left alone.
 - **Ambiguous basenames are left untouched and reported** (e.g. `access_role_add.sql` exists in both `libs/access/config/sql/mysql/` and `libs/access/config/sql/sqlServer/`). Resolve those by hand — write the disambiguating path in the prose (`libs/access/config/sql/mysql/access_role_add.sql`) and re-run, or link that one manually.
-- `--check` also flags anchors past EOF, which is the cheap signal that a doc's line numbers went stale against the working tree.
+- `--check` also flags anchors past EOF, and for a doc committed to the repo the ones that have **drifted**: the line cited when the doc's line was last committed has since moved (`is at :80 now`) or gone (`is gone`).
+  - Re-point a moved one. For one that is gone, read what the prose says of it: cite the line that does it now, or link the file alone.
+  - Committing a doc line vouches for every anchor in it, so run `--check` **before** committing an edit to a paragraph. An uncommitted edit doesn't hide the drift: an anchor it left as it was is still held to the last commit, and one it added or re-pointed is not checked until its commit.
+  - An anchor that is right as it stands, its line rewritten in place, is reported until its doc line is next committed.
+  - A doc outside the repo (`reviews/`) has no commit to hold its anchors to, so only broken links and anchors past EOF are reported there.
 
 Refs that aren't in backticks (`the QL funnel at :102-106`) are invisible to the script — link those by hand if they matter.
 
@@ -53,4 +57,4 @@ Refs that aren't in backticks (`the QL funnel at :102-106`) are invisible to the
 python3 .claude/skills/md-file-refs/linkify.py --check <doc>.md
 ```
 
-Reports total links and any that point at a missing file or past EOF. Zero broken is the bar.
+Reports total links, any that point at a missing file or past EOF, and any that have drifted. Zero broken is the bar, and each drifted one read.

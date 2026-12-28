@@ -1,12 +1,12 @@
 # Chat bot implementation plan - 2026-12-04
 
-A plan for [`spec.md`](spec.md) (2026-12-04), whose ten open questions were ruled the same day. It has the shape of the demo's plan ([`../demo/plan.md`](../demo/plan.md)): prerequisites, then the spec's pieces in the order they can be checked, each phase a PR with its own tests, and two milestones. It has no review yet. Its issues were filed 2026-12-04: the parent [#698], label `chat`, in milestones Chat I and II, each phase below naming its own, whose body is the plan's text at filing and is refreshed from here after a fold, as the sibling plans' are. Line numbers cite opc-hub2 at `ecf89a70`, branch `690-gateways-doc`, as the spec does. What it says of the Claude API was read on 2026-12-04 from Anthropic's rate limits, errors and pricing pages and from the SDK's reference, and what it says of workspaces and keys on 2026-12-05 from the Console's workspaces and Developer API keys pages, when 0.1 was ruled.
+A plan for [`spec.md`](spec.md) (2026-12-04), whose ten open questions were ruled the same day. It has the shape of the demo's plan ([`../demo/plan.md`](../demo/plan.md)): prerequisites, then the spec's pieces in the order they can be checked, each phase a PR with its own tests, and two milestones. It has no review yet. Its issues were filed 2026-12-04: the parent [#698], label `chat`, in milestones Chat I and II, each phase below naming its own, whose body is the plan's text at filing and is refreshed from here after a fold, as the sibling plans' are. Line numbers cite main at `02a75119`, re-anchored 2026-12-28 ([#652](https://github.com/Jde-cpp/opc-hub/issues/652)); a line that is gone links its file alone. It was drafted on `ecf89a70`, as the spec was. What it says of the Claude API was read on 2026-12-04 from Anthropic's rate limits, errors and pricing pages and from the SDK's reference, and what it says of workspaces and keys on 2026-12-05 from the Console's workspaces and Developer API keys pages, when 0.1 was ruled.
 
 Nine things the spec's piece table does not say:
 
 - **The service is built first.** The spec lets pieces 1 and 2 go in either order. The panel is checked in a browser against a real stream, so the service is Phase 1 and the panel Phase 2.
 - **`plant` reads the timeline, not the status queries.** The spec gave `oeeMachineStatus` and `oeeLineStatus` as the source of a machine's state, since when, its stop and its shift's figures. Those two answer the state alone, for the admin page ([`OeeQLAwait.h:37`](../../apps/OpcGateway/src/ql/OeeQLAwait.h#L37)). The rest is the socket's `OeeStatus`, which the service does not hold. Over HTTP the same facts come from `oeeTimeline` and `oee`, so `plant` reads those (Phase 1). The spec's table is corrected with this plan.
-- **The reads take ids.** `machine` and `line` are row ids ([`OeeQLAwait.cpp:413`](../../apps/OpcGateway/src/ql/OeeQLAwait.cpp#L413)). The model names a slug, and the service resolves it from `oeeMachines` and `oeeLines`.
+- **The reads take ids.** `machine` and `line` are row ids ([`OeeQLAwait.cpp:428`](../../apps/OpcGateway/src/ql/OeeQLAwait.cpp#L428)). The model names a slug, and the service resolves it from `oeeMachines` and `oeeLines`.
 - **`stops` cannot count the rest.** `oeeStops` answers a page and a continuation, not a total ([`OeeQLAwait.h:26`](../../apps/OpcGateway/src/ql/OeeQLAwait.h#L26)). The tool answers the newest fifty and whether there are more, and the spec's row says so now.
 - **A workspace's limit is a 400.** The spec left open how the API reports it. A limit the owner set answers HTTP 400, `invalid_request_error`, with a message that begins "You have reached your specified API usage limits" for the organization's, or "You have reached your specified workspace API usage limits" for a workspace's, and says when access resumes. The usage tier's own monthly cap answers 429 with `details.error_code` `enforced_spend_limit_reached` and no `retry-after`. The service reads both as `budget` (Phase 1), and the spec's sentence is replaced.
 - **The tool runner is settled by a spike.** The SDK's reference shows the runner streaming, and leaves three things open that the service needs. Phase 1 starts with one conversation against the API that settles them, and the SDK's documented manual loop is the fallback.
@@ -47,14 +47,14 @@ Issue [#700]. After 0.1 to 0.3. A folder, `apps/OpcHub/setup/demo/chat/`:
 
 Where any of the three fails, the turn's loop is the SDK's documented manual loop over `client.messages.stream`, about forty lines, and the spec's sentence naming the runner changes with it. The spike's recorded responses become the suite's fixtures.
 
-**The listener.** Python's own `http.server`, a thread a request, over a unix socket, `--socket <path>`, or a loopback port, `--port`, for a dev box and the suite. It reads one request a connection, as the hub does behind the same front ([`nginx-demo.conf:55`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L55)). The SDK is the only package outside the standard library.
+**The listener.** Python's own `http.server`, a thread a request, over a unix socket, `--socket <path>`, or a loopback port, `--port`, for a dev box and the suite. It reads one request a connection, as the hub does behind the same front ([`nginx-demo.conf:56`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L56)). The SDK is the only package outside the standard library.
 
 - `POST /chat/messages` answers `text/event-stream`: an `event:` line and a `data:` line of JSON for each of the spec's five events, flushed as written, and the connection closed after `end` or `error`.
 - A write that fails means the visitor left. The handler then closes the model's stream, which ends the spend.
 - A body whose type is not `application/json` is refused, 415, before it is read (spec *The wire*).
 - The visitor's address is the `X-Forwarded-For` header, which nginx sets to the peer alone in Phase 4. Under `--port` it is the peer.
 
-**The hub's client.** `urllib`, as the seed's ([`seed.py:93`](../../apps/OpcHub/setup/demo/seed.py#L93)).
+**The hub's client.** `urllib`, as the seed's ([`seed.py:110`](../../apps/OpcHub/setup/demo/seed.py#L110)).
 
 - It takes a guest's session from the `Authorization` header of `/serverSettings`' answer, as the smoke does ([`smoke.py:78`](../../apps/OpcHub/setup/demo/smoke.py#L78)), and sends it with every query. A 401 gets one new session and one retry. A query waits 10 s at most, short against the answer's 120 s, which a `plant` read of several queries spends from.
 - It reads the plant's list, `oeeMachines` and `oeeLines` with their ids, slugs and names, at the start and every minute after. `chat.json` names the plant's own line, `plant` on the demo.
@@ -125,7 +125,7 @@ The prices in `chat.json` as shipped, per million tokens, from the pricing page 
 - a write that fails closing the model's stream;
 - a transcript line with no address, and a file 14 days old removed.
 
-A new workflow, `chat-tests.yml`, in the shape of the web's ([`web-tests.yml:31`](../../.github/workflows/web-tests.yml#L31)): on a hosted runner, for a change under `chat/`, it makes an environment from `requirements.txt` with `--require-hashes` on the Python of the box's release, and runs the suite.
+A new workflow, `chat-tests.yml`, in the shape of the web's ([`web-tests.yml:32`](../../.github/workflows/web-tests.yml#L32)): on a hosted runner, for a change under `chat/`, it makes an environment from `requirements.txt` with `--require-hashes` on the Python of the box's release, and runs the suite.
 
 By hand, against 0.2's plant on the development key: three questions through `curl`, one for each of `plant`, `stops` and `figures`, each answer agreeing with the page it describes, and the ledger's total beside the Console's cost for the same calls. Size M.
 
@@ -193,7 +193,7 @@ Issue [#701]. After Phase 1, for the walk. Its specs need nothing of it.
 | `chat-markdown.ts` | an answer rendered to HTML | on the first open |
 | `chat-panel.ts`, `.html`, `.scss` | the panel | on the first open |
 
-- **The button** goes in the navbar's right group before Help ([`navbar.html:38`](../../web/spa/control/src/lib/shared/navbar/navbar.html#L38)). Its first click imports the panel's file and creates the component, as the floor page creates its editor ([`oee-floor-page.ts:161`](../../web/opc/control/src/lib/pages/gateway-detail/oee/oee-floor-page.ts#L161)). Nothing else in the site imports those files, so they stay out of `main` (web/CLAUDE.md *Routed pages are loaders*).
+- **The button** goes in the navbar's right group before Help ([`navbar.html:42`](../../web/spa/control/src/lib/shared/navbar/navbar.html#L42)). Its first click imports the panel's file and creates the component, as the floor page creates its editor ([`oee-floor-page.ts:161`](../../web/opc/control/src/lib/pages/gateway-detail/oee/oee-floor-page.ts#L161)). Nothing else in the site imports those files, so they stay out of `main` (web/CLAUDE.md *Routed pages are loaders*).
 - **The panel** opens in a CDK overlay with no backdrop, at the right edge, the page's height. It does not trap focus and does not block the page's scrolling, since the page stays in use beside it. Its sheet takes the whole width below the small breakpoint, which a jde-spa sheet may read (web/CLAUDE.md *Shared styles*), and there, with nothing beside it, it keeps the focus in it.
 - **The status** is asked once, on the first open. Its notice and its suggestions are shown as the service gave them.
 - **Sending:** Enter sends and Shift+Enter breaks the line. An input method's Enter is its own, Safari's after the composition has ended among them. A message typed and not sent is kept, as the transcript is, while the panel is closed. While an answer is written the Send button is Stop, which aborts the request. Each of the wire's error kinds has one sentence in the panel.
@@ -206,7 +206,7 @@ Issue [#701]. After Phase 1, for the walk. Its specs need nothing of it.
 
 - `chat-events.spec.ts`: events split across chunks, two in one chunk, and a line that is no event ignored.
 - `chat-markdown.spec.ts`: a script, an image and an `onerror` attribute each rendered inert; a site link kept, the repository's kept, another shown as text.
-- `chat-panel.spec.ts`, with `fetch` stubbed by a `Response` over a stream, as the site's config spec stubs it ([`site-config.spec.ts:23`](../../web/opc/site/app/site-config.spec.ts#L23)): a transcript built from a stream, the tool's line shown and gone, each error kind's sentence, the off state, Stop aborting the request, New conversation calling the delete, focus on open and close, Escape, and an AXE pass over the open panel.
+- `chat-panel.spec.ts`, with `fetch` stubbed by a `Response` over a stream, as the site's config spec stubs it ([`site-config.spec.ts:24`](../../web/opc/site/app/site-config.spec.ts#L24)): a transcript built from a stream, the tool's line shown and gone, each error kind's sentence, the off state, Stop aborting the request, New conversation calling the delete, focus on open and close, Escape, and an AXE pass over the open panel.
 - `navbar.spec.ts`: no button and no request without the key; with it the button, and still no request until it is pressed.
 - `site-config.spec.ts`: `chat` taken as a path, and refused as a number, a full URL or a path of two slashes.
 
@@ -398,7 +398,7 @@ Built 2026-12-05, and the eval run the same day, once the owner had signed off i
 
 Issue [#703]. After Phases 1 to 3, and after the demo's own install, which it extends.
 
-**The unit**, `jde-demo-chat.service`, beside the PLCs' ([`jde-plc@.service:13`](../../apps/OpcHub/setup/demo/jde-plc@.service#L13)).
+**The unit**, `jde-demo-chat.service`, beside the PLCs' ([`jde-plc@.service:14`](../../apps/OpcHub/setup/demo/jde-plc@.service#L14)).
 
 - It runs as a user of its own, `jde-chat`, which the install makes, in nginx's group, so the socket under its runtime directory opens to nginx and to nothing else.
 - The key is the demo service account's (0.1), scoped to `demo-chat`. It is made in the Console when this phase lays it, not before, and pasted straight into `/etc/jde-cpp/demo/chat.key`.
@@ -412,9 +412,9 @@ Issue [#703]. After Phases 1 to 3, and after the demo's own install, which it ex
 - `nginx-demo.conf` gains a rate zone for the chat beside the site's ([`nginx-demo.conf:12`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L12)) and, inside its server, an include of `/etc/jde-cpp/demo/nginx-demo-chat*.conf`, which matches nothing on a box without the assistant.
 - `nginx-demo-chat.conf` holds two locations. `/chat/messages` is held to the zone at six a minute with a small burst, answering 429, takes a body of 8 KB at most, and is not buffered, with a read timeout above the service's 120 s. `/chat/` takes the rest, the status and the delete, under the site's own rate.
 - Both send `X-Forwarded-For` as the peer's address alone, not appended to what the visitor sent. Neither adds a response header, so the server's three stand ([`nginx-demo.conf:31`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L31)).
-- The site's gzip list does not hold `text/event-stream` ([`nginx-demo.conf:45`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L45)) and must not gain it, since compression would hold the stream back.
+- The site's gzip list does not hold `text/event-stream` ([`nginx-demo.conf:46`](../../apps/OpcHub/setup/linux/nginx-demo.conf#L46)) and must not gain it, since compression would hold the stream back.
 
-**The install.** `install-demo.sh` gains a step before the 443 site goes in ([`install-demo.sh:148`](../../apps/OpcHub/setup/demo/install-demo.sh#L148)).
+**The install.** `install-demo.sh` gains a step before the 443 site goes in ([`install-demo.sh:152`](../../apps/OpcHub/setup/demo/install-demo.sh#L152)).
 
 - Where `chat.key` exists, and is root's with no access for anyone else, which the step checks, it makes the user and the environment, lays `chat.json` and the location file, and enables and restarts the unit.
 - Where it does not, it stops and disables the unit and removes the location file. So removing the key and running the install again takes the assistant off the box.
@@ -425,10 +425,10 @@ Issue [#703]. After Phases 1 to 3, and after the demo's own install, which it ex
 
 **The smoke.**
 
-- Where the public `config.json` names a chat, `smoke.sh` reads `/chat/status` and fails unless it is on, in `--quick` too ([`smoke.sh:106`](../../apps/OpcHub/setup/demo/smoke.sh#L106)), so the daily watch sees an assistant that turned itself off. `--quick` first fails where `config.json` does not answer as JSON, the runbook's last step being an edit of it by hand.
+- Where the public `config.json` names a chat, `smoke.sh` reads `/chat/status` and fails unless it is on, in `--quick` too ([`smoke.sh:124`](../../apps/OpcHub/setup/demo/smoke.sh#L124)), so the daily watch sees an assistant that turned itself off. `--quick` first fails where `config.json` does not answer as JSON, the runbook's last step being an edit of it by hand.
 - `smoke.sh --chat` asks "Which machines are running?" and checks that events arrive in order and that the answer names a machine of the plant. It is for the runbook's deploy step, not the watch. Run as root on the box it reads `chat.py --spend` before and after the question and fails where the totals did not move, since the spend is not a thing the public status tells.
 
-**The runbook**, a section of the demo's README, The assistant, after Operating ([`apps/OpcHub/setup/demo/README.md:216`](../../apps/OpcHub/setup/demo/README.md#L216)): the Console's steps of 0.1; making the service account's key and laying it; turning it on with `config.json`; the three ways off; reading the spend and comparing it with the Console's each month; where the transcripts are and that they go after 14 days; changing the model or the prices; and what each error kind means.
+**The runbook**, a section of the demo's README, The assistant, after Operating ([`apps/OpcHub/setup/demo/README.md:245`](../../apps/OpcHub/setup/demo/README.md#L245)): the Console's steps of 0.1; making the service account's key and laying it; turning it on with `config.json`; the three ways off; reading the spend and comparing it with the Console's each month; where the transcripts are and that they go after 14 days; changing the model or the prices; and what each error kind means.
 
 **The words.**
 
@@ -505,7 +505,7 @@ Built 2026-12-05, where it differs from the text above, the choices made past it
 - **A public endpoint that spends.** Every cap is on the box, and the socket is nginx's alone, so the address the service counts cannot be forged past nginx. An address pool wide enough defeats the per-address counts; the day's budget does not depend on them.
 - **The stream through nginx.** Buffering, compression or a read timeout under 120 s would each hold or cut an answer. The location sets all three, and Phase 4 tests an answer arriving in pieces, one with no tool's read: after one the API sends the answer whole.
 - **The thinking blocks.** The API accepts a conversation's thinking blocks only as it returned them. The service stores a turn untouched and drops a failed turn whole. A restart, which a model change needs, clears every conversation.
-- **The timeline's size.** `oeeTimeline` refuses a read past the historian's read limit ([`Opc.Gateway.jsonnet:85`](../../apps/OpcGateway/config/Opc.Gateway.jsonnet#L85)). `plant` asks for one shift of five machines, far under it, and a refusal comes back as a tool error the model reports.
+- **The timeline's size.** `oeeTimeline` refuses a read past the historian's read limit ([`Opc.Gateway.jsonnet:87`](../../apps/OpcGateway/config/Opc.Gateway.jsonnet#L87)). `plant` asks for one shift of five machines, far under it, and a refusal comes back as a tool error the model reports.
 - **The guest's reach.** The tools read what the `visitor` role is granted. A demo upgrade that changes the grants changes what the assistant can say, and the smoke's `--chat` question is the check.
 - **Python on the box.** The SDK's compiled parts need a wheel for the box's Python. `--only-binary` fails the install loudly where one is missing, and the fix is a pin, not a compiler on the box.
 - **The bundle.** One static import of the panel, or of `marked`, from the button puts both in `main`. The metafile check is Phase 2's, and the budget fails the build past 1.4 MB.

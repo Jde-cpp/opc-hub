@@ -1,6 +1,6 @@
 # Retention spec
 
-2026-12-17, for [#719](https://github.com/Jde-cpp/opc-hub/issues/719), widened from that issue's one setting to three actions. The six open questions were ruled the same day, each as recommended. The purge, the trim and the zip, pieces 1 to 3, are built. The historian's part, its purge, a group's own age and its zip, is built too. Line numbers cite `b571fd48`.
+2026-12-17, for [#719](https://github.com/Jde-cpp/opc-hub/issues/719), widened from that issue's one setting to three actions. The six open questions were ruled the same day, each as recommended. The purge, the trim and the zip, pieces 1 to 3, are built. The historian's part, its purge, a group's own age and its zip, is built too. Line numbers cite main at `02a75119`, re-anchored 2026-12-28 ([#652](https://github.com/Jde-cpp/opc-hub/issues/652)); a line that is gone links its file alone. It was drafted on `b571fd48`.
 
 ## Overview
 
@@ -57,7 +57,7 @@ proto:{
 
 With these, Debug lasts a week, Information three months, and warnings and errors a year, except `sql` warnings, which go at three months.
 
-**Periods.** ISO 8601 with date parts only: `P90D`, `P2W`, `P6M`, `P1Y6M`. [`TryToDuration`](../../include/jde/fwk/chrono.h#L22) reads a month as 730.5 hours, so this is a type of its own, `Chrono::Period`.
+**Periods.** ISO 8601 with date parts only: `P90D`, `P2W`, `P6M`, `P1Y6M`. [`TryToDuration`](../../include/jde/fwk/chrono.h#L38) reads a month as 730.5 hours, so this is a type of its own, `Chrono::Period`.
 
 - The cutoff is today less the years and months, then less the weeks and days. A date the month lacks becomes its last day: March 31 less `P1M` is the end of February.
 - A day before the cutoff is past the age. So `P7D` keeps today and the seven days before it, as the flows' trace does.
@@ -91,7 +91,7 @@ Since each night compares rather than remembers, a missed night, a changed setti
 **Trim.** The day is read twice, a window at a time, so a large one is never held whole: once for the strings its kept entries name, and once to write those and the entries to a temp file that replaces it.
 
 - It keeps the entries that pass, and only the strings they name. On one day above, strings were 83% of the file.
-- It keeps the `Merged` record ([`Log.proto:106`](../../libs/app/shared/proto/Log.proto#L106)), which stops a retried round adding the same entries twice.
+- It keeps the `Merged` record ([`Log.proto:108`](../../libs/app/shared/proto/Log.proto#L108)), which stops a retried round adding the same entries twice.
 - It adds a `Trimmed` record, a new member of `FileEntry`'s oneof, holding a hash of the levels applied, not of their ages: an age that changes alone rewrites no day. Step 3 reads it.
 - It keeps the archive's last-write time, which is what the day ages from.
 - A day left with no entries is removed.
@@ -121,7 +121,7 @@ Trim and zip must keep a day's last-write time, or a day they rewrite would stay
 - Into a trimmed day: the rewrite drops the `Trimmed` record, so the day is trimmed again once that write is past the age.
 - Into a purged day: the file is made again, and stays until its write is past `retention`.
 
-**Reads.** The `logs` query lists the days and then opens each in turn ([`LogQLAwait.cpp:32`](../../libs/app/shared/log/LogQLAwait.cpp#L32), [`:44`](../../libs/app/shared/log/LogQLAwait.cpp#L44)). Nothing removes a day today, so a missing file is an error. With a sweep running, a day is looked for plain, zipped, then plain again, since one can be unzipped between the first two looks, and is skipped if all three miss. A trimmed day simply has fewer entries.
+**Reads.** The `logs` query lists the days ([`LogQLAwait.cpp:32`](../../libs/app/shared/log/LogQLAwait.cpp#L32)) and then opens each in turn ([`:43`](../../libs/app/shared/log/LogQLAwait.cpp#L43)). Nothing removes a day today, so a missing file is an error. With a sweep running, a day is looked for plain, zipped, then plain again, since one can be unzipped between the first two looks, and is skipped if all three miss. A trimmed day simply has fewer entries.
 
 **Failures.** A day that can't be read, or isn't the record layer's, is not trimmed or zipped. The sweep says so in one Error line, with a count and the first one's cause, and counts a day once per process. Purge goes by the directory's date and the archive's last write, and removes it all the same; the days it can't remove are one Error line a sweep, with their count and the first one's cause. A year or a month directory that can't be listed is passed over, in one Error line a sweep for each action, and a purge that fails holds no trim back. A sweep logs one Information line for each action that changed anything: the days, and the bytes freed on disk. A day a trim had nothing to drop from is marked and not counted.
 
