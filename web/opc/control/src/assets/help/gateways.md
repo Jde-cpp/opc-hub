@@ -7,7 +7,10 @@ A **gateway** is a running OPC gateway service. It holds **OPC UA server** conne
 The [Gateways](/gateways) page lists the gateways. From there:
 
 - a gateway lists its connections
-- a connection opens the root of its address space:  **Objects**, the server's own nodes, **Types**, the type trees, and **Views**
+- a connection opens the root of its address space:
+    - **Objects**, the server's own nodes
+    - **Types**, the type trees
+    - **Views**
 
 
 A node page has these tabs:
@@ -53,7 +56,26 @@ The **Status** column is hidden in the default view. Tick it under **Fields** in
 
 Hidden the same way: **Source Time** and **Server Time**, the timestamps the server sent with a subscribed node's last value, blank until one arrives; **Reference Type**, the reference the parent holds the node by; and **Type Definition**, the node's type. The last two show as node ids.
 
-The **Write** button beside a value, and **Write…** on the row menu, open a dialog that takes a value of the variable's type: a toggle for a Boolean, a number box for the numeric types - a 64-bit integer takes any value of its type, past what a double holds exactly - a date and time to the millisecond in the browser's local time, text for a String, a Guid as `8-4-4-4-12` hex digits, a ByteString as hex, a NodeId as `ns=2;i=5`, an ExpandedNodeId as `svr=1;nsu=urn:x;i=5`, a StatusCode as hex with `0x` or decimal, a QualifiedName as its namespace index and name, a LocalizedText as its text and, where one is wanted, its locale - blank keeps the locale the value had - and an enumeration as a choice of its values. An array is a list of those, elements added and removed, and its **Index range** writes a slice alone, `2` for one element or `2:4` for a run, with the slice's elements shown for editing and the rest left as they are. A structure is written member by member, each as its own value is. The dialog sends the write and closes with the value the server reads back, which the row shows with its status; a refusal - the server's, or the gateway's of a value that does not fit the type - stays in the dialog for another go.
+The **Write** button beside a value, and **Write…** on the row menu, open a dialog that takes a value of the variable's type:
+
+- a Boolean: a toggle
+- a numeric type: a number box. A 64-bit integer takes any value of its type, past what a double holds exactly.
+- a DateTime: a date and time to the millisecond, in the browser's local time
+- a String: text
+- a Guid: `8-4-4-4-12` hex digits
+- a ByteString: hex
+- a NodeId: `ns=2;i=5`
+- an ExpandedNodeId: `svr=1;nsu=urn:x;i=5`
+- a StatusCode: hex with `0x`, or decimal
+- a QualifiedName: its namespace index and name
+- a LocalizedText: its text and, where one is wanted, its locale. A blank locale keeps the one the value had.
+- an enumeration: a choice of its values
+
+An array is a list of those, with elements added and removed. Its **Index range** writes a slice alone: `2` for one element, or `2:4` for a run. The slice's elements are shown for editing, and the rest are left as they are.
+
+A structure is written member by member, each as its own value is.
+
+The dialog sends the write and closes with the value the server reads back, which the row shows with its status. A refusal stays in the dialog for another go, whether the server refused or the gateway did, for a value that does not fit the type.
 
 A **Bad** value is not a reading: the row keeps the last value it had, dimmed and with no Write, until the server sends one that is not Bad. An Uncertain value is a reading, and is shown and written as usual.
 
@@ -65,7 +87,14 @@ A value cell reads *no read access* when the server will not let the signed-in u
 
 A variable row's menu, the three dots at the end of the row, has **Watch**: it adds the node to the gateway's watch list, where any variable of any connection is watched live under the sampling it asks - see [Watching](#watching). The eye button beside the **System nodes** switch opens the list.
 
-**Attributes** lists every attribute of the node's kind, as OPC UA defines them: the ones every node has - its id, class, browse name, display name, description and write masks - then its kind's: a variable's value, data type, value rank, access levels, sampling interval and historizing flag; a method's executable flags; a type's abstract flag; a reference type's symmetry and inverse name. An attribute the server will not serve shows its status in place of a value. The **Value** row carries the reading's status and both of its timestamps, the source's and the server's, as a subscription does; the value itself is edited on the Children tab. Where the node's **UserWriteMask** has an attribute's bit - the server's word on what you may write - the attribute is an editor: type a value and leave the box, or tick the box, and it is written and read back; a display name or description keeps the language it had. Clearing a description removes it; a display name can't be cleared, and its box shows the name again. The bundled OPC server gives the bits for Update on the node, but those of the write masks, the access levels and the access restrictions only for Administer. The bundled OPC server's pumps demo has one to try: **pumpManual** takes a new display name and description, where the other pumps carry no write mask and the server refuses.
+**Attributes** lists every attribute of the node's kind, as OPC UA defines them. First come the ones every node has: its id, class, browse name, display name, description and write masks. Then come its kind's:
+
+- a variable's value, data type, value rank, access levels, sampling interval and historizing flag
+- a method's executable flags
+- a type's abstract flag
+- a reference type's symmetry and inverse name
+
+An attribute the server will not serve shows its status in place of a value. The **Value** row carries the reading's status and both of its timestamps, the source's and the server's, as a subscription does; the value itself is edited on the Children tab. Where the node's **UserWriteMask** has an attribute's bit - the server's word on what you may write - the attribute is an editor: type a value and leave the box, or tick the box, and it is written and read back; a display name or description keeps the language it had. Clearing a description removes it; a display name can't be cleared, and its box shows the name again. The bundled OPC server gives the bits for Update on the node, but those of the write masks, the access levels and the access restrictions only for Administer. The bundled OPC server's pumps demo has one to try: **pumpManual** takes a new display name and description, where the other pumps carry no write mask and the server refuses.
 
 **References** lists every reference of the node in both directions: its direction, the reference type by name, the target node, the target's class and its type definition. A forward reference leads from the node - HasComponent to a child, HasTypeDefinition to its type; an inverse one leads to it - Organizes from the folder that holds it. Click a target to open its page; a target the gateway cannot place under the root says so.
 
@@ -108,7 +137,15 @@ The columns:
 
 The view tabs, the view's menu and the column headers choose the columns, sort and filters, saved as the node tables' views are; see [Views](/help/lists#views). **Refresh** reads each node's description again. The values are the subscription's, and need no refresh.
 
-The tune button on a row sets its **parameters**, what the row's item asks its server for: the **sampling interval**, in milliseconds, 0 for the server's fastest; the **queue size**, how many samples the server queues between publishes; **discard**, which sample a full queue drops; and the data-change filter - the **trigger**, whether the server reports a change of status alone, of status or value, or of those and the timestamp, and the **deadband** a value change has to clear, absolute, in the value's units, or a percent of the node's EURange. Blank is the gateway's default: 500 ms, a queue of one, oldest discarded, no filter, which is the server's own StatusValue trigger and no deadband. The server may revise the sampling and the queue to what it supports, and refuse a filter it cannot apply - a percent deadband on a node with no EURange, for one: the row's status says so, and the row stands as it was. A change takes effect as it is applied, and the saved list keeps it.
+The tune button on a row sets its **parameters**, what the row's item asks its server for:
+
+- **sampling interval**, in milliseconds, 0 for the server's fastest
+- **queue size**, how many samples the server queues between publishes
+- **discard**, which sample a full queue drops
+- **trigger**, the data-change filter's: whether the server reports a change of status alone, of status or value, or of those and the timestamp
+- **deadband**, what a value change has to clear: absolute, in the value's units, or a percent of the node's EURange
+
+Blank is the gateway's default: 500 ms, a queue of one, oldest discarded, and no filter, which is the server's own StatusValue trigger and no deadband. The server may revise the sampling and the queue to what it supports, and refuse a filter it cannot apply - a percent deadband on a node with no EURange, for one: the row's status says so, and the row stands as it was. A change takes effect as it is applied, and the saved list keeps it.
 
 One item per node per session stands at the gateway, so two listeners of one node - two of your browser tabs, a node page's tick and the watch list - share it, and the rule is strictest wins: the item samples as fast as the fastest ask, queues as many as the largest, and reports on the most inclusive trigger with the smallest deadband; a listener with no filter asks the server's default, which includes every value change. A listener that asked for a deadband on a node another watches unfiltered gets the unfiltered stream, more than it asked and never less. The **Revised** columns show what the item runs at now: when another listener joins or leaves and the item is modified for it, every listener's row is told, and where the server refuses that change the values shown in red are what the item still runs at, with the refusal in their tooltip - as they are where your own edit of the parameters fails. A `/gateway/subscription` block in the gateway's settings sets the subscription every client shares - its publishing interval among others.
 
@@ -130,7 +167,16 @@ Under [Applications](/apps), a gateway instance's page has the tabs [Application
 
 A connection's page holds its **URL**, **Certificate URI** and **Default Namespace** on the **Properties** tab, with the [connection settings](#connection-settings) under them, saved with **Save**. The Default Namespace is the namespace a bare name in a node page's url belongs to, beside the standard's own; a node of any other namespace is spelled `<ns>~<name>`. Empty or 0 is 1.
 
-**Kind** says what the connection is. **OPC UA**, the default, is a server at the URL. **Open Protocol** is a tightening controller - an Atlas Copco Power Focus, or another vendor's controller that speaks Open Protocol - which the gateway reads through a driver of its own, and the form takes the controller's **Host** and **Port**, 4545 unless the controller's virtual station listens on a port of its own, its **Time Zone**, and under **Revision ceilings** the highest revision to ask of a MID, `0061:3`, for a controller that answers a revision it implements badly; empty asks the highest the driver speaks. The driver serves the controller as an OPC UA server on the gateway's own machine, so the connection browses like any other: `Result`, a variable per field of the last tightening, `Counters`, `Selected`, `Alarm`, the `Commands` methods and `_Op`, the driver's diagnostics.
+**Kind** says what the connection is. **OPC UA**, the default, is a server at the URL. **Open Protocol** is a tightening controller - an Atlas Copco Power Focus, or another vendor's controller that speaks Open Protocol - which the gateway reads through a driver of its own, and the form takes the controller's **Host** and **Port**, 4545 unless the controller's virtual station listens on a port of its own, its **Time Zone**, and under **Revision ceilings** the highest revision to ask of a MID, `0061:3`, for a controller that answers a revision it implements badly; empty asks the highest the driver speaks.
+
+The driver serves the controller as an OPC UA server on the gateway's own machine, so the connection browses like any other:
+
+- `Result`, a variable per field of the last tightening
+- `Counters`
+- `Selected`
+- `Alarm`
+- `Commands`, the methods
+- `_Op`, the driver's diagnostics
 
 Three things to settle before adding a Power Focus 6000 or PF8. The gateway's connection is one more client beside the line PLC's or an MES's, and a controller with one slot gives it up: give the gateway a **virtual station** of its own, whose port is the Port above. Set that station's **Disconnect action** to *None*: a station that locks the tool when its client disconnects stops the line whenever the gateway restarts, and the gateway never asks for the lock itself. And set the **Time Zone** to the zone the controller's clock keeps, not the server's: a result is stamped with the controller's own time read in that zone, and a connection left at the default on a server in UTC stamps every result hours off. Empty is the gateway's own zone, right where the two keep one clock.
 
