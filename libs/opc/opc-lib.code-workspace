@@ -13,13 +13,16 @@
 	},
 	"folders": [
 		{
-			"path": "./src"
+			"path": "./openProtocol"
 		},
 		{
-			"path": "./tests"
+			"path": "./server"
 		},
 		{
-			"path": "../../../include/jde",
+			"path": "./shared"
+		},
+		{
+			"path": "../../include/jde",
 			"name": "include"
 		}
 	]

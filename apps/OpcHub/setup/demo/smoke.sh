@@ -9,8 +9,8 @@
 #     --insecure   take any certificate - a container's self-signed pair.  TLS is then not checked, and the run says so
 #     --hub        the hub, not through nginx:  http://127.0.0.1:1967 on the box, or the tunnel's end.  The owner's
 #                  session is $JDE_SESSION, a signed-in browser's, else as root on the box the seed's (seed.sh session)
-#     --quick      the watch's:  the certificate, the page, config.json, the assistant's status where it names it, and the
-#                  socket's half alone, in seconds, with no wait on the plant
+#     --quick      the watch's:  the certificate, the page, config.json, the assistant's status where it names it, the floor
+#                  and the socket's half alone, in seconds, with no wait on the plant
 #     --chat       the assistant's deploy step (README.md, The assistant), which the owner pays for:  one question asked at
 #                  config.json's `chat`, or at /chat where it names none yet, smoke.py's chat half.  As root on the box, the
 #                  ledger's totals before and after it, which must have moved
@@ -66,6 +66,23 @@ ql(){ #name session query - a POST to the site's /graphql, or to the hub's where
 	python3 -c 'import json,sys; print(json.dumps({"query": sys.argv[1]}))' "$1" > "$tmp/$name.q"
 	get "$name" "${args[@]}" -X POST "$base/graphql" -H 'Content-Type: application/json' -H "Authorization: $session" --data-binary "@$tmp/$name.q"
 }
+visitor(){ #a guest's session, which a call with none is given, in $guest
+	local status
+	status=$(get settings "${site[@]}" "${tls[@]}" "$url/serverSettings")
+	guest=$(sed -n 's/^authorization: *//p' "$tmp/settings.h" | head -1)
+	check "a call with no session is given one ($status)" [ -n "$guest" ]
+	check "  which acts as the guest" json settings 'd["active"] is True'
+}
+#The floor a visit lands on, read as its page does, oee-floor-service.ts's columns:  a column the database lacks is a 500 there,
+#and the page falls back to the Lines list.
+floor(){
+	local status id
+	status=$(ql floor "$guest" 'oeeLines{ id slug } oeeFloors{ id oeeLineId width height grid version }')
+	id=$(pick floor "next( f['id'] for l in d['data']['oeeLines'] if l['slug']=='plant' for f in d['data']['oeeFloors'] if f['oeeLineId']==l['id'] and f['width']>0 and f['height']>0 )")
+	check "the guest reads the plant's floor ($status)" [ -n "$id" ]
+	status=$(ql shapes "$guest" "oeeFloorShapes( oeeFloorId:${id:-0} ){ id oeeFloorId kind oeeMachineId memberLineId points label sort }")
+	check "  and its shapes, a machine's among them ($status)" json shapes 'any( s["kind"]=="Machine" and s["oeeMachineId"] and s["points"] for s in d["data"]["oeeFloorShapes"] )'
+}
 #The socket's half, smoke.py beside this file, which prints its own checks:  a guest's socket as the floor page uses it.
 socket(){
 	local args=( --url "$url" )
@@ -109,6 +126,8 @@ if [ $quick = 1 ]; then
 	check "config.json answers ($status)" [ "$status" = 200 ]
 	check "  and parses" json config 'isinstance( d, dict )'
 	[ "$status" = 200 ] && assistant
+	visitor
+	[ -z "$guest" ] || floor
 	socket
 	finish
 fi
@@ -144,10 +163,7 @@ check "the charts' add-on, Highcharts, answers ($status)" [ "$status" = 200 ]
 check "  as javascript" header charts 'content-type: text/javascript'
 
 #--- a visitor ---------------------------------------------------------------------------------------------------------
-status=$(get settings "${site[@]}" "${tls[@]}" "$url/serverSettings")
-guest=$(sed -n 's/^authorization: *//p' "$tmp/settings.h" | head -1)
-check "a call with no session is given one ($status)" [ -n "$guest" ]
-check "  which acts as the guest" json settings 'd["active"] is True'
+visitor
 if [ -n "$guest" ]; then
 	status=$(ql connections "$guest" 'serverConnections{ id slug kind connectionStatus{ name } opcSessions{ count } opcConnections{ count } }')
 	check "the guest reads the ten connections, the five PLCs', the four tools' and the flow server's, each with whether it is up ($status)" json connections 'len(d["data"]["serverConnections"])==10 and all( c["connectionStatus"]["name"] in ("Connected", "Idle", "Error") for c in d["data"]["serverConnections"] )'
@@ -203,20 +219,21 @@ if [ -n "$guest" ]; then
 		check "the guest is refused codeOee ($status)" [ "$status" = 403 ]
 		status=$(ql refused "$guest" "mutation createHistory( group:$group, values:[{ node:${counted:-{\}}, source:\"2000-01-01T00:00:00Z\", value:0 }] ){ values{ status } }")
 		check "the guest is refused createHistory ($status)" [ "$status" = 403 ]
+		floor
 		status=$(ql rights "$guest" 'oeeFloorRights{ createFloor updateFloor createShape updateShape purgeShape }')
 		check "the floor offers the guest no Edit ($status)" json rights 'not any( d["data"]["oeeFloorRights"].values() )'
 	fi
 
 	#--- the torque tools, as a visitor reads them -------------------------------------------------------------------------
 	#Each a connection of kind open-protocol and a group of its own, no machine's.  A result is a tightening id its group holds,
-	#a number:  the group's first record is the status the driver's server starts on, before any result.
+	#a number:  each start of the hub stores a status or two before any result, so a hundred records are read.
 	status=$(ql tools "$guest" 'histGroups{ id slug }')
 	check "the guest reads the four tools' groups ($status)" json tools '{"tool1", "tool2", "tool3", "tool4"}<={ g["slug"] for g in d["data"]["histGroups"] }'
 	results='any( isinstance(v["value"], int) for v in d["data"]["history"]["values"] )'
 	for tool in tool1 tool2 tool3 tool4; do
 		group=$(pick tools "next( (g['id'] for g in d['data']['histGroups'] if g['slug']=='$tool'), 0 )")
 		for _ in $(seq 12); do #a rundown comes every 8 to 15 s, and the driver dials its station again within the minute
-			held=$(ql results "$guest" "history( group:${group:-0}, nodes:[{nsu:\"urn:jde:$tool:open-protocol\",s:\"Result.TighteningId\"}], start:\"$(stamp 86400)\", end:\"$(stamp 0)\", limit:3 ){ values{ value } }")
+			held=$(ql results "$guest" "history( group:${group:-0}, nodes:[{nsu:\"urn:jde:$tool:open-protocol\",s:\"Result.TighteningId\"}], start:\"$(stamp 86400)\", end:\"$(stamp 0)\", limit:100 ){ values{ value } }")
 			json results "$results" && break
 			sleep 5
 		done
@@ -229,7 +246,7 @@ if [ -n "$guest" ]; then
 
 	#--- the flow, as a visitor reads it -----------------------------------------------------------------------------------
 	#The seed's, deployed and enabled, and a group of its own over its variables on the flow server.  A mean is a number its
-	#group holds:  the group's first record is the status a variable starts on, before the flow's first write.
+	#group holds, past the statuses each start of the hub stores.
 	status=$(ql flows "$guest" 'flows{ id slug enabled version }')
 	check "the guest reads the flow, deployed and enabled ($status)" json flows 'any( f["slug"]=="tool-quality" and f["enabled"] and f["version"] for f in d["data"]["flows"] )'
 	flow=$(pick flows "next( (f['id'] for f in d['data']['flows'] if f['slug']=='tool-quality'), 0 )")
@@ -238,7 +255,7 @@ if [ -n "$guest" ]; then
 	group=$(pick tools "next( (g['id'] for g in d['data']['histGroups'] if g['slug']=='tool-quality'), 0 )")
 	means='any( isinstance(v["value"], (int, float)) for v in d["data"]["history"]["values"] )'
 	for _ in $(seq 12); do #a mean follows a tool's first rundown since the flow's start
-		held=$(ql means "$guest" "history( group:${group:-0}, nodes:[{nsu:\"urn:jde:flow-server:flows\",s:\"tool-quality/tool1TorqueMean\"}], start:\"$(stamp 86400)\", end:\"$(stamp 0)\", limit:3 ){ values{ value } }")
+		held=$(ql means "$guest" "history( group:${group:-0}, nodes:[{nsu:\"urn:jde:flow-server:flows\",s:\"tool-quality/tool1TorqueMean\"}], start:\"$(stamp 86400)\", end:\"$(stamp 0)\", limit:100 ){ values{ value } }")
 		json means "$means" && break
 		sleep 5
 	done
