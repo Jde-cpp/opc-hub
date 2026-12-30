@@ -47,8 +47,8 @@ CI: the Win2025 workflow ([`win2025-build.yml`](../../../.github/workflows/win20
 - The Web UI comes from the workflow's `web` job, an `ubuntu-latest` run of [`setup.sh`](../../../web/opc/scripts/setup.sh).
 - An install smoke test then installs it silently, checks the services and the Web UI, and uninstalls it.
 
-A dispatched run uploads `OpcHubSetup-<version>.exe` as an artifact. A push of a release tag (`20*`) publishes it as
-that tag's GitHub release instead, and only when the smoke test passed. The installer is unsigned (Signing, below).
+A dispatched run uploads `OpcHubSetup-<version>.exe` as an artifact. A push of a release tag (`20*`) puts it on
+that tag's draft GitHub release instead, and only when the smoke test passed. The installer is unsigned (Signing, below).
 
 ## Signing
 
@@ -61,8 +61,8 @@ no CI run can sign with it.
 
 For a tag:
 
-1. The Win2025 run builds and smoke-tests the installer and publishes it, unsigned, as the tag's GitHub release.
-   The workflows don't create the release as a draft yet, so the unsigned file is public until step 2 replaces it.
+1. The Win2025 run builds and smoke-tests the installer and puts it, unsigned, on the tag's draft release, beside Linux
+   Release's files. Only an account that can write to the repository sees a draft.
 2. On a Windows box with SimplySign Desktop connected, which puts the certificate in the user's certificate store:
 
    ```powershell
@@ -70,6 +70,17 @@ For a tag:
    signtool sign /sha1 <thumbprint> /fd SHA256 /tr http://time.certum.pl /td SHA256 /d "OPC Hub" OpcHubSetup-<tag>.exe
    gh release upload <tag> OpcHubSetup-<tag>.exe --repo Jde-cpp/opc-hub --clobber
    ```
+
+   A Win2025 run repeated on the tag puts an unsigned installer back, so sign again after it.
+3. Replace the generated notes with the release's own, then publish it:
+
+   ```powershell
+   gh release edit <tag> --repo Jde-cpp/opc-hub --draft=false
+   ```
+
+   From then on a repeated Win2025 run fails at its Release step and leaves the signed installer alone.
+
+A release that ships unsigned skips step 2.
 
 Only the installer is signed:  SmartScreen and UAC look at the file that was downloaded and run, and the exes, dlls and
 uninstaller inside it carry no signature.  A site whose AppLocker or WDAC rules allow software by publisher would need

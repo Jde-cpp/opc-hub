@@ -10,7 +10,7 @@ The 2 GB third-party dependency tree is **bind-mounted from the host**, not bake
 Three workflows run on it, picked by the `[self-hosted, clang23]` labels:
 
 - [`linux-ci.yml`](../workflows/linux-ci.yml) - the debug build and the `ctest` suites.
-- [`linux-release.yml`](../workflows/linux-release.yml) - the release build, the `.deb` and the demo tarball.
+- [`linux-release.yml`](../workflows/linux-release.yml) - the release build: `.deb`, per-user tarball and demo tarball.
 - [`linux-mysql.yml`](../workflows/linux-mysql.yml) - the db-backed suites against the host's MySQL, by hand.
 
 ## Build the image
@@ -44,10 +44,10 @@ The base is pinned in the Dockerfile to `myoung34/github-runner:2.339.1-ubuntu-n
   **queued** with no runner. On 2026-09-03 that was 631 restarts and run #70 waiting three hours.
   Recovery was a rebuild + `docker rm`, the damage being in the writable layer.
 
-  [`runner-version-check.yml`](../workflows/runner-version-check.yml) watches the pin weekly. It
-  runs on a GitHub-hosted runner on purpose, so it reports even when the self-hosted one is down.
-  It fails once GitHub serves a newer runner than the pin, with the rebuild commands in its job
-  summary.
+  [`runner-version-check.yml`](../workflows/runner-version-check.yml) watches the pin weekly. It runs on a
+  GitHub-hosted runner on purpose, so it reports even when the self-hosted one is down.
+  It fails once GitHub serves a newer runner than the pin. Once the matching `<version>-ubuntu-noble` base tag is
+  published, its job summary gives the rebuild commands. Until then the summary says the pin cannot be bumped yet.
 
   To check by hand, compare the newest `<version>-ubuntu-noble` tag on
   [Docker Hub](https://hub.docker.com/r/myoung34/github-runner/tags?name=ubuntu-noble)
@@ -61,10 +61,10 @@ sudo docker build --build-arg BASE_IMAGE=myoung34/github-runner:<version>-ubuntu
 
 ## Run the runner
 
-Replace the placeholder `gha-runner` (registered from the bare image) with the
-toolchain image. `ACCESS_TOKEN` is a PAT with `repo` scope (fine-grained: Actions
-+ Administration read/write) so the container can fetch its own registration
-tokens.
+Replace the placeholder `gha-runner` (registered from the bare image) with the toolchain image.
+
+`ACCESS_TOKEN` is a PAT with `repo` scope, or a fine-grained one with Actions and Administration read/write. The
+container uses it to fetch its own registration tokens.
 
 ```bash
 sudo docker rm -f gha-runner 2>/dev/null || true
@@ -98,7 +98,7 @@ Why each non-obvious flag:
 
 | Flag | Reason |
 |------|--------|
-| `--network host` | `linux-mysql.yml`'s suites connect to `localhost:3306`, the host's MySQL, which listens on loopback alone. The flag covers every job on the runner, `linux-ci.yml`'s too, so a job's ports are the host's, and a job reaches the host's loopback-only services. The suites bind 1972 (AppServer), 1976, 1977 and 4978 (OpcServer), 2067-2070 and 4940/4941 (the gateway), 4645 and 5050 on (the gateway's test controller and driver rows), 1973-1975, 4975-4977, 4745 and 5170 on (the hub), 4851 (the PLC emulator) and 5005 (web). A CI run collides with a local `ctest` or service on any of them. |
+| `--network host` | `linux-mysql.yml`'s suites connect to `localhost:3306`, the host's MySQL, which listens on loopback alone. The flag covers every job on the runner, `linux-ci.yml`'s too, so a job's ports are the host's, and a job reaches the host's loopback-only services. The suites bind 1972 (AppServer), 1976, 1977, 4978, 4849/udp and 4850 (OpcServer), 2067-2070, 4940/4941, 4960, 4855-4859, 4861-4864 and 4866 (the gateway), 4645 and 5050 on (the gateway's test controller and driver rows), 1973-1975, 4975-4977, 4745 and 5170 on (the hub), 4851 and 4865 (the PLC emulator) and 5005 (web). A CI run collides with a local `ctest` or service on any of them. |
 | `-v .../install:/deps/install:ro` | Host-built Boost/protobuf/open62541/…. The presets read `$REPO_DIR/install/clang++/<Debug\|RelWithDebInfo>`. |
 | `-v .../UA-Nodeset:/deps/UA-Nodeset:ro` | Clone of [OPCFoundation/UA-Nodeset](https://github.com/OPCFoundation/UA-Nodeset) (clone it to the host path if missing). `linux-ci.yml` points `UA_NODE_SETS` here for the OpcServer nodeset-load tests. |
 | `--tmpfs /mnt/ram:exec,size=24g` | Build output dir on a ramdisk. `size=24g` clears the ~13 GB debug build; `exec` because tmpfs is `noexec` by default and the build runs the binaries/`.so`s it produces. Wiped on restart → clean builds. |
@@ -110,16 +110,20 @@ Follow registration with `sudo docker logs -f gha-runner` (look for
 `Listening for Jobs`); the runner then appears under repo **Settings → Actions →
 Runners**.
 
-**Restarting onto a new image / new token:** prefer a graceful stop so the runner
-deregisters its session before exiting:
+**Restarting onto a new image or a new token:** prefer a graceful stop. The runner then deregisters its session
+before it exits:
+
 ```bash
 sudo docker stop gha-runner && sudo docker rm gha-runner   # SIGTERM: entrypoint deregisters
 ```
-then re-run the block above. A hard `docker rm -f` (SIGKILL) skips that, so the new
-container logs `A session for this runner already exists` / `Conflict. Retrying
-until reconnected` and loops until GitHub expires the orphaned session (~2 min),
-then prints `Runner reconnected` → `Listening for Jobs` on its own.
-Harmless, just slower. Don't keep recreating the container, which only restarts the clock.
+
+Then re-run the block above.
+
+A hard `docker rm -f` (SIGKILL) skips the deregistration. The new container then logs
+`A session for this runner already exists` and `Conflict. Retrying until reconnected`. It loops until GitHub expires
+the orphaned session (~2 min), then prints `Runner reconnected` and `Listening for Jobs` on its own.
+
+This is harmless, just slower. Don't keep recreating the container, which only restarts the clock.
 
 ## Notes / trade-offs
 

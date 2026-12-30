@@ -30,8 +30,8 @@ PLC = { 'access': ['users'] }
 #...and registers with the hub at each connect (kInstance), Create on `app/registration` (apps/AppServer/config/app-meta.jsonnet).
 PLC_REGISTERS = { 'app': ['registration'] }
 #The plant (docs/demo/spec.md *The plant*, *The plant's rows*).  PLC N serves machine N on opc.tcp 4841+N as urn:jde:demo:plc<N>
-#(apps/OpcServer/emulator/config/demo):  its slug, its name, its line, its ideal cycle in milliseconds, plc<N>.jsonnet's `cycle`,
-#and what it counts.
+#(apps/OpcServer/emulator/config/demo):  the slug and the name its connection, its group and its machine share, its line, its
+#ideal cycle in milliseconds, plc<N>.jsonnet's `cycle`, and what it counts.
 MACHINES = [
 	( 'filler', 'Filler', 'bottling', 1000, 'bottles' ),
 	( 'capper', 'Capper', 'bottling', 1000, 'bottles' ),
@@ -305,8 +305,8 @@ def plant( hub, plcWait, floorFile, flowFile ):
 	#plant makes no resource, a group's row being the seed's to add, so none is left for an access half after it to enforce.
 	if missing := access( hub, plcWait ):
 		die( f"{', '.join(f'plc{n}' for n in missing)} did not log in within {plcWait} s, and the plant takes all five:  systemctl status 'jde-plc@*', journalctl -u jde-plc@{missing[0]}" )
-	connections = [ hub.ensure('serverConnections', f'plc{n}', f'PLC {n}', f"The {name}'s PLC, emulated on this box.", url=f'opc.tcp://127.0.0.1:{4841+n}', certificateUri=f'urn:jde:demo:plc{n}', isDefault=n==1)
-		for n, ( _, name, *_ ) in enumerate( MACHINES, 1 ) ]
+	connections = [ hub.ensure('serverConnections', slug, name, f"The {name}'s PLC, emulated on this box.", url=f'opc.tcp://127.0.0.1:{4841+n}', certificateUri=f'urn:jde:demo:plc{n}', isDefault=n==1)
+		for n, ( slug, name, *_ ) in enumerate( MACHINES, 1 ) ]
 	#One template over the Machine's variables, with no threshold on any:  a member with no ExceptionDeviation stores every change,
 	#which a count's must, a band holding its record back into a later interval (docs/oee/spec.md *Machines*).
 	template = hub.ensure( 'histTemplates', 'machine', 'Machine', "A demo PLC's machine:  the five variables of its Machine object." )

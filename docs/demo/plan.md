@@ -200,7 +200,7 @@ Built 2026-11-17, where it differs from the text above:
 
 - **The plant is tables in [`seed.py`](../../apps/OpcHub/setup/demo/seed.py)**, which `seed.sh plant` runs, and [`floor.json`](../../apps/OpcHub/setup/demo/floor.json) beside it; `--floor <file>` reads another.
     - The groups and machines are `filler`, `capper`, `labeler`, `case-packer` and `palletizer`, counting bottles, cases and layers at each overlay's cycle, 1 s, 24 s and 60 s.
-    - The connections are named `PLC 1` to `PLC 5`. A group's root is the nodeset's `Machine` by its namespace's uri.
+    - The connections were `plc1` to `plc5`, named `PLC 1` to `PLC 5`. Since 2026-12-28 each has its machine's slug and name, `filler`, Filler, to `palletizer`, Palletizer; the PLCs' own users, certificates and `applicationUri`s are still `plc<N>`'s. A group's root is the nodeset's `Machine` by its namespace's uri.
     - The calendar's production day starts at 06:00, so the three shifts start 0, 480 and 960 minutes into it, each break four hours in.
 - **The access half first, not last.** The plant runs it before it makes a group: its user in `owner`, the five PLCs in `demo-plc`, and every resource enforced, `owner` holding every right on each. The plant makes no resource, a group's own row being the seed's to add, so none is left for a second access half to enforce (reviews-issue/486-demo-seed.md #11).
     - A group's members are resolved over the collector's session, which a PLC outside the role refuses. Run after an access half that met no PLC, the plant would have waited on members that never came.

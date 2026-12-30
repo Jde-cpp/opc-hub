@@ -78,10 +78,10 @@ It ends by checking that nginx's own logrotate file keeps the access log 14 days
 `seed.sh plant` runs `seed.sh access` first, waiting for the five PLCs' users, a minute by default, and dies where one
 has not logged in. Then it makes the plant as the same user, every resource enforced, `owner` holding every right:
 
-- five connections, `plc1` to `plc5`, on `opc.tcp://127.0.0.1:4842` to `:4846`, each with its PLC's applicationUri.
-  `plc1` is the default;
+- five connections, each named for its PLC's machine, `filler`, `capper`, `labeler`, `case-packer` and `palletizer`, on
+  `opc.tcp://127.0.0.1:4842` to `:4846`, each with its PLC's applicationUri. `filler` is the default;
 - one template, `machine`, over the PLC's five variables, with no threshold, so every change is stored;
-- a group from it for each connection, `filler`, `capper`, `labeler`, `case-packer` and `palletizer`;
+- a group from it for each connection, of the same slug;
 - the reasons: Jam 1, Starved 2, Fault 3, Changeover 10, Cleaning 11 and No orders 20;
 - the `plant` calendar in `America/New_York`: three eight-hour shifts from 06:00 every day, a half-hour break in each;
 - the five machines, each on its group and the calendar, its rows starting at the seed's run;
@@ -142,6 +142,24 @@ sudo /opt/jde-cpp/demo/smoke.sh --hub http://127.0.0.1:1967
 - From a release before the historian's retention: `install-demo.sh` removes the old timer, and an
   `Opc.Hub.Demo.jsonnet` edited on the box is kept, with no `retention` for the history, which then keeps every
   day. Take the `hist+:` line from the release's `.new` and restart the hub.
+- From a release whose PLC connections were `plc1` to `plc5`: rename them before `install-demo.sh`, or its seed makes
+  five more beside them, the default among them. The page can't change a connection's slug, and its login provider
+  carries the slug too, so it is done in the database, with the hub stopped:
+
+  ```bash
+  sudo systemctl stop jde-opchub
+  sudo python3 - <<'EOF'
+  import sqlite3
+  db = sqlite3.connect( '/var/lib/Jde-Cpp/OpcHub/OpcHub.db' )
+  names = [ 'Filler', 'Capper', 'Labeler', 'Case packer', 'Palletizer' ]
+  for n, name in enumerate( names, 1 ):
+      slug = name.lower().replace( ' ', '-' )
+      db.execute( 'update gateway_server_connections set slug=?, name=? where slug=?', (slug, name, f'plc{n}') )
+      db.execute( 'update access_providers set slug=? where slug=?', (slug, f'plc{n}') )
+  db.commit()
+  EOF
+  sudo systemctl start jde-opchub
+  ```
 - nginx stops first. The package's upgrade restarts the hub, and a table a release adds ships unenforced until the
   seed runs. `install-demo.sh` starts nginx on port 80 alone, runs the seed, and enables the 443 site last.
 - Until the first release, a release may change the database's tables or the historian's files with no conversion.
@@ -498,8 +516,8 @@ laid first, so the week's policy reports are the site's as it will open.
 - **Visitors on a PLC's node browser**, on the box:
 
   ```bash
-  /opt/jde-cpp/demo/smoke.py guests 150                       # 150 visitors on plc1, held a minute
-  /opt/jde-cpp/demo/smoke.py guests 300 --connection plc3     # past a PLC's 200 sessions
+  /opt/jde-cpp/demo/smoke.py guests 150                         # 150 visitors on the Filler's PLC, held a minute
+  /opt/jde-cpp/demo/smoke.py guests 300 --connection labeler    # past a PLC's 200 sessions
   ```
 
   Each is a guest's session at an address of its own, a socket and a subscription to the machine's five variables,

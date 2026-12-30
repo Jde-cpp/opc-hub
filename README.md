@@ -8,7 +8,18 @@
 
 OPC Hub is an Angular web front end over OPC UA servers, with a C++ back end.
 
-It browses a server's address space and reads, writes and subscribes to its nodes.
+**Live demo: [demo.opcuahub.com](https://demo.opcuahub.com/)** - an emulated bottling plant, read-only, no login needed.
+
+- [The plant's map](https://demo.opcuahub.com/apps/gateways/OpcHub/lines/plant/floor) - its five machines, each outlined
+  by its state and showing its OEE, live.
+- [Historian values](https://demo.opcuahub.com/gateways/OpcHub/tool1/Objects/2~Result/2~Torque) - a tightening
+  tool's recorded torques, as a trend and a table.  Open the page's **History** tab.
+- [A flow](https://demo.opcuahub.com/apps/gateways/OpcHub/flows/tool-quality) - the results of four tools turned into a
+  reject rate and a mean torque for each.
+- [Open Protocol node values](https://demo.opcuahub.com/gateways/OpcHub/tool1/Objects/2~Result) - a tightening
+  controller's last result, read over Open Protocol and browsed as OPC UA nodes: torque, angle, limits and VIN.
+
+OPC Hub browses a server's address space and reads, writes and subscribes to its nodes.
 
 It also records node values over time, and shows that history as a table and, with the Highcharts add-on, a trend.
 
@@ -122,7 +133,8 @@ cmake -B $REPO_DIR/build/debug -S . --preset linux-clang-debug-repos && cmake --
 B=$JDE_BUILD_DIR/$JDE_COMPILER/opc-hub/debug
 cmake -B $B -S . --preset linux-clang-debug-jde
 cmake --build $B -j 8
-cd $B && ctest -j --output-on-failure   # every suite at once, on in-memory sqlite, no db server; -DJDE_TEST_TIMEOUT=<s> sets the per-suite limit
+# every suite at once, on in-memory sqlite, no db server; -DJDE_TEST_TIMEOUT=<s> sets the per-suite limit
+cd $B && ctest -j --output-on-failure
 ```
 
 The release build is `linux-clang-relWithDebInfo-jde` (`win-clang-release-jde` on Windows), which is what the installers
@@ -157,13 +169,16 @@ with `ng new`, links the four libraries and the site in, and runs `ng build`.  T
 | Win2025 Deps | by hand on `main`, before the first Win2025 run and after any dependency or preset bump | the hosted windows-2025 image: builds the third-party tree and caches it |
 | Win2025 | a `20*` tag push, or by hand | the site, then the release build against the cached deps and the installer; fails if the cache is missing |
 | Linux Release | a `20*` tag push, or by hand | the site on a hosted runner, then the release build, the `.deb` and the two tarballs on the self-hosted one |
-| Web Tests | a pull request or a push to `main` that touches `web/`, a `.proto`, `CMakePresets.common.json`, `build/common.sh`, `build/common-error.sh` or the workflow and its `build-web` action, or by hand | a hosted runner: the site's build, then `ng test` over every project |
+| Web Tests | a pull request or a push to `main` that touches `web/`, a `.proto`, `apps/OpcGateway/src/types/ServerCnnctn.cpp`, `CMakePresets.common.json`, `build/common.sh`, `build/common-error.sh` or the workflow and its `build-web` action, or by hand | a hosted runner: the site's build, then `ng test` over every project |
+| Chat Tests | a pull request or a push to `main` that touches the demo's chat service, a help page, a `*help-topics.ts`, `web/opc/site/app/app.config.ts`, `CMakePresets.common.json` or the workflow, or by hand | a hosted runner: the chat service's Python unit tests, from its hashed pins |
 | Linked Issue | every pull request | fails one that closes no issue and is not `Part of #N` one, unless it carries the `no-issue` label |
 | Runner Version Check | Mondays 13:00 UTC, or by hand | a hosted runner: fails when the runner version pinned in [`.github/docker`](.github/docker) is stale |
 | Demo Watch | daily at 13:00 UTC while the `DEMO_WATCH` repository variable is `on`, or by hand | a hosted runner: `smoke.sh --quick` from the latest release's demo tarball, against the public demo |
 
-A push of a `yyyy.MM.dd` tag runs Win2025 and Linux Release, which publish all four assets on that tag's GitHub
-release.  The version is `JDE_VERSION` in [`CMakePresets.common.json`](CMakePresets.common.json).
+A push of a `yyyy.MM.dd` tag runs Win2025 and Linux Release, which put all four assets on that tag's GitHub release.
+It is a draft until it is published by hand ([Signing](apps/OpcHub/setup/README.md#signing)).
+
+The version is `JDE_VERSION` in [`CMakePresets.common.json`](CMakePresets.common.json).
 
 ## License
 

@@ -97,7 +97,7 @@ A stop whose code is 0 is uncoded. The demo leaves it uncoded, since visitors co
 - `plc.nodeset`, the demo's nodeset.
 - One device, `Machine`, with its tags.
 
-`Opc.Hub.Demo.jsonnet` lists the five login directories in `access.trustedCertDirs`, the AppServer's enrollment anchors, which the install sets to the OpcServer's alone ([`install/args.libsonnet:31`](../../apps/OpcHub/config/args/install/args.libsonnet#L31)), and the five channel directories in `gateway.trustedCertDirs`, no directory in both, so the hub enrolls each PLC's user and the collector trusts each PLC's channel; each PLC trusts the gateway's through its own `trustedCertDirs`. A PLC that cannot log in validates no session, the collector's included, so the certificates are made before the PLC units start (*Seed and operations*). The OpcServer, the bundled first connection, is not run: the demo's servers are its five PLCs, and the OpcServer's unit, which ships disabled ([`README.md:119`](../../apps/OpcHub/setup/linux/README.md#L119)), stays so, and the seed purges its connection row.
+`Opc.Hub.Demo.jsonnet` lists the five login directories in `access.trustedCertDirs`, the AppServer's enrollment anchors, which the install sets to the OpcServer's alone ([`install/args.libsonnet:31`](../../apps/OpcHub/config/args/install/args.libsonnet#L31)), and the five channel directories in `gateway.trustedCertDirs`, no directory in both, so the hub enrolls each PLC's user and the collector trusts each PLC's channel; each PLC trusts the gateway's through its own `trustedCertDirs`. A PLC that cannot log in validates no session, the collector's included, so the certificates are made before the PLC units start (*Seed and operations*). The OpcServer, the bundled first connection, is not run: the demo's servers are its five PLCs, and the OpcServer's unit, which ships disabled ([`README.md:120`](../../apps/OpcHub/setup/linux/README.md#L120)), stays so, and the seed purges its connection row.
 
 **The machines' signals.** `demo.NodeSet2.xml` sits beside the pumps' nodeset ([`pumps.NodeSet2.xml:120`](../../apps/OpcServer/config/nodesets/pumps.NodeSet2.xml#L120)). It declares a `MachineType` with these variables:
 
@@ -123,7 +123,7 @@ The pumps keep the OEE spec's role as the rig for the suite and the dev box (its
 **The plant's rows.** The seed (*Seed and operations*) makes these through the hub's GraphQL:
 
 - First, `owner` for the seed's own certificate user, enrolled by its first login: an enrolled user has no role ([`Authorize.cpp:582`](../../libs/access/src/Authorize.cpp#L582)) and the hub leaves the first grant to the first user ([`README.md:256`](../../apps/OpcHub/README.md#L256)), so without it the last step below would lock the seed out with everyone else. Every later step runs as that user, and so does the admin.
-- Five `server_connections`, `plc1` to `plc5`.
+- Five `server_connections`, each named for its PLC's machine, `filler` to `palletizer`.
 - One template over `Machine`'s five variables, and a group from it for each connection, `filler` to `palletizer`. The counters' thresholds store every change, as the OEE spec asks of a count member (*Machines*).
 - The reasons.
 - An AppServer calendar, `plant`, in the plant's zone, `America/New_York` in the shipped seed. It has three eight-hour shifts from 06:00 every day, each with a 30-minute break (*Open questions* #9).

@@ -155,7 +155,7 @@ cat <<MSG
 installed the demo at https://$name:
   the hub      jde-opchub on Opc.Hub.Demo.jsonnet, loopback 1967 behind nginx - journalctl -u jde-opchub
   the PLCs     jde-plc@1 to jde-plc@5 - journalctl -u 'jde-plc@*'
-  the plant    plc1 to plc5 on opc.tcp 4842 to 4846, five machines, the site and its two lines - /opt/jde-cpp/demo/seed.sh plant
+  the plant    five connections, filler to palletizer, on opc.tcp 4842 to 4846, their machines, the site and its two lines - /opt/jde-cpp/demo/seed.sh plant
   the tools    tool1 to tool4 on Open Protocol 4545 to 4548, PLC 1 to 4's tightening stations, a connection and a group each
   the flow     tool-quality over the tools, deployed where it had no version, its group of the same slug on flow-server
   retention    the hub's own, hist.retention in Opc.Hub.Demo.jsonnet:  the history's days older than 90, at each midnight UTC

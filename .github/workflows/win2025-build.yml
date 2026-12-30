@@ -13,7 +13,7 @@ name: Win2025
 # unsigned (apps/OpcHub/setup/README.md, "Signing") -
 # and smoke-tests it with a silent install and uninstall (after checking that an
 # all-users install refuses another account's data root); a tag run whose smoke
-# test passes publishes it as that tag's GitHub release, any other run as an artifact.
+# test passes puts it on that tag's draft GitHub release, any other run uploads it as an artifact.
 # The deps-cache coupling holds
 # for tag runs too: GitHub evicts caches unused for 7 days, so after a quiet
 # stretch re-run "Win2025 Deps" before tagging.
@@ -283,10 +283,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      # A tag run publishes the installer as the tag's GitHub release - created
-      # here, or the file replaced when the run is repeated. A new release's notes
-      # open with the code signing policy link, above GitHub's generated notes;
-      # linux-release.yml writes the same line.
+      # A tag run puts the installer on the tag's GitHub release, a draft - created
+      # here, or the file replaced when the run is repeated. It is signed and published
+      # by hand (apps/OpcHub/setup/README.md, "Signing"), so the unsigned one is never
+      # public, and a run repeated once the release is published fails rather than
+      # replace the signed one. A new release's notes open with the code signing policy
+      # link, above GitHub's generated notes; linux-release.yml writes the same line.
       - name: Release
         if: success() && github.ref_type == 'tag'
         env:
@@ -295,6 +297,8 @@ jobs:
         run: |
           $tag = '${{ github.ref_name }}'
           $exe = (Get-Item C:/jde/setup/OpcHubSetup-*.exe).FullName
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) { gh release upload $tag $exe --clobber } else { gh release create $tag $exe --title $tag --notes $env:CODE_SIGNING_LINE --generate-notes }
+          $draft = gh release view $tag --json isDraft --jq .isDraft 2>$null
+          if ($LASTEXITCODE -ne 0) { gh release create $tag $exe --draft --title $tag --notes $env:CODE_SIGNING_LINE --generate-notes }
+          elseif ($draft -eq 'true') { gh release upload $tag $exe --clobber }
+          else { throw "release $tag is already published:  this unsigned installer would replace its own" }
           if ($LASTEXITCODE -ne 0) { throw 'gh release failed' }

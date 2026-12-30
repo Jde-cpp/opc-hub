@@ -98,7 +98,8 @@ CI: the Linux Release workflow (`.github/workflows/linux-release.yml`):
 - runs `build-deb.sh` and `build-demo.sh`.
 
 A run dispatched by hand uploads the `.deb` and the two tarballs as an artifact. A push of a `yyyy.MM.dd` tag
-publishes them on that tag's GitHub release instead, beside the Windows installer.
+puts them on that tag's GitHub release instead, beside the Windows installer. The release is a draft until it is
+published by hand ([Signing](../README.md#signing)).
 
 ## Installing the `.deb`
 
