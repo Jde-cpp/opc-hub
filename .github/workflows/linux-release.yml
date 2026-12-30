@@ -2,9 +2,9 @@ name: Linux Release
 
 # Builds the release tree (linux-clang-relWithDebInfo-jde, the app targets only) on the self-hosted, containerised
 # runner (.github/docker/) and packages it with apps/OpcHub/setup/linux/build-deb.sh, then the public demo's tarball with
-# apps/OpcHub/setup/demo/build-demo.sh: a push of a `yyyy.MM.dd` tag publishes
-# the .deb, the per-user tarball and the demo's on that tag's GitHub release - beside the Windows installer win2025-build.yml puts
-# there - and any other run uploads them as an artifact. The Web UI comes from the `web` job, a GitHub-hosted `ng build`, as in
+# apps/OpcHub/setup/demo/build-demo.sh: a push of a `yyyy.MM.dd` tag puts
+# the .deb, the per-user tarball and the demo's on that tag's draft GitHub release - beside the Windows installer win2025-build.yml
+# puts there - and any other run uploads them as an artifact. The Web UI comes from the `web` job, a GitHub-hosted `ng build`, as in
 # the Windows workflow. Dispatch it by hand (Actions -> Linux Release -> Run workflow, any branch; gated to users with
 # write access, so no fork-PR fence is needed) or push a tag.
 on:
@@ -126,8 +126,9 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      # A tag run publishes the package on the tag's GitHub release - created here if the Windows workflow has not
-      # already, the files replaced when the run is repeated. A new release's notes open with the code signing policy
+      # A tag run puts the package on the tag's GitHub release - created here if the Windows workflow has not
+      # already, the files replaced when the run is repeated. It is created as a draft, published by hand once the
+      # installer is signed (win2025-build.yml). A new release's notes open with the code signing policy
       # link, above GitHub's generated notes, as win2025-build.yml writes them. gh
       # (the myoung34 base image's) rather than softprops/action-gh-release, which on a release that exists regenerates
       # the notes and appends them to what is there - the Windows workflow's, or a hand edit.
@@ -144,5 +145,5 @@ jobs:
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" "${files[@]}" --clobber
           else
-            gh release create "$TAG" "${files[@]}" --title "$TAG" --notes "$CODE_SIGNING_LINE" --generate-notes
+            gh release create "$TAG" "${files[@]}" --draft --title "$TAG" --notes "$CODE_SIGNING_LINE" --generate-notes
           fi

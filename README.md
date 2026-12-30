@@ -175,8 +175,10 @@ with `ng new`, links the four libraries and the site in, and runs `ng build`.  T
 | Runner Version Check | Mondays 13:00 UTC, or by hand | a hosted runner: fails when the runner version pinned in [`.github/docker`](.github/docker) is stale |
 | Demo Watch | daily at 13:00 UTC while the `DEMO_WATCH` repository variable is `on`, or by hand | a hosted runner: `smoke.sh --quick` from the latest release's demo tarball, against the public demo |
 
-A push of a `yyyy.MM.dd` tag runs Win2025 and Linux Release, which publish all four assets on that tag's GitHub
-release.  The version is `JDE_VERSION` in [`CMakePresets.common.json`](CMakePresets.common.json).
+A push of a `yyyy.MM.dd` tag runs Win2025 and Linux Release, which put all four assets on that tag's GitHub release.
+It is a draft until it is published by hand ([Signing](apps/OpcHub/setup/README.md#signing)).
+
+The version is `JDE_VERSION` in [`CMakePresets.common.json`](CMakePresets.common.json).
 
 ## License
 

@@ -37,7 +37,7 @@ Measured on five of a dev box's archives. *Kept* counts the strings the kept ent
 | While running | All three happen in the running process, with no restart. | #719 |
 | Settings | Hidden keys showing their defaults in [`Opc.Gateway.jsonnet`](../../apps/OpcGateway/config/Opc.Gateway.jsonnet), [`App.Server.jsonnet`](../../apps/AppServer/config/App.Server.jsonnet) and [`Opc.Server.jsonnet`](../../apps/OpcServer/config/Opc.Server.jsonnet). The hub takes the gateway's. | #719 |
 | Safety | A setting that can't be read removes nothing. A crash at any step loses nothing the settings keep. | this spec |
-| Docs | The install notes' Logs bullet ([`README.md:342`](../../apps/OpcHub/setup/README.md#L342)) and the Logs help say how long the archive is kept. | #719 |
+| Docs | The install notes' Logs bullet ([`README.md:353`](../../apps/OpcHub/setup/README.md#L353)) and the Logs help say how long the archive is kept. | #719 |
 | Historian | The period, the cutoff and the sweep serve the historian unchanged. | the ask, #727 |
 
 ## Settings
