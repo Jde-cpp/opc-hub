@@ -25,7 +25,7 @@ Each item is its own PR, useful without the historian.
 | 0.1 [#195] | **`Value` move** (spec *Values*, [`spec.md:75`](spec.md#L75)). Move `Value` from [`Opc.FromServer.proto`](../../../apps/OpcGateway/src/types/proto/Opc.FromServer.proto) into [`Opc.Common.proto`](../../../libs/opc/shared/src/proto/Opc.Common.proto), and move that file from the gateway into `Jde.Opc`. Add `LocalizedText`, `QualifiedName`, `ExtensionObject` (type id and body), and `Array` (`repeated Value` plus dimensions). Add `Variant`↔`Value` conversion in both directions. Regenerate the web's generated code in `web/opc/control` (the current tree) and in `web/opc/proto`. | Both hosts encode with it, and the pass-through decodes with it. `/opc` gains the new types immediately, and the web shows them instead of `BadNotImplemented`. Round-trip every built-in type in `libs/opc/shared/tests`' `ValueTests`/`VariantTests`. |
 | 0.2 [#196] | **CRC-32C.** Add `IO::Crc::Calc32c` beside `Calc32` in [`crc.h`](../../../include/jde/fwk/io/crc.h): a compile-time table, and `absl::ComputeCrc32c` at run time. Abseil becomes one shared library, built on every preset with `cpuFlags`, which turn on SSE4.2 and PCLMULQDQ, so the run-time path is its hardware CRC. | Needed for checkpoints and `.flushed`. Test both paths against the standard vector, `"123456789"` → `0xE3069283`. |
 | 0.3 [#197] | **Build flag.** Pin `-DUA_ENABLE_HISTORIZING=ON` in [`build/CMakeLists.txt`](../../../build/CMakeLists.txt). | Today it is only open62541's default. |
-| 0.4 [#198] | **`Authorize` keeps names current.** `AccessListener::UserChanged` ([`AccessListener.cpp:49`](../../../libs/access/src/AccessListener.cpp#L49)) passes the event's name to `CreateUser` and applies `Updated`. | OpcServer's edits store `user_name` through `OpcAuthorize` too, so this can't wait for the gateway. |
+| 0.4 [#198] | **`Authorize` keeps names current.** `AccessListener::UserChanged` ([`AccessListener.cpp:185`](../../../libs/access/src/AccessListener.cpp#L185)) passes the event's name to `CreateUser` and applies `Updated`. | OpcServer's edits store `user_name` through `OpcAuthorize` too, so this can't wait for the gateway. |
 
 ## Phase 1 — `libs/historian`, host-agnostic ([#199])
 
@@ -70,7 +70,7 @@ Each item is its own PR, useful without the historian.
   - `HistoryServerCapabilities` with its `AggregateFunctions` folder, and Median in OpcServer's own namespace.
   - `StartOfArchive`/`StartOfOnlineArchive`, at start and at each midnight.
 - **node\_index.** Carried forward in an `Issued` record after each value file's `FileStart`. A node the nodesets no longer historize gets a `NodeRemoved`.
-- **Access.** Read callbacks check each node's Read. The two history-update callbacks at [`UAAccess.cpp:475`](../../../libs/opc/server/src/UAAccess.cpp#L475) answer Update and Delete on the node's enforced governing resource and refuse where none governs it, and `HistoryWrite` is left out of an unprotected node's `UserAccessLevel` (the spec's *Authorization*, [#237]).
+- **Access.** Read callbacks check each node's Read. The two history-update callbacks at [`UAAccess.cpp:539`](../../../libs/opc/server/src/UAAccess.cpp#L539) answer Update and Delete on the node's enforced governing resource and refuse where none governs it, and `HistoryWrite` is left out of an unprotected node's `UserAccessLevel` (the spec's *Authorization*, [#237]).
 - **Bounded callbacks.** Each node's read stops at `maxReturnDataValues` or one day file, then returns a continuation point. Measure how long a callback holds the service lock under emulator load. The soak measured 112 ms for one interval of 18 h, and [#504](https://github.com/Jde-cpp/opc-hub/issues/504) added a scan budget, `hist.scanLimit`, which stops a page inside a day and inside an interval (spec *OpcServer*).
 - **Config.** A `hist` block in [`Opc.Server.jsonnet`](../../../apps/OpcServer/config/Opc.Server.jsonnet); `path` defaults to `hist/opc-server`.
 - **Test data.** Mark a handful of variables in [`pumps.NodeSet2.xml`](../../../apps/OpcServer/config/nodesets/pumps.NodeSet2.xml) `Historizing`, with HA configurations that cover every deviation format, a `MinTimeInterval` and a heartbeat. The PLC emulator's signals (sine, ramp, random walk, toggle) then exercise compression live; soak with it.
@@ -83,10 +83,10 @@ Each item is its own PR, useful without the historian.
 
 The design is the spec's *Pass-through* section, whose five points were ruled and folded on 2026-10-07 ([#213]). The work:
 
-- **Awaits.** `HistoryReadAwait` and `HistoryUpdateAwait` go beside `ReadAwait`. They send through open62541's generic async service, [`__UA_Client_AsyncService`](https://github.com/open62541/open62541/blob/v1.5.11/include/open62541/client_highlevel_async.h#L60), the gateway's first use of it; `ReadAwait` uses the typed `UA_Client_sendAsyncReadRequest` ([`ReadAwait.cpp:198`](../../../apps/OpcGateway/src/async/ReadAwait.cpp#L198)). The high-level helpers ([`UA_Client_HistoryRead_raw`](https://github.com/open62541/open62541/blob/v1.5.11/include/open62541/client_highlevel.h#L166) and the rest) are synchronous and take one node, which would block the strand. The request and response wrappers are move-only and deep-copy their NodeIds, as `ReadRequest` does ([`ReadAwait.h:8`](../../../apps/OpcGateway/src/async/ReadAwait.h#L8)).
-- **Dispatch.** `GatewayQLAwait` routes `history`, and `GatewayQLMAwait` the edits, when they carry `opc`. `needsClient` already opens the caller's client for any query with `opc` ([`GatewayQLAwait.cpp:45`](../../../apps/OpcGateway/src/ql/GatewayQLAwait.cpp#L45)), the same way `updateVariable` gets it ([`VariableQLAwait.cpp:11`](../../../apps/OpcGateway/src/ql/VariableQLAwait.cpp#L11)).
+- **Awaits.** `HistoryReadAwait` and `HistoryUpdateAwait` go beside `ReadAwait`. They send through open62541's generic async service, [`__UA_Client_AsyncService`](https://github.com/open62541/open62541/blob/v1.5.11/include/open62541/client_highlevel_async.h#L60), the gateway's first use of it; `ReadAwait` uses the typed `UA_Client_sendAsyncReadRequest` ([`ReadAwait.cpp:212`](../../../apps/OpcGateway/src/async/ReadAwait.cpp#L212)). The high-level helpers ([`UA_Client_HistoryRead_raw`](https://github.com/open62541/open62541/blob/v1.5.11/include/open62541/client_highlevel.h#L166) and the rest) are synchronous and take one node, which would block the strand. The request and response wrappers are move-only and deep-copy their NodeIds, as `ReadRequest` does ([`ReadAwait.h:11`](../../../apps/OpcGateway/src/async/ReadAwait.h#L11)).
+- **Dispatch.** `GatewayQLAwait` routes `history`, and `GatewayQLMAwait` the edits, when they carry `opc`. `needsClient` already opens the caller's client for any query with `opc` ([`GatewayQLAwait.cpp:101`](../../../apps/OpcGateway/src/ql/GatewayQLAwait.cpp#L101)), the same way `updateVariable` gets it ([`VariableQLAwait.cpp:14`](../../../apps/OpcGateway/src/ql/VariableQLAwait.cpp#L14)).
 - **Shared code.** The continuation codec (time, per-node counts at that time, argument hash) and the QL result serializer live where Phase 5 reuses them, not in the pass-through.
-- **Tests.** The gateway tests already embed OpcServer in-process ([`OpcGateway/tests/main.cpp:29`](../../../apps/OpcGateway/tests/main.cpp#L29)), so they read Phase 2's historizing pump nodes:
+- **Tests.** The gateway tests already embed OpcServer in-process ([`OpcGateway/tests/main.cpp:40`](../../../apps/OpcGateway/tests/main.cpp#L40)), so they read Phase 2's historizing pump nodes:
   - paging across day files, forward and reverse;
   - a two-node read where one node is dense and one sparse, which exercises the merge horizon;
   - a connection dropped between pages, whose continuation still resumes because it is by time;
@@ -101,7 +101,7 @@ The design is the spec's *Pass-through* section, whose five points were ruled an
   - A table: both timestamps, status, and `ModificationInfo` in modified mode.
   - An aggregate picker (4C, [#220]): the server's `HistoryServerCapabilities/AggregateFunctions` folder, browsed once per connection, and an interval; the read is `history` with `aggregate` and `interval`, forward, over the last intervals a page holds, with "load earlier" the range before.
   - Edit dialogs: insert, replace, update, delete range, delete at time.
-  - A history tab on node-detail, shown when `historizing` ([`ReadAwait.cpp:25`](../../../apps/OpcGateway/src/async/ReadAwait.cpp#L25)) and `userAccessLevel`'s HistoryRead bit are set.
+  - A history tab on node-detail, shown when `historizing` ([`ReadAwait.cpp:30`](../../../apps/OpcGateway/src/async/ReadAwait.cpp#L30)) and `userAccessLevel`'s HistoryRead bit are set.
 - **Live tail.** Join the read to the node's existing `/opc` subscription by source time, dropping duplicates. For a group source, Phase 6 replaces this with `HistSubscribe`'s snapshot and stream.
 - **Where.** In `web/opc/control/src`, the current tree.
 
@@ -110,10 +110,10 @@ The design is the spec's *Pass-through* section, whose five points were ruled an
 Split so that each PR is reviewable and most of 5a is useful before any history is stored.
 
 - **5a, plumbing** ([#222]). Each item is independent.
-  - A connection-state callback on `IDataChange` ([`MonitoringNodes.h:15`](../../../apps/OpcGateway/src/types/MonitoringNodes.h#L15)).
-  - `CreateMonitoredItemsRequest` ([`CreateMonitoredItemsRequest.h:5`](../../../apps/OpcGateway/src/uatypes/CreateMonitoredItemsRequest.h#L5)) takes timestamps, sampling and queue size as parameters. ModifyMonitoredItems is new.
-  - The collector's own clients and credential. `UAClient::GetClient` keys by connection and credential ([`UAClient.h:35`](../../../apps/OpcGateway/src/UAClient.h#L35)); the collector needs a key no web session can share.
-  - `BrowsePathsToNodeIdResponse` ([`uaTypes.h:6`](../../../apps/OpcGateway/src/uatypes/uaTypes.h#L6), called at [`UAClient.cpp:1351`](../../../apps/OpcGateway/src/UAClient.cpp#L1351)) takes a start NodeId and follows `HierarchicalReferences`.
+  - A connection-state callback on `IDataChange` ([`MonitoringNodes.h:24`](../../../apps/OpcGateway/src/types/MonitoringNodes.h#L24)).
+  - `CreateMonitoredItemsRequest` ([`CreateMonitoredItemsRequest.h:6`](../../../apps/OpcGateway/src/uatypes/CreateMonitoredItemsRequest.h#L6)) takes timestamps, sampling and queue size as parameters. ModifyMonitoredItems is new.
+  - The collector's own clients and credential. `UAClient::GetClient` keys by connection and credential ([`UAClient.h:70`](../../../apps/OpcGateway/src/UAClient.h#L70)); the collector needs a key no web session can share.
+  - `BrowsePathsToNodeIdResponse` ([`uaTypes.h:6`](https://github.com/Jde-cpp/opc-hub/blob/428fe473/apps/OpcGateway/src/uatypes/uaTypes.h#L6), called at [`UAClient.cpp:1351`](https://github.com/Jde-cpp/opc-hub/blob/428fe473/apps/OpcGateway/src/UAClient.cpp#L1351)) takes a start NodeId and follows `HierarchicalReferences`.
   - The `autoincrement` column flag in the sqlite dialect.
   - `Authorize::Test` with criteria.
 - **5b, groups and templates** ([#223]).
