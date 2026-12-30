@@ -61,7 +61,7 @@ To add a shift, drag down an empty part of a day. The form opens on the hours dr
 
 To change a shift, pick one of its bars.
 
-A shift set to run on no day has no bar. It is listed under the grid, and opens from there.
+A shift saved with no day, through the server's API rather than its form, has no bar. It is listed under the grid and opens from there. The form saves only once a day is picked.
 
 ### Shifts
 
@@ -162,10 +162,19 @@ A deleted calendar is restored from the Calendars tab's *Deleted* view. **Purge*
 
 ## Access
 
-The four tables are resources of the application server on the [Resources](/access/resources) page: `calendars`, `calendarPatterns`, `calendarShifts` and `calendarExceptions`.
+The four tables are resources of the application server on the [Resources](/access/resources) page:
+
+- `calendars`
+- `calendarPatterns`
+- `calendarShifts`
+- `calendarExceptions`
 
 Unenforced, anyone may read and edit them. Once one is enforced, reading it needs **Read** and editing it **Create**, **Update**, **Delete** or **Purge**.
 
-Adding a calendar makes its first pattern, so it needs **Create** on `calendarPatterns` too. Purging a calendar or a pattern purges its children, and needs **Purge** on their tables.
+Adding a calendar makes its first pattern, so it needs **Create** on `calendarPatterns` too. **Change from…** copies a pattern with its shifts, so it needs **Create** on `calendarPatterns` and `calendarShifts`.
+
+Changing the day start rewrites the calendar's dated patterns, so it needs **Update** on `calendarPatterns` too. Changing the zone rewrites its exceptions as well, and needs **Update** on `calendarExceptions` besides.
+
+Purging a calendar or a pattern purges its children, and needs **Purge** on their tables.
 
 A stand-alone gateway reads the calendars as its own user. A site that enforces the tables grants that user **Read**, or the gateway holds no calendar. A hub needs no grant.
