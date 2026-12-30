@@ -9,7 +9,7 @@
 #     --margin    what the Filler's push is given beyond it                                           default: 10
 #   smoke.py guests <n> [--url <hub>] [--resolve <address>] [--insecure] [--connection <slug>] [--hold <seconds>]
 #     the soak's load (README.md, The soak), on the box against the hub itself, http://127.0.0.1:1967 by default:  n visitors
-#     on a PLC's node browser, plc1's by default, each a guest's session at an address of its own, a socket and a subscription
+#     on a PLC's node browser, the Filler's by default, each a guest's session at an address of its own, a socket and a subscription
 #     to the machine's five variables, held for --hold, 60 s by default.  It says how many were taken and what refused the rest.
 #   smoke.py chat [--url <site>] [--resolve <address>] [--insecure] [--path <path>] [--question <text>]
 #     the assistant (docs/chat/spec.md), smoke.sh --chat's half:  one question, "Which machines are running?" by default, asked at
@@ -79,8 +79,8 @@ class Site:
 		_, answered, _ = self.call( 'GET', '/serverSettings', headers )
 		return answered.get( 'Authorization' )
 	#the answer's data, each query's answered:  an error, or a query answered null, raises with the answer's start
-	def ql( self, session, query ):
-		status, _, body = self.call( 'POST', '/graphql', {'Content-Type': 'application/json', 'Authorization': session}, json.dumps({'query': query}) )
+	def ql( self, session, query, headers={} ):
+		status, _, body = self.call( 'POST', '/graphql', {'Content-Type': 'application/json', 'Authorization': session, **headers}, json.dumps({'query': query}) )
 		answer = json.loads( body ) if status==200 else None
 		data = answer.get( 'data' ) if isinstance( answer, dict ) else None
 		if not isinstance( data, dict ) or answer.get( 'errors' ) or any( v is None for v in data.values() ):
@@ -233,7 +233,7 @@ async def visitor( site, i, connection, hold, tally, gate, ns ):
 				raise RuntimeError( "no session" )
 			tally['sessions'] += 1
 			if i==1:
-				spaces = ( await asyncio.to_thread(site.ql, session, f'namespaces( opc:"{connection}" ){{ index uri }}') )['namespaces']
+				spaces = ( await asyncio.to_thread(site.ql, session, f'namespaces( opc:"{connection}" ){{ index uri }}', headers) )['namespaces']
 				index = next( (s['index'] for s in spaces if s['uri']==DEMO_NS), None )
 				if index is None:
 					raise RuntimeError( f"{connection} has no namespace {DEMO_NS}" )
@@ -359,7 +359,7 @@ def main():
 	p.add_argument( '--insecure', action='store_true' )
 	p.add_argument( '--live', type=float, default=1 )
 	p.add_argument( '--margin', type=float, default=10 )
-	p.add_argument( '--connection', default='plc1' )
+	p.add_argument( '--connection', default='filler' )
 	p.add_argument( '--hold', type=float, default=60 )
 	p.add_argument( '--path', default='/chat' )
 	p.add_argument( '--question', default=QUESTION )

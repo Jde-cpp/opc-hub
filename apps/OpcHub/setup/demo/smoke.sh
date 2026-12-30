@@ -299,7 +299,7 @@ if [ -n "$hub" ]; then
 	if [ -n "$owner" ]; then
 		status=$(ql hubUsers "$owner" 'users{ id }')
 		check "the owner reads users ($status)" json hubUsers 'len(d["data"]["users"])>0'
-		connected='{"plc1", "plc2", "plc3", "plc4", "plc5", "tool1", "tool2", "tool3", "tool4", "flow-server"}<={ c["slug"] for c in d["data"]["serverConnections"] if c["connectionStatus"]["name"]=="Connected" }'
+		connected='{"filler", "capper", "labeler", "case-packer", "palletizer", "tool1", "tool2", "tool3", "tool4", "flow-server"}<={ c["slug"] for c in d["data"]["serverConnections"] if c["connectionStatus"]["name"]=="Connected" }'
 		for _ in $(seq 12); do #after the hub's restart a PLC refuses the collector until its own login is back, and the collector asks again in 30 s
 			status=$(ql hubPlcs "$owner" 'serverConnections{ slug connectionStatus{ name } }')
 			json hubPlcs "$connected" && break
