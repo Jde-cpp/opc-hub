@@ -54,11 +54,14 @@ namespace Jde::Opc::Hist::Tests{
 			DataChange( *Pump, Speed, 2, T0+2s );
 			DataChange( *Pump, Temp, 10, T0+2s );
 			EXPECT_TRUE( Flush(*Pump) );
+			Settle( *Pump );//the flush's end, which arms `delay`'s timer from Now():  before the clock moves, or the timer can land behind it and start a flush at a later Advance.
 			Time->AdvanceTo( Eighth+1min );
 			Settle( *Pump );
 			DataChange( *Pump, Speed, 3, Eighth+2min );
 			EXPECT_TRUE( Flush(*Pump) );
+			Settle( *Pump );
 			Time->AdvanceTo( Eighth+3min );
+			Settle( *Pump );//the flush `delay`'s timer starts.
 			DataChange( *Pump, Speed, 4, Eighth+3min );
 		}
 		//Every page of the snapshot, each page's size in pages.
