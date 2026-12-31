@@ -1549,15 +1549,23 @@ namespace Jde::App::Tests{
 		vector<fs::path> files; vector<string> before;
 		for( int by=1; by<=2; ++by ){//the second, the day in hand once the first is trimmed.
 			let day = Earlier( cutoff, by );
+			let count = by==1 ? 7'500u : 1'500u;//the day in hand's trim far outlasts the look that sees the first's.
 			vector<Logging::Entry> entries;
-			for( uint32 i=0; i<1'500; ++i )
+			for( uint32 i=0; i<count; ++i )
 				entries.push_back( entry(Noon(day)+std::chrono::milliseconds{i}, i%4 ? Information : Debug, i, "line {}", {Ƒ("{:0>1000}", i)}) );
 			files.push_back( Archive(day, entries) );
 			before.push_back( contents(files.back()) );
 		}
 		auto log = Make( "PT0.05S", {{"retention", nullptr}, {"trim", {{"P7D", {{"default", "Information"}}}}}} );
-		let trimmed = [&]( uint i ){ return fs::file_size( files[i] )<before[i].size(); };
-		ASSERT_TRUE( waitUntil([&]{ return trimmed( files.size()-1 ); }) ) << "the oldest day wasn't trimmed";
+		let trimmed = [&]( uint i ){
+			std::error_code ec;
+			let size = fs::file_size( files[i], ec );
+			return !ec && size<before[i].size();
+		};
+		//Not waitUntil:  windows stretches its sleep to the 15.6 ms tick, and a look that late can miss the day in hand.
+		for( let deadline = Clock::now()+20s; !trimmed(files.size()-1) && Clock::now()<deadline; )
+			std::this_thread::yield();
+		ASSERT_TRUE( trimmed(files.size()-1) ) << "the oldest day wasn't trimmed";
 		EXPECT_TRUE( log->Quiesce(5s) ) << "a frame of the log's still ran:  an executor that stopped now would strand it";
 		for( uint i=0; i<files.size(); ++i ){
 			EXPECT_FALSE( fs::exists(fs::path{files[i]}.concat(".tmp")) ) << i;
@@ -1930,21 +1938,34 @@ namespace Jde::App::Tests{
 		let zipped = deflater.Add( plain, true );
 		constexpr uint count{ 2'000 };
 		std::barrier together{ 2 };//a change to a read, as one sweep makes no other of the day.
+		//A side that throws leaves the barrier, so the other carries on alone rather than waiting on it for good.
 		std::jthread changing{ [&]{
-			for( uint i=0; i<count; ++i ){
-				let from = i%2 ? Zipped( file ) : file, to = i%2 ? file : Zipped( file );
-				save( _root/"next", i%2 ? plain : zipped );
-				together.arrive_and_wait();
-				IO::Replace( _root/"next", to );
-				fs::remove( from );
-				together.arrive_and_wait();
+			try{
+				for( uint i=0; i<count; ++i ){
+					let from = i%2 ? Zipped( file ) : file, to = i%2 ? file : Zipped( file );
+					save( _root/"next", i%2 ? plain : zipped );
+					together.arrive_and_wait();
+					IO::Replace( _root/"next", to );
+					fs::remove( from );
+					together.arrive_and_wait();
+				}
+			}
+			catch( const std::exception& e ){
+				ADD_FAILURE() << "changing:  " << e.what();
+				together.arrive_and_drop();
 			}
 		} };
 		uint missed{};
-		for( uint i=0; i<count; ++i ){
-			together.arrive_and_wait();
-			missed += Read( file ).size()!=3;
-			together.arrive_and_wait();
+		try{
+			for( uint i=0; i<count; ++i ){
+				together.arrive_and_wait();
+				missed += Read( file ).size()!=3;
+				together.arrive_and_wait();
+			}
+		}
+		catch( const std::exception& e ){
+			ADD_FAILURE() << "reading:  " << e.what();
+			together.arrive_and_drop();
 		}
 		EXPECT_EQ( missed, 0u );
 	}

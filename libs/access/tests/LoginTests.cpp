@@ -27,7 +27,8 @@ namespace Jde::Access::Tests{
 	LoginTests::KeyCert LoginTests::Untrusted;
 	LoginTests::KeyCert LoginTests::Trusted;
 
-	Ω testsDir()ι->fs::path{ return _msvc ? Process::AppDataFolder() : fs::path{"/tmp"}; }
+	//The run's own, not one every tree shares:  the CI runner's service leaves its keys there owned by Administrators, which a user's run can't overwrite.
+	Ω testsDir()ε->fs::path{ return fs::current_path()/"loginTests"; }
 
 	Ω cryptoSettings( sv name, sv commonName, sv altName )ε->Crypto::CryptoSettings{
 		let dir = testsDir();

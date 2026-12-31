@@ -4,8 +4,10 @@
 #include <jde/fwk/process/thread.h>
 #include <jde/fwk/str.h>
 #include "../../../io/FileOp.h"
+#pragma comment( lib, "ntdll.lib" )
 
 #define let const auto
+extern "C" NTSYSAPI LONG NTAPI RtlGetLastNtStatus();
 
 namespace Jde::IO{
 	using namespace Internal;
@@ -14,6 +16,14 @@ namespace Jde::IO{
 	using RandomAccessHandle=asio::windows::random_access_handle;//owns the file HANDLE & registers it with the executor's iocp; closed on the op's terminal path, destroyed when the last chunk handler releases it.
 	Ω winPath( const fs::path& path )->string{ return string{"\\\\?\\"}+Str::Replace( fs::absolute(path).string(), '/', '\\' ); }//\\?\ takes no relative path, and no forward slash.
 	constexpr DWORD shareAll = FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE;
+	//A file whose delete is under way refuses an open with ERROR_ACCESS_DENIED until the deleting handle closes, where linux's
+	//unlink leaves no name to open:  not found, as there, so a reader moves on as it does from a removed file.  Read straight
+	//after the failed call, before another sets the thread's status.
+	Ω openFailure()ι->DWORD{
+		constexpr LONG deletePending{ (LONG)0xC0000056 };//STATUS_DELETE_PENDING, which ntstatus.h has and windows.h doesn't.
+		const DWORD y = ::GetLastError();
+		return y==ERROR_ACCESS_DENIED && ::RtlGetLastNtStatus()==deletePending ? ERROR_FILE_NOT_FOUND : y;
+	}
 
 	//The io_context first, so the handle deregisters from a live one however long the OpenFile outlives the executor.
 	struct OpenFile::Impl::Asio final{
@@ -24,8 +34,8 @@ namespace Jde::IO{
 	OpenFile::OpenFile( fs::path path, SL sl )ε:
 		_path{ move(path) }, _impl{ mu<Impl>() }{
 		const HANDLE file = ::CreateFile( winPath(_path).c_str(), GENERIC_READ, shareAll, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr );
-		const DWORD openError = ::GetLastError();
-		THROW_IFX( file==INVALID_HANDLE_VALUE, IOException(_path, openError, "CreateFile", sl) );
+		const DWORD error = openFailure();
+		THROW_IFX( file==INVALID_HANDLE_VALUE, IOException(_path, error, "CreateFile", sl) );
 		_impl->Handle = HandlePtr{ file };
 		if( ::GetFileType(_impl->Handle.get())!=FILE_TYPE_DISK ){//a pipe or a device has no size to read at offsets.
 			IOException e{ _path, "is not a regular file", sl };

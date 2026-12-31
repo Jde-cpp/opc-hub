@@ -753,6 +753,8 @@ namespace Jde::Access::Tests{
 		ASSERT_FALSE( scriptPaths.empty() );
 		uint files{};
 		for( let& entry : fs::directory_iterator{fs::path{string{Json::AsSV(scriptPaths[0])}}.parent_path()/"sqlServer"} ){
+			if( entry.path().filename().string().starts_with('.') )//gitignored (`**/.*`):  a local scratch file, never a proc the repo installs.
+				continue;
 			++files;
 			EXPECT_FALSE( IO::Load(entry.path()).contains("distinct from") ) << entry.path().filename();
 		}
