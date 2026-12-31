@@ -1,7 +1,8 @@
 # Jde.Opc.Hub
 
-The AppServer and the OpcGateway in one process.  `Jde.App.ServerLib` and `Jde.Opc.GatewayLib` link into one exe, and
-`src/hubStartup.cpp` composes the two startups.
+The AppServer and the OpcGateway in one process.
+
+`Jde.App.ServerLib` and `Jde.Opc.GatewayLib` link into one exe, and `src/hubStartup.cpp` composes the two startups.
 
 The gateway's app client is answered in-process (`src/HubAppClient.h`).  A split gateway logs in over loopback and a
 websocket instead.
@@ -66,12 +67,16 @@ catalog with the split apps' table prefixes, so the hub runs against the data a 
 The hub has no meta or sql of its own.  Its mounts point at `libs/access/config`, `apps/AppServer/config` and
 `apps/OpcGateway/config`.
 
-Certs: `Process::ProductName()` (on Windows the `.rc`'s `JdeProductName`) puts the hub's tree under
-`$(ProgramData)/Jde-Cpp/OpcHub`.  The OpcServer and the PLC emulator anchor the split AppServer's cert for their login
-TLS, so against a hub they need the overlays
-`apps/OpcServer/config/Opc.Server.Hub.jsonnet` / `apps/OpcServer/emulator/config/Opc.PlcEmulator.Hub.jsonnet`
-(`caFile` = the hub's `OpcHub.pem`); the OpcServer's args already trust `certsDir("OpcHub")` for the gateway role's
-OPC client certs.
+Certs:  `Process::ProductName()` (on Windows the `.rc`'s `JdeProductName`) puts the hub's tree under
+`$(ProgramData)/Jde-Cpp/OpcHub`.
+
+The OpcServer and the PLC emulator anchor the split AppServer's cert for their login TLS.  Against a hub each needs its
+overlay, whose `caFile` is the hub's `OpcHub.pem`:
+
+- `apps/OpcServer/config/Opc.Server.Hub.jsonnet`;
+- `apps/OpcServer/emulator/config/Opc.PlcEmulator.Hub.jsonnet`.
+
+The OpcServer's args already trust `certsDir("OpcHub")` for the gateway role's OPC client certs.
 
 The installed args (`config/args/install`, and the OpcServer's) trust only what the installer ships:
 
@@ -131,12 +136,22 @@ Run it with `ctest --timeout 300 -R Jde.Opc.Hub.Tests`.
 `CalendarClientTests` covers the gateway role's cache of the shift calendars, filled and kept current in-process
 ([spec](../../docs/calendar/spec.md) *The client*).
 
+[`apps/OpcGateway/soak/soak.sh`](../OpcGateway/soak/soak.sh) `--hub` soaks the hub.  `Jde.Opc.Hub` takes the AppServer's
+and the gateway's place, on the soak's `config/Opc.Hub.Soak.jsonnet`.  The OpcServer, the client and the emulator take
+their `*.Soak.Hub.jsonnet` overlays.
+
 ## Frontend
 
-Unchanged endpoint (`applicationServer` 1967).  The SPA discovers the gateway role through `/opcGateways` (same
-host:port) and opens its OPC websocket on `/opc` (`Gateway.socketPath` in `web/opc/control/.../gateway-service.ts`); a
-standalone gateway ignores the path, so one build serves both deployments.  The hub's one `connections{}` row
-(`Jde.OpcHub`) routes to the gateway page (`app-resolver.ts`).
+The endpoint is unchanged (`applicationServer` 1967).
+
+The SPA discovers the gateway role through `/opcGateways`, on the same host and port.
+
+It opens its OPC websocket on `/opc` (`Gateway.socketPath` in
+[`gateway-service.ts`](../../web/opc/control/src/lib/services/gateway-service.ts)).  A standalone gateway ignores the
+path, so one build serves both deployments.
+
+The hub's one `connections{}` row (`Jde.OpcHub`) routes to the gateway page
+([`app-resolver.ts`](../../web/framework/control/src/lib/services/resolvers/app-resolver.ts)).
 
 ## Install
 
@@ -219,13 +234,14 @@ The page then calls the hub's 1967 by the host it was browsed from.
 
 ### Linux
 
-1) `sudo apt install ./jde-opchub_<version>_amd64.deb` (Ubuntu 24.04 or later).  The hub runs as the `jde-opchub`
-   systemd service (port 1967, a `jde-cpp` account); the OPC UA server is installed but not enabled:
-   `sudo systemctl enable --now jde-opcserver`.  The database is sqlite under `/var/lib/Jde-Cpp/<Product>`, created on
-   the first start.  Without root, the tarball's `install.sh` installs under your account and runs the products as
-   `systemctl --user` units (`--opcserver` for the server).  Like the Windows current-user mode, it listens on
-   `127.0.0.1` only.  To reach it from another machine, use the `.deb`, or set `listenAddress: null` in both
-   products' `args/install-user` (the hub's and the OpcServer's) and open TCP 1967 and 4841 (and 4840 for the server).
+1) `sudo apt install ./jde-opchub_<version>_amd64.deb` (Ubuntu 24.04 or later).
+   - The hub runs as the `jde-opchub` systemd service, on port 1967, under a `jde-cpp` account.
+   - The OPC UA server is installed but not enabled:  `sudo systemctl enable --now jde-opcserver`.
+   - The database is sqlite under `/var/lib/Jde-Cpp/<Product>`, created on the first start.
+   - Without root, the tarball's `install.sh` installs under your account.  It runs the products as `systemctl --user`
+     units (`--opcserver` for the server).  Like the Windows current-user mode, it listens on `127.0.0.1` only.
+   - For another machine, use the `.deb`.  Or set `listenAddress: null` in both products' `args/install-user` (the hub's
+     and the OpcServer's) and open TCP 1967 and 4841 (and 4840 for the server).
 2) Browse to http://localhost:1967/ - the hub serves the site; the packaged nginx site on 8071 is optional
    (`sudo ln -s /etc/jde-cpp/nginx-opchub.conf /etc/nginx/sites-enabled/jde-opchub && sudo systemctl reload nginx`).
 3) Log in, as above - Google with the OPC UA Server component, otherwise a connection's own `<slug>\<user>`.
@@ -257,6 +273,4 @@ Roles are seeded, but the first grant is manual.  Every resource ships unenforce
 
 ## Not done here
 
-- Soak support.  `apps/OpcGateway/soak/soak.sh` launches the split deployment's three servers (the AppServer, the
-  gateway and the OpcServer), not the hub.
 - Source consolidation under this directory.
