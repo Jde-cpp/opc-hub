@@ -122,7 +122,7 @@ The pumps keep the OEE spec's role as the rig for the suite and the dev box (its
 
 **The plant's rows.** The seed (*Seed and operations*) makes these through the hub's GraphQL:
 
-- First, `owner` for the seed's own certificate user, enrolled by its first login: an enrolled user has no role ([`Authorize.cpp:582`](../../libs/access/src/Authorize.cpp#L582)) and the hub leaves the first grant to the first user ([`README.md:256`](../../apps/OpcHub/README.md#L256)), so without it the last step below would lock the seed out with everyone else. Every later step runs as that user, and so does the admin.
+- First, `owner` for the seed's own certificate user, enrolled by its first login: an enrolled user has no role ([`Authorize.cpp:582`](../../libs/access/src/Authorize.cpp#L582)) and the hub leaves the first grant to the first user ([`README.md:272`](../../apps/OpcHub/README.md#L272)), so without it the last step below would lock the seed out with everyone else. Every later step runs as that user, and so does the admin.
 - Five `server_connections`, each named for its PLC's machine, `filler` to `palletizer`.
 - One template over `Machine`'s five variables, and a group from it for each connection, `filler` to `palletizer`. The counters' thresholds store every change, as the OEE spec asks of a count member (*Machines*).
 - The reasons.

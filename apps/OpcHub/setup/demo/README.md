@@ -144,7 +144,11 @@ sudo /opt/jde-cpp/demo/smoke.sh --hub http://127.0.0.1:1967
   day. Take the `hist+:` line from the release's `.new` and restart the hub.
 - From a release whose PLC connections were `plc1` to `plc5`: rename them before `install-demo.sh`, or its seed makes
   five more beside them, the default among them. The page can't change a connection's slug, and its login provider
-  carries the slug too, so it is done in the database, with the hub stopped:
+  carries the slug too, so it is done in the database, with the hub stopped.
+
+  The script also adds the floor's `version` column where the database has none. The hub adds no column to a table that
+  exists, and without this one the floor's page fails. From a build of 2026-12-20 or later no other table changed, so
+  the reset isn't needed and the history is kept:
 
   ```bash
   sudo systemctl stop jde-opchub
@@ -156,6 +160,8 @@ sudo /opt/jde-cpp/demo/smoke.sh --hub http://127.0.0.1:1967
       slug = name.lower().replace( ' ', '-' )
       db.execute( 'update gateway_server_connections set slug=?, name=? where slug=?', (slug, name, f'plc{n}') )
       db.execute( 'update access_providers set slug=? where slug=?', (slug, f'plc{n}') )
+  if 'version' not in [c[1] for c in db.execute( 'pragma table_info(gateway_oee_floors)' )]:
+      db.execute( 'alter table gateway_oee_floors add column version INTEGER' )
   db.commit()
   EOF
   sudo systemctl start jde-opchub
