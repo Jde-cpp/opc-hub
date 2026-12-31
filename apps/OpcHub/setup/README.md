@@ -52,10 +52,10 @@ that tag's GitHub release instead, and only when the smoke test passed. The inst
 
 ## Signing
 
-**Releases through 2026.12.00 are unsigned** - [#230](https://github.com/Jde-cpp/opc-hub/issues/230) tracks signing.
-The plan from the next release on is to sign the installer by hand with a Certum
+**Releases through 2026.11.00 are unsigned** ([#230](https://github.com/Jde-cpp/opc-hub/issues/230)).
+From 2026.12.00 on, the installer is signed by hand with a Certum
 [Open Source Code Signing](https://shop.certum.eu/open-source-code-signing-on-simplysign.html) certificate issued to the
-maintainer as an individual, so UAC would name the publisher *Open Source Developer* followed by the maintainer's name.
+maintainer as an individual, so UAC names the publisher *Open Source Developer* followed by the maintainer's name.
 Its key stays in Certum's cloud (SimplySign), and each session is unlocked with a code from the SimplySign phone app, so
 no CI run can sign with it.
 
@@ -97,7 +97,7 @@ process gets nothing else.
 and no installer, and the second packs the signed copy in place of the one its makensis run generated.  Both runs take
 the same inputs and version.  Certum signs on the spot, so the current route doesn't need them.
 
-Until the certificate arrives, `-Sign -PfxPath` with a self-signed certificate (`New-SelfSignedCertificate -Type
+Without a trusted certificate, `-Sign -PfxPath` with a self-signed one (`New-SelfSignedCertificate -Type
 CodeSigningCert`, then `Export-PfxCertificate`) exercises the whole pipeline on your own machines.
 
 ### Routes that closed
