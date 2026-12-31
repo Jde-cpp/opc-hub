@@ -1,7 +1,7 @@
 # Code signing policy
 
-Releases up to and including 2026.11.00 are unsigned.  The plan for later releases is to sign the Windows installer with
-a [Certum](https://www.certum.eu) Open Source Code Signing certificate issued to the maintainer, so UAC would name the
+Releases up to and including 2026.11.00 are unsigned.  From 2026.12.00 on, the Windows installer is signed with a
+[Certum](https://www.certum.eu) Open Source Code Signing certificate issued to the maintainer, so UAC names the
 publisher *Open Source Developer* followed by the maintainer's name.
 
 ## What is signed
