@@ -59,6 +59,21 @@ maintainer as an individual, so UAC would name the publisher *Open Source Develo
 Its key stays in Certum's cloud (SimplySign), and each session is unlocked with a code from the SimplySign phone app, so
 no CI run can sign with it.
 
+Once, when the certificate is issued:
+
+1. Certum sends two emails, a link for recovering access to SimplySign and the secret code it asks for.  Enter the code
+   on the link's page, and scan the QR code it shows with the SimplySign phone app.
+2. Install [SimplySign Desktop](https://support.certum.eu/en/cert-offer-software-and-libraries/) on the Windows box that
+   signs.  Connect it with the SimplySign account's email and the code on the phone.
+3. Read the certificate's thumbprint, for `signtool` below:
+
+   ```powershell
+   Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Format-List Subject, Thumbprint, NotAfter
+   ```
+
+   If it isn't listed, open it from *Manage certificates > Certificate list* in SimplySign Desktop's tray menu, and
+   install it for the current user.
+
 For a tag:
 
 1. The Win2025 run builds and smoke-tests the installer and puts it, unsigned, on the tag's draft release, beside Linux
@@ -68,8 +83,12 @@ For a tag:
    ```powershell
    gh release download <tag> --repo Jde-cpp/opc-hub --pattern 'OpcHubSetup-*.exe'
    signtool sign /sha1 <thumbprint> /fd SHA256 /tr http://time.certum.pl /td SHA256 /d "OPC Hub" OpcHubSetup-<tag>.exe
+   signtool verify /pa /all /tw OpcHubSetup-<tag>.exe
    gh release upload <tag> OpcHubSetup-<tag>.exe --repo Jde-cpp/opc-hub --clobber
    ```
+
+   Upload it only if `verify` succeeds with no warning:  `/tw` warns when the timestamp is missing, and without one the
+   signature ends with the certificate.
 
    A Win2025 run repeated on the tag puts an unsigned installer back, so sign again after it.
 3. Replace the generated notes with the release's own, then publish it:
