@@ -5,7 +5,7 @@
 namespace Jde::App{
 	struct IApp;
 	//logSchema:  the schema of this process's `logs` resource - `app` for the AppServer, `opc.<instance>` for an OpcServer - or
-	//empty for a process that declares none (a standalone gateway), whose log routes stay authentication-only.
+	//empty for a process that declares none (a standalone gateway), whose log routes are any signed-in user's, not a guest's.
 	//hiddenLogInstances:  the instances whose forwarded lines a user may not read - only an AppServer's log holds any.
 	struct AppQL : QL::LocalQL{
 		using HiddenLogInstancesΛ = function<flat_set<ProgInstPK>(UserPK)>;
@@ -14,9 +14,10 @@ namespace Jde::App{
 		α LogSettingsQuery( QL::TableQL&& ql, QL::Creds executer, SL sl )ε->up<TAwait<jvalue>> override;
 		α StatusQuery( QL::TableQL&& ql, QL::Creds executer, SL sl )ε->jobject override;
 	protected:
+		β Status()ι->jobject;//everything `status` can answer:  IApp::Status and an app's own fields.  StatusQuery gates it and cuts it to the fields asked for.
 		//The log/logSettings/status routes bypass SelectAwait's Authorize, so these are the only gates they have.  status is
-		//authentication only;  TestLogs is `rights` on <logSchema>/logs - open to anyone, anonymous too, while the resource is
-		//unenforced - or authentication only without a logSchema.
+		//authentication, then StatusQuery's own test;  TestLogs is `rights` on <logSchema>/logs - open to anyone, anonymous too, while the resource is
+		//unenforced - or without a logSchema any signed-in user's, and no guest's.
 		Ω RequireAuthenticated( QL::Creds& executer, sv what, SL sl )ε->void;
 		α TestLogs( QL::Creds& executer, Access::ERights rights, sv what, SL sl )ε->void;
 		//updateLogSetting(s), which every app's CustomMutation asks first:  null for any other mutation, a refusal when TestLogs

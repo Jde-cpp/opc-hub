@@ -11,9 +11,8 @@ namespace Jde::App::Server{
 	struct ServerSocketSession final: TWebsocketSession<Proto::FromServer::Transmission,Proto::FromClient::Transmission>, Access::IAdminAcl{
 		using base = TWebsocketSession<Proto::FromServer::Transmission,Proto::FromClient::Transmission>;
 		ServerSocketSession( sp<ISocketStream> stream, TRequestType&& request, tcp::endpoint&& userEndpoint, uint32 connectionIndex )ι;
-		//The kInstance registration's pks - one value, not three members.  A _sessions visitor that matched a session on Program
-		//and then read Connection could catch AddInstance between two plain stores and bind a forward to connection 0:  a key no
-		//reply names and OnCloseConnection's sweep skips (appserver-review3 #14).
+		//The kInstance registration's pks - one value, not three members:  a _sessions visitor that read them one by one could
+		//catch AddInstance between two plain stores (appserver-review3 #14).
 		α Pks()Ι->App::ConnectionPks{ lg _{_registrationMutex}; return _pks; }//prefer this to the three below when more than one is used for the same decision.
 		α ProgramPK()Ι->ProgramPK{ return Pks().Program; }
 		α Instance()Ι->Proto::FromClient::Instance{ lg _{_registrationMutex}; return _instance; }//copy under the lock: _instance is written on this session's strand (AddInstance) while _sessions visitors read it from other threads.
@@ -28,7 +27,6 @@ namespace Jde::App::Server{
 		α UnsubscribeLogs( const vector<QL::SubscriptionId>& ids )ι->void override;
 		α GetJwt( Jde::RequestId requestId )ι->Web::SessionTask;
 		α Login( string&& jwt, RequestId requestId )ι->Web::SessionTask;
-		α ProcessTransmission( Proto::FromClient::Transmission&& transmission, optional<Jde::UserPK> userPK, optional<RequestId> clientRequestId, uint8 depth )ι->void;
 		α SendQueryClient( QL::TableQL&& query, Jde::UserPK executer, RequestId requestId )ι->void override;
 		α SharedFromThis()ι->sp<ServerSocketSession>{ return std::static_pointer_cast<ServerSocketSession>(shared_from_this()); }
 		α TestAdmin( str resource, str criteria, Jde::UserPK userPK, SRCE )ι->up<AnyVoidAwait> override;
@@ -42,9 +40,7 @@ namespace Jde::App::Server{
 		α AddSession( Proto::FromClient::AddSession addSession, RequestId clientRequestId, SL sl )ι->Web::SessionTask;
 		α AddInstance( Proto::FromClient::Instance instance, RequestId requestId )ι->Web::SessionTask;
 		α LocalQL()Ι->sp<QL::IQL> override;
-		α Execute( string&& bytes, optional<Jde::UserPK> userPK, RequestId clientRequestId, uint8 depth )ι->void;
-		α ForwardExecution( Proto::FromClient::ForwardExecution&& clientMsg, bool anonymous, RequestId clientRequestId, SRCE )ι->Web::SessionTask;
-		α GraphQL( string&& query, jobject variables, bool returnRaw, RequestId requestId, optional<Jde::UserPK> executer )ι->Web::SessionTask;
+		α GraphQL( string&& query, jobject variables, bool returnRaw, RequestId requestId, Jde::UserPK executer )ι->Web::SessionTask;
 		α SaveLogBatch( Log::Proto::ClientBatch&& batch, RequestId requestId )ι->uint;//the entries logged.
 		α SendAck( uint32 id )ι->void override;
 		α SessionInfo( const Proto::FromClient::SessionRequest& ask, RequestId requestId )ι->void;

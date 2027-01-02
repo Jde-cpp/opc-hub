@@ -6,6 +6,7 @@
 #include <jde/access/AccessException.h>
 #include <jde/access/Authorize.h>
 
+#define let const auto
 namespace Jde::App{
 	AppQL::AppQL( vector<sp<DB::AppSchema>> schemas, sp<Access::Authorize> authorizer, string logSchema, HiddenLogInstancesΛ hiddenLogInstances )ι:
 		QL::LocalQL{ move(schemas), authorizer }, _logSchema{ move(logSchema) }, _hiddenLogInstances{ move(hiddenLogInstances) }{
@@ -30,8 +31,11 @@ namespace Jde::App{
 			throw Exception{ sl, {ELogTags::App | ELogTags::Exception, 0, EHttpStatus::Unauthorized}, "[{}]An authenticated user is required.", what };
 	}
 	α AppQL::TestLogs( QL::Creds& executer, Access::ERights rights, sv what, SL sl )ε->void{
-		if( _logSchema.empty() )//no resource to enforce, so nothing could ever close it to anonymous callers.
+		if( _logSchema.empty() ){//no resource to enforce, so nothing could ever close it to anonymous callers, or to the guest every visitor is.
 			RequireAuthenticated( executer, what, sl );
+			if( executer.IsGuest() )//403, as an enforced resource answers it:  it has a live session, which a 401 says it hasn't.
+				throw Exception{ sl, {ELogTags::App | ELogTags::Exception, 0, EHttpStatus::Forbidden}, "[{}]A guest is refused:  a signed-in user is required.", what };
+		}
 		else
 			Authorizer().Test( _logSchema, "logs", rights, executer.UserPK(), sl );//an anonymous caller passes an unenforced resource, gets 401 from an enforced one.
 	}
@@ -65,10 +69,15 @@ namespace Jde::App{
 	}
 	//The zone is any user's, a new calendar's default.  The memory, start and uptime are the instances' own:  Read on
 	//<schema>/instances where enforced, as `connections`' are (AppServerQL.cpp instancesOwn), which only the app schema declares.
+	//No field named is every field.
 	α AppQL::StatusQuery( QL::TableQL&& q, QL::Creds executer, SL sl )ε->jobject{
 		RequireAuthenticated( executer, "status", sl );
-		if( _logSchema.size() && std::ranges::any_of(q.Columns, [](const auto& c){ return c.JsonName!="timeZone"; }) )
+		let whole = q.Columns.empty() && q.Tables.empty();
+		let zoneAlone = !whole && q.Tables.empty() && std::ranges::all_of( q.Columns, [](let& c){ return c.JsonName=="timeZone"; } );
+		if( _logSchema.size() && !zoneAlone )
 			Authorizer().Test( _logSchema, "instances", Access::ERights::Read, executer.UserPK(), sl );
-		return App::IApp::Status();
+		auto y = Status();
+		return whole ? y : q.TrimColumns( y );
 	}
+	α AppQL::Status()ι->jobject{ return IApp::Status(); }
 }

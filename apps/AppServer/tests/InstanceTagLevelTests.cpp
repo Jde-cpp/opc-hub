@@ -51,6 +51,20 @@ namespace Jde::App::Server::Tests{
 			TextLogger().SetLevel( ELogTags::Threads, *restore );
 	}
 
+	//app-review4 #10:  updateLogSetting with a sink's levels as a variable changed them and stored none.
+	TEST_F( InstanceTagLevelTests, UpdateLogSettingStoresAVariablesLevels ){
+		let instanceId = Server::AppClient()->InstancePK();
+		let stored = [&]{ return std::ranges::any_of( TagRows(instanceId), [](let& row){ return row.GetString(0)=="text" && row.template Get<uint>(1)==underlying(ELogTags::Threads); } ); };
+		ASSERT_FALSE( stored() );
+		let update = [&]( jvalue level ){ RunQL( "mutation updateLogSetting( text:$text )", {{"text", jobject{{"threads", move(level)}}}} ); };
+		update( "Critical" );
+		EXPECT_EQ( FindConfigured(ELogTags::Threads), ELogLevel::Critical );
+		EXPECT_TRUE( stored() );
+		update( nullptr );
+		EXPECT_EQ( FindConfigured(ELogTags::Threads), ELogLevel::Information ) << "its configured level, as above";
+		EXPECT_FALSE( stored() );
+	}
+
 	//`break` is a pseudo-tag - it sets this process's debugger-trap level.  It must reach neither the table (where tag 0
 	//means `default`) nor the push (where ToLogTags folds it into None, which is also `default`): either would silently
 	//rewrite the default level instead of the trap level.
@@ -163,6 +177,18 @@ namespace Jde::App::Server::Tests{
 
 		RunQL( Ƒ(R"(mutation updateInstanceTagLevel( "id":{}, "text":[{{tags:["default"]}}] ))", instanceId) );
 		EXPECT_EQ( TagRows(instanceId).size(), 0u ) << "an omitted level is the same 'remove this override' a null one is";
+	}
+
+	//app-review4 #7:  a level it did not know was stored as Error, for LoadLogSettings to apply at every start.  The whole mutation is
+	//read before a row is written, so the good records beside a bad one aren't stored either.
+	TEST_F( InstanceTagLevelTests, WhatIsNoLevelStoresNothing ){
+		let instanceId = MintInstance( "noLevel" );
+		for( sv level : {R"("debug")", R"("Info")", R"("3")", "3", "true"} ){
+			EXPECT_THROW( RunQL(Ƒ(R"(mutation updateInstanceTagLevel( "id":{}, "text":[{{tags:["sql"],level:"Debug"}}], "binary":[{{tags:["default"],level:{}}}] ))", instanceId, level)), Exception ) << level;
+			EXPECT_EQ( TagRows(instanceId).size(), 0u ) << level;
+		}
+		EXPECT_THROW( RunQL(Ƒ(R"(mutation updateInstanceTagLevel( "id":{}, "text":[{{tags:["sql"],level:"Debug"}}], "binary":{{sql:"Debug"}} ))", instanceId)), Exception ) << "a sink that is no list";
+		EXPECT_EQ( TagRows(instanceId).size(), 0u );
 	}
 
 	//the argument takes either spelling of a combined tag: the parts, or the joined name the ui and the config use.

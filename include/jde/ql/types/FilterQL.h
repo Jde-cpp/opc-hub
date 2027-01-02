@@ -17,6 +17,7 @@ namespace Jde::QL{
 		α Test( const DB::Value& value, ELogTags logTags )Ι->bool;
 		Ŧ Test( T value )Ι->bool;
 		α TestAnd( uint value )Ι->bool;
+		α Times()Ι->const vector<TimePoint>&{ return _times; }//the literal or a list's, empty unless every one is a time.
 		α ToString()Ι->string;
 	private:
 		α TestTime( TimePoint value )Ι->bool;

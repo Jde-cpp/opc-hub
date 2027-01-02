@@ -19,8 +19,6 @@ namespace Jde::App::FromServer{
 	α ConnectionInfo( ProgramPK appPK, ProgInstPK instancePK, ConnectionPK connectionPK, RequestId clientRequestId, const Crypto::PublicKey& appServerPublicKey, Web::FromServer::SessionInfo&& session, optional<bool> authResult )ι->Proto::FromServer::Transmission;
 	α Exception( const runtime_error& e, optional<RequestId> requestId )ι->Proto::FromServer::Transmission;
 	α Exception( string&& e, optional<RequestId> requestId )ι->Proto::FromServer::Transmission;
-	α Execute( string&& executionResult, RequestId clientRequestId )ι->Proto::FromServer::Transmission;
-	α ExecuteRequest( RequestId serverRequestId, UserPK userPK, string&& fromClient )ι->Proto::FromServer::Transmission;
 	α GraphQL( string&& queryResults, RequestId requestId )ι->Proto::FromServer::Transmission;
 	α Jwt( Web::Jwt&& jwt, RequestId requestId )ι->Proto::FromServer::Transmission;
 	α LogSubscription( ProgramPK appPK, ProgInstPK instancePK, const Logging::Entry& e, const QL::Subscription& sub )ι->Proto::FromServer::Transmission;

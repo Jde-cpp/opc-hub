@@ -4,7 +4,6 @@ package Jde.App.Proto.FromServer;
 import "google/protobuf/timestamp.proto";
 import "Common.proto";
 import "Web.FromServer.proto";
-import "App.proto";
 import "Log.proto";
 
 message ClientQuery{
@@ -66,10 +65,6 @@ message Message{
 		string jwt = 10;
 		ClientQuery client_query = 11;
 		SessionsEnded sessions_ended = 12;
-
-		bytes execute_anonymous = 33; //appServer->2ndServer, no user context.
-		Jde.App.Proto.Execute execute = 34; //execute with user context.
-		bytes execute_response = 35;
 	}
 }
 

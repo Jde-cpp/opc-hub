@@ -100,6 +100,8 @@ namespace Jde::App::Server::Tests{
 			"connections{ id pid }",
 			"connections{ id status{ memory } }",
 			"status{ memory startTime uptimeSeconds }",
+			"status",
+			"status{ memory{ x } }",
 			"connections( hostName:\"gated-host\" ){ id }",
 			"hosts{ id name }",
 			"__type( name:\"Host\" ){ enumValues{ id name } }"

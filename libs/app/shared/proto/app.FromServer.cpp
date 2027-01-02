@@ -8,8 +8,11 @@
 #define let const auto
 
 namespace Jde::App::FromServer{
-	//AppClientSocketSession::ProcessTransmission used to PopTask for every kind ahead of its switch, and nine of them never
-	//look at the handle - so a server-originated push (kClientQuery, kExecute, kSubscription, kTraces, ...) erased and
+	Ω setMessage( RequestId requestId, auto&& set )ι->Proto::FromServer::Transmission{ return ProtoUtils::SingleMessage<Proto::FromServer::Transmission>( requestId, FWD(set) ); }
+}
+namespace Jde::App{
+	//AppClientSocketSession::OnRead used to PopTask for every kind ahead of its switch, and nine of them never
+	//look at the handle - so a server-originated push (kClientQuery, kSubscription, kTraces, ...) erased and
 	//dropped the handle of whichever request of the client's happened to share that id.  The ids do collide: the client
 	//allocates from a process-global counter and the server from a per-session one, both starting at 1, and
 	//Server::QuerySessions fans a kClientQuery out to every app client.  The dropped coroutine is never resumed and never
@@ -17,21 +20,16 @@ namespace Jde::App::FromServer{
 	//PopTask has already erased the entry - so the caller waits out the process.
 	//Every enumerator is listed and there is no default, so adding a kind is a -Wswitch error rather than a silent
 	//classification; when in doubt a kind is a push, which fails safe (an unanswered request still trips the watchdog).
-	α IsResponse( Proto::FromServer::Message::ValueCase kind )ι->bool{
+	α FromServer::IsResponse( Proto::FromServer::Message::ValueCase kind )ι->bool{
 		using enum Proto::FromServer::Message::ValueCase;
 		switch( kind ){
 		case kConnectionInfo: case kException: case kJwt: case kQueryResult: case kSessionInfo: case kSubscriptionAck:
 			return true;
-		case kAck: case kClientQuery: case kExecute: case kExecuteAnonymous: case kExecuteResponse:
-		case kSessionsEnded: case kSubscription: case kTraces: case VALUE_NOT_SET:
+		case kAck: case kClientQuery: case kSessionsEnded: case kSubscription: case kTraces: case VALUE_NOT_SET:
 			return false;
 		}
 		return false;
 	}
-
-	Ω setMessage( RequestId requestId, auto&& set )ι->Proto::FromServer::Transmission{ return ProtoUtils::SingleMessage<Proto::FromServer::Transmission>( requestId, FWD(set) ); }
-}
-namespace Jde::App{
 	α FromServer::Ack( uint32 serverSocketId )ι->Proto::FromServer::Transmission{
 		return setMessage( 0, [&](auto& m){ m.set_ack( serverSocketId ); } );//answers no request; a proto3 zero is the same bytes as unset.
 	}
@@ -108,22 +106,6 @@ namespace Jde::App{
 		return setMessage( requestId, [&](auto& m){
 			*m.mutable_subscription() = move( s );
 		});
-	}
-
-	α FromServer::ExecuteRequest( RequestId serverRequestId, UserPK userPK, string&& fromClient )ι->Proto::FromServer::Transmission{
-		return setMessage( serverRequestId, [&](auto& m){
-			if( userPK ){
-				auto& customExecute = *m.mutable_execute();
-				customExecute.set_user_pk( userPK.Value );//.Value: UserPK converts to bool implicitly, so the raw struct sets 1 for every non-zero user.
-				*customExecute.mutable_transmission() = move( fromClient );
-			}
-			else
-				m.set_execute_anonymous( move(fromClient) );
-		});
-	}
-
-	α FromServer::Execute( string&& executionResult, RequestId clientRequestId )ι->Proto::FromServer::Transmission{
-		return setMessage( clientRequestId, [&](auto& m){ m.set_execute_response( move(executionResult) ); } );
 	}
 
 	α FromServer::GraphQL( string&& queryResults, RequestId requestId )ι->Proto::FromServer::Transmission{

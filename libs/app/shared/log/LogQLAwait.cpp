@@ -11,46 +11,48 @@
 namespace Jde::App{
 	constexpr ELogTags _tags{ ELogTags::ExternalLogger };
 	using namespace std::chrono;
-	//Newest first reads today's log, then the archives back from the end bound;  oldest first reads the archives forward
-	//from the start bound, then today's log.  Either way the read stops once the page is full.  Today's log is skipped when
-	//the end bound falls before the daily file starts.
+	//Today's log first, whatever the order:  a round moves its entries to the archives, so one that moves meanwhile is in both,
+	//and taken once (ArchiveQuery::Append), where a read of it last would find that entry in neither.  Then the archives, oldest
+	//first for an ascending order, which no order is, and newest first for any other, until no day left can hold an entry of the
+	//page:  today's log can hold entries of any time, forwarded late.  It is skipped when the end bound falls before it starts.
+	//An order that isn't time's reads every day within the bounds, a day at a time, holding only the page between them (Trim).
 	α LogQLAwait::Execute()ι->TAwait<jvalue>::Task{
 		try{
-			auto& log = Logging::GetLogger<ProtoLog>();
+			auto& log = _log ? *_log : Logging::GetLogger<ProtoLog>();
 			const LogFilter filter{ _ql, _sl };
+			if( let most = log.ReadLimit(), asked = _ql.Limit(); most && (!asked || asked>most) )
+				_ql.Args["limit"] = most;
 			let bounds = TimeBounds( _ql.Filter() );
 			let& [start, end] = bounds;
-			bool readLocal = !end || *end > log.DailyFileStart();
 			let& ob = _ql.OrderByJson();
-			let timeAsc = ob.size() && ob[0].first=="time" && ob[0].second;
+			let timeAsc = ob.empty() || ( ob[0].first=="time" && ob[0].second );
 			ArchiveQuery archive{ move(_hidden) };
-			if( readLocal && !timeAsc ){
+			if( !end || *end > log.DailyFileStart() ){
 				archive.Append( filter, co_await Any(DailyLoadAwait{log}) );
-				readLocal = false;
-				TRACE( "Daily entries: {}, complete: {}", archive.EntrySize(), archive.IsComplete(_ql) );
+				archive.Trim( _ql );
+				TRACE( "Daily entries: {}", archive.EntrySize() );
 			}
-			if( let files = archive.IsComplete(_ql) ? flat_map<year_month_day,fs::path>{} : ArchiveDayFiles(log.Root()); files.size() ){
+			if( let files = ArchiveDayFiles(log.Root()); files.size() ){
 				let& tz = log.TimeZone();
-				let first = start ? year_month_day{ floor<days>(tz.to_local(*start)) } : files.begin()->first;
-				let last = end ? year_month_day{ ceil<days>(tz.to_local(*end)) } : files.rbegin()->first;
-				vector<fs::path> days;
+				let first = start ? Chrono::LocalYMD( *start, tz ) : files.begin()->first;
+				let last = end ? Chrono::LocalYMD( *end-Duration{1}, tz ) : files.rbegin()->first;
+				vector<std::pair<year_month_day,fs::path>> days;
 				for( let& [ymd,file] : files ){
 					if( ymd>=first && ymd<=last )
-						days.push_back( file );
+						days.emplace_back( ymd, file );
 				}
 				if( !timeAsc )
 					std::ranges::reverse( days );
-				for( let& file : days ){
-					auto records = co_await Log::ArchiveReadAwait{ file, _sl };
-					if( !records )
-						continue;
-					archive.Append( filter, move(*records) );
-					if( archive.IsComplete(_ql) )
+				for( let& [ymd,file] : days ){
+					let dayStart = Chrono::DayStart( ymd, tz );
+					if( archive.IsComplete(_ql, {dayStart, Chrono::NextDayStart(dayStart, tz)}) )
 						break;
+					if( auto records = co_await Log::ArchiveReadAwait{file, _sl}; records ){
+						archive.Append( filter, move(*records) );
+						archive.Trim( _ql );
+					}
 				}
 			}
-			if( readLocal && !archive.IsComplete(_ql) )
-				archive.Append( filter, co_await Any(DailyLoadAwait{log}) );
 			Resume( archive.ToJson(_ql) );
 		}
 		catch( runtime_error& e ){

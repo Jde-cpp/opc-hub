@@ -39,7 +39,6 @@ namespace Jde::App::Server{
 	//An app role hosted in this process (OpcHub's gateway) registers here instead of over a socket, so /opcGateways and
 	//FindApplications serve it beside the remote registrations.  Listed first: the SPA's password login uses gateways[0].
 	α AddLocalInstance( Proto::FromClient::Instance instance )ι->void;
-	α FindApp( ProgramPK appPK, optional<ProgInstPK> instancePK )ε->sp<ServerSocketSession>;
 	α FindConnection( ConnectionPK connectionPK )ι->sp<ServerSocketSession>;
 	α FindInstance( ProgInstPK instancePK )ι->sp<ServerSocketSession>;
 	α OnSessionDisconnect( sp<ServerSocketSession> session )ι->void;

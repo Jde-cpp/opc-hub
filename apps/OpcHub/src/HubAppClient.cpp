@@ -15,7 +15,7 @@ namespace Jde::Opc::Hub{
 	α HubAppClient::QLServer()Ε->sp<QL::IQL>{
 		return App::Server::QLPtr();
 	}
-	α HubAppClient::PublicKey()Ι->const Crypto::PublicKey&{
+	α HubAppClient::PublicKey()Ι->Crypto::PublicKey{
 		return App::Server::AppClient()->PublicKey();
 	}
 	α HubAppClient::Login( Web::Jwt&& jwt, SL sl )ε->up<TAwait<Web::FromServer::SessionInfo>>{

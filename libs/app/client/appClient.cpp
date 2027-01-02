@@ -44,7 +44,7 @@ namespace Jde::App{
 			}
 			co_await ConnectAwait{ appClient, true };
 			Client::Subscriptions::Replay( appClient, [appClient]{
-				appClient->OnReconnected();//a replay means this is a reconnect:  whatever a client holds of the server's rows has a gap in it, an access snapshot or not.
+				appClient->OnReconnected();//a first connect is ConnectAwait's own, so this is a reconnect, with a subscription to replay or none:  whatever a client holds of the server's rows has a gap in it, an access snapshot or not.
 				if( appClient->IsAccessConfigured() )
 					reloadAccess( appClient );//the snapshot's gap, which the deltas never filled.
 			} );
@@ -130,12 +130,12 @@ namespace Jde::App::Client{
 				auto connect = session->Connect( *sessionId );//handshake
 				auto info = co_await Any( connect );
 				session->SetInfo( move(*info.mutable_session_info()) );
-				_appClient->SetSession( move(session) );
 				auto bytes = []( str s ){ const auto b = std::as_bytes( std::span{s} ); return vector<byte>{ b.begin(), b.end() }; };
-				_appClient->ServerPublicKey = { bytes(info.certificate_modulus()), bytes(info.certificate_exponent()) };
+				_appClient->SetPublicKey( {bytes(info.certificate_modulus()), bytes(info.certificate_exponent())} );
+				_appClient->SetAppPKs( info.instance_pk(), info.connection_pk() );
+				_appClient->SetSession( move(session) );//last:  a client that is Connected has the rest.
 				if( _appClient->ResourceSchema.size() && !info.auth_result() )//the AppServer's TestSchemaAdmin gate on the auth_resource we sent
 					WARNT( ELogTags::Access, "AppServer declined to delegate '{}' admin checks to this instance - grant its user Administer on the schema's root resources and reconnect;  until then the AppServer applies its flat rule.", _appClient->ResourceSchema );
-				_appClient->SetAppPKs( info.instance_pk(), info.connection_pk() );
 				Post( _h );//posted, not resumed:  this runs inside the socket's OnRead, and resuming inline would block subsequent reads.
 				co_return;
 			}

@@ -31,10 +31,11 @@ namespace Jde::App{
 		try{
 			if( Query.Args.contains("instanceId") )//only the AppServer's sessions( instanceId ) forwards (InstanceSessionsAwait);  these are the listener's own.
 				co_return ResumeExp( Exception(_sl, {_tags, 0, EHttpStatus::BadRequest}, "{}( instanceId ) - only the application server's sessions( instanceId ) lists another instance's.", Query.JsonName) );
-			let sessionString = Json::FindString( Query.Args, "id" );
-			let sessionId = sessionString ? Str::TryTo<SessionPK,16>( *sessionString ) : nullopt;
-			if( sessionString && !sessionId )
-				co_return ResumeExp( Exception(_sl, {_tags}, "Could not parse sessionid: '{}'", *sessionString) );
+			Query.CheckVariables( _sl );//before an argument is read:  an unbound one would read as absent, the whole listing.
+			let id = Query.FindPtr( "id" );
+			let sessionId = id && id->is_string() ? Str::TryTo<SessionPK,16>( id->get_string() ) : nullopt;
+			if( id && !sessionId )
+				co_return ResumeExp( Exception(_sl, {_tags, 0, EHttpStatus::BadRequest}, "Could not parse sessionid: {}", serialize(*id)) );
 			vector<sp<Web::Server::SessionInfo>> sessions;
 			if( sessionId ){
 				if( auto p = _webSessions->Find(*sessionId); p )
@@ -44,12 +45,12 @@ namespace Jde::App{
 			//theirs to read - the spa confirms its sign-in with session(id:<its own>) (app-service.ts validateSessionId), which can
 			//not wait on a grant.  An id that is nobody's, or not found, takes the gate too:  a refusal is the same answer either
 			//way, so a probe learns nothing.  A guest's session is nobody's own (#483):  every visitor's has the guest's user.
-			let own = sessionString && UserPK.Value && sessions.size()==1 && !sessions.front()->IsGuest && sessions.front()->UserPK.Value==UserPK.Value;
+			let own = id && UserPK.Value && sessions.size()==1 && !sessions.front()->IsGuest && sessions.front()->UserPK.Value==UserPK.Value;
 			if( !own && !_forwarded ){
 				THROW_IF( !_authorizer, "No authorizer - refusing to list sessions." );
 				_authorizer->Test( _schema, "sessions", Access::ERights::Read, UserPK, _sl );
 			}
-			if( !sessionString ){
+			if( !id ){
 				sessions = _webSessions->Get();//after the gate:  a refused caller copies no map.
 				std::erase_if( sessions, []( let& s ){ return !s->IsLive(); } );//dead, but UpdateExpiration trims the map only lazily - at most once a RestSessionTimeout.
 			}

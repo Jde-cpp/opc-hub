@@ -6,8 +6,9 @@
 namespace Jde::App{
 	constexpr ELogTags _tags = ELogTags::ExternalLogger;
 	α DailyLoadAwait::Execute()ι->VoidAwait::Task{
+		CoGuard lock;//held to the end of the read.
 		try{
-			auto lock = co_await _log._fileLock.Lock();//held to the end of the read.
+			lock = co_await _log._fileLock.Lock();
 			auto y = _log.Entries();
 			TRACE( "Memory item count: {}", y.size() );
 			auto& file = _log._file;
@@ -30,9 +31,11 @@ namespace Jde::App{
 					std::ranges::move( records, std::back_inserter(y) );
 				}
 			}
+			lock.unlock();//before resuming, as ArchiveAwait does:  the query goes on from here on this stack, and a flush or a round would wait for all of it.
 			Resume( move(y) );
 		}
 		catch( runtime_error& e ){
+			lock.unlock();
 			ResumeExp( move(e) );
 		}
 	}

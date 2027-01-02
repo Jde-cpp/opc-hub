@@ -879,6 +879,46 @@ namespace Jde::Web{
 		}
 	}
 
+	//app-review4 #15:  a close dropped the frames queued ahead of it, the last that RemoteLog sends at a shutdown among them.
+	TEST_F( SocketTests, CloseSendsWhatIsQueued ){
+		constexpr uint count{ 14 };//MB:  more than the socket buffers hold, and less than MaxWaiting.
+		for( let reads : {true, false} ){
+			SCOPED_TRACE( reads ? "peer reads" : "peer never reads" );
+			RawListener listener;
+			optional<ssl::context> ctx;
+			auto session = ms<Mock::ClientSocketSession>( Executor(), ctx );
+			auto result = ms<atomic<EConnect>>( EConnect::Waiting );
+			connectTo( session, listener.Port(), result );
+			websocket::stream<tcp::socket> server{ listener.Acceptor.accept() };
+			server.accept();
+			ASSERT_TRUE( WaitUntil([&]{ return *result==EConnect::Connected; }, 5s) );
+			_clientSession = session;
+			{
+				lg _{ _echoMutex };
+				_requests.clear(); _responses.clear(); _echoFailures.clear();
+			}
+			for( uint i=0; i<count; ++i )
+				EchoText( i, string(1024*1024, 'a') );
+			let start = steady_clock::now();
+			Close();
+			beast::error_code ec;
+			uint received{};
+			for( beast::flat_buffer buffer; reads && !ec; buffer.clear() ){
+				server.read( buffer, ec );
+				if( !ec )
+					++received;
+			}
+			Wait();
+			if( reads ){
+				EXPECT_EQ( received, count );
+				EXPECT_EQ( ec, websocket::error::closed ) << ec.message();
+			}
+			else
+				EXPECT_LT( steady_clock::now()-start, CloseTimeout+2s );
+			EXPECT_EQ( session->OnCloseCount(), 1u );
+		}
+	}
+
 	//A client of the fixture's server that reads nothing after the handshake.
 	struct DeafClient final{
 		DeafClient(){

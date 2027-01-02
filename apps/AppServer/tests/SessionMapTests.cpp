@@ -5,7 +5,7 @@
 #include "../src/ql/AppInstanceMAwait.h"
 #define let const auto
 
-//the _sessions registry in WebServer.cpp: FindApp targeting, FindConnection/FindApplications lookups, and the
+//the _sessions registry in WebServer.cpp: FindConnection/FindApplications lookups, and the
 //RemoveExisting host:port eviction - driven through real websocket registrations (kInstance).
 namespace Jde::App::Server::Tests{
 
@@ -19,13 +19,6 @@ namespace Jde::App::Server::Tests{
 		}
 		α Connect()->sp<RawClientSession>{
 			return _sessions.emplace_back( Tests::Connect() );
-		}
-		Ω Ping( str text, RequestId requestId )->FromServerTrans{
-			FromServerTrans t;
-			auto& m = *t.add_messages();
-			m.set_request_id( requestId );
-			m.set_query_result( text );//any string member the raw client can read back; nothing interprets it.
-			return t;
 		}
 		vector<sp<RawClientSession>> _sessions;
 	};
@@ -50,43 +43,6 @@ namespace Jde::App::Server::Tests{
 		auto await = Server::AppInstanceMutation( stop, SRCE_CUR );
 		ASSERT_TRUE( await );
 		EXPECT_EQ( Status([&]{ BlockAwait<TAwait<jvalue>,jvalue>(move(*await)); }), EHttpStatus::Forbidden );
-	}
-
-	TEST_F( SessionMapTests, FindAppTargetsInstance ){
-		auto client = Connect();
-		let pks = RegisterInstance( *client, "Tests.WriteTarget", "wt-1", "wt-host", 0 );
-		let session = Server::FindApp( pks.Program, pks.Instance );
-		EXPECT_EQ( session->ConnectionPK(), pks.Connection );//the pk a forward binds its response to must be the connection actually written to.
-		session->Write( Ping("ping-targeted", 777) );
-		auto m = client->WaitFor( [](let& m){ return m.value_case()==FromServerMessage::kQueryResult; } );
-		ASSERT_TRUE( m );
-		EXPECT_EQ( m->query_result(), "ping-targeted" );
-		EXPECT_EQ( m->request_id(), 777u );
-	}
-
-	TEST_F( SessionMapTests, FindAppWildcardInstance ){
-		auto client = Connect();
-		let pks = RegisterInstance( *client, "Tests.WriteWild", "ww-1", "ww-host", 0 );
-		let session = Server::FindApp( pks.Program, nullopt );//instancePK nullopt = any instance of the app.
-		EXPECT_EQ( session->ConnectionPK(), pks.Connection );
-		session->Write( Ping("ping-wild", 778) );
-		auto m = client->WaitFor( [](let& m){ return m.value_case()==FromServerMessage::kQueryResult; } );
-		ASSERT_TRUE( m );
-		EXPECT_EQ( m->query_result(), "ping-wild" );
-	}
-
-	TEST_F( SessionMapTests, FindAppWrongInstanceThrows ){
-		auto client = Connect();
-		let pks = RegisterInstance( *client, "Tests.WriteWrongInst", "wwi-1", "wwi-host", 0 );
-		EXPECT_THROW( Server::FindApp(pks.Program, pks.Instance+999), runtime_error );
-	}
-
-	//an unregistered session's ProgramPK is 0 - appPK 0 must not match it, else a forward addressed to "app 0" lands on
-	//an arbitrary connecting socket.
-	TEST_F( SessionMapTests, FindAppZeroAppThrows ){
-		auto unregistered = Connect();
-		EXPECT_THROW( Server::FindApp(0, nullopt), runtime_error );
-		EXPECT_THROW( Server::FindApp(0xFFFFF0, nullopt), runtime_error );
 	}
 
 	TEST_F( SessionMapTests, FindConnection ){

@@ -115,15 +115,21 @@ namespace Jde::App::Server{
 					true
 				};
 			};
-			uint rowCount{};
-			jobject runtime;//what pushRuntime hands the instance: the persisted tags only.
+			vector<std::pair<sv,jobject>> sinks;//read and checked whole, before a row is written.
 			for( let type : _sinks ){
 				let values = vars.if_contains( type );
 				if( !values )
 					continue;
 				let array = values->try_as_array();
 				THROW_IF( !array, "{} takes a list of {{tags,level}} records, not {}.", type, to_string(values->kind()) );
-				for( auto&& [tag,level] : ToTagLevels(*array) ){//by name from here: the db column, the break check and the push all want the joined spelling.
+				let& levels = sinks.emplace_back( type, ToTagLevels(*array) ).second;
+				for( let& [tag,level] : levels )
+					ValidateLevel( tag, level );
+			}
+			uint rowCount{};
+			jobject runtime;//what pushRuntime hands the instance: the persisted tags only.
+			for( let& [type,levels] : sinks ){
+				for( let& [tag,level] : levels ){//by name from here: the db column, the break check and the push all want the joined spelling.
 					if( tag==Logging::BreakTag ){//this process's debugger trap, not a tag level - neither persisted nor pushed.
 #ifndef NDEBUG
 						Logging::SetBreakLevel( ToLogLevel(level.as_string()) );

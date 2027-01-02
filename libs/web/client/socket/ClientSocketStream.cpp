@@ -83,10 +83,11 @@ namespace Client{
 		} );
 	}
 
+	//Drained, terminate or not:  what was written before the close is the caller's last, as RemoteLog's lines of a shutdown.
 	$::Close( sp<IClientSocketSession> session, bool terminate, SL )ι->void{
 		if( !IsClosing() )
 			DBGT( _connectTag, "[{}]Client::Close: {}", hex(session->Id()), session->Host() );
-		Core::Close( move(session), terminate ? websocket::close_code::going_away : websocket::close_code::normal );
+		Core::Close( move(session), terminate ? websocket::close_code::going_away : websocket::close_code::normal, true );
 	}
 
 	$::OnRead( const sp<IClientSocketSession>& session, std::span<uint8_t> message )ι->void{

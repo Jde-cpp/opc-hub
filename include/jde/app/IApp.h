@@ -16,7 +16,7 @@ namespace Jde::App{
 	struct IApp : Web::ISessionAuthority{
 		α InstancePK()Ι->ProgInstPK{ return _instancePK; }
 		α ConnectionPK()Ι->App::ConnectionPK{ return _connectionPK; }
-		β PublicKey()Ι->const Crypto::PublicKey& = 0;
+		β PublicKey()Ι->Crypto::PublicKey = 0;//the AppServer's, which an app client is given again by each reconnect.
 		α SetAppPKs( ProgInstPK instPK, App::ConnectionPK pk )ι->void{ _instancePK = instPK; _connectionPK = pk; }
 		α SessionInfoAwait( SessionPK, bool /*hasSocket*/=false, SL=SRCE_CUR )ε->up<TAwait<Web::FromServer::SessionInfo>> override{ return {}; }//a local app's:  unreachable, as Sessions::UpsertAwait asks no local app.
 		α Verify( const Web::Jwt& jwt )Ε->void;
@@ -42,8 +42,8 @@ namespace Jde::App{
 		β QueryObject( string&& q, jobject variables, bool returnRaw, SRCE )ε->up<TAwait<jobject>> = 0;
 		β QueryValue( string&& q, jobject variables, bool returnRaw, SRCE )ε->up<TAwait<jvalue>> = 0;
 	private:
-		ProgInstPK _instancePK{};
-		App::ConnectionPK _connectionPK{};
+		atomic<ProgInstPK> _instancePK{};//atomic:  a reconnect sets them while others read.
+		atomic<App::ConnectionPK> _connectionPK{};
 	};
 
 	Ŧ IApp::Query( string&& q, jobject variables, bool returnRaw, SL sl )ε->up<TAwait<T>>{
@@ -61,7 +61,8 @@ namespace Jde::App{
 		return BlockAwait<TAwait<T>,T>( move(*await) );
 	}
 	Ξ IApp::Verify( const Web::Jwt& jwt )Ε->void{
-		THROW_IF( PublicKey()!=jwt.PublicKey, "Signor not trusted" );
-		Crypto::Verify( PublicKey(), jwt.HeaderBodyEncoded, jwt.Signature );
+		const auto key = PublicKey();
+		THROW_IF( key!=jwt.PublicKey, "Signor not trusted" );
+		Crypto::Verify( key, jwt.HeaderBodyEncoded, jwt.Signature );
 	}
 }

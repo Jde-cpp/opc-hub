@@ -14,15 +14,14 @@ namespace Jde::App::Client::Subscriptions{
 		string Query;
 		jobject Variables;
 		sp<QL::IListener> Listener;
-		flat_set<QL::SubscriptionId> Ids;//what this request acked into, so Forget can drop it by id.
 		uint Failures{};//L5: consecutive replays the server has refused.  Reset by Remember, which only runs on an ack.
 	};
-	α Remember( const IAppClient* client, string query, jobject variables, sp<QL::IListener> listener, const flat_set<QL::SubscriptionId>& ids )ι->void;
-	α Forget( const sp<QL::IListener>& listener, const flat_set<QL::SubscriptionId>& ids )ι->void;//ids empty = every request of listener's.
+	α Remember( const IAppClient* client, string query, jobject variables, sp<QL::IListener> listener )ι->void;
+	α Clear()ι->void;//visible for testing.
 	α Remembered()ι->vector<Request>;
 	α NoteReplayFailure( const Request& request )ι->bool;
-	//Re-issues every request Remembered for `client` on its session, which has just come up.  Returns the number replayed, 0 on
-	//a first connect.  `replayed` runs once every one has been answered, and not at all on a first connect:  a read of the rows
-	//made sooner could miss an edit landing before its table's subscription is back.
+	//Re-issues every request Remembered for `client` on its session, which has just come up.  Returns the number replayed.
+	//`replayed` runs once every one has been answered, at once if there are none:  a read of the rows made sooner could miss an
+	//edit landing before its table's subscription is back.
 	α Replay( sp<IAppClient> client, function<void()> replayed={} )ι->uint;
 }

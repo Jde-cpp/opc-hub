@@ -10,7 +10,7 @@ namespace Jde::Opc::Gateway{
 	//the gateway socket, ClientQuery, the search/opcSessions awaits - then answers from that one.
 	α SetQL( sp<QL::LocalQL> ql )ι->void;
 	α Schemas()ι->const vector<sp<DB::AppSchema>>&;
-	α AddStatusCounts( jobject& status )ι->void;//the gateway's `clients`/`monitoredItems`/`pendingItems` on a status document - GatewayQL's and HubQL's StatusQuery.
+	α AddStatusCounts( jobject& status )ι->void;//the gateway's `clients`/`monitoredItems`/`pendingItems` on a status document - GatewayQL's and HubQL's Status.
 	//The gateway's custom arms, which GatewayQL and a host's QL (HubQL) both run after their own.  A mutation asks the QL's own
 	//LogSettingsMutation first:  it gates on that QL's log schema.
 	α CustomQuery( QL::TableQL& q, QL::Creds creds, SL sl )ι->up<TAwait<jvalue>>;//opcSessions, search, the history groups, anything keyed by `opc`.
@@ -22,6 +22,7 @@ namespace Jde::Opc::Gateway{
 		α CustomQuery( QL::TableQL& ql, QL::Creds executer, SL sl )ι->up<TAwait<jvalue>> override;
 		α CustomMutation( QL::MutationQL& ql, QL::Creds executer, SL sl )ι->up<TAwait<jvalue>> override;
 		α BatchMutation( QL::MutationQL& ql, QL::Creds executer, sp<QL::Batch> batch, SL sl )ι->up<TAwait<jvalue>> override;
-		α StatusQuery( QL::TableQL&& ql, QL::Creds executer, SL sl )ε->jobject override;
+	protected:
+		α Status()ι->jobject override;
 	};
 }

@@ -139,9 +139,34 @@ namespace Jde::App::Tests{
 		EXPECT_EQ( ask({"timeZone"}), EHttpStatus::None );
 		EXPECT_EQ( ask({"memory"}), EHttpStatus::Forbidden );
 		EXPECT_EQ( ask({"timeZone", "startTime"}), EHttpStatus::Forbidden );
+		EXPECT_EQ( ask({}), EHttpStatus::Forbidden ) << "no field named is every field";
+		auto nested = table( "status" );
+		addTable( nested, "memory", {"x"} );
+		EXPECT_EQ( status([&]{ app->StatusQuery(move(nested), user(), SRCE_CUR); }), EHttpStatus::Forbidden ) << "a field with a selection of its own";
 		EXPECT_EQ( ask({"memory"}, other), EHttpStatus::None ) << "another app's status";
 		auth->Grant( Access::ERights::Read );
 		EXPECT_EQ( ask({"memory", "uptimeSeconds"}), EHttpStatus::None );
+	}
+	//app-review4 #5:  the zone alone took no right, and was answered with the memory, the start and the uptime.
+	TEST( AppQLTests, TheStatusIsCutToTheFieldsAskedFor ){
+		auto ql = ms<QLStub>( ms<AppAuthorize>("instances"), "app" );
+		auto zone = table( "status" );
+		addColumns( zone, {"timeZone"} );
+		let y = ql->StatusQuery( move(zone), user(), SRCE_CUR );
+		EXPECT_TRUE( y.size()==1 && y.contains("timeZone") ) << serialize( y );
+		EXPECT_EQ( ms<QLStub>()->StatusQuery(table("status"), user(), SRCE_CUR).size(), 4u ) << "no field named is every field";
+	}
+	//app-review4 #3:  a guest has a user, so a process with no logs resource took it for signed in.  It keeps the status, for its zone.
+	TEST( AppQLTests, AGuestReadsNoLogWithoutALogsResource ){
+		auto session = ms<QL::IQLSession>( user().UserPK() );
+		session->IsGuest = true;
+		auto ql = ms<QLStub>();
+		for( let& guest : {QL::Creds{session}, QL::Creds{user().UserPK(), true}} ){
+			EXPECT_EQ( status([&]{ ql->LogQuery(table("logs","{limit:1}"), guest, SRCE_CUR); }), EHttpStatus::Forbidden );
+			EXPECT_EQ( status([&]{ ql->LogSettingsQuery(table("logSettings"), guest, SRCE_CUR); }), EHttpStatus::Forbidden );
+			EXPECT_EQ( mutationStatus(*ql, guest), EHttpStatus::Forbidden );
+			EXPECT_EQ( status([&]{ ql->StatusQuery(table("status"), guest, SRCE_CUR); }), EHttpStatus::None );
+		}
 	}
 	//Another app's logs:  an OpcServer's QL tests opc.install/logs, so app/logs enforced does not reach it.
 	TEST( AppQLTests, TheLogsResourceIsTheAppsOwn ){

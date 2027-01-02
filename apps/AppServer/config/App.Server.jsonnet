@@ -115,6 +115,7 @@ function( sync=false )
 			retention:: "P1Y",//the archive's days older than this are removed, `delay` after start and at each midnight of its zone:  whole years, months, weeks and days, as P1Y6M or P90D;  null keeps every day.
 			trim:: { P1M: { default: "Information", exception: "Debug" } },//a day older than an age here, written as retention's, keeps only what a logger at its `tags` levels would have written, and one past several only what they all keep.  With no default, a tag it doesn't name is kept whole.  null trims no day.
 			zip:: null,//a day older than this age, written as retention's, is gzipped to archive.binpb.gz, which the Logs page reads as it did:  "P7D" say.  null zips no day, and leaves one that already is.
+			readLimit:: 10000,//the most entries one `logs` query answers, a page, oldest first where it names no order;  a query's own `limit` can only lower it, and 0 is no limit.  Keep it at 1500 or more, the Logs page's largest read, since the page takes a short answer for the log's end.
 			file:: { default: "Warning", exception: "Trace" },//which entries keep their file and line in the log files, a logger's `tags` shape:  warnings, errors and exceptions.
 			"function":: { default: "None", exception: "Trace" },//...and their function:  exceptions.
 			tags: {

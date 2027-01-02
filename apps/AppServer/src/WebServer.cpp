@@ -3,7 +3,6 @@
 #include <jde/app/server/HttpRequestAwait.h>
 #include <jde/app/server/LocalClient.h>
 #include "ServerSocketSession.h"
-#include "awaits/ForwardExecutionAwait.h"
 
 #define let const auto
 namespace Jde::App{
@@ -114,9 +113,7 @@ namespace Jde::App{
 	α Server::OnSessionDisconnect( sp<ServerSocketSession> session )ι->void{
 		_sessions.erase( session->Id() );
 		Authorizer()->RemoveAdminAuthorizer( session );//else a restarted app's stale registration keeps answering admin checks on a dead stream.
-		let connectionPK = session->ConnectionPK();
-		ForwardExecutionAwait::OnCloseConnection( session->Id(), connectionPK );
-		EndConnection( connectionPK );
+		EndConnection( session->ConnectionPK() );
 	}
 
 	α Server::MintJwt( UserPK userPK, string name, string slug, string endpoint, SessionPK sessionId, TimePoint expires, string description )ε->Web::Jwt{
@@ -168,17 +165,6 @@ namespace Jde::App{
 
 	α Server::QuerySessions( QL::TableQL ql, UserPK executer, SL sl )ι->QuerySessionsAwait{
 		return QuerySessionsAwait{ move(ql), executer, registered(), sl };//skip not-yet-registered sessions: no status to report and they share ConnectionPK 0.
-	}
-	//instancePK names an app instance (App.FromClient.proto app_instance_pk); nullopt = any instance of appPK.  The session, not
-	//a write to it:  a caller that must register state keyed to the target learns the connection *before* the request goes on
-	//the wire - the reply can come back on another io thread the moment it does (finding #11).
-	α Server::FindApp( ProgramPK appPK, optional<ProgInstPK> instancePK )ε->sp<ServerSocketSession>{
-		auto y = findSession( [=](let& s){
-			let pks = s->Pks();//all three from one publish - matching on Program and then binding the forward to a separately-read Connection is #14's torn window.
-			return appPK && pks.Program==appPK && pks.Connection && (!instancePK || pks.Instance==*instancePK);//appPK guard: an unregistered session's ProgramPK is 0, so appPK:0 must not match it.  Connection guard: a forward is keyed by it and 0 is what every unregistered session shares, so a reply could never resolve one bound to it.
-		});
-		THROW_IF( !y, "No session found for appPK:{}, instancePK:{}", appPK, instancePK ? *instancePK : 0 );
-		return y;
 	}
 }
 namespace Jde::App::Server{

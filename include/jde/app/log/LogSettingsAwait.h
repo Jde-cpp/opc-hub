@@ -9,8 +9,9 @@ namespace Jde::App{
 	//appServer.  `tags` is null for a logger this process does not run - the AppServer and the hub have no appServer log.
 	α ForEachLogTarget( const function<void(sv column, LogLevels* tags)>& f )ε->void;
 	α SetLogTarget( sv column, LogLevels*(*find)()ι )ι->void;//RemoteLog::Init plugs in `appServer`, which the shared library cannot name.
-	α ValidateTagKeys( const jobject& args )ε->void;
+	α ValidateTagLevels( const jobject& args )ε->void;//every sink's tags and levels in updateLogSetting's arguments.
 	α ValidateTagKey( sv key )ε->void;//throws unless every part of key, '.'-separated, names a log tag.
+	α ValidateLevel( sv tag, const jvalue& level )ε->void;//throws unless level is a level's name, or null, which removes tag's override.
 	//The two wire shapes that carry tags as values, flattened to the tag->level map LogLevels::SetLevels and the config file use:
 	α ToTagLevels( const jobject& levelTags )ι->jobject;//instanceTagLevel's answer - {"Debug":["sql",["socket","client","read"]]}
 	α ToTagLevels( const jarray& tagLevels )ι->jobject;//updateInstanceTagLevel's argument - [{tags:["socket","client","read"],level:"Debug"}]
@@ -28,7 +29,6 @@ namespace Jde::App{
 		Ω IsApplicable( const QL::MutationQL& m )ι->bool{ return m.CommandName.starts_with("updateLogSetting"); }
 	private:
 		α UpdateApp( QL::MutationQL&& m )ι->TAwait<jvalue>::Task;
-		α Update( jobject&& args )ι->void;
 
 		QL::MutationQL _mutation;
 		sp<App::IApp> _appClient;

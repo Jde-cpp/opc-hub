@@ -36,7 +36,9 @@ namespace Jde::Opc::Hub::Tests{
 		let copyId = QL::AsId<uint>( copy );
 		EXPECT_NE( copyId, patternId );
 		EXPECT_EQ( client->QuerySync<jarray>(Ƒ("calendarShifts( calendarPatternId:{} ){{ id }}", copyId), {}).size(), 1u );
-		EXPECT_EQ( Json::AsString(client->QuerySync<jobject>("status{ timeZone }", {}), "timeZone"), App::IApp::TimeZoneName() );
+		let status = client->QuerySync<jobject>( "status{ timeZone }", {} );
+		EXPECT_EQ( Json::AsString(status, "timeZone"), App::IApp::TimeZoneName() );
+		EXPECT_EQ( status.size(), 1u ) << "and not the gateway's counts:  " << serialize( status );
 		client->QuerySync<jvalue>( Ƒ("purgeCalendar( id:{} )", calendarId), {} );
 	}
 }

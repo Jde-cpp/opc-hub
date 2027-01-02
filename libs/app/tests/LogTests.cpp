@@ -439,6 +439,64 @@ namespace Jde::App::Tests{
 		}
 	}
 
+	//app-review4 #14:  while the daily file's lock is held, one flush waits for it, and what follows stays in the buffer, where the
+	//cap counts it.  Each 8 KB used to park a flush of its own.
+	TEST_F( DailyFileDayTests, WhatFollowsAWaitingFlushIsCapped ){
+		constexpr uint cap{ 40'000 }, count{ 2'000 };
+		let log = mu<App::ProtoLog>( jobject{{"path", _root.string()}, {"delay", "PT24H"}, {"timeZone", "America/New_York"}, {"maxBuffer", cap}} );
+		let text = []( uint i ){ return Ƒ("waiting flush probe {} - unique text, so each entry emits a string record of its own", i); };
+		let templates = []( const vector<FileEntry>& records ){
+			flat_set<uuid> y;
+			for( let& r : records ){
+				if( r.has_entry() )
+					y.emplace( Protobuf::ToGuid(r.entry().template_id()) );
+			}
+			return y;
+		};
+		Logging::Capture said{ ELogLevel::Information };
+		let lines = [&]( ELogLevel level, sv part ){
+			return said.Find( [&]( const Logging::Entry& e ){ return e.Level==level && e.Message().contains(log->DailyFile().string()) && e.Message().contains(part); } ).size();
+		};
+		flat_set<uuid> kept;
+		{
+			let lock = log->TryLockDailyFile();
+			ASSERT_TRUE( lock );
+			for( uint i=0; i<count; ++i )
+				log->Write( Logging::Entry{SRCE_CUR, ELogLevel::Information, ELogTags::Test, text(i)} );
+			let records = log->Entries();
+			uint bytes{};
+			for( let& r : records )
+				bytes += r.ByteSizeLong();
+			EXPECT_LE( bytes, cap+10'000 ) << "the flushes that wait hold what the cap never counted";
+			kept = templates( records );
+			EXPECT_TRUE( kept.contains(Logging::Entry::GenerateId(text(0))) ) << "the waiting flush lost its batch";
+			EXPECT_TRUE( kept.contains(Logging::Entry::GenerateId(text(count-1))) ) << "the newest entry was not among the ones kept";
+			EXPECT_EQ( lines(ELogLevel::Warning, "dropping the oldest"), 1u );
+		}
+		ASSERT_TRUE( waitUntil([&]{ return !log->BufferSize() && (bool)log->TryLockDailyFile(); }) ) << "what waited behind the flush needs another entry to be written";
+		EXPECT_EQ( templates(records(log->DailyFile())), kept );
+		EXPECT_EQ( lines(ELogLevel::Information, "were dropped"), 1u );
+	}
+
+	TEST_F( DailyFileDayTests, TheTimerStartsNoFlushBesideAWaitingOne ){
+		let log = mu<App::ProtoLog>( jobject{{"path", _root.string()}, {"delay", "PT0.05S"}, {"timeZone", "America/New_York"}} );
+		let first = Logging::Entry{ SRCE_CUR, ELogLevel::Information, ELogTags::Test, string{"timer flush probe 1"} };
+		let second = Logging::Entry{ SRCE_CUR, ELogLevel::Information, ELogTags::Test, string{"timer flush probe 2"} };
+		{
+			let lock = log->TryLockDailyFile();
+			ASSERT_TRUE( lock );
+			log->Write( first );
+			ASSERT_TRUE( waitUntil([&]{ return !log->BufferSize(); }) ) << "the timer flushed nothing";
+			log->Write( second );
+			EXPECT_FALSE( waitUntil([&]{ return !log->BufferSize(); }, 500ms) ) << "a second flush left the buffer to wait on the lock";
+			EXPECT_EQ( count(log->Entries(), first.Id())+count(log->Entries(), second.Id()), 2u );
+		}
+		ASSERT_TRUE( waitUntil([&]{ return !log->BufferSize() && (bool)log->TryLockDailyFile(); }) );
+		let all = records( log->DailyFile() );
+		EXPECT_EQ( count(all, first.Id()), 1u );
+		EXPECT_EQ( count(all, second.Id()), 1u );
+	}
+
 	//A size flush after StopTimer ran on an executor that could already be gone:  its write never resumed, and ~ProtoLog waited for
 	//it until the shutdown watchdog ended Jde.App.Tests with every test passed.  Once stopped, the buffer waits for Shutdown.
 	TEST_F( DailyFileDayTests, NoSizeFlushOnceStopped ){
@@ -681,6 +739,57 @@ namespace Jde::App::Tests{
 			return y;
 		}
 	};
+
+	//app-review4 #20:  the trim cut the buffer at a byte, and with the oldest entries went the strings they were the first to name,
+	//those of entries that stayed among them, which then read as empty text.
+	TEST_F( DailyFileLayerTests, TheTrimKeepsTheStringsOfWhatItKeeps ){
+		auto log = Make( "PT24H", {{"retention", nullptr}, {"maxBuffer", 40'000}} );
+		log->StopTimer();//no flush:  the buffer only grows.
+		let now = Clock::now();
+		uint line{};
+		let next = [&]( string text, vector<Logging::Argument> args={} ){ ++line; return entry( now+milliseconds{line}, ELogLevel::Information, line, move(text), move(args) ); };
+		let shared = [&]{ return next( "trim shared {}", {"argument"} ); };
+		//until the first trim, or past `bytes`.
+		let fill = [&]( uint bytes )->bool{
+			for( uint was{}, size=log->BufferSize(); size>=was && size<bytes; size=log->BufferSize() ){
+				was = size;
+				log->Write( next(Ƒ("trim filler {} - unique text, so each has a string of its own", line)) );
+			}
+			return log->BufferSize()>=bytes;
+		};
+		let first = shared();
+		log->Write( first );
+		ASSERT_TRUE( fill(30'000) );
+		log->Write( shared() );//in the newer half, with no string of its own to write.
+		ASSERT_FALSE( fill(50'000) ) << "no trim";
+
+		let trimmed = log->Entries();
+		EXPECT_EQ( count(trimmed, first.Id()), 1u );
+		EXPECT_TRUE( SelfContained(trimmed) ) << "an entry that stayed names a string that went";
+		uint bytes{};
+		for( let& r : trimmed )
+			bytes += r.ByteSizeLong();
+		EXPECT_EQ( bytes, log->BufferSize() );
+		EXPECT_LE( bytes, 20'000u );
+		EXPECT_GT( bytes, 19'000u ) << "more went than had to";
+
+		ASSERT_TRUE( fill(30'000) );
+		ASSERT_FALSE( fill(50'000) );
+		let again = log->Entries();
+		EXPECT_EQ( count(again, first.Id()), 0u );
+		EXPECT_FALSE( std::ranges::any_of(again, [&](let& r){ return r.has_str() && Protobuf::ToGuid(r.str().id())==first.Id(); }) ) << "a string nothing names any more";
+
+		log->Write( next("trim large {}", {string(30'000, 'a')}) );//over half the cap by itself.
+		let large = log->Entries();
+		EXPECT_EQ( count(large, Logging::Entry::GenerateId("trim large {}")), 1u );
+		EXPECT_TRUE( SelfContained(large) );
+		EXPECT_LE( log->BufferSize(), 40'000u );
+
+		log->Shutdown( false, SRCE_CUR );
+		let file = Log::ParseRecords( contents(File()), File() );
+		EXPECT_EQ( count(file, Logging::Entry::GenerateId("trim large {}")), 1u );
+		EXPECT_TRUE( SelfContained(file) );
+	}
 
 	TEST_F( DailyFileLayerTests, TheDailyFileIsTheRecordLayers ){
 		let log = Make( "PT0.2S" );
@@ -1146,6 +1255,227 @@ namespace Jde::App::Tests{
 		EXPECT_EQ( lines(records(six)), (vector<uint32_t>{6, 8}) );
 	}
 
+	//app-review4 #9, #12 and #13:  the logs query beside a round, over a logger of its own.
+	struct LogQueryTests : DailyFileLayerTests{
+	protected:
+		Ω Ql( sv args )ε->QL::TableQL{ return move( QL::Parse(Ƒ("logs{} {{ entries{{line}} }}", args), {}, {}).Queries()[0] ); }
+		Ω Lines( const jvalue& y )ε->vector<uint32_t>{
+			vector<uint32_t> lines;
+			for( let& e : y.at("entries").as_array() )
+				lines.push_back( e.at("line").to_number<uint32_t>() );
+			return lines;
+		}
+		Ω Query( App::ProtoLog& log, sv args )ε->vector<uint32_t>{ return Lines( BlockAwait(App::LogQLAwait{Ql(args), log}) ); }
+		//An entry in the daily file alone, today's, so that its flush brings no round.
+		α Daily( App::ProtoLog& log, uint32_t line )ι->bool{
+			return Flush( log, entry(Clock::now(), ELogLevel::Information, line, "today") ) && waitUntil( [&]{ return (bool)log.TryLockDailyFile(); } );
+		}
+		//A query that starts while the daily file's lock is held, with a round waiting for it too, before the query or after.
+		Ω Beside( App::ProtoLog& log, sv args, bool roundFirst )ε->vector<uint32_t>{
+			App::LogQLAwait query{ Ql(args), log };
+			vector<uint32_t> y;
+			std::latch done{ 1 };
+			let ask = [&]()->TAwait<jvalue>::Task{
+				try{
+					y = Lines( co_await query );
+				}
+				catch( const std::exception& e ){
+					ADD_FAILURE() << e.what();
+				}
+				done.count_down();
+			};
+			{
+				auto lock = log.TryLockDailyFile();
+				EXPECT_TRUE( lock );
+				if( roundFirst )
+					log.Archive();
+				ask();
+				if( !roundFirst )
+					log.Archive();
+			}
+			done.wait();
+			return y;
+		}
+	};
+
+	TEST_F( LogQueryTests, ARoundMeanwhileNeitherHidesNorDoubles ){
+		for( let roundFirst : {true, false} ){
+			for( sv args : {R"(( orderBy:"time" ))", R"(( orderBy:{time:"desc"} ))", ""} ){
+				fs::remove_all( _root );
+				fs::create_directories( _root );
+				let log = Make( "PT0.2S" );
+				ASSERT_TRUE( Daily(*log, 1) );
+				EXPECT_EQ( Beside(*log, args, roundFirst), vector<uint32_t>{1} ) << "round first:  " << roundFirst << ", args:  '" << args << "'";
+				ASSERT_TRUE( waitUntil([&]{ return !fs::exists(File()); }) ) << "no round ran";
+			}
+		}
+	}
+
+	//app-review4 #21:  the round released the bound after the file's lock, so one a flush had lowered meanwhile went with it, and a
+	//query with an end skipped that flush's entries.  What takes the lock after a round finds it released.
+	TEST_F( LogQueryTests, ARoundReleasesTheBoundUnderTheLock ){
+		let log = Make( "PT24H" );
+		for( uint32_t i=0; i<100 && !HasFailure(); ++i ){
+			log->Write( entry(Clock::now(), ELogLevel::Information, i, string(9'000, 'a')) );//a flush by its size.
+			ASSERT_TRUE( waitUntil([&]{ return fs::exists(File()) && (bool)log->TryLockDailyFile(); }) );
+			ASSERT_NE( log->DailyFileStart(), TimePoint::max() );
+			log->Archive();
+			auto lock = log->TryLockDailyFile();
+			for( let end=Clock::now()+20s; !lock && Clock::now()<end; )//spins, to be there as the round lets go.
+				lock = log->TryLockDailyFile();
+			ASSERT_TRUE( lock );
+			ASSERT_FALSE( fs::exists(File()) );
+			EXPECT_EQ( log->DailyFileStart(), TimePoint::max() ) << "round " << i;
+			fs::remove_all( App::ArchiveDayFile(_root, log->Today()).parent_path() );//so each round's is as short.
+		}
+	}
+
+	//A round that failed part-way leaves the daily file with what the days it wrote have already.
+	TEST_F( LogQueryTests, AFailedRoundsEntriesAreAnsweredOnce ){
+		let log = Make( "PT0.2S" );
+		let five = App::ArchiveDayFile( _root, {std::chrono::year{2025}, std::chrono::month{3}, std::chrono::day{5}} );
+		let six = App::ArchiveDayFile( _root, {std::chrono::year{2025}, std::chrono::month{3}, std::chrono::day{6}} );
+		fs::create_directories( fs::path{six}.concat(".tmp") );//a directory where day 6's temp file goes:  its write fails.
+		log->Write( entry(Chrono::ToTimePoint(2025, 3, 5, 12), ELogLevel::Information, 5, "day five") );
+		log->Write( entry(Chrono::ToTimePoint(2025, 3, 6, 12), ELogLevel::Information, 6, "day six") );
+		ASSERT_TRUE( waitUntil([&]{ return fs::exists(five) && (bool)log->TryLockDailyFile(); }) );
+		ASSERT_TRUE( fs::exists(File()) );
+		EXPECT_EQ( Query(*log, R"(( orderBy:"time" ))"), (vector<uint32_t>{5, 6}) );
+		EXPECT_EQ( Query(*log, R"(( orderBy:{time:"desc"} ))"), (vector<uint32_t>{6, 5}) );
+		EXPECT_EQ( Query(*log, ""), (vector<uint32_t>{5, 6}) );
+	}
+
+	//Entries forwarded late are in today's log with times older than an archive's:  a page they fill isn't settled by them.
+	TEST_F( LogQueryTests, LateEntriesDontSettleAPage ){
+		{
+			let log = Make( "PT0.2S" );
+			log->Write( entry(Chrono::ToTimePoint(2025, 3, 7, 12), ELogLevel::Information, 7, "day seven") );
+			log->Write( entry(Chrono::ToTimePoint(2025, 3, 8, 12), ELogLevel::Information, 8, "day eight") );
+			ASSERT_TRUE( waitUntil([&]{ return !fs::exists(File()) && fs::exists(App::ArchiveDayFile(_root, {std::chrono::year{2025}, std::chrono::month{3}, std::chrono::day{8}})); }) );
+			ASSERT_TRUE( waitUntil([&]{ return (bool)log->TryLockDailyFile(); }) );
+		}
+		let log = Make( "PT24H" );//what follows stays in the buffer.
+		for( uint8 hour : {1, 2, 3} )
+			log->Write( entry(Chrono::ToTimePoint(2025, 3, 5, hour), ELogLevel::Information, hour, "late") );
+		EXPECT_EQ( Query(*log, R"(( limit:1, orderBy:{time:"desc"} ))"), vector<uint32_t>{8} );
+		EXPECT_EQ( Query(*log, R"(( limit:3, orderBy:{time:"desc"} ))"), (vector<uint32_t>{8, 7, 3}) );
+		EXPECT_EQ( Query(*log, R"(( limit:2, offset:1, orderBy:{time:"desc"} ))"), (vector<uint32_t>{7, 3}) );
+		EXPECT_EQ( Query(*log, R"(( limit:1, orderBy:"time" ))"), vector<uint32_t>{1} );
+		EXPECT_EQ( Query(*log, R"(( limit:4, orderBy:"time" ))"), (vector<uint32_t>{1, 2, 3, 7}) );
+	}
+
+	//And a page that today's log settles opens no day it doesn't need:  one that is no archive fails a query that reads it.
+	TEST_F( LogQueryTests, ASettledPageReadsNoOlderDay ){
+		let file = App::ArchiveDayFile( _root, {std::chrono::year{2025}, std::chrono::month{3}, std::chrono::day{5}} );
+		fs::create_directories( file.parent_path() );
+		save( file, "not a protobuf" );
+		let log = Make( "PT24H" );
+		log->Write( entry(Clock::now(), ELogLevel::Information, 1, "today") );
+		EXPECT_EQ( Query(*log, R"(( limit:1, orderBy:{time:"desc"} ))"), vector<uint32_t>{1} );
+		EXPECT_THROW( Query(*log, R"(( limit:2, orderBy:{time:"desc"} ))"), Exception );
+	}
+
+	//#13:  a query opens the days within its time bounds, and no day past a page that is no order's, which is time's.
+	TEST_F( LogQueryTests, OpensOnlyTheDaysItNeeds ){
+		let& tz = *std::chrono::locate_zone( "America/New_York" );
+		auto day = []( uint d ){ return std::chrono::year_month_day{ std::chrono::year{2025}, std::chrono::month{3}, std::chrono::day{(unsigned)d} }; };
+		let seven = Chrono::ToTimePoint( 2025, 3, 7, 12 );
+		let eight = Chrono::ToTimePoint( 2025, 3, 8, 12 );
+		{
+			let log = Make( "PT0.2S" );
+			log->Write( entry(seven, ELogLevel::Information, 7, "day seven") );
+			log->Write( entry(eight, ELogLevel::Information, 8, "day eight") );
+			ASSERT_TRUE( waitUntil([&]{ return !fs::exists(File()) && fs::exists(App::ArchiveDayFile(_root, day(8))); }) );
+			ASSERT_TRUE( waitUntil([&]{ return (bool)log->TryLockDailyFile(); }) );
+		}
+		auto corrupt = [&]( uint d ){
+			let file = App::ArchiveDayFile( _root, day(d) );
+			fs::create_directories( file.parent_path() );
+			save( file, "not a protobuf" );
+		};
+		corrupt( 10 );
+		let log = Make( "PT24H" );
+		EXPECT_EQ( Query(*log, "( limit:2 )"), (vector<uint32_t>{7, 8}) );
+		corrupt( 5 );
+		let midnight = ToIsoString( Chrono::DayStart(day(10), tz) );
+		let sixth = ToIsoString( Chrono::DayStart(day(6), tz) );
+		for( sv order : {"", R"(, orderBy:"level")"} ){
+			EXPECT_EQ( Query(*log, Ƒ(R"(( time:{{gte:"{}", lt:"{}"}}{} ))", sixth, midnight, order)), (vector<uint32_t>{7, 8}) );
+			EXPECT_EQ( Query(*log, Ƒ(R"(( time:{{gt:"{}", lte:"{}"}}{} ))", sixth, ToIsoString(eight), order)), (vector<uint32_t>{7, 8}) );
+			EXPECT_EQ( Query(*log, Ƒ(R"(( time:{{eq:"{}"}}{} ))", ToIsoString(seven), order)), vector<uint32_t>{7} );
+			EXPECT_EQ( Query(*log, Ƒ(R"(( time:["{}", "{}"]{} ))", ToIsoString(eight), ToIsoString(seven), order)), (vector<uint32_t>{7, 8}) );
+			EXPECT_THROW( Query(*log, Ƒ(R"(( time:{{gte:"{}", lte:"{}"}}{} ))", sixth, midnight, order)), Exception ) << "the tenth's first instant is the tenth's";
+		}
+	}
+
+	//And /logging/proto/readLimit is the most entries one query answers, whatever limit it names.
+	TEST_F( LogQueryTests, ReadLimitCapsAQuery ){
+		auto five = [&]( jobject settings ){
+			settings["retention"] = nullptr;
+			auto log = Make( "PT24H", move(settings) );
+			for( uint32_t line=1; line<=5; ++line )
+				log->Write( entry(Clock::now()+std::chrono::milliseconds{line}, ELogLevel::Information, line, "today") );
+			return log;
+		};
+		{
+			let log = five( {{"readLimit", 3}} );
+			EXPECT_EQ( Query(*log, ""), (vector<uint32_t>{1, 2, 3}) );
+			EXPECT_EQ( Query(*log, "( limit:10 )"), (vector<uint32_t>{1, 2, 3}) );
+			EXPECT_EQ( Query(*log, "( limit:2 )"), (vector<uint32_t>{1, 2}) );
+			EXPECT_EQ( Query(*log, "( offset:3 )"), (vector<uint32_t>{4, 5}) );
+			EXPECT_EQ( Query(*log, R"(( limit:10, orderBy:{time:"desc"} ))"), (vector<uint32_t>{5, 4, 3}) );
+			auto byVariable = move( QL::Parse("logs( limit:$limit ){ entries{line} }", {{"limit", 10}}, {}).Queries()[0] );
+			EXPECT_EQ( Lines(BlockAwait(App::LogQLAwait{move(byVariable), *log})), (vector<uint32_t>{1, 2, 3}) );
+		}
+		for( auto&& settings : {jobject{}, jobject{{"readLimit", 0}}} ){
+			fs::remove_all( _root );
+			fs::create_directories( _root );
+			EXPECT_EQ( Query(*five(settings), ""), (vector<uint32_t>{1, 2, 3, 4, 5}) ) << serialize( settings );
+		}
+	}
+
+	//A page of an order that isn't time's comes of every day and today's log, as sorting them all would have it.
+	TEST_F( LogQueryTests, APageByLevelIsTheWholeArchives ){
+		constexpr std::array levels{ ELogLevel::Information, ELogLevel::Error, ELogLevel::Debug, ELogLevel::Warning };
+		vector<Logging::Entry> all;
+		for( uint8 day=3; day<=7; ++day ){
+			for( uint8 hour=12; hour<16; ++hour )
+				all.push_back( entry(Chrono::ToTimePoint(2025, 3, day, hour), levels[(day+hour)%levels.size()], day*100u+hour, Ƒ("day {}", day)) );
+		}
+		{
+			let log = Make( "PT0.2S" );
+			for( let& e : all )
+				log->Write( e );
+			ASSERT_TRUE( waitUntil([&]{ return !fs::exists(File()) && fs::exists(App::ArchiveDayFile(_root, {std::chrono::year{2025}, std::chrono::month{3}, std::chrono::day{7}})); }) );
+			ASSERT_TRUE( waitUntil([&]{ return (bool)log->TryLockDailyFile(); }) );
+		}
+		let log = Make( "PT24H" );
+		log->Write( all.emplace_back(entry(Clock::now(), ELogLevel::Warning, 1, "today")) );
+		std::ranges::stable_sort( all, std::greater{}, &Logging::Entry::Level );
+		for( uint offset=0; offset<=all.size(); offset+=4 ){
+			vector<uint32_t> page;
+			for( uint i=offset; i<std::min<uint>(offset+4, all.size()); ++i )
+				page.push_back( all[i].Line );
+			EXPECT_EQ( Query(*log, Ƒ(R"(( limit:4, offset:{}, orderBy:{{level:"desc"}} ))", offset)), page ) << "from " << offset;
+		}
+	}
+
+	//#12:  a flush or a round waits for the daily file's read, not for what the query does with it.
+	TEST_F( LogQueryTests, TheReadLetsTheLockGoBeforeItsCallerGoesOn ){
+		let log = Make( "PT0.2S" );
+		ASSERT_TRUE( Daily(*log, 1) );
+		bool free{};
+		std::latch done{ 1 };
+		let read = [&]()->App::DailyLoadAwait::Task{
+			co_await App::DailyLoadAwait{ *log };
+			free = (bool)log->TryLockDailyFile();
+			done.count_down();
+		};
+		read();
+		done.wait();
+		EXPECT_TRUE( free );
+	}
+
 	//#719: the sweep removes each day's archive past /logging/proto/retention while the process runs.
 	struct RetentionTests : DailyFileLayerTests{
 	protected:
@@ -1179,9 +1509,10 @@ namespace Jde::App::Tests{
 		save( shared.parent_path()/"notes.txt", "an operator's" );
 		Logging::Capture lines{ ELogLevel::Information };
 		Logging::ClearMemory();
+		let start = steady_clock::now();
 		let log = Make( "PT0.2S", {} );
-		EXPECT_TRUE( fs::exists(past) ) << "the sweep ran before its delay";
 		ASSERT_TRUE( waitUntil([&]{ return Said(ELogLevel::Information, {"Removed 3 days", _root.string()})==1; }) );
+		EXPECT_GE( steady_clock::now()-start, 200ms ) << "the sweep ran before its delay";
 		EXPECT_TRUE( fs::exists(kept) ) << "the day a year back is within the year";
 		EXPECT_FALSE( fs::exists(past) );
 		EXPECT_FALSE( fs::exists(old.parent_path().parent_path()) ) << "the month it emptied stayed";
@@ -1191,14 +1522,22 @@ namespace Jde::App::Tests{
 
 	//A round writes the day files under the daily file's lock, so the sweep takes it for each day it removes.
 	TEST_F( RetentionTests, ADayWaitsForTheDailyFilesLock ){
-		Plant( Cutoff("P1M") );
-		let past = Plant( Earlier(Cutoff("P1M"), 1) );
-		let log = Make( "PT0.2S", {{"retention", "P1M"}} );
-		{
-			auto lock = log->TryLockDailyFile();
-			ASSERT_TRUE( lock );
-			EXPECT_FALSE( waitUntil([&]{ return !fs::exists(past); }, 1s) ) << "a day went while another held the lock";
+		let cutoff = Cutoff( "P1M" );
+		Plant( cutoff );
+		let past = App::ArchiveDayFile( _root, Earlier(cutoff, 1) );
+		up<App::ProtoLog> log;
+		CoGuard lock;
+		for( uint i=0; i<10 && !lock; ++i ){//again, where the sweep came before the lock.
+			log.reset();
+			Plant( Earlier(cutoff, 1) );
+			log = Make( "PT0.2S", {{"retention", "P1M"}} );
+			lock = log->TryLockDailyFile();
+			if( !fs::exists(past) )
+				lock.unlock();
 		}
+		ASSERT_TRUE( lock );
+		EXPECT_FALSE( waitUntil([&]{ return !fs::exists(past); }, 1s) ) << "a day went while another held the lock";
+		lock.unlock();
 		EXPECT_TRUE( waitUntil([&]{ return !fs::exists(past); }) );
 	}
 
@@ -1353,9 +1692,10 @@ namespace Jde::App::Tests{
 		let size = fs::file_size( past );
 		Logging::Capture said{ Information };
 		Logging::ClearMemory();
+		let start = steady_clock::now();
 		let log = mu<App::ProtoLog>( jobject{{"path", _root.string()}, {"delay", "PT0.2S"}, {"timeZone", "America/New_York"}} );
-		EXPECT_EQ( Lines(past).size(), 5u ) << "the sweep ran before its delay";
 		ASSERT_TRUE( Swept(Information, "Trimmed 1 days") );
+		EXPECT_GE( steady_clock::now()-start, 200ms ) << "the sweep ran before its delay";
 		EXPECT_TRUE( Said(Information, {Ƒ("2 entries, {} bytes", size-fs::file_size(past))}) );
 
 		EXPECT_EQ( Lines(past), (vector<uint32>{2, 3, 5}) );
@@ -1704,9 +2044,10 @@ namespace Jde::App::Tests{
 		let size = fs::file_size( past )+fs::file_size( old );
 		Logging::Capture said{ ELogLevel::Information };
 		Logging::ClearMemory();
+		let start = steady_clock::now();
 		let log = Make( "PT0.2S", {{"retention", nullptr}, {"zip", "P7D"}} );
-		EXPECT_TRUE( fs::exists(past) ) << "the sweep ran before its delay";
 		ASSERT_TRUE( Swept(ELogLevel::Information, "Zipped 2 days") );
+		EXPECT_GE( steady_clock::now()-start, 200ms ) << "the sweep ran before its delay";
 		EXPECT_EQ( Said(ELogLevel::Information, {Ƒ("{} bytes saved", size-fs::file_size(Zipped(past))-fs::file_size(Zipped(old)))}), 1u );
 
 		EXPECT_FALSE( fs::exists(past) );

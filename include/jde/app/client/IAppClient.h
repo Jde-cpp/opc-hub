@@ -38,7 +38,8 @@ namespace Jde::App::Client{
 		//in-process - the socket bodies stay the default.
 		β UserPK()Ι->Jde::UserPK{ auto p=LoadSession(); return p ? p->UserPK() : Jde::UserPK{0}; }
 		β QLServer()Ε->sp<QL::IQL>{ auto p=Session(); return p->QLServer(); }
-		α PublicKey()Ι->const Crypto::PublicKey& override{ return ServerPublicKey; }
+		α PublicKey()Ι->Crypto::PublicKey override{ lg _{_sessionMutex}; return _serverPublicKey; }
+		α SetPublicKey( Crypto::PublicKey key )ι->void{ lg _{_sessionMutex}; _serverPublicKey = move(key); }
 
 		α SessionInfoAwait( SessionPK sessionPK, bool hasSocket=false, SRCE )ι->up<TAwait<Web::FromServer::SessionInfo>> override;
 		β AddSession( str domain, str loginName, Access::ProviderPK providerPK, str userEndPoint, bool isSocket, SRCE )ε->up<TAwait<Web::FromServer::SessionInfo>>;//up<TAwait>, as SessionInfoAwait: the socket and the in-process implementations differ in type.
@@ -47,7 +48,6 @@ namespace Jde::App::Client{
 		α CloseSocketSession( bool terminate, SL sl )ι->void;
 		α SessionId()Ι->SessionPK{ auto p=LoadSession(); return p ? p->SessionId() : SessionPK{}; }
 		α Subscribe( string&& query, jobject variables, sp<QL::IListener> listener, SRCE )ε->await<jarray>;
-		α Unsubscribe( sp<QL::IListener> listener, vector<QL::SubscriptionId> ids, SRCE )ε->void;
 
 		string ResourceSchema;
 		optional<Crypto::CryptoSettings> SslSettings;
@@ -56,7 +56,6 @@ namespace Jde::App::Client{
 		α Enroll( const jobject& http, sv certInstance={} )ε->void;
 		//`user` given `allowed` on `schema`'s `slug` resource - its root - by a direct acl.
 		α GrantRights( Jde::UserPK user, Access::ERights allowed, sv schema, sv slug )ε->void;
-		Crypto::PublicKey ServerPublicKey;
 		vector<sp<DB::AppSchema>> SubscriptionSchemas;
 		β Write( vector<Logging::Entry>&& entries )ι->bool;
 	private:
@@ -69,6 +68,7 @@ namespace Jde::App::Client{
 
 		mutable mutex _sessionMutex;
 		sp<AppClientSocketSession> _session;
+		Crypto::PublicKey _serverPublicKey;
 		sp<Access::Authorize> _acl;
 		sp<Access::AccessListener> _listener;
 		optional<Access::Client::Context> _accessContext;

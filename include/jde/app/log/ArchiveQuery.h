@@ -11,7 +11,8 @@ namespace Jde::App{
 	//plain one is the day's.
 	α ZippedArchive( const fs::path& archive )ι->fs::path;
 	α ArchiveDayFiles( const fs::path& root )ε->flat_map<std::chrono::year_month_day, fs::path>;
-	//A logs query's time bounds, from its filter's `time` criteria:  what today's log is read for.
+	//A logs query's time bounds, from Start up to End, which every one of its filter's `time` criteria holds to:  what it reads
+	//for.  A criterion whose literal is no time sets none, since the filter compares that as text.
 	struct Bounds final{ optional<TimePoint> Start; optional<TimePoint> End; };
 	α TimeBounds( const QL::Filter& filter )ε->Bounds;
 
@@ -44,12 +45,20 @@ namespace Jde::App{
 		explicit ArchiveQuery( flat_set<ProgInstPK> hidden )ι:_hidden{ move(hidden) }{}
 		ArchiveQuery( const LogFilter& filter, vector<Log::Proto::FileEntry>&& entries, flat_set<ProgInstPK> hidden={} )ε;
 		α operator=( ArchiveQuery&& x )ι->ArchiveQuery& = default;
-		//The daily file's records, or an archive's:  every string first, then each entry the filter keeps.
+		//The daily file's records, or an archive's:  every string first, then each entry the filter keeps.  One that an earlier
+		//Append took is left out:  an archive has an entry of today's log when a round moved it since that was read, or archived
+		//its day and then failed.
 		α Append( const LogFilter& filter, vector<Log::Proto::FileEntry>&& entries )ε->void;
 		α ToJson( const QL::TableQL& ql )Ι->jobject;
-		α IsComplete( const QL::Input& input )Ι->bool;
+		//Once a file is in, lets go of what can't be on the page:  each entry past its last, and the strings none that stays names.
+		//An entry it drops can come again, from an archive, and ranks past the page again.
+		α Trim( const QL::Input& input )ι->void;
+		//Whether the page is settled with only unread's times, both set, still to read:  an order by time, which is no order's,
+		//puts all of it before them.
+		α IsComplete( const QL::Input& input, const Bounds& unread )Ι->bool;
 		α EntrySize()Ι->uint;
-		α Sort( const vector<std::pair<string,bool>>& orderBy )Ι->vector<Log::Proto::LogEntryFile>;
+		//The first `most` in order, each tie in time's and then arrival's.  Entries' own, so good until that changes.
+		α Sort( const vector<std::pair<string,bool>>& orderBy, uint most=std::numeric_limits<uint>::max() )Ι->vector<const Log::Proto::LogEntryFile*>;
 		std::map<TimePoint,vector<Log::Proto::LogEntryFile>> Entries;
 		StringTable Strings;
 	private:

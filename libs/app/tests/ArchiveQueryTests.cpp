@@ -19,10 +19,10 @@ namespace Jde::App::Tests{
 		auto ql = table( "logs" );
 		return load( entries, ql );
 	}
-	Ω lines( const vector<Log::Proto::LogEntryFile>& entries )ι->vector<uint32_t>{
+	Ω lines( const vector<const Log::Proto::LogEntryFile*>& entries )ι->vector<uint32_t>{
 		vector<uint32_t> y;
-		for( let& e : entries )
-			y.push_back( e.line() );
+		for( let e : entries )
+			y.push_back( e->line() );
 		return y;
 	}
 
@@ -173,32 +173,144 @@ namespace Jde::App::Tests{
 		EXPECT_EQ( lines(load(entries, ql).Sort({})), (vector<uint32_t>{1}) ) << "1 has alpha among its args; 2 does not; 3 has no args to match with";
 	}
 
-	//IsComplete is what stops the reader walking further back through the archived days.  It can only answer for a
+	//IsComplete is what stops the reader walking further through the archived days.  It can only answer for a
 	//time-ordered page:  any other order needs every entry before the first one can be named.
 	TEST( ArchiveQueryTests, IsComplete ){
 		let af = load( {entry(tp(0), ELogLevel::Information, 1, "a"), entry(tp(1), ELogLevel::Information, 2, "b"), entry(tp(2), ELogLevel::Information, 3, "c")} );
-		EXPECT_FALSE( af.IsComplete(table("logs", R"({orderBy: "time"})")) );              //no limit -> read it all.
-		EXPECT_FALSE( af.IsComplete(table("logs", R"({limit: 2})")) );                     //no orderBy.
-		EXPECT_FALSE( af.IsComplete(table("logs", R"({limit: 2, orderBy: "level"})")) );
-		EXPECT_TRUE( af.IsComplete(table("logs", R"({limit: 2, orderBy: "time"})")) );
-		EXPECT_TRUE( af.IsComplete(table("logs", R"({limit: 3, orderBy: "time"})")) );
-		EXPECT_FALSE( af.IsComplete(table("logs", R"({limit: 3, offset: 1, orderBy: "time"})")) ); //offset counts against the limit.
+		const Bounds later{ tp(3), tp(4) };
+		EXPECT_FALSE( af.IsComplete(table("logs", R"({orderBy: "time"})"), later) );              //no limit -> read it all.
+		EXPECT_TRUE( af.IsComplete(table("logs", R"({limit: 2})"), later) );                      //no orderBy is time's, ascending.
+		EXPECT_FALSE( af.IsComplete(table("logs", R"({limit: 2, orderBy: "level"})"), later) );
+		EXPECT_TRUE( af.IsComplete(table("logs", R"({limit: 2, orderBy: "time"})"), later) );
+		EXPECT_TRUE( af.IsComplete(table("logs", R"({limit: 3, orderBy: "time"})"), later) );
+		EXPECT_FALSE( af.IsComplete(table("logs", R"({limit: 3, offset: 1, orderBy: "time"})"), later) ); //offset counts against the limit.
 	}
 
-	//T10: descending time was never asserted, and it is the order the page actually asks for (web log-entry.ts) - the one
-	//IsComplete has to answer for, since LoadArchives' *reverse* walk is the branch every non-ascending order takes and
-	//the early stop is the only thing that keeps a limited page off the whole history.  Direction is not read at all: the
-	//check is on the first key's name, which is right for both walks - a day's entries never outrank another day's on
-	//time, so once a page is full nothing further back can displace it either way round.
+	//T10: descending time is the order the page actually asks for (web log-entry.ts), and the early stop is the only thing
+	//that keeps a limited page off the whole history.
 	TEST( ArchiveQueryTests, IsCompleteForDescendingTime ){
-		let af = load( {entry(tp(0), ELogLevel::Information, 1, "a"), entry(tp(1), ELogLevel::Information, 2, "b"), entry(tp(2), ELogLevel::Information, 3, "c")} );
-		EXPECT_TRUE( af.IsComplete(table("logs", R"({limit: 2, orderBy: {time: "desc"}})")) );
-		EXPECT_TRUE( af.IsComplete(table("logs", R"({limit: 2, orderBy: {time: "asc"}})")) ) << "the explicit spelling of the bare string above";
-		EXPECT_FALSE( af.IsComplete(table("logs", R"({orderBy: {time: "desc"}})")) ) << "no limit - read it all, whichever way round";
-		EXPECT_FALSE( af.IsComplete(table("logs", R"({limit: 4, orderBy: {time: "desc"}})")) ) << "the page is not full yet";
-		EXPECT_FALSE( af.IsComplete(table("logs", R"({limit: 2, orderBy: {level: "desc"}})")) ) << "a non-time first key needs every entry before the first can be named";
+		let af = load( {entry(tp(1), ELogLevel::Information, 1, "a"), entry(tp(2), ELogLevel::Information, 2, "b"), entry(tp(3), ELogLevel::Information, 3, "c")} );
+		const Bounds earlier{ tp(0), tp(1) };
+		EXPECT_TRUE( af.IsComplete(table("logs", R"({limit: 2, orderBy: {time: "desc"}})"), earlier) );
+		EXPECT_TRUE( af.IsComplete(table("logs", R"({limit: 2, orderBy: {time: "asc"}})"), {tp(4), tp(5)}) ) << "the explicit spelling of the bare string above";
+		EXPECT_FALSE( af.IsComplete(table("logs", R"({orderBy: {time: "desc"}})"), earlier) ) << "no limit - read it all, whichever way round";
+		EXPECT_FALSE( af.IsComplete(table("logs", R"({limit: 4, orderBy: {time: "desc"}})"), earlier) ) << "the page is not full yet";
+		EXPECT_FALSE( af.IsComplete(table("logs", R"({limit: 2, orderBy: {level: "desc"}})"), earlier) ) << "a non-time first key needs every entry before the first can be named";
 		//A secondary key only breaks ties within one timestamp, and two days cannot share one, so time-first still stops.
-		EXPECT_TRUE( af.IsComplete(table("logs", R"({limit: 2, orderBy: [{time: "desc"}, {level: "asc"}]})")) );
+		EXPECT_TRUE( af.IsComplete(table("logs", R"({limit: 2, orderBy: [{time: "desc"}, {level: "asc"}]})"), earlier) );
+	}
+
+	//app-review4 #9:  a full page isn't a settled one while a day still to read can hold an entry that comes before its last.
+	TEST( ArchiveQueryTests, IsCompleteOnlyWhenNothingUnreadComesBeforeThePagesLast ){
+		let af = load( {entry(tp(10), ELogLevel::Information, 1, "a"), entry(tp(20), ELogLevel::Information, 2, "b"), entry(tp(30), ELogLevel::Information, 3, "c")} );
+		auto desc = table( "logs", R"({limit: 2, orderBy: {time: "desc"}})" );//3 and 2.
+		EXPECT_TRUE( af.IsComplete(desc, {tp(0), tp(20)}) ) << "an unread time is before its end";
+		EXPECT_FALSE( af.IsComplete(desc, {tp(0), tp(21)}) );
+		EXPECT_FALSE( af.IsComplete(desc, {tp(40), tp(50)}) );
+		auto asc = table( "logs", R"({limit: 2, orderBy: "time"})" );//1 and 2.
+		EXPECT_TRUE( af.IsComplete(asc, {tp(21), tp(40)}) );
+		EXPECT_FALSE( af.IsComplete(asc, {tp(20), tp(40)}) ) << "an entry at the same time can sort first by another key";
+		EXPECT_FALSE( af.IsComplete(asc, {tp(0), tp(5)}) );
+	}
+
+	//And an entry in both today's log and an archive, as a round leaves one that moves between the two reads, is taken once.
+	TEST( ArchiveQueryTests, AnEntryOfTwoReadsIsTakenOnce ){
+		let a = entry( tp(0), ELogLevel::Information, 1, "both {}", {"a"} );
+		let sameTime = entry( tp(0), ELogLevel::Information, 2, "both {}", {"a"} );
+		let otherArg = entry( tp(0), ELogLevel::Information, 1, "both {}", {"b"} );
+		let b = entry( tp(1), ELogLevel::Information, 3, "one" );
+		auto ql = table( "logs" );
+		ArchiveQuery query{ ql, fileEntries({a, a, b}) };
+		EXPECT_EQ( query.EntrySize(), 3u ) << "one read's own repeats are entries";
+		query.Append( ql, archiveRecords({a, sameTime, otherArg}) );
+		EXPECT_EQ( lines(query.Sort({})), (vector<uint32_t>{1, 1, 2, 1, 3}) ) << "a once more than today's log has it, or another entry of its time left out";
+		query.Append( ql, archiveRecords({b, b}) );
+		EXPECT_EQ( std::ranges::count(lines(query.Sort({})), 3u), 2 ) << "as many as the read with the most";
+	}
+
+	//app-review4 #13:  a query reads a day at a time and holds only its page between them, so an order that isn't time's, which
+	//needs every day, doesn't hold them all.
+	constexpr std::array<sv,7> orders{ "", R"(, orderBy: "time")", R"(, orderBy: {time: "desc"})", R"(, orderBy: {level: "desc"})", R"(, orderBy: "message")", R"(, orderBy: "file")", R"(, orderBy: [{level: "asc"}, {time: "desc"}])" };
+
+	TEST( ArchiveQueryTests, SortToMostIsTheFullSortsStart ){
+		vector<Logging::Entry> entries;
+		for( uint32_t i=0; i<64; ++i )
+			entries.push_back( entry(tp(i/3), i%3 ? ELogLevel::Information : ELogLevel::Error, i+1, Ƒ("m{}", i%5), {}, Ƒ("{}.cpp", i%4)) );
+		let af = load( entries );
+		for( let order : orders ){
+			let ql = table( "logs", Ƒ("{{limit: 1{}}}", order) );
+			let all = lines( af.Sort(ql.OrderByJson()) );
+			ASSERT_EQ( all.size(), entries.size() );
+			for( uint most : {0, 1, 7, 63, 64, 100} )
+				EXPECT_EQ( lines(af.Sort(ql.OrderByJson(), most)), vector<uint32_t>(all.begin(), all.begin()+(int)std::min<uint>(most, all.size())) ) << most << " of '" << order << "'";
+		}
+	}
+
+	TEST( ArchiveQueryTests, TrimHoldsThePageAlone ){
+		//Files whose times overlap and tie, each with some of the last one's entries, as a round leaves them.
+		vector<vector<Logging::Entry>> files;
+		for( uint32_t file=0; file<4; ++file ){
+			auto& entries = files.emplace_back();
+			if( file )
+				entries.insert( entries.end(), files[file-1].begin()+10, files[file-1].begin()+25 );
+			for( uint32_t i=0; i<40; ++i ){
+				let line = file*100+i;
+				entries.push_back( entry(tp(i*7%50), i%4 ? ELogLevel::Information : ELogLevel::Error, line, Ƒ("m{} {{}}", i%6), {Ƒ("arg{}", line)}, Ƒ("{}.cpp", i%5)) );
+			}
+		}
+		for( let order : orders ){
+			for( sv page : {"limit: 5", "limit: 5, offset: 10", "limit: 500"} ){
+				auto ql = table( "logs", Ƒ("{{{}{}}}", page, order) );
+				addTable( ql, "entries", {"line", "message"} );
+				addTable( ql, "strings", {"id", "value"} );
+				ArchiveQuery whole, trimmed;
+				for( let& entries : files ){
+					whole.Append( ql, archiveRecords(entries) );
+					trimmed.Append( ql, archiveRecords(entries) );
+					trimmed.Trim( ql );
+					EXPECT_LE( trimmed.EntrySize(), ql.Limit()+ql.Offset() );
+					for( let kind : StringKinds )
+						EXPECT_LE( trimmed.Strings[kind].size(), trimmed.EntrySize() );
+				}
+				EXPECT_EQ( whole.EntrySize(), 160u );
+				EXPECT_EQ( trimmed.ToJson(ql), whole.ToJson(ql) ) << page << order;
+			}
+		}
+	}
+
+	TEST( ArchiveQueryTests, TrimLeavesNoStringOfAnEntryTheFilterLeftOut ){
+		let entries = vector<Logging::Entry>{ entry(tp(0), ELogLevel::Information, 1, "kept {}", {"a"}), entry(tp(1), ELogLevel::Debug, 2, "left out {}", {"b"}) };
+		for( sv limit : {"", ", limit: 10"} ){
+			auto ql = table( "logs", Ƒ("{{level: 2{}}}", limit) );
+			auto af = load( entries, ql );
+			af.Trim( ql );
+			EXPECT_EQ( lines(af.Sort({})), vector<uint32_t>{1} );
+			EXPECT_EQ( af.Strings[EStringKind::Template].size(), 1u );
+			EXPECT_EQ( af.Strings[EStringKind::Arg].size(), 1u );
+		}
+	}
+
+	//The days a query opens are its time bounds':  each operator sets its own, and together they narrow.
+	TEST( ArchiveQueryTests, TimeBoundsHoldEveryCriterion ){
+		constexpr Duration tick{ 1 };
+		auto at = []( uint seconds ){ return Ƒ( "\"{}\"", ToIsoString(tp(seconds)) ); };
+		struct Case final{ string Criteria; optional<TimePoint> Start; optional<TimePoint> End; };
+		for( let& [criteria, start, end] : vector<Case>{
+			{ Ƒ("{{gt: {}}}", at(1)), tp(1), {} },
+			{ Ƒ("{{gte: {}}}", at(1)), tp(1), {} },
+			{ Ƒ("{{lt: {}}}", at(2)), {}, tp(2) },
+			{ Ƒ("{{lte: {}}}", at(2)), {}, tp(2)+tick },
+			{ Ƒ("{{gte: {}, lte: {}}}", at(1), at(2)), tp(1), tp(2)+tick },
+			{ Ƒ("{{lt: {}, lte: {}, gt: {}, gte: {}}}", at(2), at(5), at(1), at(0)), tp(1), tp(2) },
+			{ Ƒ("{{eq: {}}}", at(3)), tp(3), tp(3)+tick },
+			{ at(3), tp(3), tp(3)+tick },
+			{ Ƒ("[{}, {}, {}]", at(3), at(1), at(2)), tp(1), tp(3)+tick },
+			{ Ƒ("{{ne: {}}}", at(1)), {}, {} },
+			{ R"({gt: "2023-11"})", {}, {} }
+		} ){
+			let bounds = TimeBounds( table("logs", Ƒ("{{time: {}}}", criteria)).Filter() );
+			EXPECT_TRUE( bounds.Start==start && bounds.End==end ) << criteria;
+		}
 	}
 
 	TEST( ArchiveQueryTests, SortDefaultsToTimeAscending ){

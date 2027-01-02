@@ -28,7 +28,6 @@ namespace Jde::App::Client{
 		α QLServer()ι{ return _qlServer; }
 
 		α ListenRemote( sp<QL::IListener> listener, QL::Subscription&& sub )ι->void;
-		α StopListenRemote( sp<QL::IListener> listener, vector<QL::SubscriptionId> ids )ι->flat_set<QL::SubscriptionId>;//returns the ids removed - the caller unsubscribes server side, e.g. IQL::Unsubscribe.
 		α ClearSubscriptions()ι->void;//what the close does: the ids died with the socket.  Remembered requests are untouched - that is what a reconnect replays.
 		α OnSubscription( const jobject& m, QL::SubscriptionId clientId )ι->void;
 		α WriteLogs( vector<Logging::Entry>&& entries )ι->void;
@@ -42,10 +41,8 @@ namespace Jde::App::Client{
 		}
 		α ListenersFor( QL::SubscriptionId id )Ι->flat_set<sp<QL::IListener>>;
 		α ClientQuery( Proto::FromServer::ClientQuery proto, Jde::UserPK executer, RequestId requestId )ι->Web::SessionTask;
-		α Execute( string&& bytes, optional<Jde::UserPK> userPK, RequestId clientRequestId, uint8 depth )ι->void;
 		α WriteException( runtime_error&&, RequestId requestId )ι->void;
 		α WriteException( string&& e, RequestId requestId )ι->void;
-		α ProcessTransmission( Proto::FromServer::Transmission&& t, optional<Jde::UserPK> userPK, optional<RequestId> clientRequestId, uint8 depth )ι->void;
 		α Fail( Web::Client::PendingTask&& task, Exception&& e, RequestId requestId )ι->void;
 		α OnRead( Proto::FromServer::Transmission&& transmission )ι->void override;
 		α OnClose( beast::error_code ec )ι->void override;
@@ -60,13 +57,13 @@ namespace Jde::App::Client{
 		concurrent_flat_map<RequestId, SubscriptionRequest> _subscriptionRequests;
 		mutable absl::Mutex _subsMutex;
 		flat_map<QL::SubscriptionId,flat_set<sp<QL::IListener>>> _subs ABSL_GUARDED_BY(_subsMutex);
-		//Held while a batch is built and queued, so batches reach the socket in the order their Strings were sent:  RemoteLog's
-		//rounds post their writes, which can run at once.
+		//Held while a batch is built and queued, so batches reach the socket in the order their Strings were sent:  a round of
+		//RemoteLog's and its shutdown, which waits only so long for one, can write at once.
 		absl::Mutex _logMutex;
 		LogProto::SentStrings _logStrings ABSL_GUARDED_BY(_logMutex);
 #ifdef TESTS
 	public:
-		α ProcessTransmissionTest( Proto::FromServer::Transmission&& t, optional<Jde::UserPK> userPK, optional<RequestId> clientRequestId, uint8 depth )ι->void{ ProcessTransmission( move(t), userPK, clientRequestId, depth ); }
+		α OnReadTest( Proto::FromServer::Transmission&& t )ι->void{ OnRead( move(t) ); }
 #endif
 	};
 }

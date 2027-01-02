@@ -412,6 +412,11 @@ namespace Jde::App{
 			if( fs::remove(dailyPath, ec); ec )//the archives are written, but the round's postcondition - the daily file is gone - does not hold, so say so.
 				throw IO::IOException{ dailyPath, (uint32)ec.value(), Ƒ("Could not remove the archived daily file: {}", ec.message()), _sl };
 			file.Removed();
+			//Nothing in a file is behind the bound now.  Parked before the lock is let go, since a flush that follows writes a file
+			//that is;  and only when no entry came during the round, which would be in the buffer or that flush's batch.
+			ul _{ _log._mutex };
+			if( _log._toSave.empty() && !_log._inFlight )
+				_log._dailyFileStart = TimePoint::max();
 		}
 		catch( runtime_error& e ){
 			lock.unlock();//the daily file survives a failed round - drop the lock so the next flush & round can proceed.
