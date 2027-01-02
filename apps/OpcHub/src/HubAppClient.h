@@ -12,7 +12,7 @@ namespace Jde::Opc::Hub{
 		α Connected()Ι->bool override{ return true; }
 		α QLServer()Ε->sp<QL::IQL> override;
 		α UserPK()Ι->Jde::UserPK override{ return Jde::UserPK{Jde::UserPK::System}; }//as LocalClient: the hub is the AppServer.
-		α PublicKey()Ι->const Crypto::PublicKey& override;//the AppServer's - the key that signs the JWTs the gateway verifies.
+		α PublicKey()Ι->Crypto::PublicKey override;//the AppServer's - the key that signs the JWTs the gateway verifies.
 		//The session lookup a short issued token and a renewal make on the gateway's endpoint (UAAccess), answered from this
 		//listener's sessions as the AppServer answers a registered instance's ask:  Extend, which slides a live session and
 		//revives no expired one.  Not IAppClient's socket round trip, and no longer IApp's empty pointer, which the endpoint dereferenced.

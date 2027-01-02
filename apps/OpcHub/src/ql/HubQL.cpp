@@ -23,8 +23,8 @@ namespace Jde::Opc::Hub{
 	α HubQL::BatchMutation( QL::MutationQL& m, QL::Creds creds, sp<QL::Batch> batch, SL sl )ι->up<TAwait<jvalue>>{
 		return Gateway::BatchMutation( m, move(creds), move(batch), sl );
 	}
-	α HubQL::StatusQuery( QL::TableQL&& ql, QL::Creds executer, SL sl )ε->jobject{
-		auto y = App::AppQL::StatusQuery( move(ql), executer, sl );//the base gates it.
+	α HubQL::Status()ι->jobject{
+		auto y = App::AppQL::Status();
 		Gateway::AddStatusCounts( y );
 		return y;
 	}

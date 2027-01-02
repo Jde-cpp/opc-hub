@@ -12,6 +12,7 @@ namespace Jde::Opc::Hub{
 		α CustomQuery( QL::TableQL& ql, QL::Creds executer, SL sl )ι->up<TAwait<jvalue>> override;
 		α CustomMutation( QL::MutationQL& ql, QL::Creds executer, SL sl )ι->up<TAwait<jvalue>> override;
 		α BatchMutation( QL::MutationQL& ql, QL::Creds executer, sp<QL::Batch> batch, SL sl )ι->up<TAwait<jvalue>> override;//the gateway's:  the AppServer's custom mutations join no request of several.
-		α StatusQuery( QL::TableQL&& ql, QL::Creds executer, SL sl )ε->jobject override;
+	protected:
+		α Status()ι->jobject override;
 	};
 }

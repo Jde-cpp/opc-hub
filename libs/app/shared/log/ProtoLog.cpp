@@ -90,6 +90,7 @@ namespace Jde::App{
 		_retention{ age(settings, "retention", "P1Y", "removes") },
 		_trim{ trimAges(settings) },
 		_zip{ age(settings, "zip", nullopt, "zips") },
+		_readLimit{ Json::FindNumber<uint>(settings, "readLimit").value_or(10'000) },
 		_fileSource{ "proto.file", Json::FindObject(settings, "file"), jobject{{"default", "Warning"}, {"exception", "Trace"}} },
 		_functionSource{ "proto.function", Json::FindObject(settings, "function"), jobject{{"default", "None"}, {"exception", "Trace"}} }{
 		_file.Path = DailyFile();
@@ -206,14 +207,14 @@ namespace Jde::App{
 		let firstDrop = Cap();//M5: the buffer grows between retries too, not only on the failures themselves.
 		//Once stopped, the buffer waits for Shutdown, which writes it itself:  a flush started now can suspend on an executor
 		//already gone, never to resume, and ~ProtoLog waits for it until the shutdown watchdog ends the process.
-		if( _toSaveBytes>=_delaySize && !_flushFailed && !Stopping() )
+		if( FlushDue() )
 			Save();//unlocks _mutex.
 		else{
 			ArmTimer();
 			_mutex.unlock();
 		}
 		if( firstDrop )//outside the lock - this reaches the other loggers.
-			WARN( "The daily log buffer passed its {:L} byte cap while '{}' was unwritable - dropping the oldest.", MaxSize(), DailyFile().string() );
+			WARN( "The daily log buffer passed its {:L} byte cap while '{}' took no writes - dropping the oldest.", MaxSize(), DailyFile().string() );
 	}
 	α ProtoLog::Add( FileEntry&& record )ι->void{
 		_toSaveBytes += (uint)record.ByteSizeLong();//its frame in the file:  a FileEntry with one member serializes as that field.
@@ -225,54 +226,82 @@ namespace Jde::App{
 	}
 
 	//M5: the daily file has been unwritable (ENOSPC, EIO, a path made read-only) for as long as it took to pass the cap.  Trims the
-	//oldest, down to half the cap.
+	//oldest, down to half the cap:  what stays is the newest entries, and each string one of them names, whose record can be from
+	//before them.  The newest stays whatever its size.
 	//_dailyFileStart is deliberately left where it is: it is a lower bound, and one that is too low only costs a read.
 	α ProtoLog::Drop()ι->uint{
-		let target = MaxSize()/2;
-		uint dropped{};
-		auto p = _toSave.begin();
-		for( ; p!=_toSave.end() && _toSaveBytes-dropped>target; ++p )
-			dropped += (uint)p->ByteSizeLong();
-		_toSave.erase( _toSave.begin(), p );
-		_toSaveBytes -= dropped;
-		//The dropped prefix may have held the only copy of a string a surviving entry names.  Clearing makes the next entry
-		//re-emit it, and that is enough: ArchiveQuery collects every string in a pass of its own before resolving any entry,
-		//so a record written *after* the entry naming it still resolves it.
+		absl::flat_hash_map<uuid,uint,std::hash<uuid>> strings;//their bytes.
+		for( let& r : _toSave ){
+			if( r.has_str() )
+				strings.try_emplace( ToGuid(r.str().id()), (uint)r.ByteSizeLong() );
+		}
+		absl::flat_hash_set<uuid,std::hash<uuid>> named;
+		uint kept{};
+		auto oldest = _toSave.end();//of the entries that stay.
+		for( auto p=_toSave.end(); p!=_toSave.begin(); ){
+			if( !(--p)->has_entry() )
+				continue;
+			uint bytes = p->ByteSizeLong();
+			vector<uuid> added;
+			ForEachStringId( p->entry(), [&]( EStringKind, const string& idBytes ){
+				let id = ToGuid( idBytes );
+				if( let s = strings.find(id); s!=strings.end() && named.insert(id).second ){
+					bytes += s->second;
+					added.push_back( id );
+				}
+			});
+			if( kept && kept+bytes>MaxSize()/2 ){
+				for( let& id : added )
+					named.erase( id );
+				break;
+			}
+			kept += bytes;
+			oldest = p;
+		}
+		auto end = _toSave.begin();
+		for( auto p=_toSave.begin(); p!=_toSave.end(); ++p ){
+			if( p->has_str() ? named.erase(ToGuid(p->str().id()))>0 : p>=oldest )//a string once:  Clear below has the next entry to name it write it again.
+				*end++ = move( *p );
+		}
+		_toSave.erase( end, _toSave.end() );
 		_cache.Clear();
-		return dropped;
+		return std::exchange( _toSaveBytes, kept )-kept;
 	}
-	//L1: the buffer, plus every batch that has left it and not yet reached the file.  In flush order, and older than anything still
-	//buffered - so a query sees the same entries in the same order whether or not a flush happens to be waiting on the key.
+	//L1: the buffer, after the batch that has left it and not yet reached the file - so a query sees the same entries in the same
+	//order whether or not a flush happens to be waiting on the key.
 	α ProtoLog::Entries()Ε->vector<FileEntry>{
 		ul _{ _mutex };
-		vector<FileEntry> y;
-		for( let& [_, batch] : _inFlight )
-			y.insert( y.end(), batch.begin(), batch.end() );
+		auto y = _inFlight ? *_inFlight : vector<FileEntry>{};
 		y.insert( y.end(), _toSave.begin(), _toSave.end() );
 		return y;
 	}
+	α ProtoLog::Flush()ι->void{
+		if( !_inFlight )
+			Save();//unlocks _mutex.
+		else
+			_mutex.unlock();
+	}
 	α ProtoLog::Save()ι->VoidAwait::Task{
 		Running _{ *this };//M9: this frame resumes into `this` - ~ProtoLog waits for it.
-		auto toSave = move( _toSave );
-		let flushId = ++_flushId;
-		_inFlight.emplace( flushId, toSave );//L1: visible here until it is durable - the copy is one batch.
+		let batch = ms<vector<FileEntry>>( move(_toSave) );
+		_inFlight = batch;//L1: visible here until it is durable.
 		ResetTimerUnlocked();//a size flush restarts the round's delay, or ends the round if nothing follows.  _mutex is held on entry and released below.
 		_toSave = {};
-		_toSave.reserve( toSave.size() );
+		_toSave.reserve( batch->size() );
 		_toSaveBytes = 0;
 		_cache.Clear();//each batch carries its entries' strings:  the append leaves out those the file holds.
 		_mutex.unlock();
 		auto lock = co_await _fileLock.Lock();
 		try{
-			TRACE( "Saving {} records to {}", toSave.size(), DailyFile().string() );
+			TRACE( "Saving {} records to {}", batch->size(), DailyFile().string() );
 			//NOT _dailyFileStart = max() here.  A flush moves entries from the buffer into the daily file - both of which are
 			//"local" - so parking the bound at max() after every successful flush told LogQLAwait's read-local check that nothing
 			//was local at all: `*_endTime > max` is false for any finite bound, so every time-bounded query silently skipped
 			//the whole of today's log and answered out of the archives alone.  The bound is only released when the round
-			//below actually takes the file away.
+			//below actually takes the file away (ArchiveAwait).
 			if( !_file.Current() )//the first open, or a refused file changed since:  its scan.
 				_file = co_await Log::DailyOpenAwait{ DailyFile(), _file };
-			auto run = _file.Prepare( toSave, SRCE_CUR );//a copy:  a write that fails puts toSave back.
+			auto run = _file.Prepare( *batch, SRCE_CUR );//a copy:  a write that fails puts the batch back.
 			co_await run.Write();
 			_file.Commit( move(run) );
 		}
@@ -282,8 +311,8 @@ namespace Jde::App{
 				ul _{ _mutex };
 				firstFailure = !_flushFailed;
 				_flushFailed = true;
-				_inFlight.erase( flushId );//back out of flight before it goes back in the buffer, or Entries() would report it twice.
-				Return( move(toSave) );
+				_inFlight = {};//out of flight before it goes back in the buffer, or Entries() would report it twice.
+				Return( move(*batch) );
 				firstDrop = Cap();
 				delay = Delay();
 				ArmTimer();//the retry must not depend on another log line arriving.
@@ -293,38 +322,39 @@ namespace Jde::App{
 			if( firstFailure )
 				WARN( "Could not write the daily log file '{}' - buffering, and retrying every {}.", DailyFile().string(), Chrono::ToString(delay) );
 			if( firstDrop )
-				WARN( "The daily log buffer passed its {:L} byte cap while '{}' was unwritable - dropping the oldest.", MaxSize(), DailyFile().string() );
+				WARN( "The daily log buffer passed its {:L} byte cap while '{}' took no writes - dropping the oldest.", MaxSize(), DailyFile().string() );
 			co_return;
 		}
 		{//recovered: say so, and account for what the outage cost.
 			uint dropped{}; bool recovered{};
 			{
 				ul _{ _mutex };
-				_inFlight.erase( flushId );//durable now, and readable from the file - Entries() must stop reporting it.
-				if( (recovered = _flushFailed) ){
-					_flushFailed = false;
-					dropped = TakeDropped();
-				}
+				_inFlight = {};//durable now, and readable from the file - Entries() must stop reporting it.
+				recovered = std::exchange( _flushFailed, false );
+				dropped = TakeDropped();//a write that waited, on a long round say, drops with no failure.
 			}
-			if( recovered )
-				INFO( "The daily log file '{}' is writable again{}.", DailyFile().string(), dropped ? Ƒ(" - {:L} buffered bytes were dropped while it was not", dropped) : string{} );
+			if( recovered || dropped )
+				INFO( "The daily log file '{}' takes writes again{}.", DailyFile().string(), dropped ? Ƒ(" - {:L} buffered bytes were dropped while it didn't", dropped) : string{} );
 		}
 		//An archive round reads the daily file only, so anything written while this flush was in flight has to land in the file
 		//first or it is archived a round late.  It must not be archived out of the buffer instead: the round deletes the file but
 		//cannot trim the buffer, so those entries would be archived again as soon as the next flush wrote them to disk.
 		//Still holding _fileLock, so no other flush can interleave with the drain.
-		vector<FileEntry> pending;
-		{
-			ul _{ _mutex };
-			if( !_needsArchive || Clock::now()<_archiveRetry )//backing off a failed round:  the batch waits in the buffer.
-				co_return;
-			pending = move( _toSave );
-			_toSave = {};
-			_toSave.reserve( pending.size() );
-			_toSaveBytes = 0;
-			_needsArchive = false;//cleared here, under _mutex: a day-changed entry arriving after the drain re-arms it for the next round instead of being stranded in the daily file.
-			_cache.Clear();
+		_mutex.lock();
+		if( !_needsArchive || Clock::now()<_archiveRetry ){//backing off a failed round:  the batch waits in the buffer.
+			if( FlushDue() )//what came while this one waited, which no later entry need follow.
+				Save();//unlocks _mutex, and waits for the lock this frame is about to let go.
+			else
+				_mutex.unlock();
+			co_return;
 		}
+		auto pending = move( _toSave );
+		_toSave = {};
+		_toSave.reserve( pending.size() );
+		_toSaveBytes = 0;
+		_needsArchive = false;//cleared here, under _mutex: a day-changed entry arriving after the drain re-arms it for the next round instead of being stranded in the daily file.
+		_cache.Clear();
+		_mutex.unlock();
 		if( pending.size() ){
 			try{
 				auto run = _file.Prepare( pending, SRCE_CUR );
@@ -347,10 +377,6 @@ namespace Jde::App{
 			bool recovered;
 			{
 				ul _{ _mutex };
-				//L1: parked here, not in the drain - the file is gone now, so nothing local is behind this bound.  Only when nothing has
-				//been written since: an entry that arrived during the round is in _toSave, which is local, and already lowered it.
-				if( _toSave.empty() && _inFlight.empty() )
-					_dailyFileStart = TimePoint::max();
 				recovered = std::exchange( _archiveFailed, false );
 			}
 			if( recovered )

@@ -152,19 +152,25 @@ namespace App{
 		for( let& part : parts )
 			THROW_IF( !catalogue.contains(string{part}), "'{}' is not a log tag{}.", part, part==key ? string{} : Ƒ(" - in '{}'", key) );
 	}
-	α App::ValidateTagKeys( const jobject& args )ε->void{
+	//ToLogLevel makes Error of a name it doesn't know, and reads a number off the front of one:  "debug" quieted the log it was to open.
+	α App::ValidateLevel( sv tag, const jvalue& level )ε->void{
+		let name = level.if_string();
+		if( !level.is_null() && (!name || !std::ranges::contains(LogLevelStrings(), sv{*name})) )
+			throw Exception{ SRCE_CUR, {ELogTags::Settings, 0, EHttpStatus::BadRequest}, "{} is not a log level, for '{}' - one of {}, or null.", serialize(level), tag, Str::Join(LogLevelStrings(), ", ") };
+	}
+	α App::ValidateTagLevels( const jobject& args )ε->void{
 		ForEachLogTarget( [&](sv column, LogLevels*){
 			let group = args.if_contains( column );
 			if( !group || !group->is_object() )
 				return;
-			for( let& [key, _] : group->get_object() ){
+			for( let& [key, level] : group->get_object() ){
 				if( key!=Logging::BreakTag && key!="default" )//neither is an ELogTags; UpdateRuntime handles both ahead of ToLogTags.
 					ValidateTagKey( key );
+				ValidateLevel( key, level );
 			}
 		});
 	}
-namespace App{
-	α LogSettings( const QL::TableQL& ql )ι->jobject{
+	α App::LogSettings( const QL::TableQL& ql )ι->jobject{
 		jobject y;
 		ForEachLogTarget( [&](sv column, LogLevels* tags){
 			if( ql.FindColumn(column) )
@@ -178,17 +184,16 @@ namespace App{
 		}
 		return y;
 	}
-	α LogSettingsAwait( QL::TableQL&& ql, SL sl )ι->up<TAwait<jvalue>>{
+	α App::LogSettingsAwait( QL::TableQL&& ql, SL sl )ι->up<TAwait<jvalue>>{
 		return mu<CompletedAwait<jvalue>>( [ql=ms<QL::TableQL>(move(ql))]{ return jvalue{ LogSettings(*ql) }; }, sl );//sp: std::function wants a copyable body.
 	}
-
+namespace App{
 	//updateLogSettings( text(default: Information,settings: Warning), binary(...) )
 	α LogSettingsMAwait::Suspend()ι->void{
-			Update( _mutation.ExtrapolateVariables() );
-	}
-	α LogSettingsMAwait::Update( jobject&& args )ι->void{
 		try{
-			ValidateTagKeys( args );
+			_mutation.CheckVariables( _sl );//an unbound level would read as null, which clears the override.
+			auto args = _mutation.ExtrapolateVariables();
+			ValidateTagLevels( args );
 			ForEachLogTarget( [&](sv column, LogLevels* tags){
 				if( tags )
 					updateRuntime( args, column, *tags );
@@ -201,6 +206,7 @@ namespace App{
 			}
 			THROW_IF( !_appClient->InstancePK(), "No App InstancePK available for LogSettings update." );
 			auto m = _mutation;
+			m.Args = move( args );//bound:  a group sent as a variable is no object to convert below.
 			m.Args.erase( "persist" );
 			//updateLogSetting takes tag->level; updateInstanceTagLevel takes a record per override, since a combined tag is
 			//no object key there.  Convert on the way out or the app server sees an object where it wants a list.
@@ -219,7 +225,7 @@ namespace App{
 	}
 	α LogSettingsMAwait::UpdateApp( QL::MutationQL&& m )ι->TAwait<jvalue>::Task{
 		try{
-			Resume( co_await *_appClient->Query<jvalue>(m.ToString(), m.Variables ? *m.Variables : jobject{}) );
+			Resume( co_await *_appClient->Query<jvalue>(m.ToString(), {}) );
 		}
 		catch( runtime_error& e ){
 			ResumeExp( move(e) );

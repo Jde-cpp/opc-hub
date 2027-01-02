@@ -58,6 +58,20 @@ namespace Jde::App{
 			throw IO::IOException{ sl, path, ELogLevel::Error, "reads {} at byte {}, so it can't be read through", IO::Records::ToString(stop), reader.Offset() };
 		return y;
 	}
+	α Log::OpenArchive( const fs::path& path, SL sl )ε->sp<IO::OpenFile>{
+		std::error_code ec;
+		if( !fs::exists(path, ec) && !ec )//asked first:  a year of zipped days is as many plain ones that aren't there, and the exception logs a line for each.
+			return {};
+		try{
+			return ms<IO::OpenFile>( path, sl );
+		}
+		catch( IO::IOException& e ){
+			if( e.Error!=IO::EIOError::NotFound )
+				throw;
+			e.SetLevel( ELogLevel::Debug );
+		}
+		return {};
+	}
 }
 namespace Jde::App::Log{
 	using Protobuf::ToGuid;
@@ -316,20 +330,6 @@ namespace Jde::App::Log{
 		catch( std::runtime_error& e ){
 			ResumeExp( move(e) );
 		}
-	}
-	α OpenArchive( const fs::path& path, SL sl )ε->sp<IO::OpenFile>{
-		std::error_code ec;
-		if( !fs::exists(path, ec) && !ec )//asked first:  a year of zipped days is as many plain ones that aren't there, and the exception logs a line for each.
-			return {};
-		try{
-			return ms<IO::OpenFile>( path, sl );
-		}
-		catch( IO::IOException& e ){
-			if( e.Error!=IO::EIOError::NotFound )
-				throw;
-			e.SetLevel( ELogLevel::Debug );
-		}
-		return {};
 	}
 	α ArchiveReadAwait::await_ready()ι->bool{
 		try{

@@ -18,9 +18,8 @@ namespace Jde::Web::Server{
 		IWebsocketSession( sp<ISocketStream>&& stream, TRequestType request, tcp::endpoint&& userEndpoint, uint32 connectionIndex )ι;
 		α Run( const sp<Sessions>& sessions )ι->void;//sessions:  the listener's, which the socket is registered with first.
 		α Id()Ι->SocketId{ return _id; }
-		//The one counter for every request this server sends *this* session, whatever kind - QueryClient below and the
-		//AppServer's forwarded executions both draw from it, so the id in a reply can only belong to one of them (finding
-		//#12 of appserver-review3).  Per-session, so an id is only unique together with the connection it was sent to.
+		//The one counter for every request this server sends *this* session.  Per-session, so an id is only unique together with
+		//the connection it was sent to.
 		α NextRequestId()ι->RequestId{ return ++_requestId; }
 		α QueryClient( QL::TableQL query, Jde::UserPK executer, SRCE )ι->QueryClientAwait{ return QueryClientAwait{move(query), executer, shared_from_this(), sl}; }
 		α AddSubscription( string&& query, jobject variables, RequestId requestId, Jde::UserPK executer, SRCE )ε->flat_set<QL::SubscriptionId>;
@@ -51,7 +50,7 @@ namespace Jde::Web::Server{
 		α LogWriteException( const runtime_error& e, RequestId requestId, ELogLevel level=ELogLevel::Debug, SRCE )ι->void;
 		α LogWriteException( str e, RequestId requestId, ELogLevel level=ELogLevel::Debug, SRCE )ι->void;
 		α QueryClientResults( string&& queryResult, RequestId requestId )ι->void;
-		α ResumeQueryException( RequestId requestId, Exception&& e )ι->bool;//fails a pending QueryClient; false if requestId isn't one of ours, so the caller can try another router (e.g. a forwarded execution).
+		α ResumeQueryException( RequestId requestId, Exception&& e )ι->bool;//fails a pending QueryClient; false if requestId isn't one of ours.
 		α Schemas()Ι->const vector<sp<DB::AppSchema>>&{ return LocalQL()->Schemas(); }
 		α Session()Ι->sp<SessionInfo>{ lg _{ _mutex }; return _sessionInfo; }//what the socket last adopted, by any thread:  a push reads it off the strand.
 		α UseSession()ι->bool;//the adopted session's Sessions::Use, true with none adopted.  One that has ended closes the socket.

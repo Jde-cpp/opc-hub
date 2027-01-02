@@ -49,9 +49,6 @@ The standalone does not serve the site. Only the hub's config names a site direc
   - the log-level push;
   - the delegated admin check an instance's acl asks for;
   - the Web Sessions tab's `sessions(instanceId:…)` query, which the instance answers from its own sessions.
-
-  `ForwardExecution`, a client's request to relay an execution to an instance, is in the protocol. Nothing sends it
-  today.
 - **Data** ([`config/app-meta.jsonnet`](config/app-meta.jsonnet)). Its tables sit beside the access library's users,
   groups, roles and resources in the same database:
   - `programs`, `instances`, `connections` and `hosts`;

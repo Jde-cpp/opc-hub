@@ -177,9 +177,6 @@ namespace Jde::App{
 			ToString( (Jde::ELogLevel)f.level() ),
 			ToName( (ELogTags)f.tags() ),
 			Chrono::LocalTimeMilli( Protobuf::ToTimePoint(f.time()) ),
-			//guidToString( f.file_id() ),
-			//f.line(),
-			//guidToString( f.function_id() ),
 			f.user_pk()
 		);
 		for( auto& arg : f.args() )

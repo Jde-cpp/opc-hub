@@ -25,7 +25,8 @@ function( sync=false ) base( sync ) + {
 	//the hub, by ip: `localhost` resolves to ::1 and then 127.0.0.1, and Windows takes ~2 s to refuse each while the hub is not
 	//up yet, which doubled the retry's cost (install-issues, the 09-15 rerun's retry table); the hub's certificate names
 	//IP:127.0.0.1, so the login's host check passes, and it is the address a current-user hub binds (args/install-user).
-	server+: { host: "127.0.0.1" },
+	//isSsl:  Opc.Server.jsonnet's.  For a hub on another machine, `isSsl::: true`:  a plain `:` over the base's hidden key stays hidden.
+	server+: { host: "127.0.0.1", isSsl:: false },
 	logging+: { spd+: { sinks+: { file+: args.logFile, console+: args.logConsole } } }, //keep the previous starts' logs beside the file, and no source locations in the console (args/install).
 	web+:{ client+:{ ssl+:{ caFile: args.certsDir("OpcHub")+"/OpcHub.pem" } } } //the hub is the registry - Opc.Hub.jsonnet's /http commonName.
 }

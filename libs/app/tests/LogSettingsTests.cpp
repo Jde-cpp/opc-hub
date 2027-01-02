@@ -15,7 +15,7 @@
 namespace Jde::App::Tests{
 	//Only the query hand-off is reachable from here;  every other IApp member is a hard error if the mutation ever calls it.
 	struct AppStub final : IApp{
-		α PublicKey()Ι->const Crypto::PublicKey& override{ static const Crypto::PublicKey y; return y; }
+		α PublicKey()Ι->Crypto::PublicKey override{ return {}; }
 		α SessionInfoAwait( SessionPK, bool, SL )ε->up<TAwait<Web::FromServer::SessionInfo>> override{ throw Exception{"AppStub::SessionInfoAwait"}; }
 		α Login( Web::Jwt&&, SL )ε->up<TAwait<Web::FromServer::SessionInfo>> override{ throw Exception{"AppStub::Login"}; }
 		α ClientQuery( QL::RequestQL&&, UserPK, SL )ε->up<TAwait<jvalue>> override{ throw Exception{"AppStub::ClientQuery"}; }
@@ -68,6 +68,8 @@ namespace Jde::App::Tests{
 			_binaryTags = tagLevels( *_binary );
 		}
 		α TearDown()->void override{ //process-wide loggers - put back what the other suites' log output depends on.
+			if( !_text || !_binary )//SetUp's asserts:  TearDown runs all the same.
+				return;
 			_text->SetDefaultLevel( _textDefault );
 			_binary->SetDefaultLevel( _binaryDefault );
 			restore( *_text, _textTags );
@@ -197,6 +199,36 @@ namespace Jde::App::Tests{
 		EXPECT_NE( app->Query.find("Warning"), string::npos );
 	}
 
+	//app-review4 #10:  the running levels were read from the bound arguments and what is stored from the unbound, so a sink's levels
+	//sent as a variable changed here, and the app server refused the object it was forwarded in place of its list.
+	TEST_F( LogSettingsTests, UpdateForwardsAVariablesLevels ){
+		auto app = ms<AppStub>();
+		app->SetAppPKs( 42, 1 );
+		updateLogSettings( "{text: $text, binary: {ql: $level}, persist: $persist}", jobject{{"text", jobject{{"ql", "Critical"}}}, {"level", "Error"}, {"persist", true}}, app );
+		EXPECT_EQ( logSettings({"text"}).at("text").as_object().at("ql").as_string(), "Critical" );
+		ASSERT_EQ( app->Queries, 1u );
+		EXPECT_NE( app->Query.find(R"("text":[{"tags":["ql"],"level":"Critical"}])"), string::npos ) << app->Query;
+		EXPECT_NE( app->Query.find(R"("binary":[{"tags":["ql"],"level":"Error"}])"), string::npos ) << app->Query;
+		EXPECT_EQ( app->Query.find("persist"), string::npos ) << app->Query;
+	}
+	//An unbound variable read as null, and a null level clears the override.
+	TEST_F( LogSettingsTests, UpdateRejectsAnUnboundVariable ){
+		auto app = ms<AppStub>();
+		app->SetAppPKs( 42, 1 );
+		updateLogSettings( R"({text: {ql: "Critical"}, persist: false})", {}, app );
+		for( sv args : {"{text: {ql: $level}}", "{text: $text}", "{text: {ql: null}, persist: $persist}"} ){
+			try{
+				updateLogSettings( args, jobject{{"levl", "Debug"}}, app );
+				ADD_FAILURE() << args;
+			}
+			catch( const Exception& e ){
+				EXPECT_EQ( e.HttpStatus(), EHttpStatus::BadRequest ) << e.what();
+			}
+		}
+		EXPECT_EQ( logSettings({"text"}).at("text").as_object().at("ql").as_string(), "Critical" ) << "the override stands";
+		EXPECT_EQ( app->Queries, 0u );
+	}
+
 	//No instance pk means nothing to store against, so the mutation fails - but only after the in-process levels are set,
 	//which is what a gateway that has not finished connecting still needs.
 	TEST_F( LogSettingsTests, UpdateWithoutAnInstanceStillSetsTheRuntimeLevels ){
@@ -240,6 +272,23 @@ namespace Jde::App::Tests{
 		let text = logSettings( {"text"} ).at( "text" ).as_object();//held: if_contains returns a pointer into it, and the query result is a temporary.
 		let ql = text.if_contains( "ql" );
 		EXPECT_TRUE( !ql || ql->as_string()!="Trace" ) << "the good group was applied before the bad one was read";
+	}
+
+	//app-review4 #7:  a level it did not know was Error, so "debug" quieted the log it was to open, and one of another type cleared
+	//the override.
+	TEST_F( LogSettingsTests, UpdateRejectsWhatIsNoLevel ){
+		auto app = ms<AppStub>();
+		app->SetAppPKs( 42, 1 );
+		let before = serialize( logSettings({"text", "binary"}) );
+		for( sv level : {R"("debug")", R"("Info")", R"("Warn")", R"("")", R"("3")", "3", "true", "{}"} ){
+			EXPECT_THROW( updateLogSettings(Ƒ("{{text: {{default: {}}}}}", level), {}, app), Exception ) << level;
+			EXPECT_THROW( updateLogSettings(Ƒ("{{text: {{settings: {}}}}}", level), {}, app), Exception ) << level;
+			EXPECT_THROW( updateLogSettings(Ƒ("{{text: {{break: {}}}}}", level), {}, app), Exception ) << level;
+			EXPECT_THROW( updateLogSettings(Ƒ("{{text: {{ql: \"Trace\"}}, binary: {{sql: {}}}, persist: false}}", level), {}, app), Exception ) << level << ":  the app server's push, and a good sink before the bad one";
+		}
+		EXPECT_THROW( updateLogSettings("{text: {default: $level}}", jobject{{"level", "debug"}}, app), Exception ) << "a variable's";
+		EXPECT_EQ( serialize(logSettings({"text", "binary"})), before ) << "nothing was applied";
+		EXPECT_EQ( app->Queries, 0u ) << "nor forwarded to be stored";
 	}
 
 	//instanceTagLevel groups the tags under their level, since a combined tag is only spellable as an array and an array

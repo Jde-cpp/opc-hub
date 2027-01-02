@@ -39,7 +39,7 @@ namespace Jde::App::Tests{
 		EXPECT_EQ( m.subscription().variables(), serialize(variables) );
 	}
 
-	//M2's missing half.  The ids are the client's own request ids - the same ones the ack Remembered and StopListenRemote returns -
+	//M2's missing half.  The ids are the client's own request ids - the same ones the ack subscribed under -
 	//because IWebsocketSession::AddSubscription stores each subscription under the requestId it arrived on.  Nothing built this
 	//message before, so IQL::Unsubscribe edited an in-process registry and the server went on pushing the cancelled id.
 	TEST( FromClientTests, Unsubscription ){
@@ -174,28 +174,6 @@ namespace Jde::App::Tests{
 		EXPECT_EQ( text.messages(0).exception().status_code(), 0u ); //text-only stays unset - the receiver resolves 0 to 500.
 	}
 
-	//Forwarded execution carries the user only when there is one;  otherwise it is the anonymous member, not user 0.
-	TEST( FromServerTests, ExecuteRequest ){
-		let anonymous = FromServer::ExecuteRequest( 3, UserPK{}, string{"payload"} );
-		ASSERT_EQ( anonymous.messages_size(), 1 );
-		EXPECT_EQ( anonymous.messages(0).request_id(), 3u );
-		ASSERT_EQ( anonymous.messages(0).value_case(), SMessage::kExecuteAnonymous );
-		EXPECT_EQ( anonymous.messages(0).execute_anonymous(), "payload" );
-
-		let identified = FromServer::ExecuteRequest( 4, UserPK{9}, string{"payload"} );
-		EXPECT_EQ( identified.messages(0).request_id(), 4u );
-		ASSERT_EQ( identified.messages(0).value_case(), SMessage::kExecute );
-		EXPECT_EQ( identified.messages(0).execute().user_pk(), 9u );
-		EXPECT_EQ( identified.messages(0).execute().transmission(), "payload" );
-	}
-
-	TEST( FromServerTests, ExecuteResponse ){
-		let t = FromServer::Execute( string{"result"}, 5 );
-		ASSERT_EQ( t.messages(0).value_case(), SMessage::kExecuteResponse );
-		EXPECT_EQ( t.messages(0).execute_response(), "result" );
-		EXPECT_EQ( t.messages(0).request_id(), 5u );
-	}
-
 	TEST( FromServerTests, GraphQLAndSubscription ){
 		let query = FromServer::GraphQL( string{R"({"users":[]})"}, 6 );
 		ASSERT_EQ( query.messages(0).value_case(), SMessage::kQueryResult );
@@ -231,15 +209,15 @@ namespace Jde::App::Tests{
 	}
 
 	//#8: the client used to PopTask for *every* incoming kind before switching on it - i.e. it treated all eighteen as
-	//responses.  The nine below that are pushes carry the *server's* request ids, from a counter that has nothing to do
+	//responses.  Those below that are pushes carry the *server's* request ids, from a counter that has nothing to do
 	//with the client's, so each one erased and dropped whichever await of the client's shared that number.  The pop is
-	//gated on this classifier now, and the EXPECT_FALSE half is the regression: those nine must never touch the task map.
+	//gated on this classifier now, and the EXPECT_FALSE half is the regression: those must never touch the task map.
 	//The builders above are what mint these kinds, which is why the classification is pinned next to them.
 	TEST( FromServerTests, IsResponse ){
 		using enum SMessage::ValueCase;
 		for( let kind : {kConnectionInfo, kException, kJwt, kQueryResult, kSessionInfo, kSubscriptionAck} )
 			EXPECT_TRUE( FromServer::IsResponse(kind) ) << "value_case " << (int)kind << " answers a client request";
-		for( let kind : {kAck, kClientQuery, kExecute, kExecuteAnonymous, kExecuteResponse, kSessionsEnded, kSubscription, kTraces, VALUE_NOT_SET} )
+		for( let kind : {kAck, kClientQuery, kSessionsEnded, kSubscription, kTraces, VALUE_NOT_SET} )
 			EXPECT_FALSE( FromServer::IsResponse(kind) ) << "value_case " << (int)kind << " is a server push - popping a task for it drops an unrelated await";
 	}
 

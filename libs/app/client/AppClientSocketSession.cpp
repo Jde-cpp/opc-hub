@@ -19,8 +19,6 @@ namespace Jde::App{
 	constexpr ELogTags _tags{ ELogTags::SocketClientRead };
 
 namespace Client{
-	constexpr uint8 _maxExecuteDepth{ 4 };
-
 	AppClientSocketSession::AppClientSocketSession( sp<net::io_context> ioc, optional<ssl::context> ctx, sp<Access::Authorize> authorize, sp<IAppClient> appClient )ι:
 		base( ioc, ctx ),
 		_appClient{ appClient },
@@ -61,38 +59,16 @@ namespace Client{
 		ul _{ _subsMutex };
 		_subs.try_emplace( sub.Id ).first->second.emplace( move(listener) );
 	}
-	α AppClientSocketSession::StopListenRemote( sp<QL::IListener> listener, vector<QL::SubscriptionId> ids )ι->flat_set<QL::SubscriptionId>{
-		flat_set<QL::SubscriptionId> y;
-		ul _{ _subsMutex };
-		if( ids.empty() ){//all of listener's subscriptions.
-			for( auto idListeners = _subs.begin(); idListeners!=_subs.end(); ){
-				if( idListeners->second.erase(listener) )
-					y.emplace( idListeners->first );
-				idListeners = idListeners->second.empty() ? _subs.erase( idListeners ) : next(idListeners);
-			}
-		}
-		else{
-			for( let id : ids ){
-				auto kv = _subs.find( id );
-				if( kv==_subs.end() || !kv->second.erase(listener) )
-					continue;
-				y.emplace( id );
-				if( kv->second.empty() )
-					_subs.erase( kv );
-			}
-		}
-		return y;
-	}
 	//The listeners for an id, copied out from under the lock.  Callbacks must not run while _subsMutex is held: a listener that
-	//subscribes or unsubscribes in response to an event re-enters ListenRemote/StopListenRemote/ClearSubscriptions, all of which
+	//subscribes or closes the session in response to an event re-enters ListenRemote/ClearSubscriptions, both of which
 	//take the same mutex exclusively - and the mutex is not recursive, so that is a hang (formally, UB).  Copying the
 	//shared_ptrs also keeps every listener alive across its own callback, which holding the lock only did by accident.
 	//The trade is that a listener can be dropped between the snapshot and the call, so it may see one event after
-	//unsubscribing - which is the ordinary cost of not holding a lock across a callback, and cheaper than the alternative.
+	//the close - which is the ordinary cost of not holding a lock across a callback, and cheaper than the alternative.
 	α AppClientSocketSession::ListenersFor( QL::SubscriptionId id )Ι->flat_set<sp<QL::IListener>>{
 		rl _{ _subsMutex };
 		let kv = _subs.find( id );
-		return kv==_subs.end() ? flat_set<sp<QL::IListener>>{} : kv->second;//_subs never holds an empty set - StopListenRemote erases the key when the last listener goes - so empty means absent.
+		return kv==_subs.end() ? flat_set<sp<QL::IListener>>{} : kv->second;//_subs never holds an empty set, so empty means absent.
 	}
 	α AppClientSocketSession::WriteLogs( vector<Logging::Entry>&& entries )ι->void{
 		ul _{ _logMutex };
@@ -191,26 +167,11 @@ namespace Client{
 		h->resume();
 	}
 
-	α AppClientSocketSession::Execute( string&& bytes, optional<Jde::UserPK> userPK, RequestId clientRequestId, uint8 depth )ι->void{
-		try{
-			THROW_IF( depth>_maxExecuteDepth, "Execute nesting depth {} exceeds the maximum of {}.", uint32(depth), uint32(_maxExecuteDepth) );//uint32: fmt renders a uint8 as the character it numbers, which is blank here.
-			auto t = Protobuf::Deserialize<Proto::FromServer::Transmission>( move(bytes) );
-			ProcessTransmission( move(t), userPK, clientRequestId, depth );
-		}
-		catch( runtime_error& e ){
-			WriteException( move(e), clientRequestId );
-		}
-	}
-
 	α AppClientSocketSession::OnRead( Proto::FromServer::Transmission&& t )ι->void{
-		ProcessTransmission( move(t), nullopt, nullopt, 0 );//depth 0:  the AppServer is speaking on its own socket, so it may name the user it is acting for.
-	}
-
-	α AppClientSocketSession::ProcessTransmission( Proto::FromServer::Transmission&& t, optional<Jde::UserPK> userPK, optional<RequestId> clientRequestId, uint8 depth )ι->void{
 		for( auto i=0; i<t.messages_size(); ++i ){
 			auto m = t.mutable_messages( i );
 			using enum Proto::FromServer::Message::ValueCase;
-			let requestId = clientRequestId.value_or( m->request_id() );
+			let requestId = m->request_id();
 			//Only for kinds that answer a request of ours.  Popping for every kind erased the handle of an unrelated
 			//in-flight await whenever a server-originated push happened to carry a colliding id - see FromServer::IsResponse.
 			auto task = requestId && FromServer::IsResponse( m->value_case() ) ? IClientSocketSession::PopTask( requestId ) : Web::Client::PendingTask{};
@@ -224,13 +185,8 @@ namespace Client{
 				break;
 			case kClientQuery:{
 				auto& q = *m->mutable_client_query();
-				let claimed = Jde::UserPK{ q.executer_pk() };
-				if( !depth )
-					ClientQuery( move(q), claimed, requestId );
-				else if( claimed && claimed!=userPK.value_or(Jde::UserPK{0}) )
-					WriteException( Exception{SRCE_CUR, {ELogLevel::Critical, ELogTags::Access}, "[{}]A forwarded ClientQuery may not name executer '{}'.", hex(Id()), claimed.Value}, requestId );
-				else
-					ClientQuery( move(q), userPK.value_or(Jde::UserPK{0}), requestId );
+				let executer = Jde::UserPK{ q.executer_pk() };//the user the AppServer is acting for.
+				ClientQuery( move(q), executer, requestId );
 				break;}
 			case kConnectionInfo:
 				DBG( "[{}]ConnectionInfo: connection: '{}'.", hex(Id()), hex(m->connection_info().connection_pk()) );
@@ -246,10 +202,6 @@ namespace Client{
 				resume( move(hAny), move(res) );
 				}break;
 			case kSessionsEnded:{
-				if( depth ){//the AppServer's word alone:  a forwarded one would let any client end another's session.
-					WriteException( Exception{SRCE_CUR, {ELogLevel::Critical, ELogTags::Access}, "[{}]A forwarded message may not end sessions.", hex(Id())}, requestId );
-					break;
-				}
 				let& ids = m->sessions_ended().session_ids();
 				DBG( "[{}]SessionsEnded: {}.", hex(Id()), ids.size() );
 				_appClient->OnSessionsEnded( {ids.begin(), ids.end()} );
@@ -261,16 +213,14 @@ namespace Client{
 			case kSubscriptionAck:
 				if( !_subscriptionRequests.erase_if(requestId, [&](auto&& kv){
 					auto& request = kv.second;
-					flat_set<QL::SubscriptionId> ids;
 					for( auto& sub : request.Subscriptions ){
 						if( sub.Id == 0 )
 							sub.Id = requestId;
-						ids.emplace( sub.Id );
 						ListenRemote( request.Listener, move(sub) );
 					}
 					//Remembered on the ack, not on the request: this is the point at which the subscription is known to
-					//exist, and it is what a reconnect re-issues.  Clear() drops the ids above; this outlives them.
-					Subscriptions::Remember( _appClient.get(), move(request.Query), move(request.Variables), request.Listener, ids );
+					//exist, and it is what a reconnect re-issues.  ClearSubscriptions drops the ids above; this outlives them.
+					Subscriptions::Remember( _appClient.get(), move(request.Query), move(request.Variables), move(request.Listener) );
 					return true;
 				}) ){ //request not found.
 					Fail( move(task), Exception{SRCE_CUR, {}, "SubscriptionAck: '{}' not found.", requestId}, requestId );
@@ -290,17 +240,6 @@ namespace Client{
 				auto e = App::ProtoUtils::ToException( move(*m->mutable_exception()) );
 				Fail( move(task), move(*e), requestId );
 				break;}
-			case kExecute:
-			case kExecuteAnonymous:{
-				bool isAnonymous = m->value_case()==kExecuteAnonymous;
-				auto bytes = isAnonymous ? move( *m->mutable_execute_anonymous() ) : move( *m->mutable_execute()->mutable_transmission() );
-				optional<Jde::UserPK> runAsPK = isAnonymous ? nullopt : depth ? userPK : optional<Jde::UserPK>( {m->execute().user_pk()} );
-				LogRead( Ƒ("Execute{} size: {:10L}", isAnonymous ? "Anonymous" : "", bytes.size()) );
-				Execute( move(bytes), runAsPK, requestId, uint8(depth+1) );
-				break;}
-			case kExecuteResponse://wait for use case.
-				CRITICAL( "[{}]No use case has been implemented on client app '{}'.", hex(Id()), underlying(m->value_case()) );
-				break;
 			case kTraces://a log subscription made from a C++ client.  Nothing consumes one since IListener::OnTraces went (ql-refactor B2) - the browser's logs page is the stream's consumer.
 				WARN( "[{}]Dropped {} log trace(s) for request {}: a C++ client has no trace listener.", hex(Id()), m->traces().values_size(), requestId );
 				break;

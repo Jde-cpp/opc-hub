@@ -26,7 +26,8 @@ namespace Jde::Web{
 		α Opened( beast::error_code ec )ι->bool;//strand.  The websocket handshake's result;  false: closed meanwhile, which OnClosed tells the session.
 		α Read( sp<TSession> session )ι->void;//any thread; once, after Opened.  Reads until the stream ends.
 		α Write( string&& buffer, sp<TSession> session )ι->void;//any thread.
-		α Close( sp<TSession> session, websocket::close_code code=websocket::close_code::normal )ι->void;//any thread; idempotent.
+		//any thread; idempotent.  drain:  what is queued goes ahead of the close frame, within CloseTimeout, where otherwise it is dropped.
+		α Close( sp<TSession> session, websocket::close_code code=websocket::close_code::normal, bool drain=false )ι->void;
 		//strand.  One message, valid until the return.
 		β OnRead( const sp<TSession>& session, std::span<uint8_t> message )ι->void=0;
 		//strand.  The end of every stream that opened or was closed, exactly once, with no read or write of it outstanding.  reason:  the
@@ -41,6 +42,7 @@ namespace Jde::Web{
 		//All strand.
 		α DoRead( sp<TSession> session )ι->void;
 		α DoWrite()ι->void;//Starts the queue head; its completion starts the next.
+		α DoNextWrite()ι->void{ _waiting -= _writeQueue.front().Size(); DoWrite(); }//of a frame that waited.
 		α Fail( sp<TSession> session, beast::error_code ec )ι->void;//ends the stream without a close handshake.
 		α DoClose()ι->void;//The next step of an ending, if what is outstanding allows one:  run when one starts and by every completion after that.
 		α StartDeadline()ι->void;
@@ -68,6 +70,7 @@ namespace Jde::Web{
 		bool _closed{};//strand-confined. OnClosed has run.
 		sp<TSession> _closeSession;//strand-confined. Held from the start of an ending until OnClosed, which may have to wait out a write.
 		websocket::close_code _closeCode{ websocket::close_code::normal };//strand-confined. Parked until the close actually starts.
+		bool _drain{};//strand-confined. Close's.
 		beast::error_code _reason;//strand-confined. OnClosed's.
 		optional<net::steady_timer> _closeDeadline;//strand-confined.
 		std::atomic_flag _closing;//An ending has started - makes Close idempotent & drops later reads/writes.  Atomic, not strand-confined: set by Close on the caller's thread and read off-strand through IsClosing().
@@ -131,20 +134,19 @@ namespace Jde::Web{
 				Fail( move(session), ec );
 			else if( IsClosing() )
 				DoClose();
-			else if( !_writeQueue.empty() ){
-				_waiting -= _writeQueue.front().Size();
-				DoWrite();
-			}
+			else if( !_writeQueue.empty() )
+				DoNextWrite();
 		}) );
 	}
 
-	$::Close( sp<TSession> session, websocket::close_code code )ι->void{
+	$::Close( sp<TSession> session, websocket::close_code code, bool drain )ι->void{
 		if( _closing.test_and_set() )
 			return;//already closing - a second async_close would overlap the first (write-type op).
-		net::dispatch( _strand, [this, self=this->shared_from_this(), session=move(session), code]()mutable{
+		net::dispatch( _strand, [this, self=this->shared_from_this(), session=move(session), code, drain]()mutable{
 			if( _closed )
 				return;//a read or a write failed ahead of this hop.
 			_closeCode = code;
+			_drain = drain;
 			if( !_closeSession )
 				_closeSession = move( session );
 			DoClose();
@@ -173,6 +175,8 @@ namespace Jde::Web{
 			StartDeadline();
 		if( _writing || _shaking )
 			return;
+		if( _drain && !_writeQueue.empty() && !_transportClosed && !_reason )
+			return DoNextWrite();
 		_writeQueue.clear();//nothing queued can go out now - drop the frames, and the session refs they hold, here rather than at destruction.
 		if( _open && !_transportClosed && !_reason ){
 			_shaking = true;

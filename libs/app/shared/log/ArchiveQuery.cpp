@@ -1,4 +1,6 @@
 #include <jde/app/log/ArchiveQuery.h>
+#include <absl/container/flat_hash_map.h>
+#include <absl/container/flat_hash_set.h>
 #include <boost/uuid/uuid_io.hpp>
 #include <jde/fwk/chrono.h>
 #include <jde/fwk/io/protobuf.h>
@@ -23,14 +25,24 @@ namespace Jde::App{
 		return size;
 	}
 
-	α ArchiveQuery::IsComplete( const QL::Input& input )Ι->bool{
+	α ArchiveQuery::IsComplete( const QL::Input& input, const Bounds& unread )Ι->bool{
 		let limit = input.Limit();
-		if( !limit )
-			return false;
 		let& orderBy = input.OrderByJson();
-		if( orderBy.empty() || orderBy.begin()->first!="time" )
+		if( !limit || (orderBy.size() && orderBy[0].first!="time") )
 			return false;
-		return EntrySize()>=limit+input.Offset();
+		auto settled = [size=limit+input.Offset()]( auto&& entries, auto&& precedes )->bool{
+			uint count{};
+			for( let& [time, at] : entries ){
+				if( !precedes(time) )
+					return false;
+				if( (count += at.size())>=size )
+					return true;
+			}
+			return false;
+		};
+		return orderBy.empty() || orderBy[0].second
+			? settled( Entries, [&]( TimePoint time ){ return time<*unread.Start; } )
+			: settled( std::views::reverse(Entries), [&]( TimePoint time ){ return time>=*unread.End; } );
 	}
 	α StringTable::Find( EStringKind kind, sv idBytes )Ι->str{
 		let& map = _maps[(uint8)kind];
@@ -71,7 +83,7 @@ namespace Jde::App{
 
 	α ArchiveQuery::Append( const LogFilter& filter, vector<FileEntry>&& entries )ε->void{
 		vector<LogEntryFile> logEntries;
-		flat_map<uuid, string> strings;
+		absl::flat_hash_map<uuid,string,std::hash<uuid>> strings;
 		for( auto& fe : entries ){
 			if( fe.value_case()==FileEntry::ValueCase::kEntry )
 				logEntries.emplace_back( move(*fe.mutable_entry()) );
@@ -95,22 +107,65 @@ namespace Jde::App{
 					Strings.Add( kind, id, p->second );
 			});
 		}
+		std::map<TimePoint,vector<LogEntryFile>> kept;
 		for( auto& entry : logEntries ){
 			let time = Protobuf::ToTimePoint( entry.time() );
 			if( Visible(entry) && filter.Test(Line{*this, time, entry}) )
-				Entries[time].emplace_back( move(entry) );
+				kept[time].emplace_back( move(entry) );
+		}
+		Entries.merge( kept );//leaves the times there are entries at already.
+		for( auto& [time, entries] : kept ){
+			auto& at = Entries[time];
+			absl::flat_hash_map<string,uint> taken;//counted, since one Append can hold the same entry twice.
+			for( let& entry : at )
+				++taken[entry.SerializeAsString()];
+			for( auto& entry : entries ){
+				if( auto p = taken.find(entry.SerializeAsString()); p!=taken.end() && p->second )
+					--p->second;
+				else
+					at.emplace_back( move(entry) );
+			}
 		}
 	}
 
-	α ArchiveQuery::Sort( const vector<std::pair<string,bool>>& orderBy )Ι->vector<LogEntryFile>{
-		vector<LogEntryFile> y;
-		for( let& [ts,entries] : Entries )
-			y.insert( y.end(), entries.begin(), entries.end() );
+	α ArchiveQuery::Trim( const QL::Input& input )ι->void{
+		if( let limit = input.Limit(), most = limit+input.Offset(); limit && EntrySize()>most ){
+			absl::flat_hash_set<const LogEntryFile*> page;
+			for( let entry : Sort(input.OrderByJson(), most) )
+				page.emplace( entry );
+			std::map<TimePoint,vector<LogEntryFile>> kept;
+			for( auto& [time, entries] : Entries ){
+				for( auto& entry : entries ){
+					if( page.contains(&entry) )
+						kept[time].emplace_back( move(entry) );
+				}
+			}
+			Entries = move( kept );
+		}
+		StringTable strings;
+		for( let& [_, entries] : Entries ){
+			for( let& entry : entries ){
+				ForEachStringId( entry, [&]( EStringKind kind, const string& idBytes ){
+					let id = ToGuid( idBytes );
+					if( let p = Strings[kind].find(id); p!=Strings[kind].end() )
+						strings.Add( kind, id, p->second );
+				});
+			}
+		}
+		Strings = move( strings );
+	}
 
-		if( orderBy.empty() || (orderBy.size()==1 && orderBy[0].first=="time" && orderBy[0].second) )
-			return y;
-
-		std::stable_sort( y.begin(), y.end(), [&](let& a, let& b){
+	α ArchiveQuery::Sort( const vector<std::pair<string,bool>>& orderBy, uint most )Ι->vector<const LogEntryFile*>{
+		struct Row final{ const LogEntryFile* Entry; uint Index; };
+		vector<Row> rows;
+		rows.reserve( EntrySize() );
+		for( let& [_, entries] : Entries ){
+			for( let& entry : entries )
+				rows.emplace_back( &entry, rows.size() );
+		}
+		auto precedes = [&]( let& rowA, let& rowB ){
+			let& a = *rowA.Entry;
+			let& b = *rowB.Entry;
 			optional<bool> lessThan;
 			for( let& [field,asc] : orderBy ){
 				if( field=="time" ){
@@ -145,8 +200,14 @@ namespace Jde::App{
 				if( lessThan )
 					return asc ? *lessThan : !*lessThan;
 			}
-			return false;
-		} );
+			return rowA.Index<rowB.Index;
+		};
+		let end = rows.begin()+std::min<uint>( most, rows.size() );
+		if( orderBy.size() && (orderBy.size()>1 || orderBy[0]!=std::pair{string{"time"}, true}) )
+			std::partial_sort( rows.begin(), end, rows.end(), precedes );
+		vector<const LogEntryFile*> y;
+		for( let& row : std::ranges::subrange(rows.begin(), end) )
+			y.push_back( row.Entry );
 		return y;
 	}
 	α ArchiveQuery::ToEntry( const QL::TableQL& table, const LogEntryFile& entry, optional<flat_map<uuid,string>>& strings )Ι->jobject{
@@ -196,7 +257,7 @@ namespace Jde::App{
 	}
 	//logs( limit: $limit, offset: $offset, orderBy: $orderBy ){ entries{templateId args level tags line time userId appId appInstanceId fileId functionId} strings{id value} }
 	α ArchiveQuery::ToJson( const QL::TableQL& ql )Ι->jobject{
-		let entries = Sort( ql.OrderByJson() );
+		let entries = Sort( ql.OrderByJson(), ql.Limit() ? ql.Offset()+ql.Limit() : std::numeric_limits<uint>::max() );
 		jobject o;
 		jarray jentries;
 		auto strings = ql.FindTable( "strings" ) ? flat_map<uuid,string>{} : optional<flat_map<uuid,string>>{};
@@ -209,10 +270,8 @@ namespace Jde::App{
 				jt["id"] = to_string( ToGuid(idBytes) );
 			return jt;
 		};
-		for( uint i=0; i<entries.size(); ++i ){
-			if( i<ql.Offset() || (ql.Limit() && i>=ql.Offset()+ql.Limit()) )
-				continue;
-			auto& entry = entries.at( i );
+		for( uint i=ql.Offset(); i<entries.size(); ++i ){
+			let& entry = *entries[i];
 			jobject jentry = entriesTable ? ToEntry( *entriesTable, entry, strings ) : jobject{};
 			for( auto&& table : ql.Tables ){
 				if( table.JsonName=="file" )
@@ -246,12 +305,27 @@ namespace Jde::App{
 namespace Jde{
 	α App::TimeBounds( const QL::Filter& filter )ε->Bounds{
 		Bounds y;
+		auto narrow = [&y]( optional<TimePoint> start, optional<TimePoint> end ){
+			if( start )
+				y.Start = std::max( *start, y.Start.value_or(*start) );
+			if( end )
+				y.End = std::min( *end, y.End.value_or(*end) );
+		};
 		if( auto time = filter.ColumnFilters.find("time"); time!=filter.ColumnFilters.end() ){
 			for( let& crit : time->second ){
-				if( crit.Operator==DB::EOperator::Greater )
-					y.Start = Chrono::ToTimePoint( string{crit.Value.as_string()} );
-				else if( crit.Operator==DB::EOperator::Less )
-					y.End = Chrono::ToTimePoint( string{crit.Value.as_string()} );
+				using enum DB::EOperator;
+				let& times = crit.Times();
+				if( times.empty() || (times.size()>1 && crit.Operator!=In) )//a list suits In alone:  the filter matches nothing by it.
+					continue;
+				let [first, last] = std::ranges::minmax( times );
+				constexpr Duration tick{ 1 };
+				switch( crit.Operator ){
+				case Equal: case In: narrow( first, last+tick ); break;
+				case Greater: case GreaterOrEqual: narrow( first, {} ); break;
+				case Less: narrow( {}, last ); break;
+				case LessOrEqual: narrow( {}, last+tick ); break;
+				default: break;
+				}
 			}
 		}
 		return y;

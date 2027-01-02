@@ -82,8 +82,8 @@ namespace Jde::Opc::Gateway{
 	α GatewayQL::BatchMutation( QL::MutationQL& m, QL::Creds executer, sp<QL::Batch> batch, SL sl )ι->up<TAwait<jvalue>>{
 		return Gateway::BatchMutation( m, move(executer), move(batch), sl );
 	}
-	α GatewayQL::StatusQuery( QL::TableQL&& ql, QL::Creds executer, SL sl )ε->jobject{
-		auto y = App::AppQL::StatusQuery( move(ql), executer, sl ); //the base gates it.
+	α GatewayQL::Status()ι->jobject{
+		auto y = App::AppQL::Status();
 		AddStatusCounts( y );
 		return y;
 	}

@@ -8,6 +8,9 @@
 #include <jde/ql/types/RequestQL.h>
 #include <jde/app/client/IAppClient.h>
 #include <jde/app/client/RemoteLog.h>
+#include <jde/app/proto/LogProto.h>
+#include <jde/tests/Capture.h>
+#include <jde/tests/WaitUntil.h>
 
 #define let const auto
 
@@ -17,7 +20,10 @@ namespace Jde::App::Tests{
 		α Write( vector<Logging::Entry>&& entries )ι->bool override{
 			if( !_connected )
 				return false;//as the real one does with no session.
+			if( OnWrite )
+				OnWrite();
 			lg _{ _mutex };
+			_wireSizes.push_back( LogProto::SentStrings{}.Batch(vector<Logging::Entry>{entries}).ByteSizeLong() );//a session's first, which sends every String.
 			_writtenOn = std::this_thread::get_id();
 			_batchSizes.push_back( entries.size() );//#14: one call per Transmission - the sizes are how a test sees the chunking.
 			for( auto& e : entries )
@@ -33,12 +39,15 @@ namespace Jde::App::Tests{
 		//it here" from "handed it to the executor" - a count alone only says the executor happened to be quick.
 		α WrittenOn()ι->std::thread::id{ lg _{_mutex}; return _writtenOn; }
 		α BatchSizes()ι->vector<uint>{ lg _{_mutex}; return _batchSizes; }
+		α WireSizes()ι->vector<uint>{ lg _{_mutex}; return _wireSizes; }//bytes, as BatchSizes' batches are sent.
 		vector<Logging::Entry> Received;
+		function<void()> OnWrite;
 	private:
 		atomic<bool> _connected{};
 		mutex _mutex;
 		std::thread::id _writtenOn;
 		vector<uint> _batchSizes;
+		vector<uint> _wireSizes;
 	};
 
 	struct RemoteLogTests : ::testing::Test{
@@ -119,6 +128,77 @@ namespace Jde::App::Tests{
 		EXPECT_EQ( 5u, batches[2] );
 		EXPECT_EQ( "entry 1", _client->Texts().front() ) << "and order is preserved across the batches";
 		EXPECT_EQ( "entry 25", _client->Texts().back() );
+	}
+
+	//app-review4 #15:  a batch was cut by its count alone, and the server ends the session of a client whose message is over its
+	///http/socketMessageMax:  the batch was lost, and not reported.
+	TEST_F( RemoteLogTests, CutsABatchByItsBytes ){
+		auto log = Make();
+		for( uint i=0; i<30; ++i )
+			log->Write( Logging::Entry{SRCE_CUR, ELogLevel::Information, ELogTags::Test, "sql {}", string(60'000, (char)('a'+i%26))} );
+		for( uint i=0; i<30; ++i )
+			log->Write( Entry(Ƒ("{}{}", i, string(60'000, 't'))) );
+		vector<Logging::Argument> numbers;//little text, where the fields around a value are what counts.
+		for( uint i=0; i<20'000; ++i )
+			numbers.push_back( std::numeric_limits<int64_t>::min()+(int64_t)i );
+		log->Write( Logging::Entry{SRCE_CUR, ELogLevel::Information, ELogTags::Test, string{"numbers"}, move(numbers)} );
+		_client->SetConnected( true );
+		Flush( *log );
+
+		EXPECT_EQ( _client->Count(), 61u );
+		let sizes = _client->WireSizes();
+		EXPECT_GE( sizes.size(), 8u );
+		EXPECT_LE( sizes.size(), 12u ) << "and no smaller than it has to be";
+		for( let size : sizes )
+			EXPECT_LE( size, Client::RemoteLog::MaxBatchBytes );
+	}
+
+	//One that no batch can hold goes alone, rather than with the session and the entries around it.
+	TEST_F( RemoteLogTests, LeavesOutAnEntryTooLargeToSend ){
+		Logging::Capture warnings{ ELogTags::ExternalLogger, ELogLevel::Warning };
+		auto log = Make();
+		log->Write( Entry("before") );
+		log->Write( Logging::Entry{SRCE_CUR, ELogLevel::Information, ELogTags::Test, "sql {}", string(Client::RemoteLog::MaxBatchBytes, 'a')} );
+		log->Write( Entry("after") );
+		_client->SetConnected( true );
+		Flush( *log );
+		EXPECT_EQ( _client->Texts(), (vector<string>{"before", "after"}) );
+		EXPECT_EQ( warnings.Find([](let& e){ return e.Text().contains("left out"); }).size(), 1u );
+	}
+
+	//It sent empty batches without end.
+	TEST_F( RemoteLogTests, AMaxBatchOfZeroIsOne ){
+		auto log = Make( {{"maxBatch", 0}} );
+		log->Write( Entry("a") );
+		log->Write( Entry("b") );
+		_client->SetConnected( true );
+		Flush( *log );
+		EXPECT_EQ( _client->BatchSizes(), (vector<uint>{1, 1}) );
+	}
+
+	//SIGTERM, how systemctl stops a service, is the terminate shutdown.
+	TEST_F( RemoteLogTests, TerminateSendsTheTail ){
+		auto log = Make();
+		_client->SetConnected( true );
+		log->Write( Entry("terminate tail") );
+		log->Shutdown( true, SRCE_CUR );
+		EXPECT_EQ( _client->Texts(), vector<string>{"terminate tail"} );
+	}
+
+	//The client closes its socket after this, so a round's batches have to be written by then.
+	TEST_F( RemoteLogTests, ShutdownWaitsForARound ){
+		atomic<bool> writing{};
+		_client->OnWrite = [&]{
+			if( !writing.exchange(true) )
+				std::this_thread::sleep_for( 100ms );
+		};
+		auto log = Make( {{"delay", "PT0.001S"}} );
+		_client->SetConnected( true );
+		log->Write( Entry("round") );
+		ASSERT_TRUE( WaitUntil([&]{ return writing.load(); }, 5s) );
+		log->Write( Entry("tail") );
+		Flush( *log );
+		EXPECT_EQ( _client->Texts(), (vector<string>{"round", "tail"}) );
 	}
 
 	//Under the cap nothing is dropped - the bound must not cost entries in the ordinary case.

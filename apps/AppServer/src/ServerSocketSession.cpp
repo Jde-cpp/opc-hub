@@ -7,12 +7,10 @@
 #include <jde/app/server/LocalClient.h>
 #include <jde/app/server/WebServer.h>
 #include <jde/app/server/awaits/AddSessionAwait.h>
-#include "awaits/ForwardExecutionAwait.h"
 #include "SubscribeLog.h"
 #define let const auto
 
 namespace Jde::App::Server{
-	constexpr uint8 _maxExecuteDepth{ 4 };//how many times a kExecute payload may nest another Transmission.
 	constexpr uint8 _maxFailedAdoptions{ 5 };//consecutive failed session-id adoptions on an unauthenticated socket before it's dropped.
 	ServerSocketSession::ServerSocketSession( sp<ISocketStream> stream, TRequestType&& request, tcp::endpoint&& userEndpoint, uint32 connectionIndex )ι:
 		base{ move(stream), move(request), move(userEndpoint), connectionIndex }
@@ -21,7 +19,7 @@ namespace Jde::App::Server{
 		try{
 			auto info = co_await Adopt( instance.session_id() );
 			//A registration speaks for an application and becomes its admin oracle, evicts a prior registration of the same
-			//host/port (RemoveExisting) and unlocks the server-to-server arms (Execute/AddSession/SessionInfo) above - so it needs
+			//host/port (RemoveExisting) and unlocks the server-to-server arms (AddSession/SessionInfo/Jwt) below - so it needs
 			//a real signed-in principal, the certificate-enrolled user an app logs in as.  The guest session /serverSettings hands
 			//any visitor, or an anonymous one, is neither:  on the demo's public app socket it would otherwise register a fake
 			//`Jde.OpcGateway` into /opcGateways and knock out the real one (appserver-review3 #4/#5,
@@ -61,8 +59,7 @@ namespace Jde::App::Server{
 			}
 
 			//Publish the whole registration in one critical section: a _sessions visitor on another thread sees all of it or
-			//none of it.  The pks used to be three plain stores above this lock, so a forward could match on ProgramPK and
-			//read ConnectionPK 0 from before the write (appserver-review3 #14).
+			//none of it (appserver-review3 #14).
 			{ lg _{_registrationMutex}; _pks = {appPK, instancePK, connectionPK}; _instance = move( instance ); }
 			Write( FromServer::ConnectionInfo(appPK, instancePK, connectionPK, requestId, AppClient()->PublicKey(), Web::Server::ToProto(*info), authResult) );
 		}
@@ -82,39 +79,13 @@ namespace Jde::App::Server{
 			WriteException( move(e), requestId );
 		}
 	}
-	α ServerSocketSession::Execute( string&& bytes, optional<Jde::UserPK> userPK, RequestId clientRequestId, uint8 depth )ι->void{
-		try{
-			//kExecute carries a Transmission inside a bytes field, so every level is a fresh ParseFromString starting at depth 0 - protobuf's own recursion guard never sees the nesting.  Without this cap one frame can drive ProcessTransmission thousands of levels deep and overflow the stack.
-			THROW_IF( depth>_maxExecuteDepth, "Execute nesting depth {} exceeds the maximum of {}.", depth, _maxExecuteDepth );
-			auto t = Protobuf::Deserialize<Proto::FromClient::Transmission>( move(bytes) );
-			ProcessTransmission( move(t), userPK, clientRequestId, depth );
-		}
-		catch( runtime_error& e ){
-			WriteException( move(e), clientRequestId );
-		}
-	}
-
-	α ServerSocketSession::ForwardExecution( Proto::FromClient::ForwardExecution&& m, bool anonymous, RequestId requestId, SL sl )ι->Web::SessionTask{
-		sv functionSuffix = anonymous ? "Anonymous" : "";
-		LogRead( Ƒ("ForwardExecution{} appPK: {}, appInstancePK: {:x}, size: {:10L}", functionSuffix, m.app_pk(), m.app_instance_pk(), m.execution_transmission().size()), requestId );
-		try{
-			THROW_IF( !Session(), "A forwarded execution requires an authenticated session." );
-			//Anonymous means "forward with no creds" - pass UserPK{0} so ExecuteRequest emits kExecuteAnonymous; otherwise the target runs under the caller's identity.  Mirrors the kExecuteAnonymous path.
-			string result = co_await ForwardExecutionAwait{ anonymous ? Jde::UserPK{0} : UserPK(), move(m), SharedFromThis(), sl };
-			LogWrite( Ƒ("ForwardExecution{} size: {:10L}", functionSuffix, result.size()), requestId );
-			Write( FromServer::Execute(move(result), requestId) );
-		}
-		catch( runtime_error& e ){
-			WriteException( move(e), requestId );
-		}
-	}
-	α ServerSocketSession::GraphQL( string&& query, jobject vars, bool returnRaw, RequestId requestId, optional<Jde::UserPK> executer )ι->Web::SessionTask{
+	α ServerSocketSession::GraphQL( string&& query, jobject vars, bool returnRaw, RequestId requestId, Jde::UserPK executer )ι->Web::SessionTask{
 		try{
 			LogRead( Ƒ("GraphQL{}: {}", returnRaw ? "*" : "", query), requestId );
 			auto ql = QL::Parse( move(query), move(vars), Server::Schemas(), returnRaw );
 			let session = Session();
-			let guest = executer && session && session->IsGuest && executer->Value==session->UserPK.Value;//the socket's own guest session's
-			auto j = co_await QL::QLAwait( move(ql), QL::Creds{executer.value_or(Jde::UserPK{0}), guest}, LocalQL() );//run as the on-behalf-of user threaded through ProcessTransmission (a forwarded request carries the end-user's pk), not the sending session's identity.
+			let guest = executer && session && session->IsGuest && executer.Value==session->UserPK.Value;//the socket's own guest session's
+			auto j = co_await QL::QLAwait( move(ql), QL::Creds{executer, guest}, LocalQL() );
 			auto y = serialize( move(j) );
 			LogWrite( Ƒ("GraphQL: {}", y.substr(0,100)), requestId );
 			Write( FromServer::GraphQL(move(y), requestId) );
@@ -238,10 +209,6 @@ namespace Jde::App::Server{
 		return mu<TestAdminAwait>( shared_from_this(), resource, criteria, userPK, sl );
 	}
 
-	α ServerSocketSession::OnRead( Proto::FromClient::Transmission&& t )ι->void{
-		ProcessTransmission( move(t), UserPK() ? optional<Jde::UserPK>{UserPK()} : nullopt, nullopt, 0 );
-	}
-
 	α ServerSocketSession::GetJwt( Jde::RequestId requestId )ι->Web::SessionTask{
 		try{
 			let session = Session();
@@ -271,7 +238,8 @@ namespace Jde::App::Server{
 	}
 
 	Ω parseVariables( string&& variables )ε->jobject{ return variables.empty() ? jobject{} : Json::Parse( move(variables) ); }
-	α ServerSocketSession::ProcessTransmission( Proto::FromClient::Transmission&& transmission, optional<Jde::UserPK> userPK, optional<RequestId> clientRequestId, uint8 depth )ι->void{
+	α ServerSocketSession::OnRead( Proto::FromClient::Transmission&& transmission )ι->void{
+		let userPK = UserPK();
 		uint cLog{};
 		if( transmission.messages_size()==0 )
 			LogRead( "No messages in transmission.", 0, ELogLevel::Error );
@@ -279,7 +247,7 @@ namespace Jde::App::Server{
 		for( auto i=0; i<transmission.messages_size(); ++i ){
 			auto& m = *transmission.mutable_messages( i );
 			using enum Proto::FromClient::Message::ValueCase;
-			let requestId = clientRequestId.value_or( m.request_id() );
+			let requestId = m.request_id();
 			try{
 				switch( m.value_case() ){
 				[[unlikely]]case kInstance:
@@ -299,35 +267,10 @@ namespace Jde::App::Server{
 					}else{
 						auto e = ProtoUtils::ToException( move(*m.mutable_exception()) );//keeps status/category - Exception{what} dropped them.
 						auto what = e->What();
-						//Both routers key on an id this session was given, and both draw from its NextRequestId counter, so an id can
-						//only be pending in one of them (finding #12).  QueryClient first: its map is this session's own.
-						if( !ResumeQueryException(requestId, move(*e)) && !ForwardExecutionAwait::ResumeExp(move(*e), requestId, ConnectionPK()) )
+						if( !ResumeQueryException(requestId, move(*e)) )
 							LogRead( Ƒ("Exception not handled - {}", what), requestId, ELogLevel::Critical );
 					}
 					break;
-				case kExecute:
-				case kExecuteAnonymous:{
-					bool isAnonymous = m.value_case()==kExecuteAnonymous;
-					auto bytes = isAnonymous ? move( *m.mutable_execute_anonymous() ) : move( *m.mutable_execute()->mutable_transmission() );
-					//Only a registered server-side instance runs a nested transmission here, and it runs under the socket's own
-					//identity - never the user_pk the envelope asserts.  Taken from the message, an unregistered public socket could
-					//name UserPK::System (every right) or any user and have the nested query run as it (appserver-review3 #1,
-					//reachable once this socket faces the internet, reviews-issue/demo-0.4-preauth.md).
-					THROW_IF( !InstancePK(), "Execute is for a registered application instance; this socket has registered none." );
-					optional<Jde::UserPK> executor = isAnonymous ? nullopt : optional<Jde::UserPK>{ UserPK() };
-					LogRead( Ƒ("Execute{} size: {:10L}", isAnonymous ? "Anonymous" : "", bytes.size()), requestId );
-					Execute( move(bytes), executor, requestId, uint8(depth+1) );
-					break;}
-				case kExecuteResponse:
-					if( !ForwardExecutionAwait::Resume(move(*m.mutable_execute_response()), requestId, ConnectionPK()) )
-						LogRead( Ƒ("ExecuteResponse requestId:{} not found.", requestId), requestId, ELogLevel::Critical );
-					break;
-				case kForwardExecution:
-				case kForwardExecutionAnonymous:{
-					let anonymous = m.value_case()==kForwardExecutionAnonymous;
-					auto forward = anonymous ? m.mutable_forward_execution_anonymous() : m.mutable_forward_execution();
-					ForwardExecution( move(*forward), anonymous, requestId );
-					break;}
 				case kJwt:
 					//Only a registered instance relays a token (Login's comment).  Open, a visitor signed in at socket speed, past
 					//nginx's per-request limit, each token a session and an unknown kid a JWKS fetch (reviews-issue/pre-auth-pass.md #3).
@@ -365,7 +308,7 @@ namespace Jde::App::Server{
 					auto vars = parseVariables( move(*s.mutable_variables()) );
 					LogRead( Ƒ("Subscription - {}", ql.substr(0, Web::MaxLogLength())), requestId, ELogLevel::Trace, ELogTags::SocketClientReadSub );
 					THROW_IF( !userPK, "A subscription requires an authenticated session." );
-					Write( FromServer::SubscriptionAck(AddSubscription(move(ql), move(vars), requestId, *userPK), requestId) );
+					Write( FromServer::SubscriptionAck(AddSubscription(move(ql), move(vars), requestId, userPK), requestId) );
 					break;}
 				case kUnsubscription:{
 					auto& v = *m.mutable_unsubscription();

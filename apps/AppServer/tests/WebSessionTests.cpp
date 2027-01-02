@@ -83,6 +83,22 @@ namespace Jde::App::Server::Tests{
 		EXPECT_EQ( Json::AsString(y.as_object(), "endpoint"), "10.255.0.2" ) << serialize( y );
 	}
 
+	//app-review4 #18:  the id was read off the raw arguments, so a variable's was its marker, which parses as no session, and one
+	//that is no string was passed over for the whole listing.
+	TEST_F( WebSessionTests, TheIdCanBeAVariable ){
+		let session = App::Server::WebSessions()->Add( Jde::UserPK{1}, "10.255.0.22", false );
+		absl::Cleanup remove{ [&]{ App::Server::WebSessions()->Remove( session->SessionId ); } };
+		const string q{ "session( id:$id ){ endpoint }" };
+		jvalue y;
+		EXPECT_EQ( Status([&]{ y = RunQL(q, {{"id", Ƒ("{:x}", session->SessionId)}}, Jde::UserPK{1}); }), EHttpStatus::None );
+		ASSERT_TRUE( y.is_object() ) << serialize( y );
+		EXPECT_EQ( Json::FindString(y.get_object(), "endpoint"), "10.255.0.22" ) << serialize( y );
+
+		for( let& vars : {jobject{}, jobject{{"id", nullptr}}, jobject{{"id", 7}}, jobject{{"id", "no session"}}} )
+			EXPECT_EQ( Status([&]{ RunQL(q, vars); }), EHttpStatus::BadRequest ) << serialize( vars );
+		EXPECT_EQ( Status([&]{ RunQL("session( id:7 ){ endpoint }"); }), EHttpStatus::BadRequest );
+	}
+
 	//this process's own instance answers through the local ql - the same list.
 	TEST_F( WebSessionTests, OwnInstanceAnswersLocally ){
 		let instanceId = Server::AppClient()->InstancePK();
@@ -227,6 +243,7 @@ namespace Jde::App::Server::Tests{
 		EXPECT_EQ( Status([&]{ y = RunQL(byId(own->SessionId), {}, _stranger); }), EHttpStatus::None );
 		EXPECT_EQ( Json::AsString(y.as_object(), "endpoint"), "10.255.0.7" ) << serialize( y );
 		EXPECT_EQ( Status([&]{ RunQL(byId(other->SessionId), {}, _stranger); }), EHttpStatus::Forbidden );
+		EXPECT_EQ( Status([&]{ RunQL("session( id:$id ){ endpoint }", {{"id", Ƒ("{:x}", other->SessionId)}}, _stranger); }), EHttpStatus::Forbidden ) << "by a variable too";
 		EXPECT_EQ( Status([&]{ RunQL(byId(0xdeadbeef), {}, _stranger); }), EHttpStatus::Forbidden ) << "nobody's, refused alike";
 		EXPECT_EQ( Status([&]{ RunQL(byId(own->SessionId), {}, {}); }), EHttpStatus::Unauthorized ) << "the exemption is a signed-in caller's";
 		EXPECT_EQ( Status([&]{ RunQL(byId(other->SessionId), {}, _reader); }), EHttpStatus::None ) << "another's takes the listing's Read";

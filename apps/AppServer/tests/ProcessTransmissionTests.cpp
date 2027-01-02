@@ -5,7 +5,7 @@
 #include "helpers.h"
 #define let const auto
 
-//ServerSocketSession::ProcessTransmission hardening: hostile or malformed frames on an (unauthenticated) socket must
+//ServerSocketSession::OnRead hardening: hostile or malformed frames on an (unauthenticated) socket must
 //produce exception replies or logs - never a crash, a stack overflow, or a wedged session.
 namespace Jde::App::Server::Tests{
 
@@ -27,60 +27,12 @@ namespace Jde::App::Server::Tests{
 			return std::ranges::any_of( m.Arguments, [&](let& a){ return Logging::ArgText(a).contains(text); } );
 		}
 		Ω Logged( sv text )->bool{ return WaitUntil( [=]{ return !Logging::Find([=](let& m){ return ArgumentContains(m, text); }).empty(); } ); }
-		//wraps inner in `levels` kExecuteAnonymous envelopes, all carrying requestId.
-		Ω Nest( FromClientTrans inner, uint levels, RequestId requestId )->FromClientTrans{
-			for( uint i=0; i<levels; ++i )
-				inner = OneMessage( requestId, [&](auto& m){ m.set_execute_anonymous( Protobuf::ToString(inner) ); } );
-			return inner;
-		}
-		//a kForwardExecution addressed at a registered instance; the payload is never parsed by the target here.
-		Ω Forward( const RegisteredInstance& target, RequestId requestId )->FromClientTrans{
-			return OneMessage( requestId, [&](auto& m){
-				auto& f = *m.mutable_forward_execution();
-				f.set_app_pk( target.Program );
-				f.set_app_instance_pk( target.Instance );
-				*f.mutable_execution_transmission() = string{"payload"};
-			});
-		}
 		sp<RawClientSession> _session;
 	};
 
-	//Execute is refused unless the socket is a registered instance (reviews-issue/demo-0.4-preauth.md), so the depth-cap and
-	//malformed-payload hardening below is now a property of a registered socket's Execute path - register first to reach it.
-	//_maxExecuteDepth==4: four envelopes still reach the innermost message - its own "SessionId not set" reply proves
-	//the whole chain was processed.
-	TEST_F( ProcessTransmissionTests, ExecuteDepthAtCap ){
-		RegisterInstance( *_session, "Tests.Execute", "depth-cap", "exec-host", 0 );
-		let requestId = _session->NextRequestId();
-		_session->Write( Nest(OneMessage(requestId, [](auto& m){ m.set_session_id( 0 ); }), 4, requestId) );
-		auto reply = _session->WaitForException( requestId );
-		ASSERT_TRUE( reply );
-		EXPECT_TRUE( reply->exception().what().contains("SessionId not set") ) << reply->exception().what();
-	}
-
-	//five envelopes exceed the cap - the guard against one frame driving ProcessTransmission deep enough to overflow
-	//the stack (each level is a fresh ParseFromString, so protobuf's own recursion limit never sees it).
-	TEST_F( ProcessTransmissionTests, ExecuteDepthOverCap ){
-		RegisterInstance( *_session, "Tests.Execute", "depth-over", "exec-host", 0 );
-		let requestId = _session->NextRequestId();
-		_session->Write( Nest(OneMessage(requestId, [](auto& m){ m.set_session_id( 0 ); }), 5, requestId) );
-		auto reply = _session->WaitForException( requestId );
-		ASSERT_TRUE( reply );
-		EXPECT_TRUE( reply->exception().what().contains("nesting depth") ) << reply->exception().what();
-		AssertAlive();
-	}
-
-	//Execute/AddSession/SessionInfo are server-to-server arms: refused on a socket that has registered no instance, so a public
-	//visitor on the demo's app socket cannot run GraphQL as a user it names, mint a session for any login, or probe session ids
-	//(appserver-review3 #1/#2/#8, reversed for the demo - reviews-issue/demo-0.4-preauth.md).
-	TEST_F( ProcessTransmissionTests, ExecuteRefusedOnUnregisteredSocket ){
-		let requestId = Send( *_session, [](auto& m){ m.mutable_execute()->set_user_pk( 1234 ); m.mutable_execute()->set_transmission( "" ); } );//the pk is never reached: the gate refuses an unregistered socket first.
-		auto reply = _session->WaitForException( requestId );
-		ASSERT_TRUE( reply );
-		EXPECT_TRUE( reply->exception().what().contains("registered application instance") ) << reply->exception().what();
-		AssertAlive();
-	}
-
+	//AddSession/SessionInfo are server-to-server arms: refused on a socket that has registered no instance, so a public
+	//visitor on the demo's app socket cannot mint a session for any login, or probe session ids
+	//(appserver-review3 #2/#8, reversed for the demo - reviews-issue/demo-0.4-preauth.md).
 	TEST_F( ProcessTransmissionTests, AddSessionRefusedOnUnregisteredSocket ){
 		let requestId = Send( *_session, [](auto& m){ auto& a = *m.mutable_add_session(); a.set_login_name( "anyone" ); a.set_provider_pk( underlying(Access::EProviderType::Google) ); a.set_user_endpoint( "10.255.0.1" ); } );
 		auto reply = _session->WaitForException( requestId );
@@ -133,13 +85,6 @@ namespace Jde::App::Server::Tests{
 		EXPECT_NO_THROW( RegisterInstance(*other, "Tests.Registration", "granted", "granted-host", 0, 1236, "", server) ) << "Create on app/registration registers";
 	}
 
-	TEST_F( ProcessTransmissionTests, MalformedExecutePayload ){
-		RegisterInstance( *_session, "Tests.Execute", "malformed", "exec-host", 0 );
-		let requestId = Send( *_session, [](auto& m){ m.set_execute_anonymous( "ABCDEFG" ); } );//not a Transmission - Deserialize must throw, not crash.
-		ASSERT_TRUE( _session->WaitForException(requestId) );
-		AssertAlive();
-	}
-
 	TEST_F( ProcessTransmissionTests, BadQueryVariables ){
 		let requestId = Send( *_session, [](auto& m){
 			auto& query = *m.mutable_query();
@@ -164,7 +109,7 @@ namespace Jde::App::Server::Tests{
 		AssertAlive();
 	}
 
-	//a kException reply that matches no pending QueryClient call and no forward is a critical - it means a response was
+	//a kException reply that matches no pending QueryClient call is a critical - it means a response was
 	//dropped on the floor.
 	TEST_F( ProcessTransmissionTests, UnmatchedExceptionLogged ){
 		Logging::ClearMemory();
@@ -268,32 +213,25 @@ namespace Jde::App::Server::Tests{
 	}
 
 	//#16:  kSessionId recorded the session *id* and nothing else, so a socket that had adopted a session went on acting as
-	//user 0 - it passed the forward guard (which tests the id) and the request went out as kExecuteAnonymous with the
-	//caller's identity silently dropped.  Identity now comes from the SessionInfo the adoption installs.
+	//user 0.  Identity now comes from the SessionInfo the adoption installs:  seen here in who an instance is asked on behalf of.
 	TEST_F( ProcessTransmissionTests, AnAdoptedSessionIsTheSocketsIdentity ){
-		constexpr Jde::UserPK user{ 7 };//no row needed - the adoption reads the minted session, and the forward only carries the pk.
+		let user = User( "adopting-user" );
 		auto target = Connect();
-		let app = RegisterInstance( *target, "Tests.Adopt", "adopt-target", "adopt-host", 0 );
-		{//with no session at all the forward is refused outright.
-			let requestId = _session->NextRequestId();
-			_session->Write( Forward(app, requestId) );
-			auto reply = _session->WaitForException( requestId );
-			ASSERT_TRUE( reply );
-			EXPECT_TRUE( reply->exception().what().contains("requires an authenticated session") ) << reply->exception().what();
-		}
-		{//adopt a session minted for `user`; the reply is a bare Complete.
-			let requestId = Send( *_session, [=](auto& m){ m.set_session_id( MintSession(user) ); } );
-			auto reply = _session->WaitFor( [requestId](let& m){ return m.request_id()==requestId; } );
-			ASSERT_TRUE( reply );
-			ASSERT_NE( reply->value_case(), FromServerMessage::kException ) << reply->exception().what();
-		}
-		{//the forward now carries the adopted user.
-			_session->Write( Forward(app, _session->NextRequestId()) );
-			auto forwarded = target->WaitFor( [](let& m){ return m.value_case()==FromServerMessage::kExecute || m.value_case()==FromServerMessage::kExecuteAnonymous; } );
-			ASSERT_TRUE( forwarded );
-			ASSERT_EQ( forwarded->value_case(), FromServerMessage::kExecute ) << "sent anonymously - the adopted session's user never reached the socket";
-			EXPECT_EQ( forwarded->execute().user_pk(), user.Value );
-		}
-		BlockAwait( target->Close(true, SRCE_CUR) );//the forward is never answered; closing cancels it.
+		absl::Cleanup close{ [&]{ BlockAwait( target->Close(true, SRCE_CUR) ); } };
+		let instanceId = RegisterInstance( *target, "Tests.Adopt", "adopt-target", "adopt-host", 0 ).Instance;
+		let executer = [&]()->optional<uint32>{
+			Send( *_session, [=](auto& m){ m.mutable_query()->set_text( Ƒ("sessions( instanceId:{} ){{ endpoint }}", instanceId) ); } );
+			let asked = target->WaitFor( [](let& m){ return m.value_case()==FromServerMessage::kClientQuery; } );
+			if( !asked )
+				return {};
+			Send( *target, asked->request_id(), [](auto& m){ m.set_query_result( "[]" ); } );
+			return asked->client_query().executer_pk();
+		};
+		EXPECT_EQ( executer(), 0u ) << "no session adopted";
+		let requestId = Send( *_session, [=](auto& m){ m.set_session_id( MintSession(user) ); } );
+		auto reply = _session->WaitFor( [requestId](let& m){ return m.request_id()==requestId; } );//a bare Complete.
+		ASSERT_TRUE( reply );
+		ASSERT_NE( reply->value_case(), FromServerMessage::kException ) << reply->exception().what();
+		EXPECT_EQ( executer(), user.Value ) << "the adopted session's user never reached the socket";
 	}
 }

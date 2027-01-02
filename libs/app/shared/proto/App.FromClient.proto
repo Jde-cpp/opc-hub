@@ -3,7 +3,6 @@ package Jde.App.Proto.FromClient;
 
 import "google/protobuf/timestamp.proto";
 import "Common.proto";
-import "App.proto";
 import "Log.proto";
 
 message AddSession{
@@ -30,11 +29,6 @@ message Instance{
 	uint32 session_id=9;
 	string auth_resource=10;
 }
-message ForwardExecution{
-	uint32 app_pk = 1;
-	uint32 app_instance_pk = 2; //0 for any
-	bytes execution_transmission = 3;
-}
 
 message Unsubscription{
 	repeated uint32 request_ids = 1;
@@ -60,12 +54,6 @@ message Message{
 		Unsubscription unsubscription = 11;
 		bytes jwt = 12; //webPage->appServer to authenticate user.
 		string query_result = 13; //appServer query to client results.
-
-		ForwardExecution forward_execution = 31; //webPage->appServer to call execute with creds.
-		ForwardExecution forward_execution_anonymous = 32; //call execute with no creds.
-		bytes execute_anonymous = 33; //appServer->2ndServer, no user context.
-		Jde.App.Proto.Execute execute = 34; //execute with user context.
-		bytes execute_response = 35;
 	}
 }
 
